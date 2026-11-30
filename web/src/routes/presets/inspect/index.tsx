@@ -15,6 +15,7 @@ import {
   encodeShareCode,
   formatShareJson,
   formatTapActionLabel,
+  notificationRulePackages,
   formatVisibilityLabel,
   type DecodedLarpDotShare,
 } from '~/util/presets';
@@ -206,11 +207,11 @@ export default component$(() => {
                   <span class="rounded-lg bg-lum-input-bg px-2.5 py-1 font-mono">
                     {item.island.MAIN.width}×{item.island.MAIN.height} dp
                   </span>
-                  {item.island.notificationRule.package && (
-                    <span class="rounded-lg bg-lum-input-bg px-2.5 py-1 font-mono">
-                      {item.island.notificationRule.package}
+                  {notificationRulePackages(item.island.notificationRule).map((pkg) => (
+                    <span key={pkg} class="rounded-lg bg-lum-input-bg px-2.5 py-1 font-mono">
+                      {pkg}
                     </span>
-                  )}
+                  ))}
                 </div>
               </div>
             ))}

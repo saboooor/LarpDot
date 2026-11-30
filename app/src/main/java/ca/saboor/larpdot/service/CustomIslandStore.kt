@@ -192,7 +192,7 @@ internal data class CustomIsland(
         else -> CustomIslandImage.ALBUM_ART
     }
     fun associatedAppPackage(resolveWidgetPackage: (Int) -> String? = { null }): String? =
-        notificationRule.packageName.takeIf(String::isNotBlank)
+        notificationRule.sourcePackages.firstOrNull()
             ?: tapAppPackage?.takeIf(String::isNotBlank)
             ?: widgetIds.firstNotNullOfOrNull { id -> resolveWidgetPackage(id)?.takeIf(String::isNotBlank) }
 
@@ -270,12 +270,9 @@ internal fun customIslandDisplayInfo(
     ) {
         island.activityKind?.name?.lowercase()?.replace('_', ' ')?.replaceFirstChar { it.titlecase() }
     } else null
-    val filterSummary = if (
-        island.visibility == CustomIslandVisibility.CONDITIONAL &&
+    val usesNotificationRule = island.visibility == CustomIslandVisibility.CONDITIONAL &&
         island.condition == CustomIslandCondition.NOTIFICATION
-    ) {
-        island.notificationFilterSummary()
-    } else null
+    val filterSummary = if (usesNotificationRule) island.notificationFilterSummary() else null
     val mode = if (activityKindLabel != null) "${island.modeLabel()} • $activityKindLabel" else island.modeLabel()
     val mainWidgetId = island.expandedComponents.firstNotNullOfOrNull { it.widgetId }
     val mainWidget = mainWidgetId?.let(resolveWidget)
@@ -321,6 +318,10 @@ internal fun customIslandDisplayInfo(
 
     val details = buildList {
         add(mode)
+        if (usesNotificationRule) {
+            val appCount = island.notificationRule.sourcePackages.size
+            if (appCount > 1) add("$appCount apps")
+        }
         if (appName != null && !title.contains(appName, ignoreCase = true) && mainWidget?.appName != appName) {
             add(appName)
         }

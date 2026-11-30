@@ -87,7 +87,7 @@ internal fun rememberIslandPresentations(
     announcing: Boolean,
     customIsland: CustomIsland? = null,
 ): Map<IslandType, IslandPresentation> {
-    val artStyle by OverlayPreferences.minimizedAlbumArtStyleFlow.collectAsState()
+    val artStyle = rememberMinimizedArtworkStyle()
     val musicLeftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
     val musicRightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()
     val showTitle = musicLeftSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE ||

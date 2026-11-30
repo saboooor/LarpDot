@@ -16,11 +16,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +58,9 @@ import ca.saboor.larpdot.service.IslandConfigurationBackup
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.IslandBackgroundColorMode
 import ca.saboor.larpdot.service.OverlayPreferences.IslandBackgroundColorSetting
+import ca.saboor.larpdot.ui.components.AppTourStep
+import ca.saboor.larpdot.ui.components.LocalAppTour
+import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -64,11 +70,10 @@ import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
-import ca.saboor.larpdot.ui.overlay.BackdropBlurStatus
 import ca.saboor.larpdot.ui.overlay.attachedIslandShape
 import ca.saboor.larpdot.ui.overlay.drawAttachedIsland
 import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
-import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurStatus
+import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurAvailable
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.theme.rememberIslandMaterialYouBackgroundColor
@@ -102,10 +107,11 @@ fun AppearanceScreen(
     val backgroundColorRgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
     val backgroundColorMaterialYou by OverlayPreferences.islandBackgroundColorMaterialYou.collectAsState()
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
-    val blurEnabled by OverlayPreferences.backdropBlurEnabled.collectAsState()
+    val savedBlurSetting by OverlayPreferences.backdropBlurEnabled.collectAsState()
     val blurRadius by OverlayPreferences.backdropBlurRadius.collectAsState()
     val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
-    val blurStatus = rememberBackdropBlurStatus()
+    val blurAvailable = rememberBackdropBlurAvailable()
+    val blurEnabled = blurAvailable && savedBlurSetting
     var showResetDialog by remember { mutableStateOf(false) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -150,7 +156,17 @@ fun AppearanceScreen(
         OverlayPreferences.getIslandSpacingDp(context)
     }
 
+    val tour = LocalAppTour.current
+    val listState = rememberLazyListState()
+    LaunchedEffect(tour?.step) {
+        when (tour?.step) {
+            AppTourStep.SHAPE -> listState.scrollToItem(0)
+            AppTourStep.BACKGROUND -> listState.scrollToItem(1)
+            else -> Unit
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -159,11 +175,15 @@ fun AppearanceScreen(
             SectionHeader(title = "Compact Island")
             LarpCard {
                 LarpConnectedButtons(
+                    modifier = Modifier.appTourTarget(AppTourStep.SHAPE),
                     options = IslandCutoutMode.entries.map { mode ->
                         LarpButtonOption(
                             label = mode.label,
                             checked = cutoutMode == mode,
-                            onCheckedChange = { OverlayPreferences.setIslandCutoutMode(context, mode) },
+                            onCheckedChange = {
+                                OverlayPreferences.setIslandCutoutMode(context, mode)
+                                tour?.activate(AppTourStep.SHAPE)
+                            },
                         )
                     },
                     maxButtonsPerRow = 2,
@@ -179,20 +199,46 @@ fun AppearanceScreen(
                     )
                 }
                 val previewDepth = compactDepth.coerceAtMost(56f).dp
+                val previewWidth = if (resolvedMode == IslandCutoutMode.TEARDROP) 68.dp else 116.dp
+                val previewGap = 12.dp
                 Box(
-                    Modifier.fillMaxWidth().height(previewDepth + 12.dp)
+                    Modifier.fillMaxWidth().height(previewDepth + previewGap)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh).clipToBounds(),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     val previewColor = Color.Black
                     val previewShell = if (resolvedMode.attachesToEdge) {
                         val shape = with(density) {
-                            attachedIslandShape(CutoutEdge.TOP, 12.dp.toPx(), visibleCompactRadius.dp.toPx(), resolvedMode == IslandCutoutMode.TEARDROP)
+                            attachedIslandShape(
+                                edge = CutoutEdge.TOP,
+                                extensionPx = previewGap.toPx(),
+                                radiusPx = visibleCompactRadius.dp.toPx(),
+                                teardrop = resolvedMode == IslandCutoutMode.TEARDROP,
+                                shoulderLimitPx = (previewGap / 2f).toPx(),
+                            )
                         }
                         Modifier.drawAttachedIsland(shape, previewColor)
                     } else Modifier.background(previewColor, RoundedCornerShape(visibleCompactRadius.dp))
-                    Box(Modifier.width(if (resolvedMode == IslandCutoutMode.TEARDROP) 68.dp else 116.dp)
-                        .height(previewDepth).then(previewShell))
+                    Box(Modifier.width(previewWidth).height(previewDepth).then(previewShell))
+                    if (resolvedMode.attachesToEdge) {
+                        val bubbleSize = (previewDepth * 0.65f).coerceAtMost(28.dp)
+                        val insetY = (previewDepth - bubbleSize) / 2f
+                        val sideOffset = (previewWidth + bubbleSize) / 2f + previewGap
+                        val bubbleShell = if (attachSecondaryBubbles) {
+                            val shape = with(density) {
+                                attachedIslandShape(
+                                    edge = CutoutEdge.TOP,
+                                    extensionPx = (previewGap + insetY).toPx(),
+                                    radiusPx = (bubbleSize / 2f).toPx(),
+                                    teardrop = resolvedMode == IslandCutoutMode.TEARDROP,
+                                    shoulderLimitPx = (previewGap / 2f - 1.dp).toPx(),
+                                )
+                            }
+                            Modifier.drawAttachedIsland(shape, previewColor)
+                        } else Modifier.background(previewColor, CircleShape)
+                        Box(Modifier.absoluteOffset(x = -sideOffset, y = -insetY).size(bubbleSize).then(bubbleShell))
+                        Box(Modifier.absoluteOffset(x = sideOffset, y = -insetY).size(bubbleSize).then(bubbleShell))
+                    }
                 }
                 CutoutSliderRow(
                     label = "Compact corner radius",
@@ -206,7 +252,7 @@ fun AppearanceScreen(
         }
 
         item {
-            SectionHeader(title = "Island Background")
+            SectionHeader(title = "Expanded Background")
             LarpCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LarpSwitchRow(
@@ -297,8 +343,9 @@ fun AppearanceScreen(
                                 if (!useMaterialYou) {
                                     OverlayPreferences.setIslandBackgroundColorRgb(context, choice.rgb)
                                 }
+                                tour?.activate(AppTourStep.BACKGROUND)
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).appTourTarget(AppTourStep.BACKGROUND),
                         )
                         if (backgroundColorMaterialYou || backgroundColorRgb != 0x000000) {
                             IconButton(
@@ -320,30 +367,30 @@ fun AppearanceScreen(
                         onValueChange = { OverlayPreferences.setExpandedBackgroundOpacity(context, it / 100f) },
                         onNudge = { OverlayPreferences.setExpandedBackgroundOpacity(context, backgroundOpacity + it / 100f) },
                     )
-                    LarpSwitchRow(
-                        title = "Backdrop blur",
-                        subtitle = blurStatus.takeUnless { it == BackdropBlurStatus.AVAILABLE }?.description,
-                        checked = blurEnabled && blurStatus == BackdropBlurStatus.AVAILABLE,
-                        enabled = blurStatus == BackdropBlurStatus.AVAILABLE,
-                        onCheckedChange = { OverlayPreferences.setBackdropBlurEnabled(context, it) },
-                    )
-                    AnimatedVisibility(
-                        visible = blurEnabled && blurStatus == BackdropBlurStatus.AVAILABLE,
-                        enter = LarpMotion.reveal,
-                        exit = LarpMotion.conceal,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CutoutSliderRow(
-                                label = "Blur amount", value = blurRadius, valueRange = 5f..120f, unit = "dp",
-                                onValueChange = { OverlayPreferences.setBackdropBlurRadius(context, it) },
-                                onNudge = { OverlayPreferences.setBackdropBlurRadius(context, blurRadius + it * 5f) },
-                            )
-                            if (backgroundOpacity >= 0.99f) {
-                                Text(
-                                    "Lower background opacity to see the blur.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (blurAvailable) {
+                        LarpSwitchRow(
+                            title = "Backdrop blur",
+                            checked = blurEnabled,
+                            onCheckedChange = { OverlayPreferences.setBackdropBlurEnabled(context, it) },
+                        )
+                        AnimatedVisibility(
+                            visible = blurEnabled,
+                            enter = LarpMotion.reveal,
+                            exit = LarpMotion.conceal,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CutoutSliderRow(
+                                    label = "Blur amount", value = blurRadius, valueRange = 5f..120f, unit = "dp",
+                                    onValueChange = { OverlayPreferences.setBackdropBlurRadius(context, it) },
+                                    onNudge = { OverlayPreferences.setBackdropBlurRadius(context, blurRadius + it * 5f) },
                                 )
+                                if (backgroundOpacity >= 0.99f) {
+                                    Text(
+                                        "Lower background opacity to see the blur.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

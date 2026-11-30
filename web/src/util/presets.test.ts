@@ -20,6 +20,7 @@ const sampleIsland: PortableCustomIsland = {
   tapAppPackage: 'com.spotify.music',
   notificationRule: {
     package: 'com.spotify.music',
+    additionalPackages: ['com.example.music'],
     channel: '',
     title: '',
     text: '',
@@ -116,6 +117,9 @@ describe('LarpDot preset codec', () => {
     expect(decoded?.islands).toHaveLength(1);
     expect(decoded?.islands[0].island.RIGHT.icon).toBe('WAVEFORM');
     expect(decoded?.islands[0].island.RIGHT.iconColor?.rgb).toBe(0x1db954);
+    expect(decoded?.islands[0].island.notificationRule.additionalPackages).toEqual([
+      'com.example.music',
+    ]);
     expect(decoded?.islands[0].island.notificationRule.conditions).toHaveLength(
       2
     );

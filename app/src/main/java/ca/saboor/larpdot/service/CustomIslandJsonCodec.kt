@@ -221,6 +221,8 @@ internal object CustomIslandJsonCodec {
 
     private fun encodeNotificationRule(rule: CustomNotificationRule): JsonObject = JsonObject().apply {
         addProperty("package", rule.packageName)
+        val otherPackages = rule.sourcePackages.filterNot { it == rule.packageName }
+        if (otherPackages.isNotEmpty()) add("additionalPackages", JsonArray().apply { otherPackages.forEach { add(it) } })
         addProperty("channel", rule.channelId)
         addProperty("title", rule.titleContains)
         addProperty("text", rule.textContains)
@@ -246,6 +248,12 @@ internal object CustomIslandJsonCodec {
     }
 
     private fun decodeNotificationRule(rule: JsonObject?): CustomNotificationRule {
+        val packageName = rule?.str("package").orEmpty().take(200)
+        val additionalPackages = rule?.get("additionalPackages")?.takeIf(JsonElement::isJsonArray)
+            ?.asJsonArray?.mapNotNull { entry ->
+                entry.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                    ?.trim()?.take(200)?.takeIf { it.isNotEmpty() && it != packageName }
+            }?.distinct().orEmpty()
         val conditions = rule?.get("conditions")?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull { elem ->
             val entry = elem.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
             val field = CustomNotificationField.entries.firstOrNull { it.name == entry.str("field") }
@@ -262,7 +270,7 @@ internal object CustomIslandJsonCodec {
             )
         }.orEmpty()
         return CustomNotificationRule(
-            packageName = rule?.str("package").orEmpty().take(200),
+            packageName = packageName,
             channelId = rule?.str("channel").orEmpty().take(200),
             titleContains = rule?.str("title").orEmpty().take(250),
             textContains = rule?.str("text").orEmpty().take(1000),
@@ -270,6 +278,7 @@ internal object CustomIslandJsonCodec {
             minimizeNotification = rule?.bool("minimizeNotification", false) ?: false,
             minimizeOnlyWhenUnlocked = rule?.bool("minimizeOnlyWhenUnlocked", false) ?: false,
             conditions = conditions,
+            additionalPackages = additionalPackages,
         )
     }
 

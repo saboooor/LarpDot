@@ -54,6 +54,7 @@ class CustomIslandPresetStoreTest {
             textContains = "/\\d+ min/",
             matchChannel = true,
             minimizeNotification = true,
+            additionalPackages = listOf("com.citymapper.app.release"),
         ),
         components = listOf(
             CustomIslandComponent(

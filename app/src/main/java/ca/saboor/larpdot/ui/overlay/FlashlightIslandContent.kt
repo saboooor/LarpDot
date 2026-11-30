@@ -465,7 +465,7 @@ private fun ExpandedFlashlightBeamLayout(
     val hapticFeedback = LocalHapticFeedback.current
     val currentMaxStrength by rememberUpdatedState(maxStrength)
     val currentIsFlashlightOn by rememberUpdatedState(isFlashlightOn)
-    val beamBlur by OverlayPreferences.flashlightBeamBlurFlow.collectAsState()
+    val beamBlur = supportsRenderBlur() && OverlayPreferences.flashlightBeamBlurFlow.collectAsState().value
     val beamColor = accentColor
 
     // Whether user is actively dragging the slider

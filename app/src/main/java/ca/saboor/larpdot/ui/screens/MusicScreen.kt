@@ -36,6 +36,10 @@ import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.service.AudioCaptureService
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.supportedExpandedArtworkStyle
+import ca.saboor.larpdot.ui.overlay.rememberMinimizedArtworkStyle
+import ca.saboor.larpdot.ui.components.AppTourStep
+import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.IslandPreview
@@ -74,8 +78,8 @@ fun MusicScreen(
     val musicCollapseRightWing by OverlayPreferences.musicCollapseRightWingFlow.collectAsState()
 
     val songChangeAlertMode by OverlayPreferences.songChangeAlertModeFlow.collectAsState()
-    val minimizedStyle by OverlayPreferences.minimizedAlbumArtStyleFlow.collectAsState()
-    val expandedStyle by OverlayPreferences.expandedAlbumArtStyleFlow.collectAsState()
+    val minimizedStyle = rememberMinimizedArtworkStyle()
+    val expandedStyle = supportedExpandedArtworkStyle(OverlayPreferences.expandedAlbumArtStyleFlow.collectAsState().value)
     val showExpandedAlbumArt by OverlayPreferences.showExpandedAlbumArtFlow.collectAsState()
     val albumArtGlow by OverlayPreferences.albumArtGlowFlow.collectAsState()
     val expandedPlayerLayout by OverlayPreferences.expandedPlayerLayoutFlow.collectAsState()
@@ -158,6 +162,13 @@ fun MusicScreen(
     }
 
     val scrollState = rememberLazyListState()
+    val tour = LocalAppTour.current
+    LaunchedEffect(tour?.step) {
+        if (tour?.step == AppTourStep.MUSIC_PREVIEW) {
+            settingsSection = MusicSettingsSection.LAYOUT
+            scrollState.requestScrollToItem(2)
+        }
+    }
     val inspectorHeaderHeight = with(LocalDensity.current) { 56.dp.roundToPx() }
     LaunchedEffect(selectedPreviewElement) {
         val element = selectedPreviewElement ?: return@LaunchedEffect
@@ -190,16 +201,6 @@ fun MusicScreen(
         }
         val section = settingsSection
         if (section == MusicSettingsSection.LAYOUT) {
-            item(key = "expanded_background_color") {
-                val backgroundColor by OverlayPreferences.musicExpandedBackgroundColorFlow.collectAsState()
-                LarpCard {
-                    ExpandedBackgroundColorSettings(
-                        setting = backgroundColor,
-                        onChange = { OverlayPreferences.setMusicExpandedBackgroundColor(context, it) },
-                        sourceLabel = "Album Color",
-                    )
-                }
-            }
             item(key = "player_layout") {
                 LarpConnectedButtons(
                     options = OverlayPreferences.ExpandedPlayerLayout.entries.map { layout ->
@@ -234,7 +235,8 @@ fun MusicScreen(
                 type = IslandPreviewType.MUSIC,
                 selectedMusicElement = selectedPreviewElement,
                 onMusicElementClick = { element ->
-                    selectedPreviewElement = if (selectedPreviewElement == element) null else element
+                    selectedPreviewElement = if (selectedPreviewElement == element && tour?.step != AppTourStep.MUSIC_PREVIEW) null else element
+                    tour?.activate(AppTourStep.MUSIC_PREVIEW)
                 },
             )
         }
@@ -243,7 +245,10 @@ fun MusicScreen(
             motionItem(key = "preview_inspector_${activeElement.name}") {
                 MusicPreviewInspectorCard(
                     element = activeElement,
-                    onDismiss = { selectedPreviewElement = null },
+                    onDismiss = {
+                        selectedPreviewElement = null
+                        tour?.activate(AppTourStep.MUSIC_SETTINGS)
+                    },
                     context = context,
                     minimizedStyle = minimizedStyle,
                     minimizedShape = minimizedShape,

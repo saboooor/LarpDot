@@ -12,13 +12,14 @@ const { dependencies = {}, devDependencies = {} } = pkg as unknown as {
 };
 errorOnDuplicatesPkgDeps(devDependencies, dependencies);
 
-let platform = {};
-if (process.env.NODE_ENV === 'development') {
-  const { getPlatformProxy } = await import('wrangler');
-  platform = await getPlatformProxy();
-}
+export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
+  let platform = {};
+  // The dev/start scripts use SSR mode; tooling must not start Wrangler.
+  if (command === 'serve' && mode === 'ssr') {
+    const { getPlatformProxy } = await import('wrangler');
+    platform = await getPlatformProxy();
+  }
 
-export default defineConfig((): UserConfig => {
   return {
     lint,
     fmt,

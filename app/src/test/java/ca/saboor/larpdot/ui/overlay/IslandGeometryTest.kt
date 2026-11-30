@@ -8,12 +8,23 @@ import ca.saboor.larpdot.service.CustomIslandIcon
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomIslandWidgetLabels
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.OverlayPreferences.AlbumArtStyle
+import ca.saboor.larpdot.service.OverlayPreferences.ExpandedBackgroundStyle
 import ca.saboor.larpdot.service.customIslandDisplayInfo
 import ca.saboor.larpdot.ui.components.sampleOpaqueRgb
 import org.junit.Assert.*
 import org.junit.Test
 
 class IslandGeometryTest {
+    @Test fun albumArtStylesFallBackToEffectsAvailableOnTheDevice() {
+        assertEquals(AlbumArtStyle.NESTED, supportedMinimizedArtworkStyle(AlbumArtStyle.BLENDED, sdk = 32))
+        assertEquals(AlbumArtStyle.BLENDED, supportedMinimizedArtworkStyle(AlbumArtStyle.BLENDED, sdk = 33))
+        assertEquals(ExpandedBackgroundStyle.BASIC_FADED, supportedExpandedArtworkStyle(ExpandedBackgroundStyle.BLENDED, sdk = 32))
+        assertEquals(ExpandedBackgroundStyle.BLENDED, supportedExpandedArtworkStyle(ExpandedBackgroundStyle.BLENDED, sdk = 33))
+        assertEquals(ExpandedBackgroundStyle.FULL_BACKGROUND, supportedExpandedArtworkStyle(ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, sdk = 30))
+        assertEquals(ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, supportedExpandedArtworkStyle(ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, sdk = 31))
+    }
+
     @Test fun backdropBlurRoundsOnlyTheInwardCornersOfAnAttachedIsland() {
         assertEquals(BackdropBlurCorners(0f, 0f, 20f, 20f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.TOP))
         assertEquals(BackdropBlurCorners(10f, 10f, 20f, 20f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.TOP, 0.5f))

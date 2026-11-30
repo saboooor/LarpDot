@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -35,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.rememberActiveBackdropBlur
 import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.CompactFlashlightContent
@@ -44,7 +43,6 @@ import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberCompactFlashlightStatus
 import ca.saboor.larpdot.ui.overlay.rememberCompactStatusExtraDp
 import ca.saboor.larpdot.ui.overlay.ExpandedFlashlightContent
-import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 
@@ -77,7 +75,7 @@ fun FlashlightIslandPreview(
     val expandedStyle by OverlayPreferences.flashlightExpandedStyleFlow.collectAsState()
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
-    val blurEnabled by OverlayPreferences.backdropBlurEnabled.collectAsState()
+    val blurEnabled = rememberActiveBackdropBlur()
     val backgroundColor = rememberExpandedIslandColor(IslandType.FLASHLIGHT)
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
@@ -89,12 +87,13 @@ fun FlashlightIslandPreview(
 
     val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
     val cutoutDiameterDp = cameraGeometry.diameter.dp
+    val cutoutSpan = previewCutoutSpan(cutoutInfo, cutoutMode, cutoutDiameterDp, density)
     val flashlightStatus = rememberCompactFlashlightStatus()
     val compactExtraDp = maxOf(
         if (hasRadial) compactRadialGaugeExtraDp(cutoutDiameterDp) else 0.dp,
         rememberCompactStatusExtraDp(flashlightStatus).coerceAtLeast(56.dp),
     )
-    val compactWidth = cutoutDiameterDp + compactExtraDp
+    val compactWidth = cutoutSpan + compactExtraDp
 
     val screenWidthDp = configuration.screenWidthDp.dp
     val wideFlashlight = expandedStyle == OverlayPreferences.FlashlightExpandedStyle.SLIDER
@@ -122,26 +121,14 @@ fun FlashlightIslandPreview(
                 // The camera spans the full thickness; padding belongs to the wing content.
                 val compactHeight = cutoutDiameterDp
                 val compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
-        .coerceAtMost(compactHeight / 2f)
-                Surface(
-                    modifier = Modifier
-                        .width(compactWidth)
-                        .height(compactHeight)
-                        .islandFluidProgressBorder(
-                            progressFraction = 0f,
-                            cornerRadius = compactCornerRadius,
-                            shape = RoundedCornerShape(compactCornerRadius),
-                            strokeWidth = if (selectedElement == FlashlightPreviewElement.MINIMIZED_PILL) 1.5.dp else 0.75.dp,
-                            trackColor = when {
-                                selectedElement == FlashlightPreviewElement.MINIMIZED_PILL -> MaterialTheme.colorScheme.primary
-                                showIslandOutline -> Color(0x30FFFFFF)
-                                else -> Color.Transparent
-                            },
-                            progressColor = Color.Transparent,
-                        ),
-                    shape = RoundedCornerShape(compactCornerRadius),
-                    color = CompactIslandBackgroundColor,
-                    shadowElevation = 6.dp,
+                MinimizedIslandPreviewSurface(
+                    cutoutInfo = cutoutInfo,
+                    cutoutMode = cutoutMode,
+                    width = compactWidth,
+                    height = compactHeight,
+                    cornerRadius = compactCornerRadius,
+                    outlineColor = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent,
+                    selected = selectedElement == FlashlightPreviewElement.MINIMIZED_PILL,
                 ) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -149,6 +136,7 @@ fun FlashlightIslandPreview(
                     ) {
                         CompactFlashlightContent(
                             cutoutDiameterDp = cutoutDiameterDp,
+                            cutoutSpan = cutoutSpan,
                             onExpand = {},
                             onFlashlightToggle = { FlashlightController.toggleFlashlight() },
                             status = flashlightStatus,
@@ -195,6 +183,7 @@ fun FlashlightIslandPreview(
                     ),
                 shape = containerShape,
                 color = backgroundColor.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
+                attachedToEdge = cutoutMode.attachesToEdge,
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),

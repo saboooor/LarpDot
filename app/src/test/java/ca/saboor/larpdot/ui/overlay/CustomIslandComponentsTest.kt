@@ -151,6 +151,24 @@ class CustomIslandComponentsTest {
         assertFalse(rule.matches(unrelated))
     }
 
+    @Test fun notificationRuleMatchesAndExtractsCapturesAcrossSelectedApps() {
+        val notification = CustomNotification("1", "com.first", "tracking", "Order 23", "", 1, emptyList())
+        val rule = CustomNotificationRule(
+            packageName = "com.first",
+            channelId = "tracking",
+            titleContains = "Order (*)",
+        ).withSourcePackages(listOf("com.first", "com.second"))
+        val second = notification.copy(packageName = "com.second", channelId = "delivery")
+        assertTrue(rule.matches(notification))
+        assertTrue(rule.matches(second))
+        assertEquals("23", rule.extractCaptures(second)["1"])
+        assertFalse(rule.matches(notification.copy(channelId = "news")))
+        assertFalse(rule.matches(second.copy(title = "News")))
+        assertFalse(rule.matches(second.copy(packageName = "com.other")))
+        assertTrue(rule.withSourcePackages(listOf("com.second")).matches(second))
+        assertFalse(rule.withSourcePackages(emptyList()).matches(second))
+    }
+
     @Test fun notificationConditionListSupportsOrAndMixedPrecedenceAndNegation() {
         val base = CustomNotification("1", "com.app", "nav", "Walk 5 min", "Head north on Main", 1, emptyList())
 

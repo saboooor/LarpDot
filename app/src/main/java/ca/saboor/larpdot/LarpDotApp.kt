@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -58,7 +59,12 @@ import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.DotOverlayService
 import ca.saboor.larpdot.service.NotificationAccessService
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.AppTourOverlay
+import ca.saboor.larpdot.ui.components.AppTourState
+import ca.saboor.larpdot.ui.components.AppTourStep
+import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.PermissionsSetupDialog
+import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.hasNotificationAccess
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
 import ca.saboor.larpdot.ui.screens.CustomIslandScreen
@@ -77,6 +83,7 @@ fun LarpDotApp() {
 
     var selectedDestinationName by rememberSaveable { mutableStateOf(Destination.Home.name) }
     val selectedDestination = Destination.valueOf(selectedDestinationName)
+    val tour = remember { AppTourState() }
 
     val isEnabled by OverlayPreferences.isEnabledFlow.collectAsState()
     val isAccessibilityConnected by DotAccessibilityService.isServiceConnected.collectAsState()
@@ -99,6 +106,15 @@ fun LarpDotApp() {
             DotAccessibilityService.isAccessibilityEnabled(context) ||
             Settings.canDrawOverlays(context)
         !hasNotif || !hasDisplay
+    }
+
+    LaunchedEffect(tour.step, showSetupDialog, needsCoreSetup, isEnabled) {
+        if (showSetupDialog) return@LaunchedEffect
+        when (tour.step) {
+            AppTourStep.SETUP -> if (!needsCoreSetup) tour.activate(AppTourStep.SETUP)
+            AppTourStep.ENABLE -> if (isEnabled) tour.activate(AppTourStep.ENABLE)
+            else -> Unit
+        }
     }
 
     val cutoutConfig by OverlayPreferences.cutoutConfigFlow.collectAsState()
@@ -162,103 +178,119 @@ fun LarpDotApp() {
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "LarpDot",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    },
-                    actions = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FilledTonalButton(
-                                onClick = { showSetupDialog = true },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.height(32.dp),
-                                shape = MaterialTheme.shapes.small,
+    CompositionLocalProvider(LocalAppTour provides tour) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = "LarpDot",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        actions = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    imageVector = LarpIcons.Settings,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "Setup",
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                                if (needsCoreSetup) {
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.error),
+                                FilledTonalButton(
+                                    onClick = { showSetupDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp).appTourTarget(AppTourStep.SETUP),
+                                    shape = MaterialTheme.shapes.small,
+                                ) {
+                                    Icon(
+                                        imageVector = LarpIcons.Settings,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
                                     )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Setup",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                    if (needsCoreSetup) {
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.error),
+                                        )
+                                    }
                                 }
+
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                Switch(
+                                    checked = isEnabled,
+                                    onCheckedChange = { handleToggle(it) },
+                                    modifier = Modifier.padding(end = 12.dp).appTourTarget(AppTourStep.ENABLE),
+                                )
                             }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            Switch(
-                                checked = isEnabled,
-                                onCheckedChange = { handleToggle(it) },
-                                modifier = Modifier.padding(end = 12.dp),
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    )
+                },
+                bottomBar = {
+                    ShortNavigationBar {
+                        Destination.entries.forEach { item ->
+                            val tourStep = when (item) {
+                                Destination.Appearance -> AppTourStep.APPEARANCE
+                                Destination.Music -> AppTourStep.MUSIC
+                                Destination.Custom -> AppTourStep.CUSTOM
+                                else -> null
+                            }
+                            ShortNavigationBarItem(
+                                selected = item == selectedDestination,
+                                onClick = {
+                                    selectedDestinationName = item.name
+                                    tourStep?.let(tour::activate)
+                                },
+                                modifier = tourStep?.let { Modifier.appTourTarget(it) } ?: Modifier,
+                                icon = { Icon(item.icon, contentDescription = item.label) },
+                                label = { Text(item.label) },
                             )
                         }
+                    }
+                }
+            ) { innerPadding ->
+                AnimatedContent(
+                    targetState = selectedDestination,
+                    modifier = Modifier.padding(innerPadding).fillMaxSize().clipToBounds(),
+                    label = "root_tab",
+                    transitionSpec = {
+                        val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                        LarpMotion.horizontalSlideTransition(direction, tabTravel, enterDelayMillis = 30)
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                )
-            },
-            bottomBar = {
-                ShortNavigationBar {
-                    Destination.entries.forEach { item ->
-                        ShortNavigationBarItem(
-                            selected = item == selectedDestination,
-                            onClick = { selectedDestinationName = item.name },
-                            icon = { Icon(item.icon, contentDescription = item.label) },
-                            label = { Text(item.label) },
+                ) { destination ->
+                    when (destination) {
+                        Destination.Home -> HomeScreen(
+                            cutoutInfo = cutoutInfo,
+                            isEnabled = isEnabled,
+                            onStartTour = tour::start,
+                        )
+                        Destination.Appearance -> AppearanceScreen()
+                        Destination.Custom -> CustomIslandScreen(cutoutInfo)
+                        Destination.Music -> MusicScreen(
+                            cutoutInfo = cutoutInfo,
+                        )
+                        Destination.LiveActivities -> LiveActivitiesScreen(
+                            cutoutInfo = cutoutInfo,
+                        )
+                        Destination.Flashlight -> FlashlightScreen(
+                            cutoutInfo = cutoutInfo,
                         )
                     }
                 }
             }
-        ) { innerPadding ->
-            AnimatedContent(
-                targetState = selectedDestination,
-                modifier = Modifier.padding(innerPadding).fillMaxSize().clipToBounds(),
-                label = "root_tab",
-                transitionSpec = {
-                    val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                    LarpMotion.horizontalSlideTransition(direction, tabTravel, enterDelayMillis = 30)
-                },
-            ) { destination ->
-                when (destination) {
-                    Destination.Home -> HomeScreen(
-                        cutoutInfo = cutoutInfo,
-                        isEnabled = isEnabled,
-                    )
-                    Destination.Appearance -> AppearanceScreen()
-                    Destination.Custom -> CustomIslandScreen(cutoutInfo)
-                    Destination.Music -> MusicScreen(
-                        cutoutInfo = cutoutInfo,
-                    )
-                    Destination.LiveActivities -> LiveActivitiesScreen(
-                        cutoutInfo = cutoutInfo,
-                    )
-                    Destination.Flashlight -> FlashlightScreen(
-                        cutoutInfo = cutoutInfo,
-                    )
-                }
+            if (!showSetupDialog) {
+                AppTourOverlay(tour) { selectedDestinationName = it.name }
             }
         }
     }

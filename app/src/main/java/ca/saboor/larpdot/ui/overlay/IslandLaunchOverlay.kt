@@ -23,7 +23,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -33,6 +36,7 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.service.OverlayLifecycleOwner
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.theme.LarpDotTheme
@@ -57,6 +61,8 @@ data class IslandLaunchRequest(
     val iconBitmap: Bitmap? = null,
     val packageName: String? = null,
     val fromExpanded: Boolean = false,
+    val attachedEdge: CutoutEdge? = null,
+    val teardrop: Boolean = false,
 )
 
 /** Interpolated frame of the pure-black app-launch morph as it expands, blurs its edges away, and fades out. */
@@ -134,6 +140,7 @@ private data class LaunchPlayback(
     val screenWidthPx: Float,
     val screenHeightPx: Float,
     val displayCornerRadiusPx: Float,
+    val compactDepthPx: Float,
     val progress: Animatable<Float, *> = Animatable(0f),
 )
 
@@ -196,6 +203,7 @@ private fun IslandLaunchMorphContent(
 
     val progressState = playback.progress.asState()
 
+    val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
     // Pure-black Canvas + BlurMaskFilter draw phase: zero per-frame Compose recomposition or relayout.
     Canvas(modifier = Modifier.fillMaxSize()) {
         val p = progressState.value
@@ -213,15 +221,42 @@ private fun IslandLaunchMorphContent(
         drawIntoCanvas { canvas ->
             fillPaint.maskFilter = edgeMaskFilters.maskFilterForDp(frame.blurRadiusDp)
             fillPaint.color = CompactIslandBackgroundColor.copy(alpha = fillAlpha).toArgb()
-            canvas.nativeCanvas.drawRoundRect(
-                frame.leftPx,
-                frame.topPx,
-                frame.leftPx + frame.widthPx,
-                frame.topPx + frame.heightPx,
-                frame.cornerRadiusPx,
-                frame.cornerRadiusPx,
-                fillPaint,
-            )
+            val nativeCanvas = canvas.nativeCanvas
+            val attachedEdge = request.attachedEdge
+            if (attachedEdge == null) {
+                nativeCanvas.drawRoundRect(
+                    frame.leftPx,
+                    frame.topPx,
+                    frame.leftPx + frame.widthPx,
+                    frame.topPx + frame.heightPx,
+                    frame.cornerRadiusPx,
+                    frame.cornerRadiusPx,
+                    fillPaint,
+                )
+            } else {
+                val edgeGap = when (attachedEdge) {
+                    CutoutEdge.TOP -> frame.topPx
+                    CutoutEdge.BOTTOM -> playback.screenHeightPx - frame.topPx - frame.heightPx
+                    CutoutEdge.LEFT -> frame.leftPx
+                    CutoutEdge.RIGHT -> playback.screenWidthPx - frame.leftPx - frame.widthPx
+                }.coerceAtLeast(0f)
+                val shape = attachedIslandShape(
+                    edge = attachedEdge,
+                    extensionPx = edgeGap,
+                    radiusPx = frame.cornerRadiusPx,
+                    teardrop = request.teardrop,
+                    compactDepthPx = playback.compactDepthPx,
+                    compactRadiusPx = if (request.fromExpanded) compactRadius.dp.toPx() else request.startCornerRadiusPx,
+                )
+                val outline = shape.createOutline(Size(frame.widthPx, frame.heightPx), layoutDirection, this) as Outline.Generic
+                val checkpoint = nativeCanvas.save()
+                try {
+                    nativeCanvas.translate(frame.leftPx, frame.topPx)
+                    nativeCanvas.drawPath(outline.path.asAndroidPath(), fillPaint)
+                } finally {
+                    nativeCanvas.restoreToCount(checkpoint)
+                }
+            }
         }
     }
 }
@@ -330,6 +365,12 @@ internal class IslandLaunchOverlayController(
         val translatedRequest = request.copy(
             sourceBounds = request.sourceBounds.translate(windowOffsetX.toFloat(), windowOffsetY.toFloat()),
         )
+        val horizontalEdge = request.attachedEdge == CutoutEdge.TOP || request.attachedEdge == CutoutEdge.BOTTOM
+        val density = context.resources.displayMetrics.density
+        val cameraDepth = islandCameraGeometry(cutout.radiusPx, density).thickness * density
+        val cutoutDepth = cutout.boundingRect?.let { if (horizontalEdge) it.height() else it.width() } ?: 0
+        val compactDepthPx = if (request.fromExpanded) maxOf(cameraDepth, cutoutDepth.toFloat())
+        else if (horizontalEdge) request.sourceBounds.height else request.sourceBounds.width
         safetyJob?.cancel()
         val generation = ++activeGeneration
         playbackState.value = LaunchPlayback(
@@ -338,6 +379,7 @@ internal class IslandLaunchOverlayController(
             screenWidthPx = screenW,
             screenHeightPx = screenH,
             displayCornerRadiusPx = cutout.displayCornerRadiusPx,
+            compactDepthPx = compactDepthPx,
         )
         if (view.visibility != View.VISIBLE) {
             view.visibility = View.VISIBLE

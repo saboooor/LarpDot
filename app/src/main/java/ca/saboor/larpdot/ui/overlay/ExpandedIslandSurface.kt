@@ -430,12 +430,11 @@ internal fun IslandSurfaceOverlay(
     val surfaceTop = if (topAttached) currentOffsetY * (1f - attachment) else currentOffsetY
     val surfaceHeight = if (topAttached) (currentHeight + currentOffsetY - surfaceTop).coerceAtLeast(0.dp) else currentHeight
     val currentCornerRadius = androidx.compose.ui.unit.lerp(startCorner, expandedCornerRadiusDp, expansion)
-    val blurEnabled by OverlayPreferences.backdropBlurEnabled.collectAsState()
+    val blurEnabled = rememberActiveBackdropBlur()
     val useRoundedCorners = !squircleEnabled || blurEnabled
     val blurRadius by OverlayPreferences.backdropBlurRadius.collectAsState()
-    val blurAvailable = blurEnabled && rememberBackdropBlurStatus() == BackdropBlurStatus.AVAILABLE
     val blurReveal = motionFraction(expansion, 0.12f, 0.88f)
-    val useBackdropBlur = blurAvailable && blurReveal > 0f
+    val useBackdropBlur = blurEnabled && blurReveal > 0f
     val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
     val containerShape = if (surfaceEdge != null) {
         val left = (drawWindowWidthDp - currentWidth) / 2f + currentOffsetX
@@ -527,6 +526,8 @@ internal fun IslandSurfaceOverlay(
                 iconBitmap = iconBitmap,
                 packageName = packageName,
                 fromExpanded = true,
+                attachedEdge = attachedEdge,
+                teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
             ),
         )
     }
@@ -822,7 +823,7 @@ internal fun IslandSurfaceOverlay(
                     }
                 }
                 if (artworkMotion != null && artwork != null) {
-                    val minimizedAlbumArtStyle by OverlayPreferences.minimizedAlbumArtStyleFlow.collectAsState()
+                    val minimizedAlbumArtStyle = rememberMinimizedArtworkStyle()
                     val minimizedShape by OverlayPreferences.minimizedAlbumArtShapeFlow.collectAsState()
                     val minimizedRotation by OverlayPreferences.minimizedAlbumArtRotationFlow.collectAsState()
                     val expandedShape by OverlayPreferences.expandedAlbumArtShapeFlow.collectAsState()

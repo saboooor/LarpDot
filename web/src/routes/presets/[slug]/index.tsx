@@ -23,6 +23,7 @@ import {
   formatImageLabel,
   formatShareJson,
   formatTapActionLabel,
+  notificationRulePackages,
   formatVisibilityLabel,
   getEnvelopeIslands,
   slotHasContent,
@@ -335,6 +336,7 @@ export default component$(() => {
                 </div>
 
                 {(isl.notificationRule.package ||
+                  isl.notificationRule.additionalPackages?.length ||
                   isl.notificationRule.title ||
                   isl.notificationRule.text ||
                   isl.notificationRule.channel ||
@@ -345,9 +347,9 @@ export default component$(() => {
                       Notification Rule
                     </div>
                     <div class="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-lum-text-secondary">
-                      {isl.notificationRule.package && (
-                        <span>pkg: {isl.notificationRule.package}</span>
-                      )}
+                      {notificationRulePackages(isl.notificationRule).map((pkg) => (
+                        <span key={pkg}>pkg: {pkg}</span>
+                      ))}
                       {isl.notificationRule.channel && (
                         <span>channel: {isl.notificationRule.channel}</span>
                       )}

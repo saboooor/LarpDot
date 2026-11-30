@@ -50,7 +50,7 @@ internal fun rememberRequestedCompactMediaWings(
     landscape: Boolean,
     collapseRightWing: Boolean = false,
 ): CompactMediaWings {
-    val albumArtStyle by OverlayPreferences.minimizedAlbumArtStyleFlow.collectAsState()
+    val albumArtStyle = rememberMinimizedArtworkStyle()
     val showProgressRing by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
     val leftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
     val rightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()

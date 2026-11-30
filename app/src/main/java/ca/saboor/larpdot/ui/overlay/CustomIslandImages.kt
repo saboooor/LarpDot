@@ -82,7 +82,7 @@ internal fun rememberCustomIslandDominantColor(
         island.condition == CustomIslandCondition.MUSIC
     val appPackage = island.tapAppPackage
         ?: resolvedSources.appPackage
-        ?: island.notificationRule.packageName.takeIf(String::isNotBlank)
+        ?: island.notificationRule.sourcePackages.firstOrNull()
     val appDominant = rememberAppDominantColor(appPackage)
 
     if (isMusicCondition && resolvedSources.media.albumArt != null) {
@@ -164,7 +164,7 @@ internal fun CustomIslandExpandedBackground(
     dominantColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
-    val style = island.backgroundStyle
+    val style = supportedExpandedArtworkStyle(island.backgroundStyle)
     if (style == OverlayPreferences.ExpandedBackgroundStyle.NONE) return
     val imageSource = island.effectiveBackgroundImage
     val appOverride = remember(island) {

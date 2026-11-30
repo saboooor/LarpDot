@@ -173,6 +173,7 @@ export interface CustomNotificationCondition {
 
 export interface CustomNotificationRule {
   package: string;
+  additionalPackages?: string[];
   channel: string;
   title: string;
   text: string;
@@ -328,11 +329,15 @@ export function formatAppDisplayName(
 export function extractIslandAppPackage(
   island: PortableCustomIsland
 ): string | null {
-  const notifPkg = island.notificationRule.package.trim();
+  const notifPkg = notificationRulePackages(island.notificationRule)[0];
   if (notifPkg) return notifPkg;
   const tapPkg = island.tapAppPackage?.trim();
   if (tapPkg) return tapPkg;
   return null;
+}
+
+export function notificationRulePackages(rule: CustomNotificationRule): string[] {
+  return [rule.package, ...(rule.additionalPackages ?? [])].filter(Boolean);
 }
 
 export function slotHasContent(slot: CustomIslandSlot): boolean {
@@ -721,8 +726,19 @@ function normalizeIsland(
       });
     }
   }
+  const primaryPackage = readString(rawRule.package).trim().slice(0, 200);
+  const additionalPackages = Array.isArray(rawRule.additionalPackages)
+    ? [
+        ...new Set(
+          rawRule.additionalPackages
+            .map((entry) => readString(entry).trim().slice(0, 200))
+            .filter((entry) => entry && entry !== primaryPackage)
+        ),
+      ]
+    : [];
   const notificationRule: CustomNotificationRule = {
-    package: readString(rawRule.package).trim().slice(0, 200),
+    package: primaryPackage,
+    ...(additionalPackages.length > 0 ? { additionalPackages } : {}),
     channel: readString(rawRule.channel).trim().slice(0, 200),
     title: readString(rawRule.title).trim().slice(0, 250),
     text: readString(rawRule.text).trim().slice(0, 1000),

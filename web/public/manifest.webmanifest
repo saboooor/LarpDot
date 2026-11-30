@@ -1,0 +1,9 @@
+{
+  "theme_color": "#0D0D0D",
+  "background_color": "#0D0D0D",
+  "name": "LarpDot",
+  "short_name": "LarpDot",
+  "start_url": ".",
+  "display": "standalone",
+  "description": "Customizable Dynamic Island overlay for Android and community Custom Island preset catalog."
+}

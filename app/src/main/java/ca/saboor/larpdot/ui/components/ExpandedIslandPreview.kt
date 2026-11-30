@@ -15,11 +15,9 @@ import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +36,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
@@ -46,6 +45,8 @@ import ca.saboor.larpdot.media.DominantColorExtractor
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.rememberActiveBackdropBlur
+import ca.saboor.larpdot.ui.overlay.rememberMinimizedArtworkStyle
 import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.CompactIslandContent
@@ -59,7 +60,6 @@ import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberLiveMediaPositionMs
 import ca.saboor.larpdot.ui.theme.LarpMotion
-import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 
@@ -128,13 +128,13 @@ fun ExpandedIslandPreview(
     val waveformBandCount by OverlayPreferences.waveformBandCountFlow.collectAsState()
     val waveformBarWidth by OverlayPreferences.waveformBarWidthFlow.collectAsState()
     val waveformBarSpacing by OverlayPreferences.waveformBarSpacingFlow.collectAsState()
-    val minimizedStyle by OverlayPreferences.minimizedAlbumArtStyleFlow.collectAsState()
+    val minimizedStyle = rememberMinimizedArtworkStyle()
     val isSongAnnouncement by MediaPlaybackState.isSongAnnouncementActive.collectAsState()
     val showSongAnnouncement by OverlayPreferences.showSongAnnouncementFlow.collectAsState()
     val isAnnouncing = isSongAnnouncement && showSongAnnouncement
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
-    val blurEnabled by OverlayPreferences.backdropBlurEnabled.collectAsState()
+    val blurEnabled = rememberActiveBackdropBlur()
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
 
     val hasNotificationAccess = remember(context) { hasNotificationAccess(context) }
@@ -176,9 +176,9 @@ fun ExpandedIslandPreview(
 
     val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
     val cutoutDiameterDp = cameraGeometry.diameter.dp
+    val cutoutSpan = previewCutoutSpan(cutoutInfo, cutoutMode, cutoutDiameterDp, density)
     val compactPillThickness = cameraGeometry.thickness.dp
     val compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
-        .coerceAtMost(cameraGeometry.cornerRadius.dp)
     val compactExtraDp = compactMediaBaseExtraDp(
         artStyle = minimizedStyle,
         thickness = compactPillThickness,
@@ -196,11 +196,11 @@ fun ExpandedIslandPreview(
         showTitle = hasMinimizedTitle,
         announcing = isAnnouncing,
         visualizerWidthDp = visualizerWidthDp,
-        cameraDiameterDp = cutoutDiameterDp.value,
+        cameraDiameterDp = cutoutSpan.value,
         cameraCenterXPx = cutoutInfo.centerX,
         landscape = false,
     )
-    val targetCompactWidth = cutoutDiameterDp + mediaWings.widthDp.dp
+    val targetCompactWidth = cutoutSpan + mediaWings.widthDp.dp
     val animatedCompactWidth by animateDpAsState(
         targetValue = targetCompactWidth,
         animationSpec = LarpMotion.resize(),
@@ -271,42 +271,31 @@ fun ExpandedIslandPreview(
         }
 
         // Compact Pill Live Preview
-        AnimatedVisibility(showMinimizedPreview, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
+        val tourPreview = LocalAppTour.current?.step == AppTourStep.MUSIC_PREVIEW
+        AnimatedVisibility(showMinimizedPreview || tourPreview, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    modifier = Modifier
-                        .width(animatedCompactWidth)
-                        .height(compactPillThickness)
-                        .graphicsLayer {
-                            val pulse = bpmPulseState.value * pulseAmount
-                            if (pulseEntireIsland && previewTrack.isPlaying && pulse > 0f) {
-                                val scale = 1f + (0.035f * pulse)
-                                scaleX = scale
-                                scaleY = scale
-                            }
+                MinimizedIslandPreviewSurface(
+                    cutoutInfo = cutoutInfo,
+                    cutoutMode = cutoutMode,
+                    width = animatedCompactWidth,
+                    height = compactPillThickness,
+                    cornerRadius = compactCornerRadius,
+                    outlineColor = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent,
+                    selected = selectedElement == MusicPreviewElement.MINIMIZED_BACKGROUND,
+                    modifier = Modifier.appTourTarget(AppTourStep.MUSIC_PREVIEW).graphicsLayer {
+                        val pulse = bpmPulseState.value * pulseAmount
+                        if (pulseEntireIsland && previewTrack.isPlaying && pulse > 0f) {
+                            val scale = 1f + 0.035f * pulse
+                            scaleX = scale
+                            scaleY = scale
+                            if (cutoutMode.attachesToEdge) transformOrigin = TransformOrigin(0.5f, 0f)
                         }
-                        .then(
-                            Modifier.islandFluidProgressBorder(
-                                progressFraction = 0f,
-                                cornerRadius = compactCornerRadius,
-                                shape = RoundedCornerShape(compactCornerRadius),
-                                strokeWidth = if (selectedElement == MusicPreviewElement.MINIMIZED_BACKGROUND) 1.5.dp else 0.75.dp,
-                                trackColor = when {
-                                    selectedElement == MusicPreviewElement.MINIMIZED_BACKGROUND -> MaterialTheme.colorScheme.primary
-                                    showIslandOutline -> Color(0x30FFFFFF)
-                                    else -> Color.Transparent
-                                },
-                                progressColor = Color.Transparent,
-                            )
-                        ),
-                    shape = RoundedCornerShape(compactCornerRadius),
-                    color = CompactIslandBackgroundColor,
-                    shadowElevation = 6.dp,
+                    },
                 ) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -315,6 +304,7 @@ fun ExpandedIslandPreview(
                         CompactIslandContent(
                             mediaInfo = previewTrack,
                             cutoutDiameterDp = cutoutDiameterDp,
+                            cutoutSpan = cutoutSpan,
                             albumArtStyle = minimizedStyle,
                             showVisualizer = hasMinimizedVisualizer,
                             waveformBandCount = waveformBandCount,
@@ -371,6 +361,7 @@ fun ExpandedIslandPreview(
                     .then(if (titleBar) Modifier.height(52.dp) else Modifier.heightIn(max = expandedMediaCardMaxHeight(screenHeightDp))),
                 shape = containerShape,
                 color = backgroundColor.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
+                attachedToEdge = cutoutMode.attachesToEdge,
             ) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),

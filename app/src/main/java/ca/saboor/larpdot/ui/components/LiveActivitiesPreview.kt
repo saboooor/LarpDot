@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,6 +34,7 @@ import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.rememberActiveBackdropBlur
 import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.CompactMediaWings
@@ -48,7 +47,6 @@ import ca.saboor.larpdot.ui.overlay.rememberCompactActivityExtraDp
 import ca.saboor.larpdot.ui.overlay.rememberCompactActivityStatus
 import ca.saboor.larpdot.ui.overlay.rememberFittedCompactWings
 import ca.saboor.larpdot.ui.theme.LarpMotion
-import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 
@@ -224,7 +222,7 @@ fun LiveActivitiesPreview(
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
-    val blurEnabled by OverlayPreferences.backdropBlurEnabled.collectAsState()
+    val blurEnabled = rememberActiveBackdropBlur()
     val backgroundColor = rememberExpandedIslandColor(IslandType.NOTIFICATION_ACTIVITY, activity = sampleActivity)
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
@@ -236,18 +234,18 @@ fun LiveActivitiesPreview(
 
     val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
     val cutoutDiameterDp = cameraGeometry.diameter.dp
+    val cutoutSpan = previewCutoutSpan(cutoutInfo, cutoutMode, cutoutDiameterDp, density)
     val compactThickness = cameraGeometry.thickness.dp
     val compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
-        .coerceAtMost(cameraGeometry.cornerRadius.dp)
 
     val compactStatus = rememberCompactActivityStatus(sampleActivity)
     val targetCompactExtra = rememberCompactActivityExtraDp(
         sampleActivity, compactStatus, cutoutDiameterDp, activitySettings.progressOutline,
     )
     val wing = targetCompactExtra.value / 2f
-    val fittedWings = rememberFittedCompactWings(CompactMediaWings(wing, wing), cutoutDiameterDp.value, cutoutInfo.centerX)
+    val fittedWings = rememberFittedCompactWings(CompactMediaWings(wing, wing), cutoutSpan.value, cutoutInfo.centerX)
     val animatedCompactWidth by animateDpAsState(
-        targetValue = cutoutDiameterDp + fittedWings.widthDp.dp,
+        targetValue = cutoutSpan + fittedWings.widthDp.dp,
         animationSpec = LarpMotion.resize(),
         label = "activity_preview_compact_width",
     )
@@ -300,20 +298,13 @@ fun LiveActivitiesPreview(
                 .padding(vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Surface(
-                modifier = Modifier
-                    .width(animatedCompactWidth)
-                    .height(compactThickness)
-                    .islandFluidProgressBorder(
-                        progressFraction = 0f,
-                        cornerRadius = compactCornerRadius,
-                        shape = RoundedCornerShape(compactCornerRadius),
-                        trackColor = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent,
-                        progressColor = Color.Transparent,
-                    ),
-                shape = RoundedCornerShape(compactCornerRadius),
-                color = CompactIslandBackgroundColor,
-                shadowElevation = 6.dp,
+            MinimizedIslandPreviewSurface(
+                cutoutInfo = cutoutInfo,
+                cutoutMode = cutoutMode,
+                width = animatedCompactWidth,
+                height = compactThickness,
+                cornerRadius = compactCornerRadius,
+                outlineColor = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent,
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -322,6 +313,7 @@ fun LiveActivitiesPreview(
                     CompactNotificationActivityContent(
                         activity = sampleActivity,
                         cutoutDiameterDp = cutoutDiameterDp,
+                        cutoutSpan = cutoutSpan,
                     )
                     val leadingWidthDp = (animatedCompactWidth - cutoutDiameterDp) / 2f
                     PreviewCameraCutoutDot(
@@ -352,6 +344,7 @@ fun LiveActivitiesPreview(
                     ),
                 shape = containerShape,
                 color = backgroundColor.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
+                attachedToEdge = cutoutMode.attachesToEdge,
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),

@@ -531,13 +531,14 @@ internal fun ExpandedImageBackground(
     tint: Color? = null,
     modifier: Modifier = Modifier,
 ) {
-    if (bitmap == null || style == OverlayPreferences.ExpandedBackgroundStyle.NONE) return
+    val supportedStyle = supportedExpandedArtworkStyle(style)
+    if (bitmap == null || supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.NONE) return
     val density = LocalDensity.current
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val colorFilter = remember(tint) { tint?.let(androidx.compose.ui.graphics.ColorFilter::tint) }
 
     Box(modifier.graphicsLayer { alpha = backgroundOpacity }) {
-        when (style) {
+        when (supportedStyle) {
             OverlayPreferences.ExpandedBackgroundStyle.NONE -> Unit
             OverlayPreferences.ExpandedBackgroundStyle.FULL_BACKGROUND,
             OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND -> {
@@ -552,7 +553,7 @@ internal fun ExpandedImageBackground(
                             scaleY = 1.15f
                         }
                         .then(
-                            if (style == OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND) {
+                            if (supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND) {
                                 Modifier.blur(24.dp)
                             } else Modifier
                         ),
@@ -576,7 +577,7 @@ internal fun ExpandedImageBackground(
             }
             OverlayPreferences.ExpandedBackgroundStyle.BASIC_FADED,
             OverlayPreferences.ExpandedBackgroundStyle.BLENDED -> {
-                val isBlended = style == OverlayPreferences.ExpandedBackgroundStyle.BLENDED
+                val isBlended = supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.BLENDED
                 val side = minOf(imageBitmap.width, imageBitmap.height)
                 val cropX = (imageBitmap.width - side) / 2
                 val cropY = (imageBitmap.height - side) / 2

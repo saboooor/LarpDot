@@ -124,20 +124,7 @@ private fun CustomTapAppOption(island: CustomIsland) {
 
 @Composable
 private fun CustomTapAppPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val context = LocalContext.current
-    val apps by produceState<List<Pair<String, String>>?>(null, context) {
-        value = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            @Suppress("DEPRECATION")
-            runCatching {
-                pm.queryIntentActivities(intent, 0)
-                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                    .distinctBy { it.first }
-                    .sortedBy { it.second.lowercase() }
-            }.getOrDefault(emptyList())
-        }
-    }
+    val apps = rememberLaunchableApps()
     var query by rememberSaveable { mutableStateOf("") }
     val filtered = apps.orEmpty().filter { (id, label) ->
         label.contains(query, ignoreCase = true) || id.contains(query, ignoreCase = true)
@@ -160,4 +147,22 @@ private fun CustomTapAppPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) 
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+internal fun rememberLaunchableApps(): List<Pair<String, String>>? {
+    val context = LocalContext.current
+    return produceState<List<Pair<String, String>>?>(null, context) {
+        value = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            @Suppress("DEPRECATION")
+            runCatching {
+                pm.queryIntentActivities(intent, 0)
+                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                    .distinctBy { it.first }
+                    .sortedBy { it.second.lowercase() }
+            }.getOrDefault(emptyList())
+        }
+    }.value
 }

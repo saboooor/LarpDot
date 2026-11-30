@@ -267,7 +267,28 @@ internal data class CustomNotificationRule(
     val minimizeNotification: Boolean = false,
     val minimizeOnlyWhenUnlocked: Boolean = false,
     val conditions: List<CustomNotificationCondition> = emptyList(),
+    val additionalPackages: List<String> = emptyList(),
 ) {
+    val sourcePackages: List<String>
+        get() = (listOf(packageName) + additionalPackages).filter(String::isNotBlank).distinct()
+
+    fun withSourcePackages(packages: List<String>): CustomNotificationRule {
+        val selected = packages.map(String::trim).filter(String::isNotEmpty).distinct()
+        val primary = packageName.takeIf { it in selected } ?: selected.firstOrNull().orEmpty()
+        return copy(
+            packageName = primary,
+            additionalPackages = selected.filterNot { it == primary },
+            channelId = channelId.takeIf { primary == packageName && primary.isNotEmpty() }.orEmpty(),
+        )
+    }
+
+    fun matchesPackage(appPackage: String): Boolean =
+        appPackage.isNotBlank() && (appPackage == packageName || appPackage in additionalPackages)
+
+    private fun matchesSource(item: CustomNotification): Boolean =
+        matchesPackage(item.packageName) &&
+            (item.packageName != packageName || !matchChannel || channelId.isBlank() || item.channelId == channelId)
+
     val effectiveConditions: List<CustomNotificationCondition>
         get() = if (conditions.isNotEmpty()) {
             conditions
@@ -311,8 +332,7 @@ internal data class CustomNotificationRule(
     }
 
     fun matches(item: CustomNotification): Boolean {
-        if (packageName.isBlank() || item.packageName != packageName) return false
-        if (matchChannel && channelId.isNotBlank() && item.channelId != channelId) return false
+        if (!matchesSource(item)) return false
         val groups = activeAndGroups()
         if (groups.isEmpty()) return true
         // Standard boolean precedence: AND binds tighter than OR (OR of AND-groups).
@@ -360,8 +380,7 @@ internal data class CustomNotificationRule(
     private data class CaptureValue(val text: String, val field: CustomNotificationField)
 
     private fun extractCaptureValues(item: CustomNotification): Map<String, CaptureValue> {
-        if (packageName.isBlank() || item.packageName != packageName) return emptyMap()
-        if (matchChannel && channelId.isNotBlank() && item.channelId != channelId) return emptyMap()
+        if (!matchesSource(item)) return emptyMap()
         val winningGroup = activeAndGroups().firstOrNull { group -> group.all { it.matches(item) } }
             ?: return emptyMap()
         val captured = LinkedHashMap<String, CaptureValue>()

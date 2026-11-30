@@ -16,6 +16,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.supportedExpandedArtworkStyle
+import ca.saboor.larpdot.ui.overlay.supportedMinimizedArtworkStyle
+import ca.saboor.larpdot.ui.components.AppTourStep
+import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpCard
@@ -100,7 +104,7 @@ internal fun MusicPreviewInspectorCard(
         MusicPreviewElement.APP_ACTIONS -> "App Actions" to LarpIcons.Apps
     }
 
-    LarpCard {
+    LarpCard(Modifier.appTourTarget(AppTourStep.MUSIC_SETTINGS)) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -318,16 +322,24 @@ private fun ExpandedBackgroundSettingsContent(
         OverlayPreferences.ExpandedBackgroundStyle.NONE,
         OverlayPreferences.ExpandedBackgroundStyle.BASIC_FADED,
         OverlayPreferences.ExpandedBackgroundStyle.BLENDED,
-    )
+    ).filter { supportedExpandedArtworkStyle(it) == it }
     val expandedStyleRow2 = listOf(
         OverlayPreferences.ExpandedBackgroundStyle.FULL_BACKGROUND,
         OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND,
-    )
+    ).filter { supportedExpandedArtworkStyle(it) == it }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val backgroundColor by OverlayPreferences.musicExpandedBackgroundColorFlow.collectAsState()
+        ExpandedBackgroundColorSettings(
+            setting = backgroundColor,
+            onChange = { OverlayPreferences.setMusicExpandedBackgroundColor(context, it) },
+            sourceLabel = "Album Color",
+        )
+        LarpDivider()
+
         Text(
             text = "Background Style",
             style = MaterialTheme.typography.titleMedium,
@@ -633,7 +645,7 @@ private fun MinimizedAlbumArtSettingsContent(
         OverlayPreferences.AlbumArtStyle.BASIC_FADED,
         OverlayPreferences.AlbumArtStyle.BLENDED,
         OverlayPreferences.AlbumArtStyle.NESTED,
-    )
+    ).filter { supportedMinimizedArtworkStyle(it) == it }
 
     Column(
         modifier = Modifier.fillMaxWidth(),

@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import ca.saboor.larpdot.cutout.CutoutDetector
+import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.media.MediaPlaybackState
@@ -1463,13 +1464,15 @@ class IslandOverlayViewController(
     private fun createExpandedLayoutParams(): WindowManager.LayoutParams {
         val dm = context.resources.displayMetrics
         val density = dm.density
-        val targetWidth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val displayBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-            wm?.currentWindowMetrics?.bounds?.width() ?: dm.widthPixels
-        } else {
-            dm.widthPixels
-        }
-        val targetHeight = (460f * density).toInt()
+            wm?.currentWindowMetrics?.bounds
+        } else null
+        val targetWidth = displayBounds?.width() ?: dm.widthPixels
+        // A bottom cutout sits outside the usual top strip in reverse portrait.
+        val targetHeight = if (currentCutoutInfo?.edge == CutoutEdge.BOTTOM) {
+            displayBounds?.height() ?: dm.heightPixels
+        } else (460f * density).toInt()
 
         // Single stable draw surface; input is handled by the lightweight forwarding window.
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or

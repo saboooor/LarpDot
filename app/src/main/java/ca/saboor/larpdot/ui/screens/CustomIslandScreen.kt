@@ -74,6 +74,9 @@ import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.customIslandDisplayInfo
 import ca.saboor.larpdot.service.groupByApp
+import ca.saboor.larpdot.ui.components.AppTourStep
+import ca.saboor.larpdot.ui.components.LocalAppTour
+import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.CustomIslandPreview
 import ca.saboor.larpdot.ui.components.IslandPreviewInspectorHeader
 import ca.saboor.larpdot.ui.components.LarpButtonOption
@@ -107,6 +110,7 @@ private data class BundleShareRequest(
 
 @Composable
 internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
+    val tour = LocalAppTour.current
     val context = LocalContext.current
     val settings by CustomIslandStore.settings.collectAsState()
     val presets by CustomIslandPresetStore.presets.collectAsState()
@@ -181,9 +185,15 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("Custom Islands", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                        OutlinedButton(onClick = {
-                            CustomIslandStore.create()?.let { editingId = it }
-                        }) {
+                        OutlinedButton(
+                            modifier = Modifier.appTourTarget(AppTourStep.NEW_ISLAND),
+                            onClick = {
+                                CustomIslandStore.create()?.let { id ->
+                                    editingId = id
+                                    tour?.activate(AppTourStep.NEW_ISLAND)
+                                }
+                            },
+                        ) {
                             Icon(LarpIcons.Add, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text("New Island")
@@ -374,6 +384,11 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
             val otherSwipeDown = settings.existingSwipeDownIsland?.takeUnless { it.id == pageIsland.id }
             val otherSwipeDownTitle = remember(otherSwipeDown) { otherSwipeDown?.let(::displayInfo)?.title }
             val editorScroll = rememberLazyListState()
+            LaunchedEffect(tour?.step) {
+                if (tour?.step == AppTourStep.ADD_COMPONENT) {
+                    editorScroll.scrollToItem(if (settingsSection == null) 1 else 2)
+                }
+            }
             val selectedComponent = pageIsland.expandedComponents.firstOrNull { it.id == editComponentId }
             val inspectorHeaderHeight = with(LocalDensity.current) { 56.dp.roundToPx() }
             LaunchedEffect(selectedComponent?.id) {
@@ -455,7 +470,10 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                                 editPosition = null
                                 editComponentId = if (editComponentId == id) null else id
                             },
-                            onAddComponent = { addingComponent = true },
+                            onAddComponent = {
+                                addingComponent = true
+                                tour?.activate(AppTourStep.ADD_COMPONENT)
+                            },
                             onSelect = { position ->
                                 editComponentId = null
                                 editPosition = if (editPosition == position) null else position

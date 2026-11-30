@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.supportsRenderBlur
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.FlashlightPreviewElement
@@ -195,7 +196,9 @@ fun FlashlightScreen(
                 type = IslandPreviewType.FLASHLIGHT,
                 selectedFlashlightElement = selectedPreviewElement,
                 onFlashlightElementClick = { element ->
-                    selectedPreviewElement = if (selectedPreviewElement == element) null else element
+                    if (element != FlashlightPreviewElement.EXPANDED_BEAM || supportsRenderBlur()) {
+                        selectedPreviewElement = if (selectedPreviewElement == element) null else element
+                    }
                 },
             )
         }

@@ -9,6 +9,7 @@ import android.view.View
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,16 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import ca.saboor.larpdot.cutout.CutoutEdge
+import ca.saboor.larpdot.service.OverlayPreferences
 import java.lang.reflect.Method
 import java.util.function.Consumer
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import kotlin.math.roundToInt
-
-internal enum class BackdropBlurStatus(val description: String) {
-    AVAILABLE("Blur API assumed available. Battery Saver or device settings may temporarily disable blur."),
-    UNSUPPORTED_OS("Backdrop blur requires Android 12 or newer."),
-    SYSTEM_DISABLED("Window blur is disabled by the system. Check Battery Saver and Disable window blurs in Developer options."),
-}
 
 /** Resolve only the required blur methods, without process-wide hidden API exemptions.
  * Ordinary reflection can hide these methods even when the system supports backdrop blur.
@@ -76,32 +72,30 @@ internal fun backdropBlurCorners(radius: Float, attachedEdge: CutoutEdge?, attac
 }
 
 @Composable
-internal fun rememberBackdropBlurStatus(): BackdropBlurStatus {
+internal fun rememberBackdropBlurAvailable(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || BackdropBlurApi.methods == null) return false
+
     val context = LocalContext.current
     val wm = remember(context) { context.getSystemService(WindowManager::class.java) }
     var enabled by remember(wm) {
-        mutableStateOf(Build.VERSION.SDK_INT >= 31 && runCatching { wm.isCrossWindowBlurEnabled }.getOrDefault(false))
+        mutableStateOf(runCatching { wm.isCrossWindowBlurEnabled }.getOrDefault(false))
     }
     DisposableEffect(wm) {
-        if (Build.VERSION.SDK_INT < 31) {
-            onDispose { }
-        } else {
-            val listener = Consumer<Boolean> { enabled = it }
-            val registered = runCatching {
-                wm.addCrossWindowBlurEnabledListener(context.mainExecutor, listener)
-                true
-            }.getOrDefault(false)
-            onDispose {
-                if (registered) wm.removeCrossWindowBlurEnabledListener(listener)
-            }
+        val listener = Consumer<Boolean> { enabled = it }
+        val registered = runCatching {
+            wm.addCrossWindowBlurEnabledListener(context.mainExecutor, listener)
+            true
+        }.getOrDefault(false)
+        onDispose {
+            if (registered) wm.removeCrossWindowBlurEnabledListener(listener)
         }
     }
-    return when {
-        Build.VERSION.SDK_INT < 31 -> BackdropBlurStatus.UNSUPPORTED_OS
-        !enabled -> BackdropBlurStatus.SYSTEM_DISABLED
-        else -> BackdropBlurStatus.AVAILABLE
-    }
+    return enabled
 }
+
+@Composable
+internal fun rememberActiveBackdropBlur(): Boolean =
+    OverlayPreferences.backdropBlurEnabled.collectAsState().value && rememberBackdropBlurAvailable()
 
 /** One native blur region. Android supports rounded corners here, not custom paths. */
 private class IslandBlurView(context: Context) : View(context) {

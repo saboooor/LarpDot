@@ -366,7 +366,7 @@ object OverlayPreferences {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private fun parseAlbumArtStyle(styleName: String?): AlbumArtStyle =
-        AlbumArtStyle.entries.firstOrNull { it.name == styleName } ?: AlbumArtStyle.BLENDED
+        AlbumArtStyle.entries.firstOrNull { it.name == styleName } ?: AlbumArtStyle.NESTED
 
     private fun parseExpandedBackgroundStyle(styleName: String?): ExpandedBackgroundStyle =
         ExpandedBackgroundStyle.entries.firstOrNull { it.name == styleName } ?: ExpandedBackgroundStyle.BLENDED
@@ -426,7 +426,7 @@ object OverlayPreferences {
     private val _showSongAnnouncementFlow = MutableStateFlow(true)
     private val minimizedAlbumArtStylePref = EnumPref(
         KEY_MINIMIZED_ALBUM_ART_STYLE,
-        AlbumArtStyle.BLENDED,
+        AlbumArtStyle.NESTED,
         parse = ::parseAlbumArtStyle,
     )
     private val expandedAlbumArtStylePref = EnumPref(

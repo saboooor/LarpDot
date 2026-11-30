@@ -702,11 +702,17 @@ internal fun CompactIslandOverlay(
             onAppLaunch(
                 IslandLaunchRequest(
                     sourceBounds = frame.bounds,
-                    startCornerRadiusPx = minOf(frame.bounds.width, frame.bounds.height) / 2f,
+                    startCornerRadiusPx = if (cutoutMode.attachesToEdge && frame.cornerRadiusDp != null) {
+                        with(density) { frame.cornerRadiusDp.dp.toPx() }
+                    } else minOf(frame.bounds.width, frame.bounds.height) / 2f,
                     accentColor = accent,
                     iconBitmap = iconBitmap,
                     packageName = packageName,
                     fromExpanded = false,
+                    attachedEdge = cutoutInfo.edge.takeIf {
+                        cutoutMode.attachesToEdge && (!frame.isSecondary || secondaryBubblesAttached)
+                    },
+                    teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
                 ),
             )
         }
