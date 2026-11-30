@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
+import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.CompactFlashlightContent
 import ca.saboor.larpdot.ui.overlay.compactRadialGaugeExtraDp
 import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
@@ -79,7 +81,8 @@ fun FlashlightIslandPreview(
     val backgroundColor = rememberExpandedIslandColor(IslandType.FLASHLIGHT)
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val showIslandOutline = ca.saboor.larpdot.service.resolveIslandOutlineVisible(
+    val cutoutMode = islandCutoutMode(cutoutInfo)
+    val showIslandOutline = !cutoutMode.attachesToEdge && ca.saboor.larpdot.service.resolveIslandOutlineVisible(
         islandOutlineMode,
         ca.saboor.larpdot.service.isPitchBlackPixel(MaterialTheme.colorScheme.background.toArgb()),
     )
@@ -99,8 +102,13 @@ fun FlashlightIslandPreview(
     val previewCardHeight = if (wideFlashlight) cutoutDiameterDp + 64.dp else 290.dp
     val previewHorizontalMarginDp = (screenWidthDp - previewCardWidth) / 2f
 
-    val expandedCornerRadiusDp = cornerRadius.dp.coerceAtMost(minOf(previewCardWidth, previewCardHeight) / 2f)
-    val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled)
+    val expandedCornerRadiusDp = expandedIslandCornerRadius(
+        preferredRadius = cornerRadius,
+        displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
+        displayWidth = screenWidthDp.value,
+        cardWidth = previewCardWidth.value,
+    ).dp.coerceAtMost(minOf(previewCardWidth, previewCardHeight) / 2f)
+    val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled, cutoutMode, cutoutDiameterDp)
 
     Column(
         modifier = modifier.fillMaxWidth(),

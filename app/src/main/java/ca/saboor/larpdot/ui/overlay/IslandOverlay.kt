@@ -266,9 +266,8 @@ internal fun CompactIslandOverlay(
     val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
     val cutoutDiameterDp = cameraGeometry.diameter.dp
     val compactPillThickness = cameraGeometry.thickness.dp
-    val requestedCutoutMode by OverlayPreferences.islandCutoutModeFlow.collectAsState()
+    val cutoutMode = islandCutoutMode(cutoutInfo)
     val cornerRadiusSetting by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
-    val cutoutMode = if (requestedCutoutMode == IslandCutoutMode.AUTO) cutoutInfo.detectedMode else requestedCutoutMode
     val hardwareBounds = cutoutInfo.boundingRect.takeIf { cutoutMode.attachesToEdge }
     val cutoutSpan = hardwareBounds?.let {
         with(density) { (if (isLandscape) it.height() else it.width()).toDp() }
@@ -866,7 +865,7 @@ internal fun CompactIslandOverlay(
     val mainPill = @Composable { edgeExtension: Dp ->
         val notchShape = if (cutoutMode.attachesToEdge) {
             with(density) {
-                compactNotchShape(
+                attachedIslandShape(
                     edge = cutoutInfo.edge,
                     extensionPx = edgeExtension.toPx(),
                     radiusPx = currentCornerRadius.toPx(),
@@ -912,9 +911,7 @@ internal fun CompactIslandOverlay(
                 }
                 .then(
                     if (notchShape != null) {
-                        Modifier.drawCompactNotch(
-                            notchShape, shellColor, islandOutlineColor(shellAlpha * outlineVisibility), 0.75.dp,
-                        )
+                        Modifier.drawAttachedIsland(notchShape, shellColor)
                     } else {
                         Modifier
                             .islandOutline(mainShape, currentCornerRadius, shellAlpha * outlineVisibility, enabled = outlineVisibility > 0.001f)
@@ -1217,7 +1214,7 @@ internal fun CompactIslandOverlay(
                     clip = false
                     shape = bubbleShape
                 }
-                .islandOutline(bubbleShape, bubbleCornerRadius, bubbleAlpha * outlineVisibility, enabled = outlineVisibility > 0.001f)
+                .islandOutline(bubbleShape, bubbleCornerRadius, bubbleAlpha * outlineVisibility, enabled = !cutoutMode.attachesToEdge && outlineVisibility > 0.001f)
                 .shadow(4.dp * bubbleAlpha, bubbleShape, clip = false)
                 .clip(bubbleShape)
                 .background(CompactIslandBackgroundColor),

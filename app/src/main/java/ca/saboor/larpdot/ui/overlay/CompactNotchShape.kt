@@ -1,27 +1,45 @@
 package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.Dp
 import ca.saboor.larpdot.cutout.CutoutEdge
+import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.cutout.IslandCutoutMode
+import ca.saboor.larpdot.service.OverlayPreferences
+
+@Composable
+internal fun islandCutoutMode(cutoutInfo: CutoutInfo): IslandCutoutMode {
+    val mode = OverlayPreferences.islandCutoutModeFlow.collectAsState().value
+    return if (mode == IslandCutoutMode.AUTO) cutoutInfo.detectedMode else mode
+}
 
 /** Coordinates run along the display edge and then inward, regardless of display rotation. */
-internal fun compactNotchShape(edge: CutoutEdge, extensionPx: Float, radiusPx: Float, teardrop: Boolean): Shape =
+internal fun attachedIslandShape(
+    edge: CutoutEdge,
+    extensionPx: Float,
+    radiusPx: Float,
+    teardrop: Boolean,
+    compactDepthPx: Float? = null,
+    compactRadiusPx: Float = radiusPx,
+): Shape =
     GenericShape { size, _ ->
         val horizontal = edge == CutoutEdge.TOP || edge == CutoutEdge.BOTTOM
         val span = if (horizontal) size.width else size.height
         val bodyDepth = if (horizontal) size.height else size.width
         val depth = bodyDepth + extensionPx
         val radius = radiusPx.coerceIn(0f, minOf(span / 2f, bodyDepth / 2f))
-        val shoulder = if (teardrop) maxOf(radius, bodyDepth * 0.55f) else radius * 0.65f
+        val capDepth = minOf(bodyDepth, compactDepthPx ?: bodyDepth)
+        val capRadius = compactRadiusPx.coerceIn(0f, minOf(span / 2f, capDepth / 2f))
+        val shoulder = if (teardrop) maxOf(capRadius, capDepth * 0.55f) else capRadius * 0.65f
         val shoulderDepth = if (teardrop) {
-            (extensionPx + bodyDepth * 0.32f).coerceAtMost(depth - radius)
+            (extensionPx + capDepth * 0.32f).coerceAtMost(depth - radius)
         } else minOf(shoulder, depth - radius)
 
         fun point(along: Float, inward: Float): Offset = when (edge) {
@@ -55,12 +73,8 @@ internal fun compactNotchShape(edge: CutoutEdge, extensionPx: Float, radiusPx: F
     }
 
 // Draw past the content bounds so the cap reaches the display edge without moving the other bubbles.
-internal fun Modifier.drawCompactNotch(shape: Shape, fill: Color, outline: Color, strokeWidth: Dp): Modifier =
+internal fun Modifier.drawAttachedIsland(shape: Shape, fill: Color): Modifier =
     drawWithCache {
         val path = (shape.createOutline(size, layoutDirection, this) as Outline.Generic).path
-        val stroke = Stroke(strokeWidth.toPx())
-        onDrawBehind {
-            drawPath(path, color = fill)
-            if (outline.alpha > 0f) drawPath(path, color = outline, style = stroke)
-        }
+        onDrawBehind { drawPath(path, color = fill) }
     }

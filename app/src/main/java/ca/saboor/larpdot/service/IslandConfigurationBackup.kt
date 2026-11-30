@@ -20,7 +20,7 @@ data class IslandBackupConfig(
     val minimizedMaxWidthPercent: Float = 72f,
     val islandCutoutMode: IslandCutoutMode = IslandCutoutMode.AUTO,
     val compactCornerRadius: Float = 18f,
-    val islandCornerRadius: Float = 36f,
+    val islandCornerRadius: Float = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS,
     val islandSquircleEnabled: Boolean = true,
     val islandBackgroundColorRgb: Int = 0x000000,
     val islandBackgroundColorMaterialYou: Boolean = false,
@@ -437,7 +437,8 @@ object IslandConfigurationBackup {
             islandCutoutMode = IslandCutoutMode.entries.firstOrNull { it.name == fields["islandCutoutMode"] }
                 ?: defaults.islandCutoutMode,
             compactCornerRadius = (finiteFloat("compactCornerRadius") ?: defaults.compactCornerRadius).coerceIn(0f, 36f),
-            islandCornerRadius = (finiteFloat("islandCornerRadius") ?: defaults.islandCornerRadius).coerceIn(0f, 100f),
+            islandCornerRadius = (finiteFloat("islandCornerRadius") ?: defaults.islandCornerRadius)
+                .coerceIn(OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS, 100f),
             islandSquircleEnabled = fields["islandSquircleEnabled"]?.toBooleanStrictOrNull() ?: defaults.islandSquircleEnabled,
             islandBackgroundColorRgb = (fields["islandBackgroundColorRgb"]?.toIntOrNull() ?: defaults.islandBackgroundColorRgb).coerceIn(0x000000, 0xFFFFFF),
             islandBackgroundColorMaterialYou = fields["islandBackgroundColorMaterialYou"]?.toBooleanStrictOrNull()

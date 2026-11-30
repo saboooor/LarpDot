@@ -16,6 +16,7 @@ import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -26,6 +27,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.cutout.CutoutEdge
+import ca.saboor.larpdot.cutout.IslandCutoutMode
+import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.attachedIslandShape
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
 import ca.saboor.larpdot.ui.overlay.squircleShape
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -78,16 +83,32 @@ internal fun ExpandedIslandPreviewSurface(
     }
 }
 
-/** Resolves the expanded island preview card shape (squircle vs rounded rectangle). */
+/** Draws attached modes at the top edge of the preview, in portrait orientation. */
 @Composable
 internal fun previewCardShape(
     cornerRadiusDp: Dp,
     squircleEnabled: Boolean,
     blurEnabled: Boolean,
+    cutoutMode: IslandCutoutMode,
+    compactDepth: Dp,
 ): Shape {
+    val density = LocalDensity.current
+    if (cutoutMode.attachesToEdge) {
+        val compactRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
+        return with(density) {
+            attachedIslandShape(
+                edge = CutoutEdge.TOP,
+                extensionPx = 0f,
+                radiusPx = cornerRadiusDp.toPx(),
+                teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
+                compactDepthPx = compactDepth.toPx(),
+                compactRadiusPx = compactRadius.toPx(),
+            )
+        }
+    }
     if (!squircleEnabled || blurEnabled) {
         return RoundedCornerShape(cornerRadiusDp)
     }
-    val radiusPx = with(LocalDensity.current) { cornerRadiusDp.toPx() }
+    val radiusPx = with(density) { cornerRadiusDp.toPx() }
     return squircleShape(radiusPx, 0.80f)
 }

@@ -46,6 +46,8 @@ import ca.saboor.larpdot.media.DominantColorExtractor
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
+import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.CompactIslandContent
 import ca.saboor.larpdot.ui.overlay.ExpandedIslandContent
 import ca.saboor.larpdot.ui.overlay.compactMediaBaseExtraDp
@@ -112,7 +114,8 @@ fun ExpandedIslandPreview(
     val showMinimizedProgressOutline by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
     val showExpandedProgressOutline by OverlayPreferences.showExpandedProgressOutlineFlow.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val showIslandOutline = ca.saboor.larpdot.service.resolveIslandOutlineVisible(
+    val cutoutMode = islandCutoutMode(cutoutInfo)
+    val showIslandOutline = !cutoutMode.attachesToEdge && ca.saboor.larpdot.service.resolveIslandOutlineVisible(
         islandOutlineMode,
         ca.saboor.larpdot.service.isPitchBlackPixel(MaterialTheme.colorScheme.background.toArgb()),
     )
@@ -216,8 +219,13 @@ fun ExpandedIslandPreview(
     var previewHeight by remember { mutableStateOf(52.dp) }
     val previewHorizontalMarginDp = (screenWidthDp - previewCardWidth) / 2f
 
-    val expandedCornerRadiusDp = cornerRadius.dp.coerceAtMost(minOf(previewCardWidth, previewHeight) / 2f)
-    val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled)
+    val expandedCornerRadiusDp = expandedIslandCornerRadius(
+        preferredRadius = cornerRadius,
+        displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
+        displayWidth = screenWidthDp.value,
+        cardWidth = previewCardWidth.value,
+    ).dp.coerceAtMost(minOf(previewCardWidth, previewHeight) / 2f)
+    val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled, cutoutMode, cutoutDiameterDp)
 
     Column(
         modifier = modifier.fillMaxWidth(),

@@ -43,6 +43,8 @@ import ca.saboor.larpdot.service.CustomIslandPosition
 import ca.saboor.larpdot.service.CustomIslandSlot
 import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomIslandTapAction
+import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
+import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.customIslandSources
 import ca.saboor.larpdot.ui.overlay.expandedCustomWingSpacing
 import ca.saboor.larpdot.ui.overlay.rememberCustomExpandedWidths
@@ -97,7 +99,8 @@ internal fun CustomIslandPreview(
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
     val previewBackgroundArgb = MaterialTheme.colorScheme.background.toArgb()
-    val showIslandOutline = ca.saboor.larpdot.service.resolveIslandOutlineVisible(
+    val cutoutMode = islandCutoutMode(cutoutInfo)
+    val showIslandOutline = !cutoutMode.attachesToEdge && ca.saboor.larpdot.service.resolveIslandOutlineVisible(
         islandOutlineMode,
         ca.saboor.larpdot.service.isPitchBlackPixel(previewBackgroundArgb),
     )
@@ -114,9 +117,16 @@ internal fun CustomIslandPreview(
         val widths = rememberCustomExpandedWidths(island, maxWidth, diameter, preview = true, previewSources = sources)
         val cardWidth = widths.card
         val fitContent = island.main.autoWidth
-        val cameraTop = (with(density) { cutoutInfo.centerY.toDp() } - diameter / 2 - 14.dp).coerceAtLeast(0.dp)
+        val previewTop = if (cutoutMode.attachesToEdge) 0.dp else 14.dp
+        val cameraTop = (with(density) { cutoutInfo.centerY.toDp() } - diameter / 2 - previewTop).coerceAtLeast(0.dp)
         val compactShape = RoundedCornerShape(compactRadius.dp.coerceAtMost(diameter / 2))
-        val cardShape = previewCardShape(cornerRadius.dp, squircle, blur)
+        val radius = expandedIslandCornerRadius(
+            preferredRadius = cornerRadius,
+            displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
+            displayWidth = maxWidth.value,
+            cardWidth = cardWidth.value,
+        ).dp
+        val cardShape = previewCardShape(radius, squircle, blur, cutoutMode, diameter)
         val outline = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent
 
         @Composable

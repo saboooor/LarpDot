@@ -64,8 +64,8 @@ import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.overlay.BackdropBlurStatus
-import ca.saboor.larpdot.ui.overlay.compactNotchShape
-import ca.saboor.larpdot.ui.overlay.drawCompactNotch
+import ca.saboor.larpdot.ui.overlay.attachedIslandShape
+import ca.saboor.larpdot.ui.overlay.drawAttachedIsland
 import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurStatus
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -176,12 +176,11 @@ fun AppearanceScreen(
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     val previewColor = Color.Black
-                    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                     val previewShell = if (resolvedMode.attachesToEdge) {
                         val shape = with(density) {
-                            compactNotchShape(CutoutEdge.TOP, 12.dp.toPx(), visibleCompactRadius.dp.toPx(), resolvedMode == IslandCutoutMode.TEARDROP)
+                            attachedIslandShape(CutoutEdge.TOP, 12.dp.toPx(), visibleCompactRadius.dp.toPx(), resolvedMode == IslandCutoutMode.TEARDROP)
                         }
-                        Modifier.drawCompactNotch(shape, previewColor, outline, 0.75.dp)
+                        Modifier.drawAttachedIsland(shape, previewColor)
                     } else Modifier.background(previewColor, RoundedCornerShape(visibleCompactRadius.dp))
                     Box(Modifier.width(if (resolvedMode == IslandCutoutMode.TEARDROP) 68.dp else 116.dp)
                         .height(previewDepth).then(previewShell))
@@ -201,48 +200,63 @@ fun AppearanceScreen(
             SectionHeader(title = "Island Background")
             LarpCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CutoutSliderRow(
-                        label = "Expanded corner radius", value = cornerRadius,
-                        valueRange = 0f..100f, unit = "dp",
-                        onValueChange = { OverlayPreferences.setIslandCornerRadius(context, it) },
-                        onNudge = { OverlayPreferences.setIslandCornerRadius(context, cornerRadius + it) },
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "Island outline",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        LarpConnectedButtons(
-                            options = OverlayPreferences.IslandOutlineMode.entries.map { mode ->
-                                LarpButtonOption(
-                                    checked = islandOutlineMode == mode,
-                                    label = mode.label,
-                                    onCheckedChange = { OverlayPreferences.setIslandOutlineMode(context, mode) },
-                                )
-                            },
-                        )
-                        AnimatedVisibility(
-                            visible = islandOutlineMode == OverlayPreferences.IslandOutlineMode.DYNAMIC,
-                            enter = LarpMotion.reveal,
-                            exit = LarpMotion.conceal,
-                        ) {
-                            val note = when {
-                                !IslandBackdropLuminanceTracker.isSupported() ->
-                                    "Dynamic outline requires Android 11 or higher."
-                                !isAccessibilityConnected ->
-                                    "Enable the Accessibility Service to detect pitch-black backgrounds."
-                                else ->
-                                    "Shows the outline only when the background behind the island is pitch black."
-                            }
-                            Text(
-                                text = note,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    LarpSwitchRow(
+                        title = "Automatic expanded corner radius",
+                        checked = cornerRadius < 0f,
+                        onCheckedChange = { automatic ->
+                            val manualRadius = (cutout.displayCornerRadiusPx / density.density - 16f).coerceIn(0f, 100f)
+                            OverlayPreferences.setIslandCornerRadius(
+                                context,
+                                if (automatic) OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS else manualRadius,
                             )
+                        },
+                    )
+                    if (cornerRadius >= 0f) {
+                        CutoutSliderRow(
+                            label = "Expanded corner radius", value = cornerRadius,
+                            valueRange = 0f..100f, unit = "dp",
+                            onValueChange = { OverlayPreferences.setIslandCornerRadius(context, it) },
+                            onNudge = { OverlayPreferences.setIslandCornerRadius(context, (cornerRadius + it).coerceIn(0f, 100f)) },
+                        )
+                    }
+                    if (resolvedMode == IslandCutoutMode.ISLAND) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Island outline",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            LarpConnectedButtons(
+                                options = OverlayPreferences.IslandOutlineMode.entries.map { mode ->
+                                    LarpButtonOption(
+                                        checked = islandOutlineMode == mode,
+                                        label = mode.label,
+                                        onCheckedChange = { OverlayPreferences.setIslandOutlineMode(context, mode) },
+                                    )
+                                },
+                            )
+                            AnimatedVisibility(
+                                visible = islandOutlineMode == OverlayPreferences.IslandOutlineMode.DYNAMIC,
+                                enter = LarpMotion.reveal,
+                                exit = LarpMotion.conceal,
+                            ) {
+                                val note = when {
+                                    !IslandBackdropLuminanceTracker.isSupported() ->
+                                        "Dynamic outline requires Android 11 or higher."
+                                    !isAccessibilityConnected ->
+                                        "Enable the Accessibility Service to detect pitch-black backgrounds."
+                                    else ->
+                                        "Shows the outline only when the background behind the island is pitch black."
+                                }
+                                Text(
+                                    text = note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     LarpSwitchRow(

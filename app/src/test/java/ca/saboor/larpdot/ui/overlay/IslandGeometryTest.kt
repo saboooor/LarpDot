@@ -14,6 +14,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IslandGeometryTest {
+    @Test fun automaticExpandedRadiusSubtractsPaddingToTheNearestSide() {
+        val automatic = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS
+        assertEquals(22f, expandedIslandCornerRadius(automatic, 38f, 400f, 368f), 0f)
+        assertEquals(24f, expandedIslandCornerRadius(automatic, 38f, 800f, 400f, -186f), 0f)
+        assertEquals(0f, expandedIslandCornerRadius(automatic, 38f, 400f, 220f), 0f)
+        assertEquals(42f, expandedIslandCornerRadius(42f, 38f, 400f, 220f), 0f)
+    }
+
+    @Test fun attachedExpandedPanelsUseTheDisplayEdgeAndClearAnUpsideDownCutout() {
+        val top = islandPanelPlacement(
+            400f, 800f, 200f, 20f, 12f, 300f, 200f, false,
+            ca.saboor.larpdot.cutout.CutoutEdge.TOP,
+        )
+        val bottom = islandPanelPlacement(
+            400f, 800f, 200f, 780f, 12f, 300f, 200f, false,
+            ca.saboor.larpdot.cutout.CutoutEdge.BOTTOM,
+        )
+        assertEquals(IslandPanelPlacement(0f, 0f), top)
+        assertEquals(IslandPanelPlacement(0f, 568f), bottom)
+    }
+
     @Test fun fittedCustomCardIncludesItsContentWingsAndPadding() {
         assertEquals(76.dp, fitCustomExpandedWidths(60.dp, 0.dp, 0.dp, 8.dp, 28.dp, 330.dp).card)
         val withWings = fitCustomExpandedWidths(100.dp, 32.dp, 48.dp, 8.dp, 28.dp, 330.dp)

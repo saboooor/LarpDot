@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 object OverlayPreferences {
+    const val AUTO_ISLAND_CORNER_RADIUS = -1f
+
     private const val PREFS_NAME = "larpdot_overlay_prefs"
     private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
     private const val KEY_MANUAL_CUTOUT_ENABLED = "manual_cutout_enabled"
@@ -531,7 +533,7 @@ object OverlayPreferences {
         parse = { saved -> IslandCutoutMode.entries.firstOrNull { it.name == saved } ?: IslandCutoutMode.AUTO },
     )
     private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, 36f)
-    private val islandCornerRadiusPref = FloatPref("island_corner_radius", 60f, 0f, 100f)
+    private val islandCornerRadiusPref = FloatPref("island_corner_radius", AUTO_ISLAND_CORNER_RADIUS, AUTO_ISLAND_CORNER_RADIUS, 100f)
     private val islandSquircleEnabledPref = BooleanPref("island_squircle_enabled", true)
 
     // ---- Public StateFlows ----

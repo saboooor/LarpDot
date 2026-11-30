@@ -96,6 +96,14 @@ class FeatureServicesTest {
         )
     }
 
+    @Test fun automaticExpandedRadiusSurvivesBackupAndDefaults() {
+        val defaults = IslandBackupConfig()
+        assertEquals(OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS, defaults.islandCornerRadius, 0f)
+        assertEquals(defaults, IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(defaults)))
+        val withoutRadius = IslandConfigurationBackup.fromJson("""{"compactCornerRadius": 12}""")
+        assertEquals(defaults.islandCornerRadius, requireNotNull(withoutRadius).islandCornerRadius, 0f)
+    }
+
     @Test fun themePresetsRoundTripThroughJson() {
         val original = IslandBackupConfig(
             islandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,

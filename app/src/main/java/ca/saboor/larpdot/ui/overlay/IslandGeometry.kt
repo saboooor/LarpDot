@@ -2,6 +2,7 @@ package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.util.lerp
+import ca.saboor.larpdot.cutout.CutoutEdge
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -231,11 +232,28 @@ fun islandPanelPlacement(
     panelWidth: Float,
     panelHeight: Float,
     landscape: Boolean,
+    attachedEdge: CutoutEdge? = null,
 ): IslandPanelPlacement {
+    if (attachedEdge == CutoutEdge.TOP) return IslandPanelPlacement(0f, 0f)
+    if (attachedEdge == CutoutEdge.BOTTOM) {
+        return IslandPanelPlacement(0f, (cameraY - cameraRadius - panelHeight).coerceAtLeast(0f))
+    }
     if (!landscape) return IslandPanelPlacement(0f, 14f)
     val offset = (screenWidth - panelWidth) / 2f - islandSideMargin(cameraX, screenWidth, cameraRadius)
     val top = (cameraY - panelHeight / 2f).coerceIn(14f, (screenHeight - panelHeight - 14f).coerceAtLeast(14f))
     return IslandPanelPlacement(if (cameraX < screenWidth / 2f) -offset else offset, top)
+}
+
+internal fun expandedIslandCornerRadius(
+    preferredRadius: Float,
+    displayRadius: Float,
+    displayWidth: Float,
+    cardWidth: Float,
+    offsetX: Float = 0f,
+): Float {
+    if (preferredRadius >= 0f) return preferredRadius
+    val edgePadding = ((displayWidth - cardWidth) / 2f - kotlin.math.abs(offsetX)).coerceAtLeast(0f)
+    return (displayRadius - edgePadding).coerceAtLeast(0f)
 }
 
 /** Only expansion reveals transparency; spring overshoot must never change the alpha range. */

@@ -36,6 +36,8 @@ import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
+import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.CompactMediaWings
 import ca.saboor.larpdot.ui.overlay.CompactNotificationActivityContent
 import ca.saboor.larpdot.ui.overlay.ExpandedNotificationActivityContent
@@ -226,7 +228,8 @@ fun LiveActivitiesPreview(
     val backgroundColor = rememberExpandedIslandColor(IslandType.NOTIFICATION_ACTIVITY, activity = sampleActivity)
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val showIslandOutline = ca.saboor.larpdot.service.resolveIslandOutlineVisible(
+    val cutoutMode = islandCutoutMode(cutoutInfo)
+    val showIslandOutline = !cutoutMode.attachesToEdge && ca.saboor.larpdot.service.resolveIslandOutlineVisible(
         islandOutlineMode,
         ca.saboor.larpdot.service.isPitchBlackPixel(MaterialTheme.colorScheme.background.toArgb()),
     )
@@ -269,8 +272,13 @@ fun LiveActivitiesPreview(
         animationSpec = LarpMotion.resize(),
         label = "activity_preview_expanded_height",
     )
-    val expandedCornerRadiusDp = cornerRadius.dp.coerceAtMost(minOf(animatedCardWidth, animatedCardHeight) / 2f)
-    val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled)
+    val expandedCornerRadiusDp = expandedIslandCornerRadius(
+        preferredRadius = cornerRadius,
+        displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
+        displayWidth = screenWidthDp.value,
+        cardWidth = animatedCardWidth.value,
+    ).dp.coerceAtMost(minOf(animatedCardWidth, animatedCardHeight) / 2f)
+    val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled, cutoutMode, cutoutDiameterDp)
 
     Column(
         modifier = modifier.fillMaxWidth(),
