@@ -39,6 +39,7 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.overlay.supportedExpandedArtworkStyle
 import ca.saboor.larpdot.ui.overlay.rememberMinimizedArtworkStyle
 import ca.saboor.larpdot.ui.components.AppTourStep
+import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -164,9 +165,16 @@ fun MusicScreen(
     val scrollState = rememberLazyListState()
     val tour = LocalAppTour.current
     LaunchedEffect(tour?.step) {
-        if (tour?.step == AppTourStep.MUSIC_PREVIEW) {
-            settingsSection = MusicSettingsSection.LAYOUT
-            scrollState.requestScrollToItem(2)
+        when (tour?.step) {
+            AppTourStep.MUSIC_LAYOUT -> {
+                settingsSection = MusicSettingsSection.LAYOUT
+                scrollState.requestScrollToItem(0)
+            }
+            AppTourStep.MUSIC_WING_PREVIEW, AppTourStep.MUSIC_TRACK_PREVIEW, AppTourStep.MUSIC_PLAYBACK_PREVIEW -> {
+                settingsSection = MusicSettingsSection.LAYOUT
+                scrollState.requestScrollToItem(2)
+            }
+            else -> Unit
         }
     }
     val inspectorHeaderHeight = with(LocalDensity.current) { 56.dp.roundToPx() }
@@ -203,12 +211,14 @@ fun MusicScreen(
         if (section == MusicSettingsSection.LAYOUT) {
             item(key = "player_layout") {
                 LarpConnectedButtons(
+                    modifier = Modifier.appTourTarget(AppTourStep.MUSIC_LAYOUT),
                     options = OverlayPreferences.ExpandedPlayerLayout.entries.map { layout ->
                         LarpButtonOption(
                             checked = expandedPlayerLayout == layout,
                             label = layout.label,
                             onCheckedChange = {
                                 OverlayPreferences.setExpandedPlayerLayout(context, layout)
+                                tour?.activate(AppTourStep.MUSIC_LAYOUT)
                             },
                         )
                     },
@@ -235,8 +245,15 @@ fun MusicScreen(
                 type = IslandPreviewType.MUSIC,
                 selectedMusicElement = selectedPreviewElement,
                 onMusicElementClick = { element ->
-                    selectedPreviewElement = if (selectedPreviewElement == element && tour?.step != AppTourStep.MUSIC_PREVIEW) null else element
-                    tour?.activate(AppTourStep.MUSIC_PREVIEW)
+                    val target = when (element) {
+                        MusicPreviewElement.MINIMIZED_ALBUM_ART, MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> AppTourStep.MUSIC_WING_PREVIEW
+                        MusicPreviewElement.TRACK_INFO -> AppTourStep.MUSIC_TRACK_PREVIEW
+                        MusicPreviewElement.PLAYBACK_CONTROLS -> AppTourStep.MUSIC_PLAYBACK_PREVIEW
+                        else -> null
+                    }
+                    val followingTour = target != null && tour?.step == target
+                    selectedPreviewElement = if (selectedPreviewElement == element && !followingTour) null else element
+                    if (followingTour && target != null) tour?.activate(target)
                 },
             )
         }
@@ -247,7 +264,8 @@ fun MusicScreen(
                     element = activeElement,
                     onDismiss = {
                         selectedPreviewElement = null
-                        tour?.activate(AppTourStep.MUSIC_SETTINGS)
+                        val step = tour?.step
+                        if (step?.isMusicInspector == true) tour.activate(step)
                     },
                     context = context,
                     minimizedStyle = minimizedStyle,

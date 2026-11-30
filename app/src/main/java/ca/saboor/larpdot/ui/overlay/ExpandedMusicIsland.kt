@@ -97,6 +97,8 @@ import ca.saboor.larpdot.media.MediaSessionAction
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.AppTourStep
+import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.AudioOutputButton
 import ca.saboor.larpdot.ui.components.AudioOutputChip
 import ca.saboor.larpdot.ui.components.MarqueeText
@@ -1390,6 +1392,7 @@ private fun ExpandedAndroidMediaLayout(p: ExpandedLayoutParams) {
                         modifier = Modifier
                             .width(64.dp)
                             .height(46.dp)
+                            .appTourTarget(AppTourStep.MUSIC_PLAYBACK_PREVIEW)
                             .then(
                                 if (p.highlightPlaybackControls) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, visuals.playShape)
                                 else Modifier
@@ -1595,6 +1598,7 @@ private fun ExpandedMaterialExpressiveLayout(p: ExpandedLayoutParams) {
             onLongPressNext = quickSeekHandler(p, p.quickSeekStepMs),
             highlight = p.highlightPlaybackControls,
             hidden = p.isMainControlsHidden,
+            modifier = Modifier.appTourTarget(AppTourStep.MUSIC_PLAYBACK_PREVIEW),
         )
 
         if (sessionActions.isNotEmpty() || placeholderActions.isNotEmpty()) {
@@ -1782,7 +1786,7 @@ private fun ExpandedClassicMediaLayout(p: ExpandedLayoutParams) {
                 onLongPressNext = quickSeekHandler(p, p.quickSeekStepMs),
                 highlight = p.highlightPlaybackControls,
                 hidden = p.isMainControlsHidden,
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier.align(Alignment.Center).appTourTarget(AppTourStep.MUSIC_PLAYBACK_PREVIEW),
             )
 
             if (sessionActions.isNotEmpty()) {
@@ -1850,6 +1854,7 @@ private fun ExpandedTrackInfoColumn(
                     .padding(horizontal = 6.dp, vertical = 4.dp)
                 else Modifier
             )
+            .appTourTarget(AppTourStep.MUSIC_TRACK_PREVIEW)
             .clickable(onClick = onClick),
     ) {
         if (trackInfoStyle.showTitle) {

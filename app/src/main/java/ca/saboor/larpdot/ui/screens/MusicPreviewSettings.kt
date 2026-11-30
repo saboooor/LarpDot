@@ -104,7 +104,13 @@ internal fun MusicPreviewInspectorCard(
         MusicPreviewElement.APP_ACTIONS -> "App Actions" to LarpIcons.Apps
     }
 
-    LarpCard(Modifier.appTourTarget(AppTourStep.MUSIC_SETTINGS)) {
+    val tourTarget = when (element) {
+        MusicPreviewElement.MINIMIZED_ALBUM_ART, MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> AppTourStep.MUSIC_WING_SETTINGS
+        MusicPreviewElement.TRACK_INFO -> AppTourStep.MUSIC_TRACK_SETTINGS
+        MusicPreviewElement.PLAYBACK_CONTROLS -> AppTourStep.MUSIC_PLAYBACK_SETTINGS
+        else -> null
+    }
+    LarpCard(if (tourTarget != null) Modifier.appTourTarget(tourTarget) else Modifier) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),

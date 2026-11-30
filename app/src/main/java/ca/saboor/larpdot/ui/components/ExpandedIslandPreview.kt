@@ -271,8 +271,8 @@ fun ExpandedIslandPreview(
         }
 
         // Compact Pill Live Preview
-        val tourPreview = LocalAppTour.current?.step == AppTourStep.MUSIC_PREVIEW
-        AnimatedVisibility(showMinimizedPreview || tourPreview, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
+        val tourStep = LocalAppTour.current?.step
+        AnimatedVisibility(showMinimizedPreview || tourStep == AppTourStep.MUSIC_WING_PREVIEW, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -287,7 +287,7 @@ fun ExpandedIslandPreview(
                     cornerRadius = compactCornerRadius,
                     outlineColor = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent,
                     selected = selectedElement == MusicPreviewElement.MINIMIZED_BACKGROUND,
-                    modifier = Modifier.appTourTarget(AppTourStep.MUSIC_PREVIEW).graphicsLayer {
+                    modifier = Modifier.appTourTarget(AppTourStep.MUSIC_WING_PREVIEW).graphicsLayer {
                         val pulse = bpmPulseState.value * pulseAmount
                         if (pulseEntireIsland && previewTrack.isPlaying && pulse > 0f) {
                             val scale = 1f + 0.035f * pulse
@@ -334,7 +334,7 @@ fun ExpandedIslandPreview(
 
         // Expanded Card Live Preview
         AnimatedVisibility(
-            visible = showExpandedPreview,
+            visible = showExpandedPreview || tourStep?.isExpandedMusicPreview == true,
             modifier = Modifier.align(Alignment.CenterHorizontally),
             enter = LarpMotion.reveal,
             exit = LarpMotion.conceal,

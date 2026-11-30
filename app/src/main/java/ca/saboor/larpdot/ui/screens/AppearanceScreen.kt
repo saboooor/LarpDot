@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
@@ -58,9 +57,6 @@ import ca.saboor.larpdot.service.IslandConfigurationBackup
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.IslandBackgroundColorMode
 import ca.saboor.larpdot.service.OverlayPreferences.IslandBackgroundColorSetting
-import ca.saboor.larpdot.ui.components.AppTourStep
-import ca.saboor.larpdot.ui.components.LocalAppTour
-import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -156,17 +152,7 @@ fun AppearanceScreen(
         OverlayPreferences.getIslandSpacingDp(context)
     }
 
-    val tour = LocalAppTour.current
-    val listState = rememberLazyListState()
-    LaunchedEffect(tour?.step) {
-        when (tour?.step) {
-            AppTourStep.SHAPE -> listState.scrollToItem(0)
-            AppTourStep.BACKGROUND -> listState.scrollToItem(1)
-            else -> Unit
-        }
-    }
     LazyColumn(
-        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -175,15 +161,11 @@ fun AppearanceScreen(
             SectionHeader(title = "Compact Island")
             LarpCard {
                 LarpConnectedButtons(
-                    modifier = Modifier.appTourTarget(AppTourStep.SHAPE),
                     options = IslandCutoutMode.entries.map { mode ->
                         LarpButtonOption(
                             label = mode.label,
                             checked = cutoutMode == mode,
-                            onCheckedChange = {
-                                OverlayPreferences.setIslandCutoutMode(context, mode)
-                                tour?.activate(AppTourStep.SHAPE)
-                            },
+                            onCheckedChange = { OverlayPreferences.setIslandCutoutMode(context, mode) },
                         )
                     },
                     maxButtonsPerRow = 2,
@@ -343,9 +325,8 @@ fun AppearanceScreen(
                                 if (!useMaterialYou) {
                                     OverlayPreferences.setIslandBackgroundColorRgb(context, choice.rgb)
                                 }
-                                tour?.activate(AppTourStep.BACKGROUND)
                             },
-                            modifier = Modifier.weight(1f).appTourTarget(AppTourStep.BACKGROUND),
+                            modifier = Modifier.weight(1f),
                         )
                         if (backgroundColorMaterialYou || backgroundColorRgb != 0x000000) {
                             IconButton(

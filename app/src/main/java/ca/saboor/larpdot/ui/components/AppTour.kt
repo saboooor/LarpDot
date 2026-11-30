@@ -58,16 +58,20 @@ import kotlin.math.roundToInt
 internal enum class AppTourStep(val title: String, val hint: String, val tab: Destination? = null) {
     SETUP("Set up LarpDot", "Tap Setup to grant notification and display access."),
     ENABLE("Turn on the island", "Tap the switch to enable LarpDot."),
-    TAP_TO_EXPAND("Choose how to expand", "Touch and hold the island to expand it. Turn on Tap to Expand if you prefer a single tap."),
-    APPEARANCE("Customize the island", "Tap Appearance to change its shape and background.", Destination.Appearance),
-    SHAPE("Choose a shape", "Tap Auto, Island, Notch, or Teardrop. The preview shows your choice."),
-    BACKGROUND("Set the background", "Tap the color control to pick a color for the expanded island."),
     MUSIC("Customize music", "Tap Music to open the player settings.", Destination.Music),
-    MUSIC_PREVIEW("Edit part of the player", "Tap the left wing, right wing, or background of the minimized preview."),
-    MUSIC_SETTINGS("Adjust the selected part", "These settings belong to the part of the preview you tapped."),
+    MUSIC_LAYOUT("Choose the player layout", "Tap a layout to see how it arranges the expanded player."),
+    MUSIC_WING_PREVIEW("Edit a minimized wing", "Tap the left or right side of the minimized island."),
+    MUSIC_WING_SETTINGS("Choose what the wing shows", "Pick album art, the song title, or the visualizer for this side."),
+    MUSIC_TRACK_PREVIEW("Edit track info", "Tap the song title or artist in the expanded preview."),
+    MUSIC_TRACK_SETTINGS("Choose which details appear", "Use these toggles to show or hide the title, artist, and album."),
+    MUSIC_PLAYBACK_PREVIEW("Edit playback controls", "Tap Play/Pause in the expanded preview to open its settings."),
+    MUSIC_PLAYBACK_SETTINGS("Style the playback buttons", "Change which buttons have backgrounds, group them, or adjust their corner radius."),
     CUSTOM("Make a Custom Island", "Tap Custom to open your islands.", Destination.Custom),
     NEW_ISLAND("Create an island", "Tap New Island to open the editor."),
-    ADD_COMPONENT("Add a component", "Tap the plus button in the expanded preview to add text, a button, or a widget."),
+    ADD_COMPONENT("Add a component", "Tap the plus button in the expanded preview to add text, a button, or a widget.");
+
+    val isMusicInspector get() = this == MUSIC_WING_SETTINGS || this == MUSIC_TRACK_SETTINGS || this == MUSIC_PLAYBACK_SETTINGS
+    val isExpandedMusicPreview get() = this == MUSIC_TRACK_PREVIEW || this == MUSIC_PLAYBACK_PREVIEW
 }
 
 internal class AppTourState {
@@ -89,7 +93,9 @@ internal class AppTourState {
         val active = step ?: return
         when (active) {
             AppTourStep.NEW_ISLAND -> finish()
-            AppTourStep.MUSIC_PREVIEW -> goTo(AppTourStep.CUSTOM)
+            AppTourStep.MUSIC_WING_PREVIEW -> goTo(AppTourStep.MUSIC_TRACK_PREVIEW)
+            AppTourStep.MUSIC_TRACK_PREVIEW -> goTo(AppTourStep.MUSIC_PLAYBACK_PREVIEW)
+            AppTourStep.MUSIC_PLAYBACK_PREVIEW -> goTo(AppTourStep.CUSTOM)
             else -> {
                 active.tab?.let(openTab)
                 activate(active)
@@ -166,7 +172,7 @@ internal fun AppTourOverlay(tour: AppTourState, onOpenTab: (Destination) -> Unit
                 )
             }
         }
-        if (target != null && step != AppTourStep.MUSIC_SETTINGS) TourTouchShield(target)
+        if (target != null && !step.isMusicInspector) TourTouchShield(target)
         Layout(
             modifier = Modifier.fillMaxSize(),
             content = {
@@ -188,8 +194,7 @@ internal fun AppTourOverlay(tour: AppTourState, onOpenTab: (Destination) -> Unit
                                 Text(
                                     when (step) {
                                         AppTourStep.NEW_ISLAND, AppTourStep.ADD_COMPONENT -> "Done"
-                                        AppTourStep.MUSIC_SETTINGS -> "Next"
-                                        else -> if (step.tab != null) "Next" else "Skip step"
+                                        else -> if (step.tab != null || step.isMusicInspector) "Next" else "Skip step"
                                     },
                                 )
                             }

@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -63,9 +62,6 @@ import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.customIslandDisplayInfo
 import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.ui.components.AppTourStep
-import ca.saboor.larpdot.ui.components.LocalAppTour
-import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -194,13 +190,7 @@ fun HomeScreen(
                 )
             }
             HomeSubPage.NONE -> {
-                val listState = rememberLazyListState()
-                val tourStep = LocalAppTour.current?.step
-                LaunchedEffect(tourStep) {
-                    if (tourStep == AppTourStep.TAP_TO_EXPAND) listState.scrollToItem(3)
-                }
                 LazyColumn(
-                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -546,17 +536,12 @@ private fun IslandBehaviorCard(
 
         LarpDivider()
 
-        val tour = LocalAppTour.current
         LarpSwitchRow(
-            modifier = Modifier.appTourTarget(AppTourStep.TAP_TO_EXPAND),
             title = "Tap to Expand",
             subtitle = "Tap expands island, hold opens app",
             icon = LarpIcons.TouchApp,
             checked = tapToExpand,
-            onCheckedChange = {
-                OverlayPreferences.setTapToExpandEnabled(context, it)
-                tour?.activate(AppTourStep.TAP_TO_EXPAND)
-            },
+            onCheckedChange = { OverlayPreferences.setTapToExpandEnabled(context, it) },
         )
 
         CutoutSliderRow(

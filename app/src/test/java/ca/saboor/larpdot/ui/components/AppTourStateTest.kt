@@ -14,17 +14,29 @@ class AppTourStateTest {
         assertEquals(AppTourStep.SETUP, tour.step)
         tour.activate(AppTourStep.SETUP)
         tour.activate(AppTourStep.ENABLE)
-        tour.activate(AppTourStep.TAP_TO_EXPAND)
-
         tour.next { opened.add(it) }
-        assertEquals(listOf(Destination.Appearance), opened)
-        assertEquals(AppTourStep.SHAPE, tour.step)
+        assertEquals(listOf(Destination.Music), opened)
+        assertEquals(AppTourStep.MUSIC_LAYOUT, tour.step)
+
+        tour.activate(AppTourStep.MUSIC_LAYOUT)
+        tour.activate(AppTourStep.MUSIC_WING_PREVIEW)
+        assertEquals(AppTourStep.MUSIC_WING_SETTINGS, tour.step)
+        tour.activate(AppTourStep.MUSIC_WING_SETTINGS)
+        tour.activate(AppTourStep.MUSIC_TRACK_PREVIEW)
+        assertEquals(AppTourStep.MUSIC_TRACK_SETTINGS, tour.step)
+        tour.activate(AppTourStep.MUSIC_TRACK_SETTINGS)
+        tour.activate(AppTourStep.MUSIC_PLAYBACK_PREVIEW)
+        assertEquals(AppTourStep.MUSIC_PLAYBACK_SETTINGS, tour.step)
     }
 
     @Test fun skippingAnActionDoesNotWaitForAControlItWouldHaveCreated() {
         val tour = AppTourState()
         tour.start()
-        AppTourStep.entries.takeWhile { it != AppTourStep.MUSIC_PREVIEW }.forEach(tour::activate)
+        AppTourStep.entries.takeWhile { it != AppTourStep.MUSIC_WING_PREVIEW }.forEach(tour::activate)
+        tour.next { error("Skip preview should stay on the current tab") }
+        assertEquals(AppTourStep.MUSIC_TRACK_PREVIEW, tour.step)
+        tour.next { error("Skip preview should stay on the current tab") }
+        assertEquals(AppTourStep.MUSIC_PLAYBACK_PREVIEW, tour.step)
         tour.next { error("Skip preview should stay on the current tab") }
         assertEquals(AppTourStep.CUSTOM, tour.step)
 

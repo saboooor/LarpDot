@@ -241,7 +241,6 @@ fun LarpDotApp() {
                     ShortNavigationBar {
                         Destination.entries.forEach { item ->
                             val tourStep = when (item) {
-                                Destination.Appearance -> AppTourStep.APPEARANCE
                                 Destination.Music -> AppTourStep.MUSIC
                                 Destination.Custom -> AppTourStep.CUSTOM
                                 else -> null
