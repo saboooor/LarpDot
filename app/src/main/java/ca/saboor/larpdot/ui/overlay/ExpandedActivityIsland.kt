@@ -24,7 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -100,13 +102,13 @@ internal fun activitySubtitle(activity: NotificationActivityInfo): String {
     return raw
 }
 
+internal fun activityButtonContentColor(containerColor: Color): Color =
+    if (containerColor.luminance() > 0.42f) Color(0xFF141416) else Color.White
+
 @Composable
 internal fun activityTextStyle(title: Boolean): TextStyle {
-    val family by OverlayPreferences.islandFontStyleFlow.collectAsState()
-    val weight by OverlayPreferences.islandFontWeightFlow.collectAsState()
     return MaterialTheme.typography.bodyMedium.copy(
-        fontFamily = family.fontFamily,
-        fontWeight = FontWeight(weight),
+        fontWeight = if (title) FontWeight.SemiBold else FontWeight.Normal,
         fontSize = if (title) 20.sp else 12.sp,
         lineHeight = if (title) 25.sp else 17.sp,
     )
@@ -311,30 +313,44 @@ internal fun ExpandedNotificationActivityContent(
     cardWidth: Dp,
     modifier: Modifier = Modifier,
     onCollapse: () -> Unit = {},
+    onAppLaunched: ((packageName: String?) -> Unit)? = null,
     topContentInset: Dp = 0.dp,
     spanIconLeftOfCutout: Boolean = false,
     iconAnchor: IslandElementAnchor? = null,
     progressAnchor: IslandElementAnchor? = null,
 ) {
     val context = LocalContext.current
-    val fontStyle by OverlayPreferences.islandFontStyleFlow.collectAsState()
-    val fontWeight = FontWeight(OverlayPreferences.islandFontWeightFlow.collectAsState().value)
     val openApp = {
-        when {
+        val launched = when {
             activity.kind == NotificationActivityKind.AUDIO_OUTPUT || activity.kind == NotificationActivityKind.BLUETOOTH -> {
                 AudioOutputTracker.openOutputSwitcher(context)
+                true
             }
             activity.kind == NotificationActivityKind.DND -> {
                 SystemEventManager.openDoNotDisturbSettings(context)
+                true
             }
             else -> NotificationActivityState.open(context, activity)
         }
-        onCollapse()
+        if (launched && onAppLaunched != null) {
+            onAppLaunched(activity.packageName)
+        } else {
+            onCollapse()
+        }
     }
 
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val model = buildExpandedActivityLayoutModel(activity, activitySettings.progressOutline, primaryColor)
+    val accentColor = rememberActivityAccentColor(activity)
+    val buttonVisuals = resolveActionButtonVisuals(
+        style = activitySettings.buttonStyle,
+        materialYouPrimary = MaterialTheme.colorScheme.primary,
+        appColor = accentColor,
+    )
+    val actionButtonColors = ButtonDefaults.buttonColors(
+        containerColor = buttonVisuals.containerColor,
+        contentColor = buttonVisuals.contentColor,
+    )
+    val model = buildExpandedActivityLayoutModel(activity, activitySettings.progressOutline, accentColor)
     val startPadding = if (spanIconLeftOfCutout) 18.dp else 22.dp
     val hasTrailingContent = model.hasRadialGauge || model.hasNavRightContent || activity.pairedEarbudBatteryLevels != null
     val endPadding = if (spanIconLeftOfCutout) (if (hasTrailingContent) 18.dp else 20.dp) else 22.dp
@@ -361,9 +377,9 @@ internal fun ExpandedNotificationActivityContent(
         ExpandedActivityHeaderRow(
             activity = activity,
             model = model,
-            fontStyle = fontStyle,
-            fontWeight = fontWeight,
-            primaryColor = primaryColor,
+            primaryColor = accentColor,
+            buttonColors = actionButtonColors,
+            buttonVisuals = buttonVisuals,
             topContentInset = topContentInset,
             bottomPadding = bottomPadding,
             spanIconLeftOfCutout = spanIconLeftOfCutout,
@@ -381,13 +397,17 @@ internal fun ExpandedNotificationActivityContent(
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(CircleShape),
-                color = MaterialTheme.colorScheme.primary,
+                color = accentColor,
                 trackColor = Color.White.copy(alpha = 0.2f),
             )
         }
 
         if (model.isSoundMode) {
-            ExpandedSoundModeSection(activity = activity)
+            ExpandedSoundModeSection(
+                activity = activity,
+                buttonStyle = activitySettings.buttonStyle,
+                buttonVisuals = buttonVisuals,
+            )
         }
 
         if (model.footerActions.isNotEmpty()) {
@@ -395,10 +415,15 @@ internal fun ExpandedNotificationActivityContent(
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(buttonVisuals.spacing, Alignment.End),
             ) {
-                model.footerActions.forEach { action ->
-                    Button(modifier = Modifier.heightIn(min = 48.dp), onClick = { NotificationActivityState.perform(action) }) {
+                model.footerActions.forEachIndexed { index, action ->
+                    Button(
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = buttonVisuals.shapeFor(index, model.footerActions.size),
+                        colors = actionButtonColors,
+                        onClick = { NotificationActivityState.perform(action) },
+                    ) {
                         Text(action.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -411,9 +436,9 @@ internal fun ExpandedNotificationActivityContent(
 private fun ExpandedActivityHeaderRow(
     activity: NotificationActivityInfo,
     model: ExpandedActivityLayoutModel,
-    fontStyle: OverlayPreferences.IslandFontStyle,
-    fontWeight: FontWeight,
     primaryColor: Color,
+    buttonColors: ButtonColors,
+    buttonVisuals: ActionButtonVisuals,
     topContentInset: Dp,
     bottomPadding: Dp,
     spanIconLeftOfCutout: Boolean,
@@ -475,8 +500,6 @@ private fun ExpandedActivityHeaderRow(
                 text = activity.title,
                 color = Color.White,
                 style = activityTextStyle(true),
-                fontWeight = fontWeight,
-                fontFamily = fontStyle.fontFamily,
                 maxLines = if (model.isNavigation) 3 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -485,7 +508,6 @@ private fun ExpandedActivityHeaderRow(
                     text = model.subtitle,
                     color = Color.White.copy(alpha = 0.7f),
                     style = activityTextStyle(false),
-                    fontFamily = fontStyle.fontFamily,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -532,7 +554,8 @@ private fun ExpandedActivityHeaderRow(
                 navigationEta = model.navigationEta,
                 inlineAction = model.inlineAction,
                 primaryColor = primaryColor,
-                fontStyle = fontStyle,
+                buttonColors = buttonColors,
+                buttonShape = buttonVisuals.shapeFor(0, 1),
                 modifier = if (spanIconLeftOfCutout) {
                     Modifier.fillMaxHeight().padding(vertical = 8.dp)
                 } else {
@@ -548,7 +571,8 @@ private fun ExpandedNavigationTrailingSlot(
     navigationEta: String?,
     inlineAction: NotificationActivityAction?,
     primaryColor: Color,
-    fontStyle: OverlayPreferences.IslandFontStyle,
+    buttonColors: ButtonColors,
+    buttonShape: RoundedCornerShape,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -565,7 +589,6 @@ private fun ExpandedNavigationTrailingSlot(
                     lineHeight = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                 ),
-                fontFamily = fontStyle.fontFamily,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -574,6 +597,8 @@ private fun ExpandedNavigationTrailingSlot(
         if (inlineAction != null) {
             Button(
                 onClick = { NotificationActivityState.perform(inlineAction) },
+                shape = buttonShape,
+                colors = buttonColors,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = Modifier.heightIn(min = 38.dp),
             ) {
@@ -584,7 +609,11 @@ private fun ExpandedNavigationTrailingSlot(
 }
 
 @Composable
-private fun ExpandedSoundModeSection(activity: NotificationActivityInfo) {
+private fun ExpandedSoundModeSection(
+    activity: NotificationActivityInfo,
+    buttonStyle: OverlayPreferences.PlaybackControlsStyle,
+    buttonVisuals: ActionButtonVisuals,
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val activeMode = parseSoundModeFromTitle(activity.title)
@@ -593,39 +622,56 @@ private fun ExpandedSoundModeSection(activity: NotificationActivityInfo) {
         Triple(android.media.AudioManager.RINGER_MODE_VIBRATE, "Vibrate", LarpIcons.Vibration),
         Triple(android.media.AudioManager.RINGER_MODE_SILENT, "Silent", LarpIcons.VolumeOff),
     )
+    val selectedColors = when {
+        buttonStyle.buttonColorMode == OverlayPreferences.ButtonColorMode.DEFAULT -> {
+            if (buttonStyle.skipBackground) {
+                ButtonDefaults.buttonColors(
+                    containerColor = Color.White.copy(alpha = 0.92f),
+                    contentColor = Color.Black,
+                )
+            } else {
+                ButtonDefaults.buttonColors(
+                    containerColor = Color.White.copy(alpha = 0.18f),
+                    contentColor = Color.White,
+                )
+            }
+        }
+        !buttonStyle.skipBackground -> ButtonDefaults.buttonColors(
+            containerColor = buttonVisuals.contentColor.copy(alpha = 0.18f),
+            contentColor = buttonVisuals.contentColor,
+        )
+        else -> ButtonDefaults.buttonColors(
+            containerColor = buttonVisuals.containerColor,
+            contentColor = buttonVisuals.contentColor,
+        )
+    }
+    val unselectedColors = ButtonDefaults.buttonColors(
+        containerColor = if (buttonStyle.skipBackground) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+        contentColor = Color.White.copy(alpha = 0.85f),
+    )
     Spacer(Modifier.height(10.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(buttonVisuals.spacing),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        choices.forEach { (mode, label, icon) ->
+        choices.forEachIndexed { index, (mode, label, icon) ->
             val selected = activeMode == mode
             val onClick = {
                 haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                 SystemEventManager.setRingerMode(context, mode)
                 Unit
             }
-            if (selected) {
-                Button(
-                    onClick = onClick,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
-                ) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            } else {
-                FilledTonalButton(
-                    onClick = onClick,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
-                ) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            Button(
+                onClick = onClick,
+                shape = buttonVisuals.shapeFor(index, choices.size),
+                colors = if (selected) selectedColors else unselectedColors,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

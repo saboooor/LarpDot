@@ -1,8 +1,5 @@
 package ca.saboor.larpdot.ui.theme
 
-import ca.saboor.larpdot.service.OverlayPreferences
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,9 +12,13 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.service.OverlayPreferences
 
 // Sleek high-contrast dark palette tailored for native modern Android look
 private val DarkColorScheme = darkColorScheme(
@@ -115,32 +116,60 @@ fun LarpDotTheme(
         else -> LightColorScheme
     }
 
-    val fontStyle by OverlayPreferences.islandFontStyleFlow.collectAsState()
-    val fontWeight by OverlayPreferences.islandFontWeightFlow.collectAsState()
-    val typography = AppTypography.copy(
-        displayLarge = AppTypography.displayLarge.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        displayMedium = AppTypography.displayMedium.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        displaySmall = AppTypography.displaySmall.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        headlineLarge = AppTypography.headlineLarge.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        headlineMedium = AppTypography.headlineMedium.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        headlineSmall = AppTypography.headlineSmall.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        titleLarge = AppTypography.titleLarge.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        titleMedium = AppTypography.titleMedium.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        titleSmall = AppTypography.titleSmall.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        bodyLarge = AppTypography.bodyLarge.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        bodyMedium = AppTypography.bodyMedium.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        bodySmall = AppTypography.bodySmall.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        labelLarge = AppTypography.labelLarge.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        labelMedium = AppTypography.labelMedium.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-        labelSmall = AppTypography.labelSmall.copy(fontFamily = fontStyle.fontFamily, fontWeight = androidx.compose.ui.text.font.FontWeight(fontWeight)),
-    )
-
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         motionScheme = QuickExpressiveMotion,
-        typography = typography,
+        typography = AppTypography,
         shapes = AppShapes,
         content = content,
     )
+}
+
+@Composable
+internal fun rememberIslandMaterialYouBackgroundColor(): Color {
+    val context = LocalContext.current
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        dynamicDarkColorScheme(context).surfaceContainer
+    } else {
+        DarkColorScheme.surfaceContainer
+    }
+}
+
+internal val CompactIslandBackgroundColor = Color.Black
+
+@Composable
+internal fun rememberDefaultExpandedIslandBackgroundColor(): Color {
+    val rgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
+    val useMaterialYou by OverlayPreferences.islandBackgroundColorMaterialYou.collectAsState()
+    val materialYouBg = rememberIslandMaterialYouBackgroundColor()
+    return if (useMaterialYou) {
+        materialYouBg
+    } else {
+        Color((rgb and 0xFFFFFF) or 0xFF000000.toInt())
+    }
+}
+
+internal fun Color.tonedForIslandBackground(): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(toArgb(), hsv)
+    hsv[1] = (hsv[1] * 0.85f).coerceIn(0f, 1f)
+    hsv[2] = (hsv[2] * 0.38f).coerceIn(0.08f, 0.36f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+@Composable
+internal fun resolveExpandedIslandBackgroundColor(
+    override: OverlayPreferences.IslandBackgroundColorSetting,
+    dominantColor: Color? = null,
+): Color {
+    return when (override.mode) {
+        OverlayPreferences.IslandBackgroundColorMode.DEFAULT -> rememberDefaultExpandedIslandBackgroundColor()
+        OverlayPreferences.IslandBackgroundColorMode.BLACK -> Color.Black
+        OverlayPreferences.IslandBackgroundColorMode.DOMINANT ->
+            dominantColor?.tonedForIslandBackground() ?: rememberDefaultExpandedIslandBackgroundColor()
+        OverlayPreferences.IslandBackgroundColorMode.MATERIAL_YOU -> rememberIslandMaterialYouBackgroundColor()
+        OverlayPreferences.IslandBackgroundColorMode.CUSTOM ->
+            Color((override.rgb and 0xFFFFFF) or 0xFF000000.toInt())
+    }
 }
 

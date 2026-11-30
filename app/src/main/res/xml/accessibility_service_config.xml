@@ -8,4 +8,4 @@
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
     android:showOnLockScreen="true"
-    android:canPerformGestures="false" />
+    android:canPerformGestures="true" />

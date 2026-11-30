@@ -29,22 +29,101 @@ class IslandModelTest {
     }
 
     @Test
-    fun activateOrExpandFallsBackToExpandWhenNoSingleTapActionExists() {
-        var expanded = 0
-        activateOrExpand(action = { true }, expand = { expanded++ })
-        assertEquals(0, expanded)
-
-        activateOrExpand(action = { false }, expand = { expanded++ })
-        assertEquals(1, expanded)
-    }
-
-    @Test
     fun secondaryMiniPillOpensOnSwipeRightAndHidesWhenAlreadyShown() {
         assertEquals(true, nextSecondaryMiniPillState(isMiniPill = false, canShowMiniPill = true, swipeRight = true))
         assertNull(nextSecondaryMiniPillState(isMiniPill = false, canShowMiniPill = true, swipeRight = false))
         assertNull(nextSecondaryMiniPillState(isMiniPill = false, canShowMiniPill = false, swipeRight = true))
         assertEquals(false, nextSecondaryMiniPillState(isMiniPill = true, canShowMiniPill = true, swipeRight = false))
         assertEquals(false, nextSecondaryMiniPillState(isMiniPill = true, canShowMiniPill = true, swipeRight = true))
+    }
+
+    @Test
+    fun alwaysShowSecondaryInfoAppliesPerIslandKindAndActivityType() {
+        val timer = ca.saboor.larpdot.notification.NotificationActivityInfo(
+            key = "timer_1",
+            packageName = "com.clock",
+            appName = "Clock",
+            title = "Timer",
+            text = "2:00",
+            kind = ca.saboor.larpdot.notification.NotificationActivityKind.TIMER,
+            progress = null,
+            progressMax = null,
+            progressIndeterminate = false,
+            chronometerBaseElapsedRealtime = null,
+            chronometerCountsDown = true,
+            postedAtMillis = 1L,
+            contentIntent = null,
+            actions = emptyList(),
+        )
+        val chargeLimit = timer.copy(
+            key = "system_battery_charge_limit",
+            kind = ca.saboor.larpdot.notification.NotificationActivityKind.BATTERY_CHARGING,
+        )
+        val charging = timer.copy(
+            key = "system_battery_charging",
+            kind = ca.saboor.larpdot.notification.NotificationActivityKind.BATTERY_CHARGING,
+        )
+        val settings = ca.saboor.larpdot.notification.NotificationActivitySettings(
+            alwaysShowSecondaryInfoIds = setOf("timers", "charge_limit"),
+        )
+        val customShown = CustomIsland(id = "c1", alwaysShowSecondaryInfo = true)
+        val customHidden = CustomIsland(id = "c2", alwaysShowSecondaryInfo = false)
+
+        assertTrue(isSlotAlwaysShowingSecondaryInfo(IslandSlot(IslandType.MEDIA), null, null, musicAlwaysShow = true, flashlightAlwaysShow = false, activitySettings = settings))
+        assertFalse(isSlotAlwaysShowingSecondaryInfo(IslandSlot(IslandType.FLASHLIGHT), null, null, musicAlwaysShow = true, flashlightAlwaysShow = false, activitySettings = settings))
+        assertTrue(isSlotAlwaysShowingSecondaryInfo(IslandSlot(IslandType.FLASHLIGHT), null, null, musicAlwaysShow = false, flashlightAlwaysShow = true, activitySettings = settings))
+        assertTrue(isSlotAlwaysShowingSecondaryInfo(IslandSlot(IslandType.NOTIFICATION_ACTIVITY, activityKey = timer.key), timer, null, false, false, settings))
+        assertTrue(isSlotAlwaysShowingSecondaryInfo(IslandSlot(IslandType.NOTIFICATION_ACTIVITY, activityKey = chargeLimit.key), chargeLimit, null, false, false, settings))
+        assertFalse(isSlotAlwaysShowingSecondaryInfo(IslandSlot(IslandType.NOTIFICATION_ACTIVITY, activityKey = charging.key), charging, null, false, false, settings))
+        assertTrue(isSlotAlwaysShowingSecondaryInfo(IslandSlot(IslandType.CUSTOM, customIslandId = "c1"), null, customShown, false, false, settings))
+        assertFalse(isSlotAlwaysShowingSecondaryInfo(IslandSlot(IslandType.CUSTOM, customIslandId = "c2"), null, customHidden, false, false, settings))
+    }
+
+    @Test
+    fun collapseRightWingAppliesPerIslandKindAndActivityType() {
+        val timer = ca.saboor.larpdot.notification.NotificationActivityInfo(
+            key = "timer-1",
+            packageName = "com.android.deskclock",
+            appName = "Clock",
+            title = "Timer",
+            text = "2:00",
+            kind = ca.saboor.larpdot.notification.NotificationActivityKind.TIMER,
+            progress = null,
+            progressMax = null,
+            progressIndeterminate = false,
+            chronometerBaseElapsedRealtime = null,
+            chronometerCountsDown = true,
+            postedAtMillis = 1L,
+            contentIntent = null,
+            actions = emptyList(),
+        )
+        val chargeLimit = timer.copy(
+            key = "system_battery_charge_limit",
+            kind = ca.saboor.larpdot.notification.NotificationActivityKind.BATTERY_CHARGING,
+        )
+        val charging = timer.copy(
+            key = "system_battery_charging",
+            kind = ca.saboor.larpdot.notification.NotificationActivityKind.BATTERY_CHARGING,
+        )
+        val settings = ca.saboor.larpdot.notification.NotificationActivitySettings(
+            collapseRightWingIds = setOf("timers", "charge_limit"),
+        )
+        val customCollapsible = CustomIsland(id = "c1", collapseRightWing = true)
+        val customPinned = CustomIsland(id = "c2", collapseRightWing = false)
+
+        assertTrue(isIslandRightWingCollapsible(IslandType.MEDIA, null, null, musicCollapseRightWing = true, flashlightCollapseRightWing = false, activitySettings = settings))
+        assertFalse(isIslandRightWingCollapsible(IslandType.FLASHLIGHT, null, null, musicCollapseRightWing = true, flashlightCollapseRightWing = false, activitySettings = settings))
+        assertTrue(isIslandRightWingCollapsible(IslandType.FLASHLIGHT, null, null, musicCollapseRightWing = false, flashlightCollapseRightWing = true, activitySettings = settings))
+        assertTrue(isIslandRightWingCollapsible(IslandType.NOTIFICATION_ACTIVITY, timer, null, false, false, settings))
+        assertTrue(isIslandRightWingCollapsible(IslandType.NOTIFICATION_ACTIVITY, chargeLimit, null, false, false, settings))
+        assertFalse(isIslandRightWingCollapsible(IslandType.NOTIFICATION_ACTIVITY, charging, null, false, false, settings))
+        assertTrue(isIslandRightWingCollapsible(IslandType.CUSTOM, null, customCollapsible, false, false, settings))
+        assertFalse(isIslandRightWingCollapsible(IslandType.CUSTOM, null, customPinned, false, false, settings))
+
+        val emptySlot = CustomIslandSlot(width = 64, height = 24)
+        assertEquals(0f, customSlotWingWidth(emptySlot, androidx.compose.ui.unit.Dp(32f)).value, 0.01f)
+        val iconSlot = CustomIslandSlot(icon = CustomIslandIcon.STAR, width = 64, height = 24)
+        assertTrue(customSlotWingWidth(iconSlot, androidx.compose.ui.unit.Dp(32f)).value > 0f)
     }
 
     @Test
@@ -162,6 +241,77 @@ class IslandModelTest {
         assertEquals(
             materialYou,
             resolveActivityIconTint(systemBluetooth, useAppColor = true, appDominantColor = wazeBlue, primaryColor = materialYou),
+        )
+    }
+
+    @Test
+    fun activityAccentColorMatchesIconAndButtonContrastForApps() {
+        val materialYou = Color(0xFFD0BCFF)
+        val appOrange = Color(0xFFFF6D00)
+        val mapsGreenInt = 0xFF34A853.toInt()
+        val mapsGreenVisible = Color(ca.saboor.larpdot.media.DominantColorExtractor.ensureColorVisible(mapsGreenInt))
+
+        val mapsNav = NotificationActivityInfo(
+            key = "nav-maps",
+            packageName = "com.google.android.apps.maps",
+            appName = "Maps",
+            title = "Turn right",
+            text = "5 min",
+            kind = NotificationActivityKind.NAVIGATION,
+            progress = null,
+            progressMax = null,
+            progressIndeterminate = false,
+            chronometerBaseElapsedRealtime = null,
+            chronometerCountsDown = false,
+            postedAtMillis = 1L,
+            contentIntent = null,
+            actions = emptyList(),
+            notificationColor = mapsGreenInt,
+        )
+        // App navigation with app icon color enabled -> buttons/styling match the icon color
+        assertEquals(
+            mapsGreenVisible,
+            resolveActivityAccentColor(mapsNav, useAppColor = true, appDominantColor = appOrange, primaryColor = materialYou),
+        )
+        // Call without app icon color enabled -> buttons/styling match the green call icon
+        val phoneCall = mapsNav.copy(kind = NotificationActivityKind.CALL, notificationColor = null)
+        assertEquals(
+            Color(0xFF4CAF50),
+            resolveActivityAccentColor(phoneCall, useAppColor = false, appDominantColor = appOrange, primaryColor = materialYou),
+        )
+        // High-contrast button content color adapts to bright vs dark accents
+        assertEquals(Color(0xFF141416), activityButtonContentColor(Color(0xFF80FFD4)))
+        assertEquals(Color.White, activityButtonContentColor(Color(0xFF1E40AF)))
+    }
+
+    @Test
+    fun reconcileAnimatedSlotsRetainsExitingBubblesInPlaceUntilPruned() {
+        val media = IslandSlot(IslandType.MEDIA)
+        val flashlight = IslandSlot(IslandType.FLASHLIGHT)
+        val custom = IslandSlot(IslandType.CUSTOM, customIslandId = "custom-1")
+
+        // Adding a second bubble preserves order
+        assertEquals(
+            listOf(media, flashlight),
+            reconcileAnimatedSlots(previous = listOf(media), active = listOf(media, flashlight)),
+        )
+        // Removing a middle bubble retains it at its relative position while animating out
+        assertEquals(
+            listOf(media, flashlight, custom),
+            reconcileAnimatedSlots(
+                previous = listOf(media, flashlight, custom),
+                active = listOf(media, custom),
+            ),
+        )
+        // Removing the first bubble retains it at index 0 while the second remains active
+        assertEquals(
+            listOf(media, flashlight),
+            reconcileAnimatedSlots(previous = listOf(media, flashlight), active = listOf(flashlight)),
+        )
+        // Removing the last bubble retains it while exiting
+        assertEquals(
+            listOf(flashlight),
+            reconcileAnimatedSlots(previous = listOf(flashlight), active = emptyList()),
         )
     }
 

@@ -14,6 +14,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IslandGeometryTest {
+    @Test fun fittedCustomCardIncludesItsContentWingsAndPadding() {
+        assertEquals(76.dp, fitCustomExpandedWidths(60.dp, 0.dp, 0.dp, 8.dp, 28.dp, 330.dp).card)
+        val withWings = fitCustomExpandedWidths(100.dp, 32.dp, 48.dp, 8.dp, 28.dp, 330.dp)
+        assertEquals(CustomExpandedWidths(220.dp, 32.dp, 48.dp), withWings)
+        val constrained = fitCustomExpandedWidths(400.dp, 140.dp, 140.dp, 8.dp, 28.dp, 250.dp)
+        assertEquals(250.dp, constrained.card)
+        assertEquals(154f, (constrained.leftWing + constrained.rightWing).value, 0.01f)
+    }
+
     @Test fun customCompactWidthUsesTheLongestWingAndItsOuterInset() {
         val island = CustomIsland("test", "Test island")
         val icons = island.copy(left = island.left.copy(icon = CustomIslandIcon.STAR))
@@ -190,6 +199,47 @@ class IslandGeometryTest {
         val fitted = fitCompactMediaWings(natural, 24f, 400f, 200f, 100f)
         assertEquals(natural.leadingDp, fitted.leadingDp, 0.001f)
         assertEquals(natural.trailingDp, fitted.trailingDp, 0.001f)
+    }
+
+    @Test fun longAnnouncementHidesSecondaryBubblesBeforeShrinkingText() {
+        // Short announcement fits alongside secondary bubbles -> keep bubbles visible.
+        val shortAnnouncement = compactTextMediaWings(60f, 35f, 40f, true, 21f)
+        assertFalse(
+            shouldHideSecondaryBubblesForAnnouncement(
+                requested = shortAnnouncement,
+                diameter = 24f,
+                screenWidth = 400f,
+                cameraX = 200f,
+                maxWidthPercent = 80f,
+                leftBubbleExtentDp = 34f,
+                rightBubbleExtentDp = 34f,
+            ),
+        )
+        // Long announcement gets squeezed by secondary bubbles -> hide bubbles first.
+        val longAnnouncement = compactTextMediaWings(60f, 120f, 95f, true, 21f)
+        assertTrue(
+            shouldHideSecondaryBubblesForAnnouncement(
+                requested = longAnnouncement,
+                diameter = 24f,
+                screenWidth = 400f,
+                cameraX = 200f,
+                maxWidthPercent = 80f,
+                leftBubbleExtentDp = 34f,
+                rightBubbleExtentDp = 34f,
+            ),
+        )
+        // No bubbles present -> false.
+        assertFalse(
+            shouldHideSecondaryBubblesForAnnouncement(
+                requested = longAnnouncement,
+                diameter = 24f,
+                screenWidth = 400f,
+                cameraX = 200f,
+                maxWidthPercent = 80f,
+                leftBubbleExtentDp = 0f,
+                rightBubbleExtentDp = 0f,
+            ),
+        )
     }
 
     @Test fun compactWidthCanFillTheStatusBar() {
@@ -428,7 +478,7 @@ class IslandGeometryTest {
 
         val swipeDown = CustomIsland(
             id = "b",
-            main = empty.main.copy(width = 320, height = 160, spanFullIsland = true),
+            main = empty.main.copy(width = 320, height = 160, spanFullIsland = true, autoWidth = false),
             components = listOf(
                 ca.saboor.larpdot.service.CustomIslandComponent(
                     id = "w10",
@@ -448,7 +498,7 @@ class IslandGeometryTest {
         val winged = CustomIsland(
             id = "c",
             left = empty.left.copy(icon = CustomIslandIcon.STAR),
-            main = empty.main.copy(width = 280, height = 140),
+            main = empty.main.copy(width = 280, height = 140, autoWidth = false),
             components = listOf(
                 ca.saboor.larpdot.service.CustomIslandComponent(
                     id = "w20",

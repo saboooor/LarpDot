@@ -5,6 +5,7 @@ import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import java.io.StringReader
+import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.ui.overlay.DEFAULT_ISLAND_PRIORITY_ORDER
 import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
@@ -18,12 +19,18 @@ data class IslandBackupConfig(
     val minimizedMaxWidthPercent: Float = 72f,
     val islandCornerRadius: Float = 36f,
     val islandSquircleEnabled: Boolean = true,
+    val islandBackgroundColorRgb: Int = 0x000000,
+    val islandBackgroundColorMaterialYou: Boolean = false,
+    val musicExpandedBackgroundColor: OverlayPreferences.IslandBackgroundColorSetting =
+        OverlayPreferences.IslandBackgroundColorSetting(),
+    val activityExpandedBackgroundColor: OverlayPreferences.IslandBackgroundColorSetting =
+        OverlayPreferences.IslandBackgroundColorSetting(),
+    val flashlightExpandedBackgroundColor: OverlayPreferences.IslandBackgroundColorSetting =
+        OverlayPreferences.IslandBackgroundColorSetting(),
     val expandedBackgroundOpacity: Float = 1f,
     val backdropBlurEnabled: Boolean = false,
     val backdropBlurRadius: Float = 28f,
     val cameraCoverStyle: OverlayPreferences.CameraCoverStyle = OverlayPreferences.CameraCoverStyle.GRADIENT,
-    val islandFontStyle: OverlayPreferences.IslandFontStyle = OverlayPreferences.IslandFontStyle.DEFAULT,
-    val islandFontWeight: Int = 500,
     val minimizedAlbumArtStyle: OverlayPreferences.AlbumArtStyle = OverlayPreferences.AlbumArtStyle.NESTED,
     val minimizedAlbumArtShape: OverlayPreferences.NestedAlbumArtShape = OverlayPreferences.NestedAlbumArtShape.CIRCLE,
     val minimizedAlbumArtRotation: Float = 0f,
@@ -73,6 +80,11 @@ data class IslandBackupConfig(
     val flashlightBeamAccentColor: Boolean = true,
     val musicPauseTimeoutSeconds: Int = OverlayPreferences.DEFAULT_MUSIC_PAUSE_TIMEOUT_SECONDS,
     val musicQuickSeekSeconds: Int = OverlayPreferences.DEFAULT_MUSIC_QUICK_SEEK_SECONDS,
+    val musicSecondaryBubbleSwipeControl: Boolean = false,
+    val musicAlwaysShowSecondaryInfo: Boolean = false,
+    val musicCollapseRightWing: Boolean = false,
+    val flashlightAlwaysShowSecondaryInfo: Boolean = false,
+    val flashlightCollapseRightWing: Boolean = false,
     val tapToExpand: Boolean = false,
     val hapticsEnabled: Boolean = true,
     val expandedAutoCollapseSeconds: Int = OverlayPreferences.DEFAULT_EXPANDED_AUTO_COLLAPSE_SECONDS,
@@ -85,7 +97,12 @@ data class IslandBackupConfig(
     val hideInLandscape: Boolean = false,
     val hideInDnd: Boolean = false,
     val hideInRelatedApp: Boolean = true,
-    val showSongAnnouncement: Boolean = true,
+    val breadcrumbsEnabled: Boolean = true,
+    val breadcrumbOffsetXDp: Float = 0f,
+    val breadcrumbOffsetYDp: Float = 0f,
+    val rightSwipeFullShadeEnabled: Boolean = false,
+    val wakeOnProximityBlackout: Boolean = false,
+    val songChangeAlertMode: AutoAlertMode = AutoAlertMode.ANNOUNCE,
     val expandedShowTrackInfo: Boolean = true,
     val expandedShowProgress: Boolean = true,
     val expandedShowMainControls: Boolean = true,
@@ -115,23 +132,30 @@ data class IslandBackupConfig(
     val activityPermanentDnd: Boolean = false,
     val activityPermanentBluetooth: Boolean = false,
     val activityPermanentAudioOutput: Boolean = false,
-    val activityAutoExpandLiveUpdates: Boolean = false,
-    val activityAutoExpandLiveUpdatesOnChange: Boolean = false,
-    val activityAutoExpandProgress: Boolean = false,
-    val activityAutoExpandNavigation: Boolean = false,
-    val activityAutoExpandCalls: Boolean = false,
-    val activityAutoExpandTimers: Boolean = false,
-    val activityAutoExpandCharging: Boolean = false,
-    val activityAutoExpandLowBattery: Boolean = false,
-    val activityAutoExpandChargeLimit: Boolean = false,
-    val activityAutoExpandSoundMode: Boolean = false,
-    val activityAutoExpandDnd: Boolean = false,
-    val activityAutoExpandBluetooth: Boolean = false,
-    val activityAutoExpandAudioOutput: Boolean = false,
+    val activityAutoExpandLiveUpdates: AutoAlertMode = AutoAlertMode.ANNOUNCE,
+    val activityAutoExpandLiveUpdatesOnChange: AutoAlertMode = AutoAlertMode.ANNOUNCE,
+    val activityAutoExpandProgress: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandNavigation: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandCalls: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandTimers: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandCharging: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandLowBattery: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandChargeLimit: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandSoundMode: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandDnd: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandBluetooth: AutoAlertMode = AutoAlertMode.OFF,
+    val activityAutoExpandAudioOutput: AutoAlertMode = AutoAlertMode.OFF,
     val activityProgressOutline: Boolean = true,
     val activityHideStatusBarLiveUpdates: Boolean = false,
     val activityMinimizeStatusBarLiveUpdates: Boolean = false,
+    val activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked: Boolean = false,
     val activityUseAppColorForIcons: Boolean = false,
+    val activityButtonBackground: Boolean = NotificationActivitySettings.DEFAULT_ACTIVITY_BUTTON_STYLE.skipBackground,
+    val activityButtonCornerRadius: Float = NotificationActivitySettings.DEFAULT_ACTIVITY_BUTTON_STYLE.cornerRadiusDp,
+    val activityButtonM3Group: Boolean = NotificationActivitySettings.DEFAULT_ACTIVITY_BUTTON_STYLE.material3ButtonGroup,
+    val activityButtonColorMode: OverlayPreferences.ButtonColorMode = NotificationActivitySettings.DEFAULT_ACTIVITY_BUTTON_STYLE.buttonColorMode,
+    val activityAlwaysShowSecondaryInfoIds: Set<String> = emptySet(),
+    val activityCollapseRightWingIds: Set<String> = emptySet(),
     val islandPriorityOrder: List<IslandPriorityItem> = DEFAULT_ISLAND_PRIORITY_ORDER,
     val cutoutManualEnabled: Boolean? = null,
     val cutoutOffsetX: Float? = null,
@@ -148,12 +172,15 @@ object IslandConfigurationBackup {
         OverlayPreferences.setIslandSpacingDp(context, config.islandSpacingDp)
         OverlayPreferences.setIslandCornerRadius(context, config.islandCornerRadius)
         OverlayPreferences.setIslandSquircleEnabled(context, config.islandSquircleEnabled)
+        OverlayPreferences.setIslandBackgroundColorRgb(context, config.islandBackgroundColorRgb)
+        OverlayPreferences.setIslandBackgroundColorMaterialYou(context, config.islandBackgroundColorMaterialYou)
+        OverlayPreferences.setMusicExpandedBackgroundColor(context, config.musicExpandedBackgroundColor)
+        OverlayPreferences.setActivityExpandedBackgroundColor(context, config.activityExpandedBackgroundColor)
+        OverlayPreferences.setFlashlightExpandedBackgroundColor(context, config.flashlightExpandedBackgroundColor)
         OverlayPreferences.setExpandedBackgroundOpacity(context, config.expandedBackgroundOpacity)
         OverlayPreferences.setBackdropBlurEnabled(context, config.backdropBlurEnabled)
         OverlayPreferences.setBackdropBlurRadius(context, config.backdropBlurRadius)
         OverlayPreferences.setCameraCoverStyle(context, config.cameraCoverStyle)
-        OverlayPreferences.setIslandFontStyle(context, config.islandFontStyle)
-        OverlayPreferences.setIslandFontWeight(context, config.islandFontWeight)
         OverlayPreferences.setMinimizedAlbumArtStyle(context, config.minimizedAlbumArtStyle)
         OverlayPreferences.setMinimizedAlbumArtShape(context, config.minimizedAlbumArtShape)
         OverlayPreferences.setMinimizedAlbumArtRotation(context, config.minimizedAlbumArtRotation)
@@ -235,12 +262,15 @@ object IslandConfigurationBackup {
             add("minimizedMaxWidthPercent" to config.minimizedMaxWidthPercent.toString())
             add("islandCornerRadius" to config.islandCornerRadius.toString())
             add("islandSquircleEnabled" to config.islandSquircleEnabled.toString())
+            add("islandBackgroundColorRgb" to (config.islandBackgroundColorRgb and 0xFFFFFF).toString())
+            add("islandBackgroundColorMaterialYou" to config.islandBackgroundColorMaterialYou.toString())
+            add("musicExpandedBackgroundColor" to quote(config.musicExpandedBackgroundColor.serialize()))
+            add("activityExpandedBackgroundColor" to quote(config.activityExpandedBackgroundColor.serialize()))
+            add("flashlightExpandedBackgroundColor" to quote(config.flashlightExpandedBackgroundColor.serialize()))
             add("expandedBackgroundOpacity" to config.expandedBackgroundOpacity.toString())
             add("backdropBlurEnabled" to config.backdropBlurEnabled.toString())
             add("backdropBlurRadius" to config.backdropBlurRadius.toString())
             add("cameraCoverStyle" to quote(config.cameraCoverStyle.name))
-            add("islandFontStyle" to quote(config.islandFontStyle.name))
-            add("islandFontWeight" to config.islandFontWeight.toString())
             add("minimizedAlbumArtStyle" to quote(config.minimizedAlbumArtStyle.name))
             add("minimizedAlbumArtShape" to quote(config.minimizedAlbumArtShape.name))
             add("minimizedAlbumArtRotation" to config.minimizedAlbumArtRotation.toString())
@@ -289,6 +319,11 @@ object IslandConfigurationBackup {
             add("flashlightBeamAccentColor" to config.flashlightBeamAccentColor.toString())
             add("musicPauseTimeoutSeconds" to config.musicPauseTimeoutSeconds.toString())
             add("musicQuickSeekSeconds" to config.musicQuickSeekSeconds.toString())
+            add("musicSecondaryBubbleSwipeControl" to config.musicSecondaryBubbleSwipeControl.toString())
+            add("musicAlwaysShowSecondaryInfo" to config.musicAlwaysShowSecondaryInfo.toString())
+            add("musicCollapseRightWing" to config.musicCollapseRightWing.toString())
+            add("flashlightAlwaysShowSecondaryInfo" to config.flashlightAlwaysShowSecondaryInfo.toString())
+            add("flashlightCollapseRightWing" to config.flashlightCollapseRightWing.toString())
             add("tapToExpand" to config.tapToExpand.toString())
             add("hapticsEnabled" to config.hapticsEnabled.toString())
             add("expandedAutoCollapseSeconds" to config.expandedAutoCollapseSeconds.toString())
@@ -301,7 +336,13 @@ object IslandConfigurationBackup {
             add("hideInLandscape" to config.hideInLandscape.toString())
             add("hideInDnd" to config.hideInDnd.toString())
             add("hideInRelatedApp" to config.hideInRelatedApp.toString())
-            add("showSongAnnouncement" to config.showSongAnnouncement.toString())
+            add("breadcrumbsEnabled" to config.breadcrumbsEnabled.toString())
+            add("breadcrumbOffsetXDp" to config.breadcrumbOffsetXDp.toString())
+            add("breadcrumbOffsetYDp" to config.breadcrumbOffsetYDp.toString())
+            add("rightSwipeFullShadeEnabled" to config.rightSwipeFullShadeEnabled.toString())
+            add("wakeOnProximityBlackout" to config.wakeOnProximityBlackout.toString())
+            add("songChangeAlertMode" to quote(config.songChangeAlertMode.name))
+            add("showSongAnnouncement" to (config.songChangeAlertMode == AutoAlertMode.ANNOUNCE).toString())
             add("expandedShowTrackInfo" to config.expandedShowTrackInfo.toString())
             add("expandedShowProgress" to config.expandedShowProgress.toString())
             add("expandedShowMainControls" to config.expandedShowMainControls.toString())
@@ -331,23 +372,30 @@ object IslandConfigurationBackup {
             add("activityPermanentDnd" to config.activityPermanentDnd.toString())
             add("activityPermanentBluetooth" to config.activityPermanentBluetooth.toString())
             add("activityPermanentAudioOutput" to config.activityPermanentAudioOutput.toString())
-            add("activityAutoExpandLiveUpdates" to config.activityAutoExpandLiveUpdates.toString())
-            add("activityAutoExpandLiveUpdatesOnChange" to config.activityAutoExpandLiveUpdatesOnChange.toString())
-            add("activityAutoExpandProgress" to config.activityAutoExpandProgress.toString())
-            add("activityAutoExpandNavigation" to config.activityAutoExpandNavigation.toString())
-            add("activityAutoExpandCalls" to config.activityAutoExpandCalls.toString())
-            add("activityAutoExpandTimers" to config.activityAutoExpandTimers.toString())
-            add("activityAutoExpandCharging" to config.activityAutoExpandCharging.toString())
-            add("activityAutoExpandLowBattery" to config.activityAutoExpandLowBattery.toString())
-            add("activityAutoExpandChargeLimit" to config.activityAutoExpandChargeLimit.toString())
-            add("activityAutoExpandSoundMode" to config.activityAutoExpandSoundMode.toString())
-            add("activityAutoExpandDnd" to config.activityAutoExpandDnd.toString())
-            add("activityAutoExpandBluetooth" to config.activityAutoExpandBluetooth.toString())
-            add("activityAutoExpandAudioOutput" to config.activityAutoExpandAudioOutput.toString())
+            add("activityAutoExpandLiveUpdates" to quote(config.activityAutoExpandLiveUpdates.name))
+            add("activityAutoExpandLiveUpdatesOnChange" to quote(config.activityAutoExpandLiveUpdatesOnChange.name))
+            add("activityAutoExpandProgress" to quote(config.activityAutoExpandProgress.name))
+            add("activityAutoExpandNavigation" to quote(config.activityAutoExpandNavigation.name))
+            add("activityAutoExpandCalls" to quote(config.activityAutoExpandCalls.name))
+            add("activityAutoExpandTimers" to quote(config.activityAutoExpandTimers.name))
+            add("activityAutoExpandCharging" to quote(config.activityAutoExpandCharging.name))
+            add("activityAutoExpandLowBattery" to quote(config.activityAutoExpandLowBattery.name))
+            add("activityAutoExpandChargeLimit" to quote(config.activityAutoExpandChargeLimit.name))
+            add("activityAutoExpandSoundMode" to quote(config.activityAutoExpandSoundMode.name))
+            add("activityAutoExpandDnd" to quote(config.activityAutoExpandDnd.name))
+            add("activityAutoExpandBluetooth" to quote(config.activityAutoExpandBluetooth.name))
+            add("activityAutoExpandAudioOutput" to quote(config.activityAutoExpandAudioOutput.name))
             add("activityProgressOutline" to config.activityProgressOutline.toString())
             add("activityHideStatusBarLiveUpdates" to config.activityHideStatusBarLiveUpdates.toString())
             add("activityMinimizeStatusBarLiveUpdates" to config.activityMinimizeStatusBarLiveUpdates.toString())
+            add("activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked" to config.activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked.toString())
             add("activityUseAppColorForIcons" to config.activityUseAppColorForIcons.toString())
+            add("activityButtonBackground" to config.activityButtonBackground.toString())
+            add("activityButtonCornerRadius" to config.activityButtonCornerRadius.toString())
+            add("activityButtonM3Group" to config.activityButtonM3Group.toString())
+            add("activityButtonColorMode" to quote(config.activityButtonColorMode.name))
+            add("activityAlwaysShowSecondaryInfoIds" to quote(config.activityAlwaysShowSecondaryInfoIds.sorted().joinToString(",")))
+            add("activityCollapseRightWingIds" to quote(config.activityCollapseRightWingIds.sorted().joinToString(",")))
             add("islandPriorityOrder" to quote(normalizeIslandPriorityOrder(config.islandPriorityOrder).joinToString(",") { it.name }))
             config.cutoutManualEnabled?.let { add("cutoutManualEnabled" to it.toString()) }
             config.cutoutOffsetX?.let { add("cutoutOffsetX" to it.toString()) }
@@ -381,12 +429,22 @@ object IslandConfigurationBackup {
             minimizedMaxWidthPercent = (finiteFloat("minimizedMaxWidthPercent") ?: defaults.minimizedMaxWidthPercent).coerceIn(40f, 100f),
             islandCornerRadius = (finiteFloat("islandCornerRadius") ?: defaults.islandCornerRadius).coerceIn(0f, 100f),
             islandSquircleEnabled = fields["islandSquircleEnabled"]?.toBooleanStrictOrNull() ?: defaults.islandSquircleEnabled,
+            islandBackgroundColorRgb = (fields["islandBackgroundColorRgb"]?.toIntOrNull() ?: defaults.islandBackgroundColorRgb).coerceIn(0x000000, 0xFFFFFF),
+            islandBackgroundColorMaterialYou = fields["islandBackgroundColorMaterialYou"]?.toBooleanStrictOrNull()
+                ?: defaults.islandBackgroundColorMaterialYou,
+            musicExpandedBackgroundColor = fields["musicExpandedBackgroundColor"]
+                ?.let(OverlayPreferences.IslandBackgroundColorSetting::parse)
+                ?: defaults.musicExpandedBackgroundColor,
+            activityExpandedBackgroundColor = fields["activityExpandedBackgroundColor"]
+                ?.let(OverlayPreferences.IslandBackgroundColorSetting::parse)
+                ?: defaults.activityExpandedBackgroundColor,
+            flashlightExpandedBackgroundColor = fields["flashlightExpandedBackgroundColor"]
+                ?.let(OverlayPreferences.IslandBackgroundColorSetting::parse)
+                ?: defaults.flashlightExpandedBackgroundColor,
             expandedBackgroundOpacity = (finiteFloat("expandedBackgroundOpacity") ?: defaults.expandedBackgroundOpacity).coerceIn(0f, 1f),
             backdropBlurEnabled = fields["backdropBlurEnabled"]?.toBooleanStrictOrNull() ?: defaults.backdropBlurEnabled,
             backdropBlurRadius = (finiteFloat("backdropBlurRadius") ?: defaults.backdropBlurRadius).coerceIn(5f, 120f),
             cameraCoverStyle = enumOrDefault(fields["cameraCoverStyle"], defaults.cameraCoverStyle),
-            islandFontStyle = enumOrDefault(fields["islandFontStyle"], defaults.islandFontStyle),
-            islandFontWeight = (fields["islandFontWeight"]?.toIntOrNull() ?: defaults.islandFontWeight).coerceIn(100, 900),
             minimizedAlbumArtStyle = enumOrDefault(fields["minimizedAlbumArtStyle"], defaults.minimizedAlbumArtStyle),
             minimizedAlbumArtShape = enumOrDefault(fields["minimizedAlbumArtShape"], defaults.minimizedAlbumArtShape),
             minimizedAlbumArtRotation = (finiteFloat("minimizedAlbumArtRotation") ?: defaults.minimizedAlbumArtRotation).coerceIn(0f, 360f),
@@ -435,6 +493,16 @@ object IslandConfigurationBackup {
             flashlightBeamAccentColor = fields["flashlightBeamAccentColor"]?.toBooleanStrictOrNull() ?: defaults.flashlightBeamAccentColor,
             musicPauseTimeoutSeconds = (fields["musicPauseTimeoutSeconds"]?.toIntOrNull() ?: defaults.musicPauseTimeoutSeconds).coerceIn(0, 300),
             musicQuickSeekSeconds = (fields["musicQuickSeekSeconds"]?.toIntOrNull() ?: defaults.musicQuickSeekSeconds).coerceIn(5, 60),
+            musicSecondaryBubbleSwipeControl = fields["musicSecondaryBubbleSwipeControl"]?.toBooleanStrictOrNull()
+                ?: defaults.musicSecondaryBubbleSwipeControl,
+            musicAlwaysShowSecondaryInfo = fields["musicAlwaysShowSecondaryInfo"]?.toBooleanStrictOrNull()
+                ?: defaults.musicAlwaysShowSecondaryInfo,
+            musicCollapseRightWing = fields["musicCollapseRightWing"]?.toBooleanStrictOrNull()
+                ?: defaults.musicCollapseRightWing,
+            flashlightAlwaysShowSecondaryInfo = fields["flashlightAlwaysShowSecondaryInfo"]?.toBooleanStrictOrNull()
+                ?: defaults.flashlightAlwaysShowSecondaryInfo,
+            flashlightCollapseRightWing = fields["flashlightCollapseRightWing"]?.toBooleanStrictOrNull()
+                ?: defaults.flashlightCollapseRightWing,
             tapToExpand = fields["tapToExpand"]?.toBooleanStrictOrNull() ?: defaults.tapToExpand,
             hapticsEnabled = fields["hapticsEnabled"]?.toBooleanStrictOrNull() ?: defaults.hapticsEnabled,
             expandedAutoCollapseSeconds = (fields["expandedAutoCollapseSeconds"]?.toIntOrNull()
@@ -449,7 +517,13 @@ object IslandConfigurationBackup {
             hideInLandscape = fields["hideInLandscape"]?.toBooleanStrictOrNull() ?: defaults.hideInLandscape,
             hideInDnd = fields["hideInDnd"]?.toBooleanStrictOrNull() ?: defaults.hideInDnd,
             hideInRelatedApp = fields["hideInRelatedApp"]?.toBooleanStrictOrNull() ?: defaults.hideInRelatedApp,
-            showSongAnnouncement = fields["showSongAnnouncement"]?.toBooleanStrictOrNull() ?: defaults.showSongAnnouncement,
+            breadcrumbsEnabled = fields["breadcrumbsEnabled"]?.toBooleanStrictOrNull() ?: defaults.breadcrumbsEnabled,
+            breadcrumbOffsetXDp = fields["breadcrumbOffsetXDp"]?.toFloatOrNull()?.coerceIn(-30f, 160f) ?: defaults.breadcrumbOffsetXDp,
+            breadcrumbOffsetYDp = fields["breadcrumbOffsetYDp"]?.toFloatOrNull()?.coerceIn(-10f, 60f) ?: defaults.breadcrumbOffsetYDp,
+            rightSwipeFullShadeEnabled = fields["rightSwipeFullShadeEnabled"]?.toBooleanStrictOrNull() ?: defaults.rightSwipeFullShadeEnabled,
+            wakeOnProximityBlackout = fields["wakeOnProximityBlackout"]?.toBooleanStrictOrNull() ?: defaults.wakeOnProximityBlackout,
+            songChangeAlertMode = fields["songChangeAlertMode"]?.let { AutoAlertMode.fromLegacySongPref(it, defaults.songChangeAlertMode) }
+                ?: AutoAlertMode.fromLegacySongPref(fields["showSongAnnouncement"], defaults.songChangeAlertMode),
             expandedShowTrackInfo = fields["expandedShowTrackInfo"]?.toBooleanStrictOrNull() ?: defaults.expandedShowTrackInfo,
             expandedShowProgress = fields["expandedShowProgress"]?.toBooleanStrictOrNull() ?: defaults.expandedShowProgress,
             expandedShowMainControls = fields["expandedShowMainControls"]?.toBooleanStrictOrNull() ?: defaults.expandedShowMainControls,
@@ -480,26 +554,48 @@ object IslandConfigurationBackup {
             activityPermanentDnd = fields["activityPermanentDnd"]?.toBooleanStrictOrNull() ?: defaults.activityPermanentDnd,
             activityPermanentBluetooth = fields["activityPermanentBluetooth"]?.toBooleanStrictOrNull() ?: defaults.activityPermanentBluetooth,
             activityPermanentAudioOutput = fields["activityPermanentAudioOutput"]?.toBooleanStrictOrNull() ?: defaults.activityPermanentAudioOutput,
-            activityAutoExpandLiveUpdates = fields["activityAutoExpandLiveUpdates"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandLiveUpdates,
-            activityAutoExpandLiveUpdatesOnChange = fields["activityAutoExpandLiveUpdatesOnChange"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandLiveUpdatesOnChange,
-            activityAutoExpandProgress = fields["activityAutoExpandProgress"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandProgress,
-            activityAutoExpandNavigation = fields["activityAutoExpandNavigation"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandNavigation,
-            activityAutoExpandCalls = fields["activityAutoExpandCalls"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandCalls,
-            activityAutoExpandTimers = fields["activityAutoExpandTimers"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandTimers,
-            activityAutoExpandCharging = fields["activityAutoExpandCharging"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandCharging,
-            activityAutoExpandLowBattery = fields["activityAutoExpandLowBattery"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandLowBattery,
-            activityAutoExpandChargeLimit = fields["activityAutoExpandChargeLimit"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandChargeLimit,
-            activityAutoExpandSoundMode = fields["activityAutoExpandSoundMode"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandSoundMode,
-            activityAutoExpandDnd = fields["activityAutoExpandDnd"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandDnd,
-            activityAutoExpandBluetooth = fields["activityAutoExpandBluetooth"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandBluetooth,
-            activityAutoExpandAudioOutput = fields["activityAutoExpandAudioOutput"]?.toBooleanStrictOrNull() ?: defaults.activityAutoExpandAudioOutput,
+            activityAutoExpandLiveUpdates = AutoAlertMode.fromName(fields["activityAutoExpandLiveUpdates"], defaults.activityAutoExpandLiveUpdates),
+            activityAutoExpandLiveUpdatesOnChange = AutoAlertMode.fromName(fields["activityAutoExpandLiveUpdatesOnChange"], defaults.activityAutoExpandLiveUpdatesOnChange),
+            activityAutoExpandProgress = AutoAlertMode.fromName(fields["activityAutoExpandProgress"], defaults.activityAutoExpandProgress),
+            activityAutoExpandNavigation = AutoAlertMode.fromName(fields["activityAutoExpandNavigation"], defaults.activityAutoExpandNavigation),
+            activityAutoExpandCalls = AutoAlertMode.fromName(fields["activityAutoExpandCalls"], defaults.activityAutoExpandCalls),
+            activityAutoExpandTimers = AutoAlertMode.fromName(fields["activityAutoExpandTimers"], defaults.activityAutoExpandTimers),
+            activityAutoExpandCharging = AutoAlertMode.fromName(fields["activityAutoExpandCharging"], defaults.activityAutoExpandCharging),
+            activityAutoExpandLowBattery = AutoAlertMode.fromName(fields["activityAutoExpandLowBattery"], defaults.activityAutoExpandLowBattery),
+            activityAutoExpandChargeLimit = AutoAlertMode.fromName(fields["activityAutoExpandChargeLimit"], defaults.activityAutoExpandChargeLimit),
+            activityAutoExpandSoundMode = AutoAlertMode.fromName(fields["activityAutoExpandSoundMode"], defaults.activityAutoExpandSoundMode),
+            activityAutoExpandDnd = AutoAlertMode.fromName(fields["activityAutoExpandDnd"], defaults.activityAutoExpandDnd),
+            activityAutoExpandBluetooth = AutoAlertMode.fromName(fields["activityAutoExpandBluetooth"], defaults.activityAutoExpandBluetooth),
+            activityAutoExpandAudioOutput = AutoAlertMode.fromName(fields["activityAutoExpandAudioOutput"], defaults.activityAutoExpandAudioOutput),
             activityProgressOutline = fields["activityProgressOutline"]?.toBooleanStrictOrNull() ?: defaults.activityProgressOutline,
             activityHideStatusBarLiveUpdates = fields["activityHideStatusBarLiveUpdates"]?.toBooleanStrictOrNull()
                 ?: defaults.activityHideStatusBarLiveUpdates,
             activityMinimizeStatusBarLiveUpdates = fields["activityMinimizeStatusBarLiveUpdates"]?.toBooleanStrictOrNull()
                 ?: defaults.activityMinimizeStatusBarLiveUpdates,
+            activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked =
+                fields["activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked"]?.toBooleanStrictOrNull()
+                    ?: defaults.activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
             activityUseAppColorForIcons = fields["activityUseAppColorForIcons"]?.toBooleanStrictOrNull()
                 ?: defaults.activityUseAppColorForIcons,
+            activityButtonBackground = fields["activityButtonBackground"]?.toBooleanStrictOrNull()
+                ?: defaults.activityButtonBackground,
+            activityButtonCornerRadius = fields["activityButtonCornerRadius"]?.toFloatOrNull()?.coerceIn(0f, 32f)
+                ?: defaults.activityButtonCornerRadius,
+            activityButtonM3Group = fields["activityButtonM3Group"]?.toBooleanStrictOrNull()
+                ?: defaults.activityButtonM3Group,
+            activityButtonColorMode = enumOrDefault(fields["activityButtonColorMode"], defaults.activityButtonColorMode),
+            activityAlwaysShowSecondaryInfoIds = fields["activityAlwaysShowSecondaryInfoIds"]
+                ?.split(",")
+                ?.map(String::trim)
+                ?.filter(String::isNotEmpty)
+                ?.toSet()
+                ?: defaults.activityAlwaysShowSecondaryInfoIds,
+            activityCollapseRightWingIds = fields["activityCollapseRightWingIds"]
+                ?.split(",")
+                ?.map(String::trim)
+                ?.filter(String::isNotEmpty)
+                ?.toSet()
+                ?: defaults.activityCollapseRightWingIds,
             islandPriorityOrder = parsedPriority,
             cutoutManualEnabled = fields["cutoutManualEnabled"]?.toBooleanStrictOrNull(),
             cutoutOffsetX = finiteFloat("cutoutOffsetX"),
@@ -550,12 +646,15 @@ object IslandConfigurationBackup {
             minimizedMaxWidthPercent = OverlayPreferences.minimizedMaxWidthPercent.value,
             islandCornerRadius = OverlayPreferences.islandCornerRadius.value,
             islandSquircleEnabled = OverlayPreferences.islandSquircleEnabled.value,
+            islandBackgroundColorRgb = OverlayPreferences.islandBackgroundColorRgb.value,
+            islandBackgroundColorMaterialYou = OverlayPreferences.islandBackgroundColorMaterialYou.value,
+            musicExpandedBackgroundColor = OverlayPreferences.getMusicExpandedBackgroundColor(context),
+            activityExpandedBackgroundColor = OverlayPreferences.getActivityExpandedBackgroundColor(context),
+            flashlightExpandedBackgroundColor = OverlayPreferences.getFlashlightExpandedBackgroundColor(context),
             expandedBackgroundOpacity = OverlayPreferences.expandedBackgroundOpacity.value,
             backdropBlurEnabled = OverlayPreferences.backdropBlurEnabled.value,
             backdropBlurRadius = OverlayPreferences.backdropBlurRadius.value,
             cameraCoverStyle = OverlayPreferences.getCameraCoverStyle(context),
-            islandFontStyle = OverlayPreferences.getIslandFontStyle(context),
-            islandFontWeight = OverlayPreferences.islandFontWeightFlow.value,
             minimizedAlbumArtStyle = OverlayPreferences.getMinimizedAlbumArtStyle(context),
             minimizedAlbumArtShape = OverlayPreferences.getMinimizedAlbumArtShape(context),
             minimizedAlbumArtRotation = OverlayPreferences.getMinimizedAlbumArtRotation(context),
@@ -604,6 +703,11 @@ object IslandConfigurationBackup {
             flashlightBeamAccentColor = OverlayPreferences.isFlashlightBeamAccentColorEnabled(context),
             musicPauseTimeoutSeconds = OverlayPreferences.getMusicPauseTimeoutSeconds(context),
             musicQuickSeekSeconds = OverlayPreferences.getMusicQuickSeekSeconds(context),
+            musicSecondaryBubbleSwipeControl = OverlayPreferences.isMusicSecondaryBubbleSwipeControlEnabled(context),
+            musicAlwaysShowSecondaryInfo = OverlayPreferences.isMusicAlwaysShowSecondaryInfoEnabled(context),
+            musicCollapseRightWing = OverlayPreferences.isMusicCollapseRightWingEnabled(context),
+            flashlightAlwaysShowSecondaryInfo = OverlayPreferences.isFlashlightAlwaysShowSecondaryInfoEnabled(context),
+            flashlightCollapseRightWing = OverlayPreferences.isFlashlightCollapseRightWingEnabled(context),
             tapToExpand = OverlayPreferences.isTapToExpandEnabled(context),
             hapticsEnabled = OverlayPreferences.isHapticsEnabled(context),
             expandedAutoCollapseSeconds = OverlayPreferences.getExpandedAutoCollapseSeconds(context),
@@ -616,7 +720,12 @@ object IslandConfigurationBackup {
             hideInLandscape = OverlayPreferences.isHideInLandscapeEnabled(context),
             hideInDnd = OverlayPreferences.isHideInDndEnabled(context),
             hideInRelatedApp = OverlayPreferences.isHideInRelatedAppEnabled(context),
-            showSongAnnouncement = OverlayPreferences.isShowSongAnnouncementEnabled(context),
+            breadcrumbsEnabled = OverlayPreferences.isBreadcrumbsEnabled(context),
+            breadcrumbOffsetXDp = OverlayPreferences.getBreadcrumbOffsetXDp(context),
+            breadcrumbOffsetYDp = OverlayPreferences.getBreadcrumbOffsetYDp(context),
+            rightSwipeFullShadeEnabled = OverlayPreferences.isRightSwipeFullShadeEnabled(context),
+            wakeOnProximityBlackout = OverlayPreferences.isWakeOnProximityBlackoutEnabled(context),
+            songChangeAlertMode = OverlayPreferences.getSongChangeAlertMode(context),
             expandedShowTrackInfo = expandedVisibility.trackInfo,
             expandedShowProgress = expandedVisibility.progress,
             expandedShowMainControls = expandedVisibility.mainControls,
@@ -662,7 +771,14 @@ object IslandConfigurationBackup {
             activityProgressOutline = activities.progressOutline,
             activityHideStatusBarLiveUpdates = activities.hideStatusBarLiveUpdates,
             activityMinimizeStatusBarLiveUpdates = activities.minimizeStatusBarLiveUpdates,
+            activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked = activities.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
             activityUseAppColorForIcons = activities.useAppColorForIcons,
+            activityButtonBackground = activities.buttonStyle.skipBackground,
+            activityButtonCornerRadius = activities.buttonStyle.cornerRadiusDp,
+            activityButtonM3Group = activities.buttonStyle.material3ButtonGroup,
+            activityButtonColorMode = activities.buttonStyle.buttonColorMode,
+            activityAlwaysShowSecondaryInfoIds = activities.alwaysShowSecondaryInfoIds,
+            activityCollapseRightWingIds = activities.collapseRightWingIds,
             islandPriorityOrder = OverlayPreferences.getIslandPriorityOrder(context),
             cutoutManualEnabled = cutout.isManualEnabled,
             cutoutOffsetX = cutout.offsetX,
@@ -677,6 +793,11 @@ object IslandConfigurationBackup {
         OverlayPreferences.setMinimizedMaxWidthPercent(context, config.minimizedMaxWidthPercent)
         OverlayPreferences.setMusicPauseTimeoutSeconds(context, config.musicPauseTimeoutSeconds)
         OverlayPreferences.setMusicQuickSeekSeconds(context, config.musicQuickSeekSeconds)
+        OverlayPreferences.setMusicSecondaryBubbleSwipeControlEnabled(context, config.musicSecondaryBubbleSwipeControl)
+        OverlayPreferences.setMusicAlwaysShowSecondaryInfoEnabled(context, config.musicAlwaysShowSecondaryInfo)
+        OverlayPreferences.setMusicCollapseRightWingEnabled(context, config.musicCollapseRightWing)
+        OverlayPreferences.setFlashlightAlwaysShowSecondaryInfoEnabled(context, config.flashlightAlwaysShowSecondaryInfo)
+        OverlayPreferences.setFlashlightCollapseRightWingEnabled(context, config.flashlightCollapseRightWing)
         OverlayPreferences.setTapToExpandEnabled(context, config.tapToExpand)
         OverlayPreferences.setHapticsEnabled(context, config.hapticsEnabled)
         OverlayPreferences.setExpandedAutoCollapseSeconds(context, config.expandedAutoCollapseSeconds)
@@ -689,7 +810,12 @@ object IslandConfigurationBackup {
         OverlayPreferences.setHideInLandscapeEnabled(context, config.hideInLandscape)
         OverlayPreferences.setHideInDndEnabled(context, config.hideInDnd)
         OverlayPreferences.setHideInRelatedAppEnabled(context, config.hideInRelatedApp)
-        OverlayPreferences.setShowSongAnnouncementEnabled(context, config.showSongAnnouncement)
+        OverlayPreferences.setBreadcrumbsEnabled(context, config.breadcrumbsEnabled)
+        OverlayPreferences.setBreadcrumbOffsetXDp(context, config.breadcrumbOffsetXDp)
+        OverlayPreferences.setBreadcrumbOffsetYDp(context, config.breadcrumbOffsetYDp)
+        OverlayPreferences.setRightSwipeFullShadeEnabled(context, config.rightSwipeFullShadeEnabled)
+        OverlayPreferences.setWakeOnProximityBlackoutEnabled(context, config.wakeOnProximityBlackout)
+        OverlayPreferences.setSongChangeAlertMode(context, config.songChangeAlertMode)
         OverlayPreferences.setExpandedElementVisibility(
             context,
             OverlayPreferences.ExpandedElementVisibility(
@@ -743,7 +869,16 @@ object IslandConfigurationBackup {
                 progressOutline = config.activityProgressOutline,
                 hideStatusBarLiveUpdates = config.activityHideStatusBarLiveUpdates,
                 minimizeStatusBarLiveUpdates = config.activityMinimizeStatusBarLiveUpdates,
+                minimizeStatusBarLiveUpdatesOnlyWhenUnlocked = config.activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
                 useAppColorForIcons = config.activityUseAppColorForIcons,
+                buttonStyle = OverlayPreferences.PlaybackControlsStyle(
+                    skipBackground = config.activityButtonBackground,
+                    cornerRadiusDp = config.activityButtonCornerRadius.coerceIn(0f, 32f),
+                    material3ButtonGroup = config.activityButtonM3Group,
+                    buttonColorMode = config.activityButtonColorMode,
+                ),
+                alwaysShowSecondaryInfoIds = config.activityAlwaysShowSecondaryInfoIds,
+                collapseRightWingIds = config.activityCollapseRightWingIds,
             ),
         )
         OverlayPreferences.setIslandPriorityOrder(context, config.islandPriorityOrder)

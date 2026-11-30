@@ -7,11 +7,13 @@ import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.service.AutoExpandAlertQueue
 import ca.saboor.larpdot.service.isPermanentShortTermAlert
 import ca.saboor.larpdot.service.resolveFriendlyBluetoothName
 import ca.saboor.larpdot.service.autoExpandActivitySignature
+import ca.saboor.larpdot.service.selectAutoAnnounceActivities
 import ca.saboor.larpdot.service.selectAutoExpandActivities
 import ca.saboor.larpdot.service.selectAutoExpandActivity
 import org.junit.Assert.assertEquals
@@ -385,7 +387,8 @@ class NotificationActivityContentTest {
         val span = formatted.spanStyles[0]
         assertEquals(2, span.start)
         assertEquals(3, span.end)
-        assertEquals(9.5.sp, span.item.fontSize)
+        assertEquals(11.sp, span.item.fontSize)
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Bold, span.item.fontWeight)
 
         val nonPercent = formatCompactStatus("15 min")
         assertEquals("15 min", nonPercent.text)
@@ -512,11 +515,16 @@ class NotificationActivityContentTest {
         )
 
         // Per-activity auto-expand triggers only for enabled activities
-        val btOnly = NotificationActivitySettings(autoExpandBluetooth = true)
+        val btOnly = NotificationActivitySettings(autoExpandBluetooth = AutoAlertMode.EXPAND)
         assertEquals(bt, selectAutoExpandActivity(listOf(bt, charging), emptyMap(), btOnly) { false })
 
+        // Announce mode triggers announce selector, not expand selector
+        val btAnnounce = NotificationActivitySettings(autoExpandBluetooth = AutoAlertMode.ANNOUNCE)
+        assertEquals(null, selectAutoExpandActivity(listOf(bt), emptyMap(), btAnnounce) { false })
+        assertEquals(listOf(bt), selectAutoAnnounceActivities(listOf(bt, charging), emptyMap(), btAnnounce) { false })
+
         // Charge limit uses its own auto-expand flag distinct from Charging
-        val chargeLimitOnly = NotificationActivitySettings(autoExpandChargeLimit = true)
+        val chargeLimitOnly = NotificationActivitySettings(autoExpandChargeLimit = AutoAlertMode.EXPAND)
         assertEquals(
             chargeLimit,
             selectAutoExpandActivity(listOf(charging, chargeLimit), emptyMap(), chargeLimitOnly) { false },
@@ -528,7 +536,7 @@ class NotificationActivityContentTest {
             selectAutoExpandActivity(
                 listOf(charging.copy(text = "52%")),
                 mapOf("system_battery_charging" to "Charging"),
-                NotificationActivitySettings(autoExpandCharging = true),
+                NotificationActivitySettings(autoExpandCharging = AutoAlertMode.EXPAND),
             ) { false },
         )
 
@@ -538,12 +546,12 @@ class NotificationActivityContentTest {
             selectAutoExpandActivity(
                 listOf(soundSilent),
                 mapOf("system_sound_mode" to "Ring Mode"),
-                NotificationActivitySettings(autoExpandSoundMode = true),
+                NotificationActivitySettings(autoExpandSoundMode = AutoAlertMode.EXPAND),
             ) { false },
         )
 
         // Ongoing live activities (e.g. Navigation) auto-expand on start, not on subsequent updates
-        val navSettings = NotificationActivitySettings(autoExpandNavigation = true)
+        val navSettings = NotificationActivitySettings(autoExpandNavigation = AutoAlertMode.EXPAND)
         assertEquals(nav, selectAutoExpandActivity(listOf(nav), emptyMap(), navSettings) { false })
         assertEquals(
             null,
@@ -554,9 +562,19 @@ class NotificationActivityContentTest {
             ) { false },
         )
 
-        // Live Updates support separate start and on-update auto-expand options
-        val liveStartOnly = NotificationActivitySettings(autoExpandLiveUpdates = true)
-        val liveUpdatesOnChange = NotificationActivitySettings(autoExpandLiveUpdatesOnChange = true)
+        // Live Updates support separate start and on-update alert modes
+        val liveStartOnly = NotificationActivitySettings(
+            autoExpandLiveUpdates = AutoAlertMode.EXPAND,
+            autoExpandLiveUpdatesOnChange = AutoAlertMode.OFF,
+        )
+        val liveUpdatesOnChange = NotificationActivitySettings(
+            autoExpandLiveUpdates = AutoAlertMode.OFF,
+            autoExpandLiveUpdatesOnChange = AutoAlertMode.EXPAND,
+        )
+        val liveAnnounceOnChange = NotificationActivitySettings(
+            autoExpandLiveUpdates = AutoAlertMode.OFF,
+            autoExpandLiveUpdatesOnChange = AutoAlertMode.ANNOUNCE,
+        )
         val liveSig = autoExpandActivitySignature(liveUpdate)
         val liveChanged = liveUpdate.copy(title = "Driver on the way", shortCriticalText = "5 min")
         val liveProgressOnly = liveUpdate.copy(progress = 60, progressMax = 100)
@@ -565,6 +583,7 @@ class NotificationActivityContentTest {
         assertEquals(null, selectAutoExpandActivity(listOf(liveUpdate), emptyMap(), liveUpdatesOnChange) { false })
         assertEquals(liveChanged, selectAutoExpandActivity(listOf(liveChanged), mapOf(liveUpdate.key to liveSig), liveUpdatesOnChange) { false })
         assertEquals(null, selectAutoExpandActivity(listOf(liveProgressOnly), mapOf(liveUpdate.key to liveSig), liveUpdatesOnChange) { false })
+        assertEquals(listOf(liveChanged), selectAutoAnnounceActivities(listOf(liveChanged), mapOf(liveUpdate.key to liveSig), liveAnnounceOnChange) { false })
 
         // Permanent short-term detection respects per-alert pin flags
         val pinnedSettings = NotificationActivitySettings(permanentCharging = true, permanentBluetooth = false)
@@ -573,9 +592,9 @@ class NotificationActivityContentTest {
 
         // Simultaneous alerts are returned in chronological order so later ones can queue cleanly
         val allThree = NotificationActivitySettings(
-            autoExpandBluetooth = true,
-            autoExpandSoundMode = true,
-            autoExpandCharging = true,
+            autoExpandBluetooth = AutoAlertMode.EXPAND,
+            autoExpandSoundMode = AutoAlertMode.EXPAND,
+            autoExpandCharging = AutoAlertMode.EXPAND,
         )
         val ordered = selectAutoExpandActivities(
             activities = listOf(charging, bt, soundRing),
@@ -683,7 +702,7 @@ class NotificationActivityContentTest {
             selectAutoExpandActivity(
                 listOf(dndOff),
                 mapOf("system_dnd" to "Do Not Disturb"),
-                NotificationActivitySettings(autoExpandDnd = true),
+                NotificationActivitySettings(autoExpandDnd = AutoAlertMode.EXPAND),
             ) { false },
         )
     }

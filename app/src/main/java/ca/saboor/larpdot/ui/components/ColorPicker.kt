@@ -184,6 +184,7 @@ internal fun LarpColorPickerContent(
     selection: CustomIslandColor,
     onSelectionChange: (CustomIslandColor) -> Unit,
     supportsDynamicModes: Boolean = true,
+    materialYouColor: Color = MaterialTheme.colorScheme.primary,
     dominantColor: Color? = null,
     dominantLabel: String = "App Color",
     onPickFromScreen: (() -> Unit)? = null,
@@ -195,7 +196,7 @@ internal fun LarpColorPickerContent(
     val materialPrimary = MaterialTheme.colorScheme.primary
     val materialSecondary = MaterialTheme.colorScheme.secondary
     val materialTertiary = MaterialTheme.colorScheme.tertiary
-    val resolvedColor = resolveCustomIslandColor(selection, materialPrimary, dominantColor)
+    val resolvedColor = resolveCustomIslandColor(selection, materialYouColor, dominantColor)
     val resolvedRgb = resolvedColor.toRgbInt()
 
     var internalHsv by remember { mutableStateOf(HsvColor.fromRgb(resolvedRgb)) }
@@ -228,17 +229,17 @@ internal fun LarpColorPickerContent(
         ) {
             ColorOptionChip(
                 label = "Material You",
-                swatchColor = materialPrimary,
+                swatchColor = materialYouColor,
                 selected = if (supportsDynamicModes) {
                     selection.mode == CustomColorMode.MATERIAL_YOU
                 } else {
-                    resolvedRgb == materialPrimary.toRgbInt()
+                    resolvedRgb == materialYouColor.toRgbInt()
                 },
                 onClick = {
                     if (supportsDynamicModes) {
                         onSelectionChange(selection.copy(mode = CustomColorMode.MATERIAL_YOU))
                     } else {
-                        selectFixedRgb(materialPrimary.toRgbInt())
+                        selectFixedRgb(materialYouColor.toRgbInt())
                     }
                 },
             )
@@ -284,8 +285,9 @@ internal fun LarpColorPickerContent(
         }
 
         // Preset color swatches (including Material You secondary/tertiary + standard palette)
-        val presets = remember(materialPrimary, materialSecondary, materialTertiary, dominantColor) {
+        val presets = remember(materialYouColor, materialPrimary, materialSecondary, materialTertiary, dominantColor) {
             buildList {
+                add(materialYouColor.toRgbInt())
                 add(materialPrimary.toRgbInt())
                 add(materialSecondary.toRgbInt())
                 add(materialTertiary.toRgbInt())
@@ -403,13 +405,13 @@ internal fun LarpColorPickerDialog(
     title: String,
     initial: CustomIslandColor,
     supportsDynamicModes: Boolean = true,
+    materialYouColor: Color = MaterialTheme.colorScheme.primary,
     dominantColor: Color? = null,
     dominantLabel: String = "App Color",
     onDismiss: () -> Unit,
     onConfirm: (CustomIslandColor) -> Unit,
 ) {
     val activity = LocalActivity.current
-    val materialPrimary = MaterialTheme.colorScheme.primary
     var draft by remember(initial) { mutableStateOf(initial) }
     var captureRequested by remember { mutableStateOf(false) }
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -429,7 +431,7 @@ internal fun LarpColorPickerDialog(
 
     val activeScreenCapture = capturedBitmap
     if (activeScreenCapture != null) {
-        val currentRgb = resolveCustomIslandColor(draft, materialPrimary, dominantColor).toRgbInt()
+        val currentRgb = resolveCustomIslandColor(draft, materialYouColor, dominantColor).toRgbInt()
         ScreenColorPickerOverlay(
             bitmap = activeScreenCapture,
             initialRgb = currentRgb,
@@ -463,6 +465,7 @@ internal fun LarpColorPickerDialog(
                     selection = draft,
                     onSelectionChange = { draft = it },
                     supportsDynamicModes = supportsDynamicModes,
+                    materialYouColor = materialYouColor,
                     dominantColor = dominantColor,
                     dominantLabel = dominantLabel,
                     onPickFromScreen = { captureRequested = true },
@@ -485,11 +488,12 @@ internal fun LarpColorPickerButton(
     onSelectionChange: (CustomIslandColor) -> Unit,
     modifier: Modifier = Modifier,
     supportsDynamicModes: Boolean = true,
+    materialYouColor: Color = MaterialTheme.colorScheme.primary,
     dominantColor: Color? = null,
     dominantLabel: String = "App Color",
 ) {
     var open by remember { mutableStateOf(false) }
-    val resolvedColor = resolveCustomIslandColor(selection, MaterialTheme.colorScheme.primary, dominantColor)
+    val resolvedColor = resolveCustomIslandColor(selection, materialYouColor, dominantColor)
     val summary = when {
         supportsDynamicModes && selection.mode == CustomColorMode.MATERIAL_YOU -> "Material You"
         supportsDynamicModes && selection.mode == CustomColorMode.DOMINANT -> dominantLabel
@@ -517,6 +521,7 @@ internal fun LarpColorPickerButton(
             title = label,
             initial = selection,
             supportsDynamicModes = supportsDynamicModes,
+            materialYouColor = materialYouColor,
             dominantColor = dominantColor,
             dominantLabel = dominantLabel,
             onDismiss = { open = false },

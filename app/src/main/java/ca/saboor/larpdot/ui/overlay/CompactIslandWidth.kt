@@ -1,6 +1,5 @@
 package ca.saboor.larpdot.ui.overlay
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -11,7 +10,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
 
@@ -37,24 +35,20 @@ internal fun secondaryMusicRightInfoExtent(
         compactTimestampWidthSample(mediaInfo.durationMs, timestamp)
     } else mediaInfo.title
     val textMeasurer = rememberTextMeasurer()
-    val size = textMeasurer.measure(sample, MaterialTheme.typography.labelMedium, softWrap = false, maxLines = 1).size
-    return with(LocalDensity.current) { size.width.toDp().coerceAtMost(96.dp) }
+    val size = textMeasurer.measure(sample, compactMusicWingTextStyle(), softWrap = false, maxLines = 1).size
+    return with(LocalDensity.current) { (size.width.toDp() + 2.dp).coerceAtMost(96.dp) }
 }
 
 @Composable
-internal fun configuredCompactMediaWings(
+internal fun rememberRequestedCompactMediaWings(
     mediaInfo: MediaTrackInfo,
     extraWidthDp: Float,
     showTitle: Boolean,
     announcing: Boolean,
     visualizerWidthDp: Float,
     cameraDiameterDp: Float,
-    cameraCenterXPx: Float,
     landscape: Boolean,
-    leadingBubbleExtentDp: Float = 0f,
-    trailingBubbleExtentDp: Float = 0f,
-    hasRightWingContent: Boolean = true,
-    hasRightBubble: Boolean = false,
+    collapseRightWing: Boolean = false,
 ): CompactMediaWings {
     val albumArtStyle by OverlayPreferences.minimizedAlbumArtStyleFlow.collectAsState()
     val showProgressRing by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
@@ -62,7 +56,7 @@ internal fun configuredCompactMediaWings(
     val rightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()
     val density = LocalDensity.current.density
     val textMeasurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelMedium
+    val labelStyle = compactMusicWingTextStyle()
     val hasTitleSide = leftSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE ||
         rightSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE
     val hasArtSide = leftSide == OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART ||
@@ -79,17 +73,39 @@ internal fun configuredCompactMediaWings(
         ).size.width / density + 8f
     }
 
-    fun textWidth(text: String): Float {
-        val textStyle = if (announcing) labelStyle.copy(
-            fontSize = 13.sp,
-            fontWeight = labelStyle.fontWeight,
-        ) else labelStyle
-        return textMeasurer.measure(
-            AnnotatedString(text), style = textStyle, softWrap = false, maxLines = 1,
-        ).size.width / density
+    fun textWidth(text: String): Float = textMeasurer.measure(
+        AnnotatedString(text), style = labelStyle, softWrap = false, maxLines = 1,
+    ).size.width / density + 1f
+
+    if (!landscape && !announcing && collapseRightWing) {
+        val thickness = cameraDiameterDp.dp
+        val leftLeadingDp = when (leftSide) {
+            OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART ->
+                compactMediaBaseExtraDp(
+                    albumArtStyle,
+                    thickness,
+                    showProgressRing && mediaInfo.hasMedia,
+                    compactRadialGaugeExtraDp(thickness),
+                ).value / 2f
+            OverlayPreferences.MinimizedMusicSideContent.VISUALIZER ->
+                if (visualizerWidthDp > 0f) visualizerWidthDp + 8f else 24f
+            OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE -> {
+                val base = compactMediaBaseExtraDp(OverlayPreferences.AlbumArtStyle.NESTED, thickness, false).value
+                compactTextMediaWings(
+                    baseExtraDp = base,
+                    titleWidthDp = textWidth(mediaInfo.title),
+                    artistWidthDp = 0f,
+                    announcing = false,
+                ).leadingDp
+            }
+            OverlayPreferences.MinimizedMusicSideContent.TIME_LEFT,
+            OverlayPreferences.MinimizedMusicSideContent.TIME_ELAPSED,
+            -> sideTimestampWidth(leftSide).coerceAtLeast(24f)
+        }
+        return CompactMediaWings(leadingDp = leftLeadingDp, trailingDp = 0f)
     }
 
-    val requested = if (!landscape && announcing) {
+    return if (!landscape && announcing) {
         val thickness = cameraDiameterDp.dp
         val nestedArtworkSize = compactNestedArtworkSize(thickness)
         val renderedArtworkSize = if (showProgressRing && mediaInfo.hasMedia && mediaInfo.durationMs > 0L) {
@@ -151,12 +167,112 @@ internal fun configuredCompactMediaWings(
         val artExtra = if (hasArtSide) extraWidthDp else maxOf(48f, timeExtraWidth)
         compactMediaWings(maxOf(artExtra, timeExtraWidth), if (hasVisualizerSide) visualizerWidthDp else 0f)
     }
+}
+
+@Composable
+internal fun shouldHideSecondaryBubblesForAnnouncement(
+    requested: CompactMediaWings,
+    cameraDiameterDp: Float,
+    cameraCenterXPx: Float,
+    leadingBubbleExtentDp: Float,
+    trailingBubbleExtentDp: Float,
+): Boolean {
+    val percent by OverlayPreferences.minimizedMaxWidthPercent.collectAsState()
+    val density = LocalDensity.current.density
+    val screenWidth = LocalView.current.width.takeIf { it > 0 }?.let { it / density }
+        ?: LocalConfiguration.current.screenWidthDp.toFloat()
+    return shouldHideSecondaryBubblesForAnnouncement(
+        requested = requested,
+        diameter = cameraDiameterDp,
+        screenWidth = screenWidth,
+        cameraX = cameraCenterXPx / density,
+        maxWidthPercent = percent,
+        leftBubbleExtentDp = leadingBubbleExtentDp,
+        rightBubbleExtentDp = trailingBubbleExtentDp,
+    )
+}
+
+@Composable
+internal fun configuredCompactMediaWings(
+    mediaInfo: MediaTrackInfo,
+    extraWidthDp: Float,
+    showTitle: Boolean,
+    announcing: Boolean,
+    visualizerWidthDp: Float,
+    cameraDiameterDp: Float,
+    cameraCenterXPx: Float,
+    landscape: Boolean,
+    leadingBubbleExtentDp: Float = 0f,
+    trailingBubbleExtentDp: Float = 0f,
+    hasRightWingContent: Boolean = true,
+    hasRightBubble: Boolean = false,
+    requestedWings: CompactMediaWings? = null,
+    fitSymmetrically: Boolean = true,
+): CompactMediaWings {
+    val collapseRightWing = !landscape && !announcing && !hasRightWingContent && hasRightBubble
+    val requested = if (collapseRightWing) {
+        rememberRequestedCompactMediaWings(
+            mediaInfo = mediaInfo,
+            extraWidthDp = extraWidthDp,
+            showTitle = showTitle,
+            announcing = false,
+            visualizerWidthDp = visualizerWidthDp,
+            cameraDiameterDp = cameraDiameterDp,
+            landscape = false,
+            collapseRightWing = true,
+        )
+    } else {
+        requestedWings ?: rememberRequestedCompactMediaWings(
+            mediaInfo = mediaInfo,
+            extraWidthDp = extraWidthDp,
+            showTitle = showTitle,
+            announcing = announcing,
+            visualizerWidthDp = visualizerWidthDp,
+            cameraDiameterDp = cameraDiameterDp,
+            landscape = landscape,
+        )
+    }
     if (landscape) return requested
     val adjusted = collapseEmptyTrailingWing(requested, hasRightWingContent, hasRightBubble)
     return rememberFittedCompactWings(
         adjusted, cameraDiameterDp, cameraCenterXPx,
         leadingBubbleExtentDp, trailingBubbleExtentDp,
-        symmetric = !announcing && (hasRightWingContent || !hasRightBubble),
+        symmetric = fitSymmetrically && !announcing && (hasRightWingContent || !hasRightBubble),
+    )
+}
+
+@Composable
+internal fun rememberAnnouncementCompactWings(
+    title: String,
+    subtitle: String,
+    cameraDiameterDp: Float,
+    leadingChromeDp: Float,
+    trailingChromeDp: Float,
+    baseExtraDp: Float,
+): CompactMediaWings {
+    val density = LocalDensity.current.density
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = compactMusicWingTextStyle()
+    fun measureWidthDp(text: String): Float {
+        if (text.isBlank()) return 0f
+        return textMeasurer.measure(
+            AnnotatedString(text),
+            style = labelStyle,
+            softWrap = false,
+            maxLines = 1,
+        ).size.width / density + 1f
+    }
+    val endInset = (cameraDiameterDp / 3f).coerceAtLeast(8f)
+    val titleW = measureWidthDp(title)
+    val subtitleW = measureWidthDp(subtitle)
+    return compactTextMediaWings(
+        baseExtraDp = baseExtraDp,
+        titleWidthDp = titleW,
+        artistWidthDp = subtitleW,
+        announcing = true,
+        announcementArtWidthDp = if (leadingChromeDp > 0f) leadingChromeDp + endInset + 4f else endInset,
+        announcementVisualizerWidthDp = if (trailingChromeDp > 0f) trailingChromeDp + 4f else 0f,
+        announcementEndInsetDp = endInset,
     )
 }
 

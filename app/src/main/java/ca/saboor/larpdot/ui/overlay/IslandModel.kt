@@ -58,6 +58,43 @@ internal fun nextSecondaryMiniPillState(
     else -> null
 }
 
+/** True when horizontal swipes on a secondary bubble should skip music tracks instead of toggling mini-pill info. */
+internal fun shouldUseMusicSwipeOnSecondaryBubble(
+    type: IslandType,
+    isMusicActive: Boolean,
+    overrideEnabled: Boolean,
+): Boolean = type == IslandType.MEDIA && isMusicActive && overrideEnabled
+
+/** True when the user configured this island to always display its right-side info in a secondary bubble. */
+internal fun isSlotAlwaysShowingSecondaryInfo(
+    slot: IslandSlot,
+    activity: ca.saboor.larpdot.notification.NotificationActivityInfo?,
+    customIsland: ca.saboor.larpdot.service.CustomIsland?,
+    musicAlwaysShow: Boolean,
+    flashlightAlwaysShow: Boolean,
+    activitySettings: ca.saboor.larpdot.notification.NotificationActivitySettings,
+): Boolean = when (slot.type) {
+    IslandType.MEDIA -> musicAlwaysShow
+    IslandType.FLASHLIGHT -> flashlightAlwaysShow
+    IslandType.NOTIFICATION_ACTIVITY -> activity != null && activitySettings.alwaysShowsSecondaryInfo(activity)
+    IslandType.CUSTOM -> customIsland?.alwaysShowSecondaryInfo == true
+}
+
+/** True when this island's right-wing content is considered non-essential and may collapse for secondary bubbles. */
+internal fun isIslandRightWingCollapsible(
+    type: IslandType,
+    activity: ca.saboor.larpdot.notification.NotificationActivityInfo?,
+    customIsland: ca.saboor.larpdot.service.CustomIsland?,
+    musicCollapseRightWing: Boolean,
+    flashlightCollapseRightWing: Boolean,
+    activitySettings: ca.saboor.larpdot.notification.NotificationActivitySettings,
+): Boolean = when (type) {
+    IslandType.MEDIA -> musicCollapseRightWing
+    IslandType.FLASHLIGHT -> flashlightCollapseRightWing
+    IslandType.NOTIFICATION_ACTIVITY -> activity != null && activitySettings.collapsesRightWing(activity)
+    IslandType.CUSTOM -> customIsland?.collapseRightWing == true
+}
+
 /** Observe without consuming events, so buttons, sliders and swipes keep their own gestures. */
 @Composable
 internal fun rememberIslandPressFeedback(

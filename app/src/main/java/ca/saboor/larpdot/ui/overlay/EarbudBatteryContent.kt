@@ -40,25 +40,49 @@ internal fun CompactEarbudBatteryContent(
     centerGap: Dp,
     isLandscape: Boolean,
     modifier: Modifier = Modifier,
+    trailingWingFraction: Float = 0.5f,
     leftAnchor: IslandElementAnchor? = null,
     rightAnchor: IslandElementAnchor? = null,
+    announcement: CompactAnnouncementText? = null,
 ) {
     val diameter = compactBatteryRingDiameter(thickness)
+    if (announcement != null) {
+        val wingExtent = diameter + compactEndInset(thickness, diameter)
+        SecondaryAnnouncementWings(
+            announcement, MaterialTheme.colorScheme.primary, isLandscape, wingExtent, wingExtent,
+            leading = {
+                CompactEarbudBattery(levels.left, left = true, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
+            },
+            trailing = {
+                CompactEarbudBattery(levels.right, left = false, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
+            },
+        )
+        return
+    }
     val inset = compactEndInset(thickness, diameter)
+    val leadingWeight = if (isLandscape) 1f else (1f - trailingWingFraction).coerceIn(0f, 1f)
+    val trailingWeight = if (isLandscape) 1f else trailingWingFraction.coerceIn(0f, 1f)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
             modifier = modifier
                 .then(if (isLandscape) Modifier.verticalActivityLabel() else Modifier)
                 .fillMaxSize()
-                .padding(horizontal = inset),
+                .padding(
+                    start = if (leadingWeight > 0.001f) inset else 0.dp,
+                    end = if (trailingWeight > 0.001f) inset else 0.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                CompactEarbudBattery(levels.left, left = true, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
+            if (leadingWeight > 0.001f) {
+                Box(Modifier.weight(leadingWeight), contentAlignment = Alignment.CenterStart) {
+                    CompactEarbudBattery(levels.left, left = true, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
+                }
             }
             Spacer(Modifier.width(centerGap))
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                CompactEarbudBattery(levels.right, left = false, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
+            if (trailingWeight > 0.001f) {
+                Box(Modifier.weight(trailingWeight), contentAlignment = Alignment.CenterEnd) {
+                    CompactEarbudBattery(levels.right, left = false, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
+                }
             }
         }
     }

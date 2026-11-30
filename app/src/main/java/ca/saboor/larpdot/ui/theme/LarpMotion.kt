@@ -33,7 +33,7 @@ internal object LarpMotion {
     private const val durationScale = 0.72f
     val standard = CubicBezierEasing(0.35f, 0f, 0.2f, 1f)
     val settle = CubicBezierEasing(0.18f, 0.75f, 0.25f, 1f)
-    private val islandVisibilityEasing = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
+    private val islandVisibilityEasing = CubicBezierEasing(0.32f, 0f, 0.16f, 1f)
 
     fun <T> timing(durationMillis: Int, delayMillis: Int = 0, easing: Easing = standard) =
         tween<T>((durationMillis * durationScale).roundToInt(), (delayMillis * durationScale).roundToInt(), easing)
@@ -45,13 +45,31 @@ internal object LarpMotion {
         multiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
     ): Int = (baseMillis * multiplier.coerceIn(0.5f, 2.0f)).roundToInt().coerceAtLeast(60)
 
-    fun <T> islandVisibility(durationMillis: Int = 360) =
+    fun <T> islandVisibility(durationMillis: Int = 430) =
         tween<T>(durationMillis = scaleIslandDuration(durationMillis), easing = islandVisibilityEasing)
+
+    fun <T> islandSpring(
+        dampingRatio: Float,
+        stiffness: Float,
+        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        visibilityThreshold: T? = null,
+    ): SpringSpec<T> {
+        val scale = speedMultiplier.coerceIn(0.5f, 2.0f)
+        return spring(
+            dampingRatio = dampingRatio,
+            stiffness = stiffness / (scale * scale),
+            visibilityThreshold = visibilityThreshold,
+        )
+    }
+
+    fun <T> islandResize(
+        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+    ) = islandSpring<T>(dampingRatio = 0.86f, stiffness = 240f, speedMultiplier = speedMultiplier)
 
     fun <T> quickSpring(dampingRatio: Float, stiffness: Float, visibilityThreshold: T? = null) =
         spring(dampingRatio, stiffness / (durationScale * durationScale), visibilityThreshold)
 
-    fun <T> resize() = quickSpring<T>(dampingRatio = 1f, stiffness = 520f)
+    fun <T> resize() = spring<T>(dampingRatio = 0.92f, stiffness = 360f)
 
     val release = quickSpring<Float>(dampingRatio = 0.8f, stiffness = 420f)
     val press = quickSpring<Float>(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)

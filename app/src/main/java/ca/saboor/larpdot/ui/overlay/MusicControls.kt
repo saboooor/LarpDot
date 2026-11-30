@@ -36,13 +36,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -207,9 +213,7 @@ internal fun MediaTimeLabel(
         maxLines = 1,
         softWrap = false,
         modifier = modifier.then(if (onClick != null) {
-            Modifier
-                .clip(RoundedCornerShape(4.dp))
-                .clickable(onClick = onClick)
+            Modifier.clickable(onClick = onClick)
         } else {
             Modifier
         }),
@@ -251,6 +255,26 @@ internal fun PlaybackIcon(playing: Boolean, tint: Color, size: Dp) {
     }
 }
 
+private val HiddenPreviewColorFilter = ColorFilter.colorMatrix(
+    ColorMatrix().apply { setToSaturation(0f) },
+)
+
+internal fun Modifier.hiddenPreview(hidden: Boolean): Modifier =
+    if (!hidden) this
+    else drawWithCache {
+        val paint = Paint().apply {
+            colorFilter = HiddenPreviewColorFilter
+            alpha = 0.32f
+        }
+        onDrawWithContent {
+            drawIntoCanvas { canvas ->
+                canvas.saveLayer(size.toRect(), paint)
+                drawContent()
+                canvas.restore()
+            }
+        }
+    }
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpandedMusicProgressBar(
@@ -267,6 +291,7 @@ internal fun ExpandedMusicProgressBar(
     modifier: Modifier = Modifier,
     onProgressBarClick: (() -> Unit)? = null,
     highlight: Boolean = false,
+    hidden: Boolean = false,
 ) {
     val activeColor = if (useAccentColor) accentColor else Color.White
     val trackColor = if (useAccentColor) accentColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.22f)
@@ -279,9 +304,7 @@ internal fun ExpandedMusicProgressBar(
             )
             .then(
                 if (onProgressBarClick != null) {
-                    Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onProgressBarClick)
+                    Modifier.clickable(onClick = onProgressBarClick)
                 } else {
                     Modifier
                         .pointerInput(durationMs) {
@@ -309,7 +332,8 @@ internal fun ExpandedMusicProgressBar(
                             )
                         }
                 }
-            ),
+            )
+            .hiddenPreview(hidden),
         contentAlignment = Alignment.Center,
     ) {
         LinearWavyProgressIndicator(
@@ -346,6 +370,66 @@ internal data class PlaybackButtonVisuals(
     val playBgColor: Color,
     val playTint: Color,
 )
+
+internal data class ActionButtonVisuals(
+    val containerColor: Color,
+    val contentColor: Color,
+    val spacing: Dp,
+    val outerRadius: Dp,
+    val innerRadius: Dp,
+    val isGroup: Boolean,
+) {
+    fun shapeFor(index: Int, count: Int): RoundedCornerShape = when {
+        !isGroup || count <= 1 -> RoundedCornerShape(outerRadius)
+        index == 0 -> RoundedCornerShape(
+            topStart = outerRadius,
+            bottomStart = outerRadius,
+            topEnd = innerRadius,
+            bottomEnd = innerRadius,
+        )
+        index == count - 1 -> RoundedCornerShape(
+            topStart = innerRadius,
+            bottomStart = innerRadius,
+            topEnd = outerRadius,
+            bottomEnd = outerRadius,
+        )
+        else -> RoundedCornerShape(innerRadius)
+    }
+}
+
+internal fun resolveActionButtonVisuals(
+    style: OverlayPreferences.PlaybackControlsStyle,
+    materialYouPrimary: Color,
+    appColor: Color,
+    defaultSpacing: Dp = 8.dp,
+): ActionButtonVisuals {
+    val outerRadius = style.cornerRadiusDp.dp
+    val innerRadius = (style.cornerRadiusDp * 0.35f).coerceIn(3f, 8f).dp
+    val isGroup = style.material3ButtonGroup
+    val primaryColor = when (style.buttonColorMode) {
+        OverlayPreferences.ButtonColorMode.DEFAULT -> null
+        OverlayPreferences.ButtonColorMode.MATERIAL_YOU -> materialYouPrimary
+        OverlayPreferences.ButtonColorMode.APP_COLOR -> appColor
+    }
+    val containerColor = when {
+        !style.skipBackground -> Color.Transparent
+        primaryColor != null -> primaryColor
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    val contentColor = when {
+        !style.skipBackground -> primaryColor ?: Color.White
+        primaryColor != null -> activityButtonContentColor(primaryColor)
+        else -> Color.White
+    }
+    return ActionButtonVisuals(
+        containerColor = containerColor,
+        contentColor = contentColor,
+        spacing = if (isGroup) 3.dp else defaultSpacing,
+        outerRadius = outerRadius,
+        innerRadius = innerRadius,
+        isGroup = isGroup,
+    )
+}
 
 internal fun resolvePlaybackButtonVisuals(
     style: OverlayPreferences.PlaybackControlsStyle,
@@ -403,6 +487,7 @@ internal fun ExpandedPlaybackControlsRow(
     onLongPressNext: (() -> Unit)? = null,
     highlight: Boolean = false,
     enabled: Boolean = true,
+    hidden: Boolean = false,
 ) {
     val visuals = resolvePlaybackButtonVisuals(style, accentColor)
     val isGroup = style.material3ButtonGroup
@@ -414,7 +499,8 @@ internal fun ExpandedPlaybackControlsRow(
                     .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(visuals.outerRadius + 4.dp))
                     .padding(3.dp)
                 else Modifier
-            ),
+            )
+            .hiddenPreview(hidden),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (isGroup) 3.dp else defaultSpacing),
     ) {

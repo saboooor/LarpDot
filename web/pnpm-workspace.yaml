@@ -4,15 +4,10 @@ onlyBuiltDependencies:
   - workerd
   - sharp
 catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@1.0.0
-  vite-plus: 1.0.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
+  vite-plus: 1.8.0
 overrides:
   vite@*: 'catalog:'
-peerDependencyRules:
-  allowAny:
-    - vite
-  allowedVersions:
-    vite: '*'
 allowBuilds:
   esbuild: true
   workerd: true
@@ -20,3 +15,14 @@ allowBuilds:
   '@tailwindcss/oxide': true
 blockExoticSubdeps: false
 minimumReleaseAge: 0
+minimumReleaseAgeExclude:
+  - vite-plus
+  - '@voidzero-dev/*'
+  - oxlint
+  - '@oxlint/*'
+  - tsrs
+  - '@tsrs/*'
+  - oxfmt
+  - '@oxfmt/*'
+  - vitest
+  - '@vitest/*'

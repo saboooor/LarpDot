@@ -45,13 +45,16 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.service.NotificationAccessService
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ShizukuEarbudBattery
 import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
+import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
+import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
@@ -68,10 +71,10 @@ private data class ActivityListItem(
     val icon: ImageVector,
     val checked: Boolean,
     val onCheckedChange: (Boolean) -> Unit,
-    val autoExpand: Boolean,
-    val onAutoExpandChange: (Boolean) -> Unit,
-    val expandOnUpdates: Boolean? = null,
-    val onExpandOnUpdatesChange: ((Boolean) -> Unit)? = null,
+    val autoExpand: AutoAlertMode,
+    val onAutoExpandChange: (AutoAlertMode) -> Unit,
+    val expandOnUpdates: AutoAlertMode? = null,
+    val onExpandOnUpdatesChange: ((AutoAlertMode) -> Unit)? = null,
     val permanent: Boolean? = null,
     val onPermanentChange: ((Boolean) -> Unit)? = null,
     val extraContent: (@Composable () -> Unit)? = null,
@@ -374,6 +377,20 @@ fun LiveActivitiesScreen(
                         ActivityList(
                             items = ongoingItems,
                             expandedRowId = expandedRowId,
+                            alwaysShowSecondaryInfoIds = settings.alwaysShowSecondaryInfoIds,
+                            collapseRightWingIds = settings.collapseRightWingIds,
+                            onAlwaysShowSecondaryInfoChange = { id, enabled ->
+                                OverlayPreferences.setNotificationActivitySettings(
+                                    context,
+                                    settings.withAlwaysShowSecondaryInfo(id, enabled),
+                                )
+                            },
+                            onCollapseRightWingChange = { id, enabled ->
+                                OverlayPreferences.setNotificationActivitySettings(
+                                    context,
+                                    settings.withCollapseRightWing(id, enabled),
+                                )
+                            },
                             onToggleExpandRow = { id ->
                                 expandedRowId = if (expandedRowId == id) null else id
                             },
@@ -421,23 +438,48 @@ fun LiveActivitiesScreen(
                                 enter = LarpMotion.reveal,
                                 exit = LarpMotion.conceal,
                             ) {
-                                LarpSwitchRow(
-                                    title = "Minimize Notification",
-                                    subtitle = "Also temporarily minimize the notification channel until the live update ends",
-                                    icon = LarpIcons.Remove,
-                                    checked = settings.minimizeStatusBarLiveUpdates,
-                                    onCheckedChange = { minimize ->
-                                        OverlayPreferences.setNotificationActivitySettings(
-                                            context,
-                                            settings.copy(minimizeStatusBarLiveUpdates = minimize),
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LarpSwitchRow(
+                                        title = "Silence Notification",
+                                        subtitle = "Set the notification channel to silent until the live update ends so its status bar icon stays hidden without collapsing it",
+                                        icon = LarpIcons.VolumeOff,
+                                        checked = settings.minimizeStatusBarLiveUpdates,
+                                        onCheckedChange = { minimize ->
+                                            OverlayPreferences.setNotificationActivitySettings(
+                                                context,
+                                                settings.copy(minimizeStatusBarLiveUpdates = minimize),
+                                            )
+                                            if (!minimize) {
+                                                ShizukuLiveUpdateSuppressor.restoreMinimizedChannels(context)
+                                            } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
+                                                NotificationAccessService.reconcileLiveUpdates()
+                                            }
+                                        },
+                                    )
+                                    AnimatedVisibility(
+                                        visible = settings.minimizeStatusBarLiveUpdates,
+                                        enter = LarpMotion.reveal,
+                                        exit = LarpMotion.conceal,
+                                    ) {
+                                        LarpSwitchRow(
+                                            title = "Only When Unlocked",
+                                            subtitle = "Restore while locked so it still shows on the lock screen while hiding the status bar icon",
+                                            icon = LarpIcons.Lock,
+                                            checked = settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
+                                            onCheckedChange = { onlyWhenUnlocked ->
+                                                OverlayPreferences.setNotificationActivitySettings(
+                                                    context,
+                                                    settings.copy(
+                                                        minimizeStatusBarLiveUpdatesOnlyWhenUnlocked = onlyWhenUnlocked,
+                                                    ),
+                                                )
+                                                if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
+                                                    NotificationAccessService.reconcileLiveUpdates()
+                                                }
+                                            },
                                         )
-                                        if (!minimize) {
-                                            ShizukuLiveUpdateSuppressor.restoreMinimizedChannels(context)
-                                        } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
-                                            NotificationAccessService.reconcileLiveUpdates()
-                                        }
-                                    },
-                                )
+                                    }
+                                }
                             }
                             if (needsShizuku) {
                                 val requestPermission =
@@ -508,6 +550,20 @@ fun LiveActivitiesScreen(
                 ActivityList(
                     items = shortTermItems,
                     expandedRowId = expandedRowId,
+                    alwaysShowSecondaryInfoIds = settings.alwaysShowSecondaryInfoIds,
+                    collapseRightWingIds = settings.collapseRightWingIds,
+                    onAlwaysShowSecondaryInfoChange = { id, enabled ->
+                        OverlayPreferences.setNotificationActivitySettings(
+                            context,
+                            settings.withAlwaysShowSecondaryInfo(id, enabled),
+                        )
+                    },
+                    onCollapseRightWingChange = { id, enabled ->
+                        OverlayPreferences.setNotificationActivitySettings(
+                            context,
+                            settings.withCollapseRightWing(id, enabled),
+                        )
+                    },
                     onToggleExpandRow = { id ->
                         expandedRowId = if (expandedRowId == id) null else id
                     },
@@ -518,6 +574,13 @@ fun LiveActivitiesScreen(
         item {
             SectionHeader(title = "Appearance")
             LarpCard {
+                val backgroundColor by OverlayPreferences.activityExpandedBackgroundColorFlow.collectAsState()
+                ExpandedBackgroundColorSettings(
+                    setting = backgroundColor,
+                    onChange = { OverlayPreferences.setActivityExpandedBackgroundColor(context, it) },
+                    sourceLabel = "App Color",
+                )
+                LarpDivider()
                 LarpSwitchRow(
                     title = "Radial Progress",
                     subtitle = "Ring around progress",
@@ -540,6 +603,17 @@ fun LiveActivitiesScreen(
                         )
                     },
                 )
+                LarpDivider()
+                Text("Buttons", style = MaterialTheme.typography.titleMedium)
+                PlaybackButtonStyleSettings(
+                    style = settings.buttonStyle,
+                    forPlayback = false,
+                ) { updatedStyle ->
+                    OverlayPreferences.setNotificationActivitySettings(
+                        context,
+                        settings.copy(buttonStyle = updatedStyle),
+                    )
+                }
             }
         }
     }
@@ -549,6 +623,10 @@ fun LiveActivitiesScreen(
 private fun ActivityList(
     items: List<ActivityListItem>,
     expandedRowId: String?,
+    alwaysShowSecondaryInfoIds: Set<String>,
+    collapseRightWingIds: Set<String>,
+    onAlwaysShowSecondaryInfoChange: (String, Boolean) -> Unit,
+    onCollapseRightWingChange: (String, Boolean) -> Unit,
     onToggleExpandRow: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -556,6 +634,14 @@ private fun ActivityList(
             ActivityListRow(
                 item = item,
                 expanded = expandedRowId == item.id,
+                alwaysShowSecondaryInfo = item.id in alwaysShowSecondaryInfoIds,
+                collapseRightWing = item.id in collapseRightWingIds,
+                onAlwaysShowSecondaryInfoChange = { enabled ->
+                    onAlwaysShowSecondaryInfoChange(item.id, enabled)
+                },
+                onCollapseRightWingChange = { enabled ->
+                    onCollapseRightWingChange(item.id, enabled)
+                },
                 onToggleExpanded = { onToggleExpandRow(item.id) },
             )
         }
@@ -566,6 +652,10 @@ private fun ActivityList(
 private fun ActivityListRow(
     item: ActivityListItem,
     expanded: Boolean,
+    alwaysShowSecondaryInfo: Boolean,
+    collapseRightWing: Boolean,
+    onAlwaysShowSecondaryInfoChange: (Boolean) -> Unit,
+    onCollapseRightWingChange: (Boolean) -> Unit,
     onToggleExpanded: () -> Unit,
 ) {
     val containerColor = if (item.checked) {
@@ -579,6 +669,8 @@ private fun ActivityListRow(
         item.permanent,
         item.autoExpand,
         item.expandOnUpdates,
+        alwaysShowSecondaryInfo,
+        collapseRightWing,
     ) {
         if (!item.checked) {
             item.subtitle
@@ -586,8 +678,18 @@ private fun ActivityListRow(
             buildList {
                 add(item.subtitle)
                 if (item.permanent == true) add("Pinned")
-                if (item.autoExpand) add("Auto-expand")
-                if (item.expandOnUpdates == true) add("On updates")
+                when (item.autoExpand) {
+                    AutoAlertMode.EXPAND -> add("Auto-expand")
+                    AutoAlertMode.ANNOUNCE -> add("Announce")
+                    AutoAlertMode.OFF -> Unit
+                }
+                when (item.expandOnUpdates) {
+                    AutoAlertMode.EXPAND -> add("Expand on updates")
+                    AutoAlertMode.ANNOUNCE -> add("Announce on updates")
+                    AutoAlertMode.OFF, null -> Unit
+                }
+                if (alwaysShowSecondaryInfo) add("Secondary info")
+                if (collapseRightWing) add("Collapse right wing")
             }.joinToString(" · ")
         }
     }
@@ -645,20 +747,31 @@ private fun ActivityListRow(
                         )
                     }
                     if (item.expandOnUpdates != null && item.onExpandOnUpdatesChange != null) {
+                        val updateMode = item.expandOnUpdates
                         ActivityQuickIconToggle(
-                            icon = LarpIcons.RestartAlt,
-                            checked = item.expandOnUpdates,
+                            icon = if (updateMode == AutoAlertMode.ANNOUNCE) {
+                                LarpIcons.NotificationsActive
+                            } else {
+                                LarpIcons.RestartAlt
+                            },
+                            checked = updateMode != AutoAlertMode.OFF,
                             enabled = item.checked,
-                            contentDescription = "Expand ${item.title} on updates",
-                            onCheckedChange = item.onExpandOnUpdatesChange,
+                            contentDescription = "${item.title} on updates: ${updateMode.label}",
+                            stateLabel = updateMode.label,
+                            onClick = { item.onExpandOnUpdatesChange.invoke(updateMode.next()) },
                         )
                     }
                     ActivityQuickIconToggle(
-                        icon = LarpIcons.OpenInFull,
-                        checked = item.autoExpand,
+                        icon = if (item.autoExpand == AutoAlertMode.ANNOUNCE) {
+                            LarpIcons.NotificationsActive
+                        } else {
+                            LarpIcons.OpenInFull
+                        },
+                        checked = item.autoExpand != AutoAlertMode.OFF,
                         enabled = item.checked,
-                        contentDescription = "Auto-expand ${item.title}",
-                        onCheckedChange = item.onAutoExpandChange,
+                        contentDescription = "${item.title} alert mode: ${item.autoExpand.label}",
+                        stateLabel = item.autoExpand.label,
+                        onClick = { item.onAutoExpandChange(item.autoExpand.next()) },
                     )
                     Spacer(Modifier.width(2.dp))
                     Switch(
@@ -680,22 +793,20 @@ private fun ActivityListRow(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     LarpDivider()
-                    LarpSwitchRow(
-                        title = "Expand automatically",
-                        subtitle = "Briefly expand when this activity starts",
-                        icon = LarpIcons.OpenInFull,
-                        checked = item.autoExpand,
+                    AutoAlertModeSelectorRow(
+                        title = "When started",
+                        subtitle = "Briefly expand or announce in the pill when this activity starts",
+                        mode = item.autoExpand,
                         enabled = item.checked,
-                        onCheckedChange = item.onAutoExpandChange,
+                        onModeChange = item.onAutoExpandChange,
                     )
                     if (item.expandOnUpdates != null && item.onExpandOnUpdatesChange != null) {
-                        LarpSwitchRow(
-                            title = "Expand on updates",
-                            subtitle = "Re-expand whenever live update content changes",
-                            icon = LarpIcons.RestartAlt,
-                            checked = item.expandOnUpdates,
+                        AutoAlertModeSelectorRow(
+                            title = "On updates",
+                            subtitle = "Expand or announce whenever live update content changes",
+                            mode = item.expandOnUpdates,
                             enabled = item.checked,
-                            onCheckedChange = item.onExpandOnUpdatesChange,
+                            onModeChange = item.onExpandOnUpdatesChange,
                         )
                     }
                     if (item.permanent != null && item.onPermanentChange != null) {
@@ -708,6 +819,22 @@ private fun ActivityListRow(
                             onCheckedChange = item.onPermanentChange,
                         )
                     }
+                    LarpSwitchRow(
+                        title = "Always show secondary info",
+                        subtitle = "Keep right-side info visible when in a secondary dot",
+                        icon = LarpIcons.Info,
+                        checked = alwaysShowSecondaryInfo,
+                        enabled = item.checked,
+                        onCheckedChange = onAlwaysShowSecondaryInfoChange,
+                    )
+                    LarpSwitchRow(
+                        title = "Collapse right wing for bubbles",
+                        subtitle = "Hide right-side content when secondary bubbles are shown to give them more space",
+                        icon = LarpIcons.BubbleChart,
+                        checked = collapseRightWing,
+                        enabled = item.checked,
+                        onCheckedChange = onCollapseRightWingChange,
+                    )
                     if (item.extraContent != null) {
                         LarpDivider()
                         item.extraContent.invoke()
@@ -719,16 +846,51 @@ private fun ActivityListRow(
 }
 
 @Composable
+private fun AutoAlertModeSelectorRow(
+    title: String,
+    subtitle: String,
+    mode: AutoAlertMode,
+    enabled: Boolean,
+    onModeChange: (AutoAlertMode) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.5f),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LarpConnectedButtons(
+            options = AutoAlertMode.entries.map { option ->
+                LarpButtonOption(
+                    label = option.label,
+                    checked = mode == option,
+                    enabled = enabled,
+                    onCheckedChange = { if (enabled) onModeChange(option) },
+                )
+            },
+        )
+    }
+}
+
+@Composable
 private fun ActivityQuickIconToggle(
     icon: ImageVector,
     checked: Boolean,
     enabled: Boolean,
     contentDescription: String,
-    onCheckedChange: (Boolean) -> Unit,
+    stateLabel: String = if (checked) "On" else "Off",
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
 ) {
     val active = checked && enabled
     Surface(
-        onClick = { onCheckedChange(!checked) },
+        onClick = { onClick?.invoke() ?: onCheckedChange?.invoke(!checked) },
         enabled = enabled,
         shape = CircleShape,
         color = if (active) {
@@ -746,7 +908,7 @@ private fun ActivityQuickIconToggle(
             .alpha(if (enabled) 1f else 0.45f)
             .semantics {
                 this.contentDescription = contentDescription
-                this.stateDescription = if (checked) "On" else "Off"
+                this.stateDescription = stateLabel
             },
     ) {
         Box(contentAlignment = Alignment.Center) {

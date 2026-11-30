@@ -79,6 +79,16 @@ enum class IslandType {
 fun secondaryBubbleThicknessDp(mainThicknessDp: Float, smaller: Boolean): Float =
     if (smaller) mainThicknessDp * 0.8f else mainThicknessDp
 
+internal data class CompactAnnouncementText(
+    val title: String,
+    val subtitle: String,
+    val titleOnRight: Boolean = false,
+) {
+    val leadingText get() = if (titleOnRight) subtitle else title
+    val trailingText get() = if (titleOnRight) title else subtitle
+    val label get() = listOf(leadingText, trailingText).filter(String::isNotBlank).joinToString(" · ")
+}
+
 data class CompactMediaWings(val leadingDp: Float, val trailingDp: Float) {
     val widthDp: Float get() = leadingDp + trailingDp
     val trailingFraction: Float get() = if (widthDp > 0f) trailingDp / widthDp else 0.5f
@@ -607,37 +617,32 @@ fun calculateAnnouncementExtraDp(
     density: Float,
     showVisualizer: Boolean = false,
     visualizerWidthDp: Float = 28f,
-    fontStyle: OverlayPreferences.IslandFontStyle = OverlayPreferences.IslandFontStyle.DEFAULT,
 ): Float {
     val safeDensity = if (density > 0f) density else 1f
     val effectiveTitle = title.ifBlank { "Playing Track" }
     val effectiveArtist = artist.ifBlank { "Media Player" }
 
     val (titleWidthDp, artistWidthDp) = try {
-        val titleTypeface = try {
-            fontStyle.createTypeface()
-        } catch (_: Throwable) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                Typeface.create(Typeface.DEFAULT, 600, false)
-            } else {
-                Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            }
+        val titleTypeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Typeface.create(Typeface.DEFAULT, 700, false)
+        } else {
+            Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val titlePaint = TextPaint().apply {
-            textSize = 11.5f * safeDensity
+            textSize = 14.5f * safeDensity
             typeface = titleTypeface
         }
         val tW = titlePaint.measureText(effectiveTitle) / safeDensity
 
         val artistPaint = TextPaint().apply {
-            textSize = 11.5f * safeDensity
+            textSize = 14.5f * safeDensity
             typeface = titleTypeface
         }
         val aW = artistPaint.measureText(effectiveArtist) / safeDensity
         Pair(tW, aW)
     } catch (_: Throwable) {
         // Robust fallback for JVM unit tests where android.jar methods are stubbed
-        Pair(effectiveTitle.length * 6.2f, effectiveArtist.length * 5.6f)
+        Pair(effectiveTitle.length * 7.4f, effectiveArtist.length * 6.8f)
     }
 
     val leftNonTextDp = if (albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED) {

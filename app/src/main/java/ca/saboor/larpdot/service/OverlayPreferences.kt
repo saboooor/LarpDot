@@ -2,12 +2,10 @@ package ca.saboor.larpdot.service
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Typeface
 import android.os.Build
-import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.edit
+import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,10 +18,14 @@ object OverlayPreferences {
     private const val KEY_CUTOUT_OFFSET_Y = "cutout_offset_y"
     private const val KEY_CUTOUT_DIAMETER = "cutout_diameter"
     private const val KEY_SHOW_SONG_ANNOUNCEMENT = "show_song_announcement"
+    private const val KEY_SONG_CHANGE_ALERT_MODE = "song_change_alert_mode"
     private const val KEY_MUSIC_PAUSE_TIMEOUT_SECONDS = "music_pause_timeout_seconds"
     const val DEFAULT_MUSIC_PAUSE_TIMEOUT_SECONDS = 5
     private const val KEY_MUSIC_QUICK_SEEK_SECONDS = "music_quick_seek_seconds"
     const val DEFAULT_MUSIC_QUICK_SEEK_SECONDS = 10
+    private const val KEY_MUSIC_SECONDARY_BUBBLE_SWIPE_CONTROL = "music_secondary_bubble_swipe_control"
+    private const val KEY_MUSIC_ALWAYS_SHOW_SECONDARY_INFO = "music_always_show_secondary_info"
+    private const val KEY_MUSIC_COLLAPSE_RIGHT_WING = "music_collapse_right_wing"
     private const val KEY_TAP_TO_EXPAND = "tap_to_expand"
     private const val KEY_SWIPE_DOWN_SENSITIVITY = "swipe_down_sensitivity"
     private const val KEY_ANIMATION_SPEED = "island_animation_speed"
@@ -79,12 +81,15 @@ object OverlayPreferences {
     private const val KEY_PULSE_ENTIRE_ISLAND_ENABLED = "pulse_entire_island_enabled"
     private const val KEY_PULSE_AMOUNT = "pulse_amount"
     const val DEFAULT_PULSE_AMOUNT = 1.0f
-    private const val KEY_ISLAND_FONT_STYLE = "island_font_style"
-    private const val KEY_ISLAND_FONT_WEIGHT = "island_font_weight"
     private const val KEY_HIDE_IN_FULLSCREEN = "hide_in_fullscreen"
     private const val KEY_HIDE_IN_LANDSCAPE = "hide_in_landscape"
     private const val KEY_HIDE_IN_DND = "hide_in_dnd"
     private const val KEY_HIDE_IN_RELATED_APP = "hide_in_related_app"
+    private const val KEY_BREADCRUMBS_ENABLED = "breadcrumbs_enabled"
+    private const val KEY_BREADCRUMB_OFFSET_X_DP = "breadcrumb_offset_x_dp"
+    private const val KEY_BREADCRUMB_OFFSET_Y_DP = "breadcrumb_offset_y_dp"
+    private const val KEY_RIGHT_SWIPE_FULL_SHADE = "right_swipe_full_shade"
+    private const val KEY_WAKE_ON_PROXIMITY_BLACKOUT = "wake_on_proximity_blackout"
     private const val KEY_CAMERA_COVER_STYLE = "camera_cover_style"
     private const val KEY_DEBUG_MODE = "debug_mode"
     private const val KEY_HIDE_WHEN_SCREEN_OFF = "hide_when_screen_off"
@@ -97,51 +102,6 @@ object OverlayPreferences {
     const val DEFAULT_WAVEFORM_BAR_SPACING = 2.0f
     const val KEY_VISUALIZER_MODE = "visualizer_mode"
     const val KEY_PREVIEW_AUDIO_SOURCE = "preview_audio_source"
-
-    enum class IslandFontStyle(val label: String) {
-        DEFAULT("Default"),
-        SERIF("Serif"),
-        MONOSPACE("Mono"),
-        ROUNDED("Rounded"),
-        CONDENSED("Condensed"),
-        CURSIVE("Cursive"),
-        CASUAL("Casual");
-
-        val fontFamily: FontFamily
-            get() = when (this) {
-                DEFAULT -> FontFamily.Default
-                SERIF -> FontFamily.Serif
-                MONOSPACE -> FontFamily.Monospace
-                CURSIVE -> FontFamily.Cursive
-                ROUNDED, CONDENSED, CASUAL -> {
-                    val weight = islandFontWeightFlow.value
-                    fontFamilyCache.computeIfAbsent(this to weight) {
-                        FontFamily(createTypeface(weight))
-                    }
-                }
-            }
-
-        fun createTypeface(weight: Int = 400, italic: Boolean = false): Typeface {
-            return try {
-                val base = when (this) {
-                    DEFAULT -> Typeface.DEFAULT
-                    SERIF -> Typeface.SERIF
-                    MONOSPACE -> Typeface.MONOSPACE
-                    ROUNDED -> Typeface.create("sans-serif-rounded", Typeface.NORMAL)
-                    CONDENSED -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
-                    CURSIVE -> Typeface.create("cursive", Typeface.NORMAL)
-                    CASUAL -> Typeface.create("casual", Typeface.NORMAL)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    Typeface.create(base, weight, italic)
-                } else {
-                    Typeface.create(base, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
-                }
-            } catch (_: Throwable) {
-                Typeface.DEFAULT
-            }
-        }
-    }
 
     enum class CameraCoverStyle(val label: String, val description: String) {
         NONE("None", "Leave the camera cutout uncovered"),
@@ -197,6 +157,60 @@ object OverlayPreferences {
         BLENDED("Blended"),
         FULL_BACKGROUND("Full Background"),
         BLURRED_FULL_BACKGROUND("Blurred Full"),
+    }
+
+    enum class IslandBackgroundColorMode(val key: String, val label: String) {
+        DEFAULT("default", "Default"),
+        BLACK("black", "Black"),
+        DOMINANT("dominant", "App Color"),
+        CUSTOM("custom", "Custom"),
+        MATERIAL_YOU("material_you", "Material You"),
+        ;
+
+        companion object {
+            fun fromKey(raw: String?): IslandBackgroundColorMode =
+                entries.firstOrNull { it.key.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true) }
+                    ?: DEFAULT
+        }
+    }
+
+    data class IslandBackgroundColorSetting(
+        val mode: IslandBackgroundColorMode = IslandBackgroundColorMode.DEFAULT,
+        val rgb: Int = 0x000000,
+    ) {
+        fun serialize(): String = "${mode.key}:${(rgb and 0xFFFFFF).toString(16).padStart(6, '0')}"
+
+        companion object {
+            fun parse(raw: String?): IslandBackgroundColorSetting {
+                if (raw.isNullOrBlank()) return IslandBackgroundColorSetting()
+                val parts = raw.split(':', limit = 2)
+                val mode = IslandBackgroundColorMode.fromKey(parts.firstOrNull())
+                val rgb = parts.getOrNull(1)?.toIntOrNull(16)?.and(0xFFFFFF) ?: 0x000000
+                return IslandBackgroundColorSetting(mode = mode, rgb = rgb)
+            }
+        }
+    }
+
+    private class BgColorPref(private val key: String) {
+        private val _flow = MutableStateFlow(IslandBackgroundColorSetting())
+        val flow: StateFlow<IslandBackgroundColorSetting> = _flow.asStateFlow()
+        private var initialized = false
+
+        fun reload(prefs: SharedPreferences): IslandBackgroundColorSetting {
+            val parsed = IslandBackgroundColorSetting.parse(prefs.getString(key, null))
+            _flow.value = parsed
+            initialized = true
+            return parsed
+        }
+
+        fun get(prefs: SharedPreferences): IslandBackgroundColorSetting = if (!initialized) reload(prefs) else _flow.value
+
+        fun set(prefs: SharedPreferences, value: IslandBackgroundColorSetting) {
+            val clean = value.copy(rgb = value.rgb and 0xFFFFFF)
+            prefs.edit { putString(key, clean.serialize()) }
+            _flow.value = clean
+            initialized = true
+        }
     }
 
     enum class AudioOutputStyle(val label: String) { CHIP("Chip"), BUTTON("Button") }
@@ -272,12 +286,19 @@ object OverlayPreferences {
 
     enum class MinimizedMusicTimestamp { NONE, REMAINING, ELAPSED }
 
+    enum class ButtonColorMode(val label: String) {
+        DEFAULT("Default"),
+        MATERIAL_YOU("Material You"),
+        APP_COLOR("App Color"),
+    }
+
     data class PlaybackControlsStyle(
         val playPauseBackground: Boolean = true,
         val playPauseAccentColor: Boolean = false,
         val skipBackground: Boolean = false,
         val cornerRadiusDp: Float = 20f,
         val material3ButtonGroup: Boolean = false,
+        val buttonColorMode: ButtonColorMode = ButtonColorMode.DEFAULT,
     )
 
     data class TrackInfoStyle(
@@ -338,8 +359,6 @@ object OverlayPreferences {
         }
     }
 
-    private val fontFamilyCache = ConcurrentHashMap<Pair<IslandFontStyle, Int>, FontFamily>()
-
     private fun getPrefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -398,7 +417,10 @@ object OverlayPreferences {
         MinimizedMusicSideContent.VISUALIZER,
         parse = { saved -> MinimizedMusicSideContent.entries.firstOrNull { it.name == saved } ?: MinimizedMusicSideContent.VISUALIZER },
     )
-    private val showSongAnnouncementPref = BooleanPref(KEY_SHOW_SONG_ANNOUNCEMENT, true)
+    private val _songChangeAlertModeFlow = MutableStateFlow(AutoAlertMode.ANNOUNCE)
+    val songChangeAlertModeFlow: StateFlow<AutoAlertMode> = _songChangeAlertModeFlow.asStateFlow()
+    private var isSongChangeAlertModeInitialized = false
+    private val _showSongAnnouncementFlow = MutableStateFlow(true)
     private val minimizedAlbumArtStylePref = EnumPref(
         KEY_MINIMIZED_ALBUM_ART_STYLE,
         AlbumArtStyle.BLENDED,
@@ -447,12 +469,6 @@ object OverlayPreferences {
     private val expandedBpmPulseEnabledPref = BooleanPref(KEY_EXPANDED_BPM_PULSE_ENABLED, true)
     private val pulseEntireIslandEnabledPref = BooleanPref(KEY_PULSE_ENTIRE_ISLAND_ENABLED, false)
     private val pulseAmountPref = FloatPref(KEY_PULSE_AMOUNT, DEFAULT_PULSE_AMOUNT)
-    private val islandFontStylePref = EnumPref(
-        KEY_ISLAND_FONT_STYLE,
-        IslandFontStyle.DEFAULT,
-        parse = { saved -> IslandFontStyle.entries.firstOrNull { it.name == saved } ?: IslandFontStyle.DEFAULT },
-    )
-    private val islandFontWeightPref = IntPref(KEY_ISLAND_FONT_WEIGHT, 400, 100, 900)
     private val cameraCoverStylePref = EnumPref(
         KEY_CAMERA_COVER_STYLE,
         CameraCoverStyle.SWOOP,
@@ -465,6 +481,11 @@ object OverlayPreferences {
     private val hideInLandscapePref = BooleanPref(KEY_HIDE_IN_LANDSCAPE, false)
     private val hideInDndPref = BooleanPref(KEY_HIDE_IN_DND, false)
     private val hideInRelatedAppPref = BooleanPref(KEY_HIDE_IN_RELATED_APP, true)
+    private val breadcrumbsEnabledPref = BooleanPref(KEY_BREADCRUMBS_ENABLED, true)
+    private val breadcrumbOffsetXDpPref = FloatPref(KEY_BREADCRUMB_OFFSET_X_DP, 0f, -30f, 160f)
+    private val breadcrumbOffsetYDpPref = FloatPref(KEY_BREADCRUMB_OFFSET_Y_DP, 0f, -10f, 60f)
+    private val rightSwipeFullShadeEnabledPref = BooleanPref(KEY_RIGHT_SWIPE_FULL_SHADE, false)
+    private val wakeOnProximityBlackoutPref = BooleanPref(KEY_WAKE_ON_PROXIMITY_BLACKOUT, false)
     private val musicPauseTimeoutSecondsPref = IntPref(
         KEY_MUSIC_PAUSE_TIMEOUT_SECONDS,
         DEFAULT_MUSIC_PAUSE_TIMEOUT_SECONDS,
@@ -477,6 +498,9 @@ object OverlayPreferences {
         5,
         60,
     )
+    private val musicSecondaryBubbleSwipeControlPref = BooleanPref(KEY_MUSIC_SECONDARY_BUBBLE_SWIPE_CONTROL, false)
+    private val musicAlwaysShowSecondaryInfoPref = BooleanPref(KEY_MUSIC_ALWAYS_SHOW_SECONDARY_INFO, false)
+    private val musicCollapseRightWingPref = BooleanPref(KEY_MUSIC_COLLAPSE_RIGHT_WING, false)
     private val waveformBandCountPref = IntPref(KEY_WAVEFORM_BAND_COUNT, DEFAULT_WAVEFORM_BAND_COUNT)
     private val waveformBarWidthPref = FloatPref(KEY_WAVEFORM_BAR_WIDTH, DEFAULT_WAVEFORM_BAR_WIDTH)
     private val waveformBarSpacingPref = FloatPref(KEY_WAVEFORM_BAR_SPACING, DEFAULT_WAVEFORM_BAR_SPACING)
@@ -492,6 +516,11 @@ object OverlayPreferences {
         parse = PreviewAudioSource::fromKey,
         serialize = { it.key },
     )
+    private val islandBackgroundColorRgbPref = IntPref("island_background_color_rgb", 0x000000, 0x000000, 0xFFFFFF)
+    private val islandBackgroundColorMaterialYouPref = BooleanPref("island_background_color_material_you", false)
+    private val musicExpandedBackgroundColorPref = BgColorPref("music_expanded_background_color")
+    private val activityExpandedBackgroundColorPref = BgColorPref("activity_expanded_background_color")
+    private val flashlightExpandedBackgroundColorPref = BgColorPref("flashlight_expanded_background_color")
     private val expandedBackgroundOpacityPref = FloatPref("expanded_background_opacity", 1f, 0f, 1f)
     private val backdropBlurEnabledPref = BooleanPref("backdrop_blur_enabled", false)
     private val backdropBlurRadiusPref = FloatPref("backdrop_blur_radius", 40f, 5f, 120f)
@@ -513,7 +542,7 @@ object OverlayPreferences {
     val islandSpacingDpFlow: StateFlow<Float> = islandSpacingDpPref.flow
     val minimizedMusicLeftSideFlow: StateFlow<MinimizedMusicSideContent> = minimizedMusicLeftSidePref.flow
     val minimizedMusicRightSideFlow: StateFlow<MinimizedMusicSideContent> = minimizedMusicRightSidePref.flow
-    val showSongAnnouncementFlow: StateFlow<Boolean> = showSongAnnouncementPref.flow
+    val showSongAnnouncementFlow: StateFlow<Boolean> = _showSongAnnouncementFlow.asStateFlow()
     val minimizedAlbumArtStyleFlow: StateFlow<AlbumArtStyle> = minimizedAlbumArtStylePref.flow
     val expandedAlbumArtStyleFlow: StateFlow<ExpandedBackgroundStyle> = expandedAlbumArtStylePref.flow
     val showExpandedAlbumArtFlow: StateFlow<Boolean> = showExpandedAlbumArtPref.flow
@@ -535,8 +564,6 @@ object OverlayPreferences {
     val expandedBpmPulseEnabledFlow: StateFlow<Boolean> = expandedBpmPulseEnabledPref.flow
     val pulseEntireIslandEnabledFlow: StateFlow<Boolean> = pulseEntireIslandEnabledPref.flow
     val pulseAmountFlow: StateFlow<Float> = pulseAmountPref.flow
-    val islandFontStyleFlow: StateFlow<IslandFontStyle> = islandFontStylePref.flow
-    val islandFontWeightFlow: StateFlow<Int> = islandFontWeightPref.flow
     val cameraCoverStyleFlow: StateFlow<CameraCoverStyle> = cameraCoverStylePref.flow
     val isDebugModeFlow: StateFlow<Boolean> = isDebugModePref.flow
     val hideWhenScreenOffFlow: StateFlow<Boolean> = hideWhenScreenOffPref.flow
@@ -545,13 +572,26 @@ object OverlayPreferences {
     val hideInLandscapeFlow: StateFlow<Boolean> = hideInLandscapePref.flow
     val hideInDndFlow: StateFlow<Boolean> = hideInDndPref.flow
     val hideInRelatedAppFlow: StateFlow<Boolean> = hideInRelatedAppPref.flow
+    val breadcrumbsEnabledFlow: StateFlow<Boolean> = breadcrumbsEnabledPref.flow
+    val breadcrumbOffsetXDpFlow: StateFlow<Float> = breadcrumbOffsetXDpPref.flow
+    val breadcrumbOffsetYDpFlow: StateFlow<Float> = breadcrumbOffsetYDpPref.flow
+    val rightSwipeFullShadeEnabledFlow: StateFlow<Boolean> = rightSwipeFullShadeEnabledPref.flow
+    val wakeOnProximityBlackoutFlow: StateFlow<Boolean> = wakeOnProximityBlackoutPref.flow
     val musicPauseTimeoutSecondsFlow: StateFlow<Int> = musicPauseTimeoutSecondsPref.flow
     val musicQuickSeekSecondsFlow: StateFlow<Int> = musicQuickSeekSecondsPref.flow
+    val musicSecondaryBubbleSwipeControlFlow: StateFlow<Boolean> = musicSecondaryBubbleSwipeControlPref.flow
+    val musicAlwaysShowSecondaryInfoFlow: StateFlow<Boolean> = musicAlwaysShowSecondaryInfoPref.flow
+    val musicCollapseRightWingFlow: StateFlow<Boolean> = musicCollapseRightWingPref.flow
     val waveformBandCountFlow: StateFlow<Int> = waveformBandCountPref.flow
     val waveformBarWidthFlow: StateFlow<Float> = waveformBarWidthPref.flow
     val waveformBarSpacingFlow: StateFlow<Float> = waveformBarSpacingPref.flow
     val visualizerModeFlow: StateFlow<VisualizerMode> = visualizerModePref.flow
     val previewAudioSourceFlow: StateFlow<PreviewAudioSource> = previewAudioSourcePref.flow
+    val islandBackgroundColorRgb: StateFlow<Int> = islandBackgroundColorRgbPref.flow
+    val islandBackgroundColorMaterialYou: StateFlow<Boolean> = islandBackgroundColorMaterialYouPref.flow
+    val musicExpandedBackgroundColorFlow: StateFlow<IslandBackgroundColorSetting> = musicExpandedBackgroundColorPref.flow
+    val activityExpandedBackgroundColorFlow: StateFlow<IslandBackgroundColorSetting> = activityExpandedBackgroundColorPref.flow
+    val flashlightExpandedBackgroundColorFlow: StateFlow<IslandBackgroundColorSetting> = flashlightExpandedBackgroundColorPref.flow
     val expandedBackgroundOpacity: StateFlow<Float> = expandedBackgroundOpacityPref.flow
     val backdropBlurEnabled: StateFlow<Boolean> = backdropBlurEnabledPref.flow
     val backdropBlurRadius: StateFlow<Float> = backdropBlurRadiusPref.flow
@@ -584,6 +624,8 @@ object OverlayPreferences {
     val minimizedFlashlightLeftSideFlow: StateFlow<MinimizedFlashlightSideContent> get() = FlashlightPrefsStore.minimizedLeftSideFlow
     val minimizedFlashlightRightSideFlow: StateFlow<MinimizedFlashlightSideContent> get() = FlashlightPrefsStore.minimizedRightSideFlow
     val showExpandedFlashlightOutlineFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.showExpandedFlashlightOutlineFlow
+    val flashlightAlwaysShowSecondaryInfoFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.alwaysShowSecondaryInfoFlow
+    val flashlightCollapseRightWingFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.collapseRightWingFlow
     val flashlightBoostFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.flashlightBoostFlow
     val flashlightExpandedStyleFlow: StateFlow<FlashlightExpandedStyle> get() = FlashlightPrefsStore.flashlightExpandedStyleFlow
     val flashlightBeamBlurFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.flashlightBeamBlurFlow
@@ -603,6 +645,11 @@ object OverlayPreferences {
         islandCornerRadiusPref.reload(prefs)
         islandSquircleEnabledPref.reload(prefs)
         islandOutlineModePref.reload(prefs)
+        islandBackgroundColorRgbPref.reload(prefs)
+        islandBackgroundColorMaterialYouPref.reload(prefs)
+        musicExpandedBackgroundColorPref.reload(prefs)
+        activityExpandedBackgroundColorPref.reload(prefs)
+        flashlightExpandedBackgroundColorPref.reload(prefs)
         expandedBackgroundOpacityPref.reload(prefs)
         backdropBlurEnabledPref.reload(prefs)
         backdropBlurRadiusPref.reload(prefs)
@@ -628,11 +675,14 @@ object OverlayPreferences {
         isShowSongAnnouncementEnabled(context)
         getMusicPauseTimeoutSeconds(context)
         getMusicQuickSeekSeconds(context)
-        islandFontWeightPref.reload(prefs)
+        isMusicSecondaryBubbleSwipeControlEnabled(context)
+        isMusicAlwaysShowSecondaryInfoEnabled(context)
+        isMusicCollapseRightWingEnabled(context)
+        isFlashlightAlwaysShowSecondaryInfoEnabled(context)
+        isFlashlightCollapseRightWingEnabled(context)
         getFlashlightExpandedStyle(context)
         isFlashlightBeamBlurEnabled(context)
         isFlashlightBeamAccentColorEnabled(context)
-        getIslandFontStyle(context)
         getPulseAmount(context)
         getMinimizedAlbumArtStyle(context)
         getExpandedAlbumArtStyle(context)
@@ -709,8 +759,40 @@ object OverlayPreferences {
     fun setMinimizedMusicRightSide(context: Context, value: MinimizedMusicSideContent) =
         minimizedMusicRightSidePref.set(getPrefs(context), value)
 
-    fun isShowSongAnnouncementEnabled(context: Context): Boolean = showSongAnnouncementPref.get(getPrefs(context))
-    fun setShowSongAnnouncementEnabled(context: Context, enabled: Boolean) = showSongAnnouncementPref.set(getPrefs(context), enabled)
+    fun getSongChangeAlertMode(context: Context): AutoAlertMode {
+        if (!isSongChangeAlertModeInitialized) {
+            val prefs = getPrefs(context)
+            val stored = prefs.getString(KEY_SONG_CHANGE_ALERT_MODE, null)
+            val mode = if (stored != null) {
+                AutoAlertMode.fromLegacySongPref(stored, AutoAlertMode.ANNOUNCE)
+            } else if (prefs.contains(KEY_SHOW_SONG_ANNOUNCEMENT)) {
+                val legacy = runCatching { prefs.getBoolean(KEY_SHOW_SONG_ANNOUNCEMENT, true) }.getOrDefault(true)
+                if (legacy) AutoAlertMode.ANNOUNCE else AutoAlertMode.OFF
+            } else {
+                AutoAlertMode.ANNOUNCE
+            }
+            _songChangeAlertModeFlow.value = mode
+            _showSongAnnouncementFlow.value = mode == AutoAlertMode.ANNOUNCE
+            isSongChangeAlertModeInitialized = true
+        }
+        return _songChangeAlertModeFlow.value
+    }
+
+    fun setSongChangeAlertMode(context: Context, mode: AutoAlertMode) {
+        getPrefs(context).edit {
+            putString(KEY_SONG_CHANGE_ALERT_MODE, mode.name)
+            putBoolean(KEY_SHOW_SONG_ANNOUNCEMENT, mode == AutoAlertMode.ANNOUNCE)
+        }
+        _songChangeAlertModeFlow.value = mode
+        _showSongAnnouncementFlow.value = mode == AutoAlertMode.ANNOUNCE
+        isSongChangeAlertModeInitialized = true
+    }
+
+    fun isShowSongAnnouncementEnabled(context: Context): Boolean =
+        getSongChangeAlertMode(context) == AutoAlertMode.ANNOUNCE
+
+    fun setShowSongAnnouncementEnabled(context: Context, enabled: Boolean) =
+        setSongChangeAlertMode(context, if (enabled) AutoAlertMode.ANNOUNCE else AutoAlertMode.OFF)
 
     fun getMinimizedAlbumArtStyle(context: Context): AlbumArtStyle = minimizedAlbumArtStylePref.get(getPrefs(context))
     fun setMinimizedAlbumArtStyle(context: Context, style: AlbumArtStyle) = minimizedAlbumArtStylePref.set(getPrefs(context), style)
@@ -777,11 +859,6 @@ object OverlayPreferences {
     fun getPulseAmount(context: Context): Float = pulseAmountPref.get(getPrefs(context))
     fun setPulseAmount(context: Context, amount: Float) = pulseAmountPref.set(getPrefs(context), amount)
 
-    fun getIslandFontStyle(context: Context): IslandFontStyle = islandFontStylePref.get(getPrefs(context))
-    fun setIslandFontStyle(context: Context, style: IslandFontStyle) = islandFontStylePref.set(getPrefs(context), style)
-
-    fun setIslandFontWeight(context: Context, weight: Int) = islandFontWeightPref.set(getPrefs(context), weight)
-
     fun getCameraCoverStyle(context: Context): CameraCoverStyle = cameraCoverStylePref.get(getPrefs(context))
     fun setCameraCoverStyle(context: Context, style: CameraCoverStyle) = cameraCoverStylePref.set(getPrefs(context), style)
 
@@ -806,6 +883,21 @@ object OverlayPreferences {
     fun isHideInRelatedAppEnabled(context: Context): Boolean = hideInRelatedAppPref.get(getPrefs(context))
     fun setHideInRelatedAppEnabled(context: Context, enabled: Boolean) = hideInRelatedAppPref.set(getPrefs(context), enabled)
 
+    fun isBreadcrumbsEnabled(context: Context): Boolean = breadcrumbsEnabledPref.get(getPrefs(context))
+    fun setBreadcrumbsEnabled(context: Context, enabled: Boolean) = breadcrumbsEnabledPref.set(getPrefs(context), enabled)
+
+    fun getBreadcrumbOffsetXDp(context: Context): Float = breadcrumbOffsetXDpPref.get(getPrefs(context))
+    fun setBreadcrumbOffsetXDp(context: Context, offsetDp: Float) = breadcrumbOffsetXDpPref.set(getPrefs(context), offsetDp)
+
+    fun getBreadcrumbOffsetYDp(context: Context): Float = breadcrumbOffsetYDpPref.get(getPrefs(context))
+    fun setBreadcrumbOffsetYDp(context: Context, offsetDp: Float) = breadcrumbOffsetYDpPref.set(getPrefs(context), offsetDp)
+
+    fun isRightSwipeFullShadeEnabled(context: Context): Boolean = rightSwipeFullShadeEnabledPref.get(getPrefs(context))
+    fun setRightSwipeFullShadeEnabled(context: Context, enabled: Boolean) = rightSwipeFullShadeEnabledPref.set(getPrefs(context), enabled)
+
+    fun isWakeOnProximityBlackoutEnabled(context: Context): Boolean = wakeOnProximityBlackoutPref.get(getPrefs(context))
+    fun setWakeOnProximityBlackoutEnabled(context: Context, enabled: Boolean) = wakeOnProximityBlackoutPref.set(getPrefs(context), enabled)
+
     /** Seconds to keep the music island visible after pausing; 0 means keep until dismissed. */
     fun getMusicPauseTimeoutSeconds(context: Context): Int = musicPauseTimeoutSecondsPref.get(getPrefs(context))
     fun setMusicPauseTimeoutSeconds(context: Context, seconds: Int) = musicPauseTimeoutSecondsPref.set(getPrefs(context), seconds)
@@ -813,6 +905,21 @@ object OverlayPreferences {
     /** Step in seconds jumped on long-press of Previous/Next in the expanded music player. */
     fun getMusicQuickSeekSeconds(context: Context): Int = musicQuickSeekSecondsPref.get(getPrefs(context))
     fun setMusicQuickSeekSeconds(context: Context, seconds: Int) = musicQuickSeekSecondsPref.set(getPrefs(context), seconds)
+
+    fun isMusicSecondaryBubbleSwipeControlEnabled(context: Context): Boolean =
+        musicSecondaryBubbleSwipeControlPref.get(getPrefs(context))
+    fun setMusicSecondaryBubbleSwipeControlEnabled(context: Context, enabled: Boolean) =
+        musicSecondaryBubbleSwipeControlPref.set(getPrefs(context), enabled)
+
+    fun isMusicAlwaysShowSecondaryInfoEnabled(context: Context): Boolean =
+        musicAlwaysShowSecondaryInfoPref.get(getPrefs(context))
+    fun setMusicAlwaysShowSecondaryInfoEnabled(context: Context, enabled: Boolean) =
+        musicAlwaysShowSecondaryInfoPref.set(getPrefs(context), enabled)
+
+    fun isMusicCollapseRightWingEnabled(context: Context): Boolean =
+        musicCollapseRightWingPref.get(getPrefs(context))
+    fun setMusicCollapseRightWingEnabled(context: Context, enabled: Boolean) =
+        musicCollapseRightWingPref.set(getPrefs(context), enabled)
 
     fun getWaveformBandCount(context: Context): Int = waveformBandCountPref.get(getPrefs(context))
     fun setWaveformBandCount(context: Context, count: Int) = waveformBandCountPref.set(getPrefs(context), count)
@@ -832,6 +939,21 @@ object OverlayPreferences {
     fun setMinimizedMaxWidthPercent(context: Context, value: Float) = minimizedMaxWidthPercentPref.set(getPrefs(context), value)
     fun setIslandCornerRadius(context: Context, value: Float) = islandCornerRadiusPref.set(getPrefs(context), value)
     fun setIslandSquircleEnabled(context: Context, enabled: Boolean) = islandSquircleEnabledPref.set(getPrefs(context), enabled)
+    fun setIslandBackgroundColorRgb(context: Context, rgb: Int) = islandBackgroundColorRgbPref.set(getPrefs(context), rgb and 0xFFFFFF)
+    fun setIslandBackgroundColorMaterialYou(context: Context, enabled: Boolean) =
+        islandBackgroundColorMaterialYouPref.set(getPrefs(context), enabled)
+    fun getMusicExpandedBackgroundColor(context: Context): IslandBackgroundColorSetting =
+        musicExpandedBackgroundColorPref.get(getPrefs(context))
+    fun setMusicExpandedBackgroundColor(context: Context, setting: IslandBackgroundColorSetting) =
+        musicExpandedBackgroundColorPref.set(getPrefs(context), setting)
+    fun getActivityExpandedBackgroundColor(context: Context): IslandBackgroundColorSetting =
+        activityExpandedBackgroundColorPref.get(getPrefs(context))
+    fun setActivityExpandedBackgroundColor(context: Context, setting: IslandBackgroundColorSetting) =
+        activityExpandedBackgroundColorPref.set(getPrefs(context), setting)
+    fun getFlashlightExpandedBackgroundColor(context: Context): IslandBackgroundColorSetting =
+        flashlightExpandedBackgroundColorPref.get(getPrefs(context))
+    fun setFlashlightExpandedBackgroundColor(context: Context, setting: IslandBackgroundColorSetting) =
+        flashlightExpandedBackgroundColorPref.set(getPrefs(context), setting)
     fun setExpandedBackgroundOpacity(context: Context, value: Float) = expandedBackgroundOpacityPref.set(getPrefs(context), value)
     fun setBackdropBlurEnabled(context: Context, enabled: Boolean) = backdropBlurEnabledPref.set(getPrefs(context), enabled)
     fun setBackdropBlurRadius(context: Context, value: Float) = backdropBlurRadiusPref.set(getPrefs(context), value)
@@ -1000,6 +1122,14 @@ object OverlayPreferences {
         FlashlightPrefsStore.isShowExpandedFlashlightOutlineEnabled(getPrefs(context))
     fun setShowExpandedFlashlightOutlineEnabled(context: Context, enabled: Boolean) =
         FlashlightPrefsStore.setShowExpandedFlashlightOutlineEnabled(getPrefs(context), enabled)
+    fun isFlashlightAlwaysShowSecondaryInfoEnabled(context: Context): Boolean =
+        FlashlightPrefsStore.isAlwaysShowSecondaryInfoEnabled(getPrefs(context))
+    fun setFlashlightAlwaysShowSecondaryInfoEnabled(context: Context, enabled: Boolean) =
+        FlashlightPrefsStore.setAlwaysShowSecondaryInfoEnabled(getPrefs(context), enabled)
+    fun isFlashlightCollapseRightWingEnabled(context: Context): Boolean =
+        FlashlightPrefsStore.isCollapseRightWingEnabled(getPrefs(context))
+    fun setFlashlightCollapseRightWingEnabled(context: Context, enabled: Boolean) =
+        FlashlightPrefsStore.setCollapseRightWingEnabled(getPrefs(context), enabled)
     fun isFlashlightBoostEnabled(context: Context): Boolean =
         FlashlightPrefsStore.isFlashlightBoostEnabled(getPrefs(context))
     fun setFlashlightBoostEnabled(context: Context, enabled: Boolean) =

@@ -38,7 +38,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,11 +61,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.flashlight.FlashlightController
+import ca.saboor.larpdot.ui.components.MarqueeText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -171,15 +170,16 @@ internal fun CompactFlashlightContent(
     val rightProgressAnchor = if (rightHasRadial) progressAnchor else null
     val leftProgressAnchor = if (leftHasRadial && !rightHasRadial) progressAnchor else null
 
+    val statusStyle = compactActivityStatusStyle(status, compactFontSize = false)
     val summary = @Composable {
-        Text(
+        MarqueeText(
             text = formattedStatus,
             color = accentColor,
-            fontSize = if (isPercentage) 12.sp else 13.sp,
-            fontWeight = androidx.compose.material3.MaterialTheme.typography.bodyMedium.fontWeight,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Visible,
+            style = statusStyle,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            fadeWidth = 6.dp,
+            fillWidth = false,
+            minFontSize = 10.5.sp,
         )
     }
 
@@ -207,14 +207,13 @@ internal fun CompactFlashlightContent(
             OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE -> {
                 if (status.isNotEmpty()) {
                     if (isLandscape) {
-                        Text(
+                        MarqueeText(
                             text = formattedStatus,
                             color = accentColor,
-                            fontSize = if (isPercentage) 11.sp else 12.sp,
-                            fontWeight = androidx.compose.material3.MaterialTheme.typography.bodyMedium.fontWeight,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Visible,
+                            style = statusStyle.copy(fontSize = if (isPercentage) 12.5.sp else 13.5.sp),
+                            fadeWidth = 6.dp,
+                            fillWidth = false,
+                            minFontSize = 10.sp,
                             modifier = Modifier.verticalActivityLabel(),
                         )
                     } else {
@@ -227,9 +226,7 @@ internal fun CompactFlashlightContent(
 
     if (isLandscape) {
         Column(
-            modifier = modifier
-                .fillMaxSize()
-                .background(Color.Black),
+            modifier = modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
@@ -256,7 +253,6 @@ internal fun CompactFlashlightContent(
         Row(
             modifier = modifier
                 .fillMaxSize()
-                .background(Color.Black)
                 .then(if (onBackgroundClick != null) Modifier.clickable(onClick = onBackgroundClick) else Modifier),
             verticalAlignment = Alignment.CenterVertically,
         ) {

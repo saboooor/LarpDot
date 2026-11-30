@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.util.LruCache
+import android.util.Log
+import android.widget.Toast
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import ca.saboor.larpdot.media.MediaPlaybackState
@@ -41,6 +43,34 @@ enum class NotificationActivityKind {
     AUDIO_OUTPUT,
 }
 
+enum class AutoAlertMode(val label: String) {
+    OFF("Off"),
+    EXPAND("Expand"),
+    ANNOUNCE("Announce");
+
+    fun next(): AutoAlertMode = when (this) {
+        OFF -> EXPAND
+        EXPAND -> ANNOUNCE
+        ANNOUNCE -> OFF
+    }
+
+    companion object {
+        fun fromName(raw: String?, default: AutoAlertMode = OFF): AutoAlertMode = when {
+            raw == null -> default
+            raw.equals("true", ignoreCase = true) -> EXPAND
+            raw.equals("false", ignoreCase = true) -> OFF
+            else -> entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: default
+        }
+
+        fun fromLegacySongPref(raw: String?, default: AutoAlertMode = ANNOUNCE): AutoAlertMode = when {
+            raw == null -> default
+            raw.equals("true", ignoreCase = true) -> ANNOUNCE
+            raw.equals("false", ignoreCase = true) -> OFF
+            else -> entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: default
+        }
+    }
+}
+
 data class NotificationActivitySettings(
     val enabled: Boolean = true,
     val liveUpdates: Boolean = true,
@@ -63,24 +93,63 @@ data class NotificationActivitySettings(
     val permanentDnd: Boolean = false,
     val permanentBluetooth: Boolean = false,
     val permanentAudioOutput: Boolean = false,
-    val autoExpandLiveUpdates: Boolean = false,
-    val autoExpandLiveUpdatesOnChange: Boolean = false,
-    val autoExpandProgress: Boolean = false,
-    val autoExpandNavigation: Boolean = false,
-    val autoExpandCalls: Boolean = false,
-    val autoExpandTimers: Boolean = false,
-    val autoExpandCharging: Boolean = false,
-    val autoExpandLowBattery: Boolean = false,
-    val autoExpandChargeLimit: Boolean = false,
-    val autoExpandSoundMode: Boolean = false,
-    val autoExpandDnd: Boolean = false,
-    val autoExpandBluetooth: Boolean = false,
-    val autoExpandAudioOutput: Boolean = false,
+    val autoExpandLiveUpdates: AutoAlertMode = AutoAlertMode.ANNOUNCE,
+    val autoExpandLiveUpdatesOnChange: AutoAlertMode = AutoAlertMode.ANNOUNCE,
+    val autoExpandProgress: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandNavigation: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandCalls: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandTimers: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandCharging: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandLowBattery: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandChargeLimit: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandSoundMode: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandDnd: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandBluetooth: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandAudioOutput: AutoAlertMode = AutoAlertMode.OFF,
     val progressOutline: Boolean = true,
     val hideStatusBarLiveUpdates: Boolean = false,
     val minimizeStatusBarLiveUpdates: Boolean = false,
+    val minimizeStatusBarLiveUpdatesOnlyWhenUnlocked: Boolean = false,
     val useAppColorForIcons: Boolean = false,
+    val buttonStyle: OverlayPreferences.PlaybackControlsStyle = DEFAULT_ACTIVITY_BUTTON_STYLE,
+    val alwaysShowSecondaryInfoIds: Set<String> = emptySet(),
+    val collapseRightWingIds: Set<String> = emptySet(),
 ) {
+    companion object {
+        val DEFAULT_ACTIVITY_BUTTON_STYLE = OverlayPreferences.PlaybackControlsStyle(
+            skipBackground = true,
+            cornerRadiusDp = 20f,
+            material3ButtonGroup = false,
+            buttonColorMode = OverlayPreferences.ButtonColorMode.APP_COLOR,
+        )
+
+        fun secondaryInfoId(info: NotificationActivityInfo): String = when (info.kind) {
+            NotificationActivityKind.LIVE_UPDATE -> "live_updates"
+            NotificationActivityKind.PROGRESS -> "progress"
+            NotificationActivityKind.NAVIGATION -> "navigation"
+            NotificationActivityKind.CALL -> "calls"
+            NotificationActivityKind.TIMER -> "timers"
+            NotificationActivityKind.BATTERY_CHARGING ->
+                if (info.key == "system_battery_charge_limit") "charge_limit" else "charging"
+            NotificationActivityKind.BATTERY_LOW -> "low_battery"
+            NotificationActivityKind.SOUND_MODE -> "sound_mode"
+            NotificationActivityKind.DND -> "dnd"
+            NotificationActivityKind.BLUETOOTH -> "bluetooth"
+            NotificationActivityKind.AUDIO_OUTPUT -> "audio_output"
+        }
+    }
+
+    fun alwaysShowsSecondaryInfo(info: NotificationActivityInfo): Boolean =
+        secondaryInfoId(info) in alwaysShowSecondaryInfoIds
+
+    fun withAlwaysShowSecondaryInfo(id: String, enabled: Boolean): NotificationActivitySettings =
+        copy(alwaysShowSecondaryInfoIds = if (enabled) alwaysShowSecondaryInfoIds + id else alwaysShowSecondaryInfoIds - id)
+
+    fun collapsesRightWing(info: NotificationActivityInfo): Boolean =
+        secondaryInfoId(info) in collapseRightWingIds
+
+    fun withCollapseRightWing(id: String, enabled: Boolean): NotificationActivitySettings =
+        copy(collapseRightWingIds = if (enabled) collapseRightWingIds + id else collapseRightWingIds - id)
     fun allows(kind: NotificationActivityKind): Boolean = enabled && when (kind) {
         NotificationActivityKind.LIVE_UPDATE -> liveUpdates
         NotificationActivityKind.PROGRESS -> progress
@@ -95,7 +164,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.AUDIO_OUTPUT -> audioOutput
     }
 
-    fun shouldAutoExpandOnStart(info: NotificationActivityInfo): Boolean = when (info.kind) {
+    fun alertModeOnStart(info: NotificationActivityInfo): AutoAlertMode = when (info.kind) {
         NotificationActivityKind.LIVE_UPDATE -> autoExpandLiveUpdates
         NotificationActivityKind.PROGRESS -> autoExpandProgress
         NotificationActivityKind.NAVIGATION -> autoExpandNavigation
@@ -110,13 +179,25 @@ data class NotificationActivitySettings(
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
     }
 
-    fun shouldAutoExpandOnUpdate(info: NotificationActivityInfo): Boolean = when (info.kind) {
+    fun alertModeOnUpdate(info: NotificationActivityInfo): AutoAlertMode = when (info.kind) {
         NotificationActivityKind.LIVE_UPDATE -> autoExpandLiveUpdatesOnChange
         NotificationActivityKind.SOUND_MODE -> autoExpandSoundMode
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
         NotificationActivityKind.DND -> autoExpandDnd
-        else -> false
+        else -> AutoAlertMode.OFF
     }
+
+    fun shouldAutoExpandOnStart(info: NotificationActivityInfo): Boolean =
+        alertModeOnStart(info) == AutoAlertMode.EXPAND
+
+    fun shouldAutoExpandOnUpdate(info: NotificationActivityInfo): Boolean =
+        alertModeOnUpdate(info) == AutoAlertMode.EXPAND
+
+    fun shouldAnnounceOnStart(info: NotificationActivityInfo): Boolean =
+        alertModeOnStart(info) == AutoAlertMode.ANNOUNCE
+
+    fun shouldAnnounceOnUpdate(info: NotificationActivityInfo): Boolean =
+        alertModeOnUpdate(info) == AutoAlertMode.ANNOUNCE
 
     fun allowsAutoExpand(info: NotificationActivityInfo): Boolean =
         shouldAutoExpandOnStart(info) || shouldAutoExpandOnUpdate(info)
@@ -190,8 +271,14 @@ object NotificationActivityState {
     val shortTermActivities = _shortTermActivities.asStateFlow()
 
     private var settings: NotificationActivitySettings = NotificationActivitySettings()
+    private val suppressedInitialAlertKeys = mutableSetOf<String>()
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var isBlacklistObserverStarted = false
+
+    internal fun consumeSuppressedInitialAlertKeys(): Set<String> = synchronized(lock) {
+        if (suppressedInitialAlertKeys.isEmpty()) emptySet()
+        else suppressedInitialAlertKeys.toSet().also { suppressedInitialAlertKeys.clear() }
+    }
 
     fun isPackageBlacklisted(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
@@ -227,7 +314,7 @@ object NotificationActivityState {
         }
     }
 
-    fun update(context: Context, sbn: StatusBarNotification) {
+    fun update(context: Context, sbn: StatusBarNotification, allowAnnouncement: Boolean = true) {
         appContext = context.applicationContext
         if (isPackageBlacklisted(sbn.packageName)) {
             synchronized(lock) {
@@ -235,15 +322,22 @@ object NotificationActivityState {
                     publishBestLocked()
                 }
             }
+            ca.saboor.larpdot.service.IslandAnnouncementState.onLiveUpdateRemoved(sbn.key)
             return
         }
         val parsed = parse(context, sbn)
-        synchronized(lock) {
-            if (parsed == null) {
+        if (parsed == null) {
+            synchronized(lock) {
                 if (activities.remove(sbn.key) != null) {
                     publishBestLocked()
                 }
-                return
+            }
+            ca.saboor.larpdot.service.IslandAnnouncementState.onLiveUpdateRemoved(sbn.key)
+            return
+        }
+        synchronized(lock) {
+            if (!allowAnnouncement && !activities.containsKey(sbn.key)) {
+                suppressedInitialAlertKeys.add(sbn.key)
             }
             activities[sbn.key] = parsed
             publishBestLocked()
@@ -256,6 +350,7 @@ object NotificationActivityState {
                 publishBestLocked()
             }
         }
+        ca.saboor.larpdot.service.IslandAnnouncementState.onLiveUpdateRemoved(key)
     }
 
     internal fun clearNotificationActivities() {
@@ -263,6 +358,7 @@ object NotificationActivityState {
             activities.values.removeAll { !it.isSystemActivity }
             publishBestLocked()
         }
+        ca.saboor.larpdot.service.IslandAnnouncementState.clearLiveUpdates()
     }
 
     fun open(activity: NotificationActivityInfo) {
@@ -278,32 +374,7 @@ object NotificationActivityState {
         open(context, activity.packageName, activity.contentIntent)
 
     internal fun open(context: Context, packageName: String, contentIntent: PendingIntent?): Boolean {
-        var launched = false
-
-        if (contentIntent != null) {
-            launched = runCatching {
-                val bundle = if (Build.VERSION.SDK_INT >= 36) {
-                    ActivityOptions.makeBasic()
-                        .setPendingIntentCreatorBackgroundActivityStartMode(
-                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS,
-                        )
-                        .toBundle()
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    @Suppress("DEPRECATION")
-                    ActivityOptions.makeBasic()
-                        .setPendingIntentBackgroundActivityStartMode(
-                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
-                        )
-                        .toBundle()
-                } else {
-                    ActivityOptions.makeBasic().toBundle()
-                }
-                contentIntent.send(context, 0, null, null, null, null, bundle)
-                true
-            }.getOrDefault(false)
-        }
-
-        if (launched) return true
+        if (contentIntent != null && send(contentIntent, context)) return true
         return openApp(context, packageName)
     }
 
@@ -318,12 +389,32 @@ object NotificationActivityState {
     }
 
     fun perform(action: NotificationActivityAction) {
-        send(action.pendingIntent)
+        val context = appContext
+        if (!send(action.pendingIntent, context) && context != null) {
+            Toast.makeText(context, "This notification action is no longer available", Toast.LENGTH_SHORT).show()
+        }
     }
 
-    private fun send(pendingIntent: PendingIntent?) {
-        if (pendingIntent == null) return
-        runCatching { pendingIntent.send() }
+    private fun send(pendingIntent: PendingIntent?, context: Context? = null): Boolean {
+        if (pendingIntent == null) return false
+        return runCatching {
+            if (context != null && Build.VERSION.SDK_INT >= 34 && pendingIntent.isActivity) {
+                @Suppress("DEPRECATION")
+                val launchMode = if (Build.VERSION.SDK_INT >= 36) {
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+                } else {
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                }
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(launchMode)
+                    .toBundle()
+                pendingIntent.send(context, 0, null, null, null, null, options)
+            } else {
+                pendingIntent.send()
+            }
+        }.onFailure {
+            Log.w("NotificationActivity", "Could not send notification intent", it)
+        }.isSuccess
     }
 
     fun postSystemActivity(info: NotificationActivityInfo) {

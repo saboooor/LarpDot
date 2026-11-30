@@ -33,6 +33,30 @@ class CustomIslandStoreTest {
     )
 
     @Test
+    fun contentWidthDefaultsToFitAndPreservesSavedFixedWidths() {
+        val defaultIsland = island("default")
+        fun encode(island: CustomIsland) =
+            CustomIslandJsonCodec.encodeIsland(island, includeWidgets = true, includeIds = true)
+        fun decode(json: com.google.gson.JsonObject) =
+            CustomIslandJsonCodec.decodeIsland(json, includeWidgets = true, freshIds = false).main
+
+        assertTrue(defaultIsland.main.autoWidth)
+        val legacy = encode(defaultIsland)
+        val main = legacy.getAsJsonObject("MAIN")
+        main.remove("autoWidth")
+        assertTrue(decode(legacy).autoWidth)
+
+        main.addProperty("width", 250)
+        assertFalse(decode(legacy).autoWidth)
+        assertEquals(250, decode(legacy).width)
+
+        val explicitlyFixed = defaultIsland.copy(main = defaultIsland.main.copy(autoWidth = false))
+        assertFalse(decode(encode(explicitlyFixed)).autoWidth)
+        val fitWithRememberedWidth = defaultIsland.copy(main = defaultIsland.main.copy(width = 250))
+        assertEquals(fitWithRememberedWidth.main, decode(encode(fitWithRememberedWidth)))
+    }
+
+    @Test
     fun reorderCustomIslandsMovesWithinBounds() {
         val list = listOf(island("a"), island("b"), island("c"))
         assertEquals(listOf("b", "a", "c"), reorderCustomIslands(list, "b", -1).map { it.id })
@@ -77,7 +101,7 @@ class CustomIslandStoreTest {
         assertEquals("Weather Forecast", info.title)
         assertTrue(info.subtitle.contains("Swipe down"))
         assertTrue(info.subtitle.contains("Weather"))
-        assertTrue(info.subtitle.contains("300×150 dp"))
+        assertTrue(info.subtitle.contains("Fit content"))
         assertTrue(info.subtitle.contains("Full island"))
 
         val iconIsland = island(
@@ -117,6 +141,66 @@ class CustomIslandStoreTest {
         )
         assertEquals(CustomIslandImage.ALBUM_ART, withBothWings.slot(CustomIslandPosition.EXPANDED_RIGHT).image)
         assertTrue(withBothWings.hasExpandedContent)
+    }
+
+    @Test
+    fun customIslandDisplayInfoDifferentiatesNamedAndAppSpecificIslands() {
+        val discordDm = CustomIsland(
+            id = "n1",
+            name = "Custom island", // legacy fallback name should be ignored
+            visibility = CustomIslandVisibility.CONDITIONAL,
+            condition = CustomIslandCondition.NOTIFICATION,
+            notificationRule = CustomNotificationRule(
+                packageName = "com.discord",
+                conditions = listOf(
+                    CustomNotificationCondition(
+                        field = CustomNotificationField.TITLE,
+                        operator = CustomNotificationOperator.CONTAINS,
+                        pattern = "DM",
+                    ),
+                ),
+            ),
+            left = CustomIslandSlot(image = CustomIslandImage.APP_ICON, width = 24, height = 24),
+            right = CustomIslandSlot(text = "{title}", width = 48, height = 24),
+            components = listOf(CustomIslandComponent(kind = CustomComponentKind.NOTIFICATION_CONTENT)),
+        )
+        val dmInfo = customIslandDisplayInfo(
+            island = discordDm,
+            resolveAppName = { if (it == "com.discord") "Discord" else null },
+        ) { null }
+        assertEquals("Discord", dmInfo.title)
+        assertTrue(dmInfo.subtitle.contains("Notification"))
+        assertTrue(dmInfo.subtitle.contains("Title: \"DM\""))
+        assertTrue(dmInfo.subtitle.contains("L: App Icon, R: {title}"))
+
+        val namedSlack = discordDm.copy(
+            id = "n2",
+            name = "Urgent Alerts",
+            notificationRule = CustomNotificationRule(
+                packageName = "com.slack",
+                matchChannel = true,
+                channelId = "alerts",
+            ),
+        )
+        val slackInfo = customIslandDisplayInfo(
+            island = namedSlack,
+            resolveAppName = { if (it == "com.slack") "Slack" else null },
+        ) { null }
+        assertEquals("Urgent Alerts", slackInfo.title)
+        assertEquals("Slack", slackInfo.fallbackTitle)
+        assertTrue(slackInfo.subtitle.contains("Slack"))
+        assertTrue(slackInfo.subtitle.contains("Channel: alerts"))
+
+        val liveTimer = CustomIsland(
+            id = "la1",
+            visibility = CustomIslandVisibility.CONDITIONAL,
+            condition = CustomIslandCondition.LIVE_ACTIVITY,
+            activityKind = ca.saboor.larpdot.notification.NotificationActivityKind.TIMER,
+            components = listOf(CustomIslandComponent(kind = CustomComponentKind.TEXT, text = "{remaining}")),
+        )
+        val timerInfo = customIslandDisplayInfo(liveTimer) { null }
+        assertEquals("Timer", timerInfo.title)
+        assertTrue(timerInfo.subtitle.contains("Live activity • Timer"))
     }
 
 }

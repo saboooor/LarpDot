@@ -14,6 +14,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.scale
 import androidx.core.os.BundleCompat
+import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import ca.saboor.larpdot.notification.NotificationActivityAction
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -264,6 +265,7 @@ internal data class CustomNotificationRule(
     val textContains: String = "",
     val matchChannel: Boolean = true,
     val minimizeNotification: Boolean = false,
+    val minimizeOnlyWhenUnlocked: Boolean = false,
     val conditions: List<CustomNotificationCondition> = emptyList(),
 ) {
     val effectiveConditions: List<CustomNotificationCondition>
@@ -349,12 +351,20 @@ internal data class CustomNotificationRule(
      * Extracts captured group values from the first matching AND-group for [item].
      * Populates numbered keys ("1", "2", ...), "group1"/"group2" aliases, and any named groups.
      */
-    fun extractCaptures(item: CustomNotification): Map<String, String> {
+    fun extractCaptures(item: CustomNotification): Map<String, String> =
+        extractCaptureValues(item).mapValues { it.value.text }
+
+    fun titleCapturePlaceholders(item: CustomNotification): Set<String> =
+        extractCaptureValues(item).filterValues { it.field == CustomNotificationField.TITLE }.keys
+
+    private data class CaptureValue(val text: String, val field: CustomNotificationField)
+
+    private fun extractCaptureValues(item: CustomNotification): Map<String, CaptureValue> {
         if (packageName.isBlank() || item.packageName != packageName) return emptyMap()
         if (matchChannel && channelId.isNotBlank() && item.channelId != channelId) return emptyMap()
         val winningGroup = activeAndGroups().firstOrNull { group -> group.all { it.matches(item) } }
             ?: return emptyMap()
-        val captured = LinkedHashMap<String, String>()
+        val captured = LinkedHashMap<String, CaptureValue>()
         var nextIndex = 1
         winningGroup.forEach { condition ->
             if (condition.operator != CustomNotificationOperator.CONTAINS) return@forEach
@@ -363,14 +373,13 @@ internal data class CustomNotificationRule(
             val match = matchNotificationPattern(condition.valueFor(item), condition.pattern)
             if (match != null) {
                 for (localIdx in 1..spec.groupCount) {
-                    val value = match.groupValues.getOrNull(localIdx).orEmpty()
+                    val value = CaptureValue(match.groupValues.getOrNull(localIdx).orEmpty(), condition.field)
                     captured[nextIndex.toString()] = value
                     captured["group$nextIndex"] = value
                     nextIndex++
                 }
                 spec.namedGroups.forEach { (name, localIdx) ->
-                    val value = match.groupValues.getOrNull(localIdx).orEmpty()
-                    captured[name] = value
+                    captured[name] = CaptureValue(match.groupValues.getOrNull(localIdx).orEmpty(), condition.field)
                 }
             } else {
                 nextIndex += spec.groupCount
@@ -379,6 +388,8 @@ internal data class CustomNotificationRule(
         return captured
     }
 }
+
+internal const val LOCKSCREEN_VISIBILITY_NO_OVERRIDE = -1000
 
 internal data class CustomNotification(
     val key: String,
@@ -394,7 +405,20 @@ internal data class CustomNotification(
     val actionLabels: List<String> = actions.map { it.title },
     val smallIcon: Icon? = null,
     val notificationColor: Int? = null,
+    val visibility: Int = Notification.VISIBILITY_PRIVATE,
+    val lockscreenVisibilityOverride: Int = LOCKSCREEN_VISIBILITY_NO_OVERRIDE,
 )
+
+internal fun CustomNotification.isVisibleOnLockScreen(
+    policy: LockScreenNotificationPolicy,
+): Boolean {
+    if (!policy.showNotifications) return false
+    if (lockscreenVisibilityOverride == Notification.VISIBILITY_SECRET) return false
+    if (lockscreenVisibilityOverride == Notification.VISIBILITY_PRIVATE) return false
+    if (visibility == Notification.VISIBILITY_SECRET) return false
+    if (visibility == Notification.VISIBILITY_PUBLIC) return true
+    return policy.allowPrivateNotifications || !policy.isSecureLockScreen
+}
 
 internal fun loadNotificationSmallIconBitmap(context: Context, icon: Icon): Bitmap? = runCatching {
     val drawable = icon.loadDrawable(context) ?: return@runCatching null
@@ -453,8 +477,19 @@ internal object CustomIslandNotifications {
     val active = activeItems.asStateFlow()
     private val recentItems = MutableStateFlow<List<CustomNotification>>(emptyList())
     val recent = recentItems.asStateFlow()
+    private val suppressedInitialAlertKeys = mutableSetOf<String>()
 
-    fun post(sbn: StatusBarNotification, context: Context? = null) {
+    internal fun consumeSuppressedInitialAlertKeys(): Set<String> = synchronized(suppressedInitialAlertKeys) {
+        if (suppressedInitialAlertKeys.isEmpty()) emptySet()
+        else suppressedInitialAlertKeys.toSet().also { suppressedInitialAlertKeys.clear() }
+    }
+
+    fun post(
+        sbn: StatusBarNotification,
+        context: Context? = null,
+        allowAnnouncement: Boolean = true,
+        rankingMap: NotificationListenerService.RankingMap? = null,
+    ) {
         val notification = sbn.notification
         if (notification.visibility == Notification.VISIBILITY_SECRET || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
             remove(sbn.key)
@@ -466,6 +501,7 @@ internal object CustomIslandNotifications {
         val contentView = runCatching { notificationContentView(notification, context) }.getOrNull()
         val smallIcon = runCatching { notification.smallIcon }.getOrNull()
         val notificationColor = notification.color.takeIf { it != Notification.COLOR_DEFAULT }
+        val lockscreenOverride = readLockscreenVisibilityOverride(sbn.key, rankingMap)
         val item = CustomNotification(
             sbn.key, sbn.packageName, notification.channelId.orEmpty(),
             extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().take(250),
@@ -483,7 +519,12 @@ internal object CustomIslandNotifications {
             contentView = contentView,
             smallIcon = smallIcon,
             notificationColor = notificationColor,
+            visibility = notification.visibility,
+            lockscreenVisibilityOverride = lockscreenOverride,
         )
+        if (!allowAnnouncement && !activeItems.value.containsKey(item.key)) {
+            synchronized(suppressedInitialAlertKeys) { suppressedInitialAlertKeys.add(item.key) }
+        }
         activeItems.update { it + (item.key to item) }
         recentItems.update { items ->
             (items.filterNot { it.key == item.key } + item.copy(
@@ -494,6 +535,45 @@ internal object CustomIslandNotifications {
                 smallIcon = null,
             ))
                 .sortedByDescending { it.postedAt }.take(40)
+        }
+    }
+
+    fun updateRankings(rankingMap: NotificationListenerService.RankingMap?) {
+        if (rankingMap == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val ranking = NotificationListenerService.Ranking()
+        activeItems.update { current ->
+            if (current.isEmpty()) return@update current
+            var changed = false
+            val updated = LinkedHashMap<String, CustomNotification>(current.size)
+            for ((key, item) in current) {
+                val nextOverride = if (rankingMap.getRanking(key, ranking)) {
+                    ranking.lockscreenVisibilityOverride
+                } else {
+                    item.lockscreenVisibilityOverride
+                }
+                if (nextOverride != item.lockscreenVisibilityOverride) {
+                    changed = true
+                    updated[key] = item.copy(lockscreenVisibilityOverride = nextOverride)
+                } else {
+                    updated[key] = item
+                }
+            }
+            if (changed) updated else current
+        }
+    }
+
+    private fun readLockscreenVisibilityOverride(
+        key: String,
+        rankingMap: NotificationListenerService.RankingMap?,
+    ): Int {
+        if (rankingMap == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return LOCKSCREEN_VISIBILITY_NO_OVERRIDE
+        }
+        val ranking = NotificationListenerService.Ranking()
+        return if (rankingMap.getRanking(key, ranking)) {
+            ranking.lockscreenVisibilityOverride
+        } else {
+            LOCKSCREEN_VISIBILITY_NO_OVERRIDE
         }
     }
 
@@ -508,11 +588,15 @@ internal object CustomIslandNotifications {
         }.getOrNull()
     }
 
-    fun remove(key: String) { activeItems.update { it - key } }
+    fun remove(key: String) {
+        activeItems.update { it - key }
+        IslandAnnouncementState.onCustomNotificationRemoved(key)
+    }
 
     fun clear() {
         activeItems.value = emptyMap()
         recentItems.value = emptyList()
+        IslandAnnouncementState.clearCustomNotifications()
     }
 
     @Suppress("DEPRECATION")
@@ -541,9 +625,11 @@ internal fun CustomIsland.matchingNotification(items: Collection<CustomNotificat
 internal fun matchesMinimizedCustomIsland(
     notification: CustomNotification,
     customIslands: List<CustomIsland>,
+    deviceLocked: Boolean = false,
 ): Boolean = customIslands.any { island ->
     island.visibility == CustomIslandVisibility.CONDITIONAL &&
         island.condition == CustomIslandCondition.NOTIFICATION &&
         island.notificationRule.minimizeNotification &&
+        (!deviceLocked || !island.notificationRule.minimizeOnlyWhenUnlocked) &&
         island.notificationRule.matches(notification)
 }

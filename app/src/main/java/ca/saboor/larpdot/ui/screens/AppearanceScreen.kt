@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -30,15 +31,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.service.CustomColorMode
+import ca.saboor.larpdot.service.CustomIslandColor
 import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.IslandBackdropLuminanceTracker
 import ca.saboor.larpdot.service.IslandBackupConfig
 import ca.saboor.larpdot.service.IslandConfigurationBackup
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.OverlayPreferences.IslandBackgroundColorMode
+import ca.saboor.larpdot.service.OverlayPreferences.IslandBackgroundColorSetting
 import ca.saboor.larpdot.ui.components.LarpButtonOption
+import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpDivider
@@ -49,6 +56,7 @@ import ca.saboor.larpdot.ui.overlay.BackdropBlurStatus
 import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurStatus
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.rememberIslandMaterialYouBackgroundColor
 import kotlin.math.roundToInt
 
 @Composable
@@ -56,8 +64,6 @@ fun AppearanceScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val islandFontStyle by OverlayPreferences.islandFontStyleFlow.collectAsState()
-    val fontWeight by OverlayPreferences.islandFontWeightFlow.collectAsState()
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
     val isAccessibilityConnected by DotAccessibilityService.isServiceConnected.collectAsState()
@@ -65,6 +71,8 @@ fun AppearanceScreen(
     val islandSpacingDp by OverlayPreferences.islandSpacingDpFlow.collectAsState()
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
+    val backgroundColorRgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
+    val backgroundColorMaterialYou by OverlayPreferences.islandBackgroundColorMaterialYou.collectAsState()
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val blurEnabled by OverlayPreferences.backdropBlurEnabled.collectAsState()
     val blurRadius by OverlayPreferences.backdropBlurRadius.collectAsState()
@@ -180,6 +188,41 @@ fun AppearanceScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LarpColorPickerButton(
+                            label = "Expanded background color",
+                            selection = CustomIslandColor(
+                                mode = if (backgroundColorMaterialYou) CustomColorMode.MATERIAL_YOU else CustomColorMode.CUSTOM,
+                                rgb = backgroundColorRgb,
+                            ),
+                            materialYouColor = rememberIslandMaterialYouBackgroundColor(),
+                            onSelectionChange = { choice ->
+                                val useMaterialYou = choice.mode == CustomColorMode.MATERIAL_YOU
+                                OverlayPreferences.setIslandBackgroundColorMaterialYou(context, useMaterialYou)
+                                if (!useMaterialYou) {
+                                    OverlayPreferences.setIslandBackgroundColorRgb(context, choice.rgb)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (backgroundColorMaterialYou || backgroundColorRgb != 0x000000) {
+                            IconButton(
+                                onClick = {
+                                    OverlayPreferences.setIslandBackgroundColorMaterialYou(context, false)
+                                    OverlayPreferences.setIslandBackgroundColorRgb(context, 0x000000)
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = LarpIcons.RestartAlt,
+                                    contentDescription = "Reset background color to black",
+                                )
+                            }
+                        }
+                    }
                     CutoutSliderRow(
                         label = "Expanded background opacity", value = backgroundOpacity * 100f,
                         valueRange = 0f..100f, unit = "%",
@@ -265,36 +308,6 @@ fun AppearanceScreen(
                         )
                     },
                 )
-            }
-        }
-
-        item {
-            SectionHeader(title = "Typography")
-            LarpCard {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    LarpConnectedButtons(
-                        options = OverlayPreferences.IslandFontStyle.entries.map { style ->
-                            LarpButtonOption(
-                                label = style.label,
-                                checked = islandFontStyle == style,
-                                fontFamily = style.fontFamily,
-                                onCheckedChange = { OverlayPreferences.setIslandFontStyle(context, style) },
-                            )
-                        },
-                        maxButtonsPerRow = 4,
-                    )
-                    LarpSliderRow(
-                        title = "Font weight",
-                        valueLabel = "$fontWeight",
-                        value = fontWeight.toFloat(),
-                        valueRange = 100f..900f,
-                        steps = 7,
-                        onValueChange = { OverlayPreferences.setIslandFontWeight(context, (it / 100).roundToInt() * 100) },
-                    )
-                }
             }
         }
 
@@ -418,6 +431,38 @@ fun AppearanceScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+}
+
+@Composable
+internal fun ExpandedBackgroundColorSettings(
+    setting: IslandBackgroundColorSetting,
+    onChange: (IslandBackgroundColorSetting) -> Unit,
+    sourceLabel: String? = null,
+) {
+    Text("Expanded background color", style = MaterialTheme.typography.titleMedium)
+    val firstRow = listOf(IslandBackgroundColorMode.DEFAULT, IslandBackgroundColorMode.BLACK) +
+        listOfNotNull(IslandBackgroundColorMode.DOMINANT.takeIf { sourceLabel != null })
+    val secondRow = listOf(IslandBackgroundColorMode.MATERIAL_YOU, IslandBackgroundColorMode.CUSTOM)
+    for (row in listOf(firstRow, secondRow)) {
+        LarpConnectedButtons(
+            options = row.map { mode ->
+                LarpButtonOption(
+                    label = if (mode == IslandBackgroundColorMode.DOMINANT) sourceLabel.orEmpty() else mode.label,
+                    checked = setting.mode == mode,
+                    onCheckedChange = { onChange(setting.copy(mode = mode)) },
+                )
+            },
+        )
+    }
+    if (setting.mode == IslandBackgroundColorMode.CUSTOM) {
+        LarpColorPickerButton(
+            label = "Custom color",
+            selection = CustomIslandColor(mode = CustomColorMode.CUSTOM, rgb = setting.rgb),
+            supportsDynamicModes = false,
+            materialYouColor = rememberIslandMaterialYouBackgroundColor(),
+            onSelectionChange = { onChange(setting.copy(rgb = it.rgb)) },
         )
     }
 }

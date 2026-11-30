@@ -50,22 +50,26 @@ import kotlinx.coroutines.withContext
 private val appDominantColorCache = LruCache<String, Color>(64)
 
 @Composable
-internal fun rememberAppDominantColor(packageName: String?): Color? {
+internal fun rememberAppDominantColor(packageName: String?, iconHint: Bitmap? = null): Color? {
     val context = LocalContext.current
     if (packageName.isNullOrBlank()) return null
-    val cached = remember(packageName) { appDominantColorCache.get(packageName) }
-    val color by produceState(initialValue = cached, key1 = context, key2 = packageName) {
-        if (value != null) return@produceState
-        val extracted = withContext(Dispatchers.IO) {
-            val icon = NotificationActivityState.getOrLoadAppIcon(context, packageName) ?: return@withContext null
-            DominantColorExtractor.extractArtworkColors(icon).primary
+    return key(context, packageName, iconHint) {
+        val cached = remember { appDominantColorCache.get(packageName) }
+        val color by produceState(initialValue = cached) {
+            if (value != null) return@produceState
+            val extracted = withContext(Dispatchers.IO) {
+                val icon = iconHint?.takeUnless { it.isRecycled }
+                    ?: NotificationActivityState.getOrLoadAppIcon(context, packageName)
+                    ?: return@withContext null
+                DominantColorExtractor.extractArtworkColors(icon).primary
+            }
+            if (extracted != null) {
+                appDominantColorCache.put(packageName, extracted)
+                value = extracted
+            }
         }
-        if (extracted != null) {
-            appDominantColorCache.put(packageName, extracted)
-            value = extracted
-        }
+        color
     }
-    return color
 }
 
 @Composable
@@ -104,8 +108,9 @@ internal fun customIslandSources(island: CustomIsland): CustomIslandSources {
     val activities by NotificationActivityState.eligibleActivities.collectAsState()
     val notifications by CustomIslandNotifications.active.collectAsState()
     val locked by ScreenStateTracker.isDeviceLocked.collectAsState()
-    return remember(island, media, current, activities, notifications, locked) {
-        island.resolveSources(media, current, activities, notifications, locked)
+    val lockScreenPolicy by ScreenStateTracker.lockScreenNotificationPolicy.collectAsState()
+    return remember(island, media, current, activities, notifications, locked, lockScreenPolicy) {
+        island.resolveSources(media, current, activities, notifications, locked, lockScreenPolicy)
     }
 }
 

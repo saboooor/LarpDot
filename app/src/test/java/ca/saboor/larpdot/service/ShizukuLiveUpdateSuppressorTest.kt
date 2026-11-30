@@ -364,5 +364,89 @@ class ShizukuLiveUpdateSuppressorTest {
         assertTrue(matchesMinimizedCustomIsland(notif, listOf(enabledIsland)))
         assertTrue(!matchesMinimizedCustomIsland(notif, listOf(enabledIsland.copy(notificationRule = enabledIsland.notificationRule.copy(minimizeNotification = false)))))
         assertTrue(!matchesMinimizedCustomIsland(notif, listOf(enabledIsland.copy(condition = CustomIslandCondition.MUSIC))))
+
+        // "Only when unlocked" skips silencing while locked so the notification remains on the lock screen
+        val unlockedOnlyIsland = enabledIsland.copy(
+            notificationRule = enabledIsland.notificationRule.copy(minimizeOnlyWhenUnlocked = true),
+        )
+        assertTrue(matchesMinimizedCustomIsland(notif, listOf(unlockedOnlyIsland), deviceLocked = false))
+        assertTrue(!matchesMinimizedCustomIsland(notif, listOf(unlockedOnlyIsland), deviceLocked = true))
+        assertTrue(matchesMinimizedCustomIsland(notif, listOf(enabledIsland), deviceLocked = true))
+        assertTrue(ShizukuLiveUpdateSuppressor.shouldMinimizeChannelForLockState(minimizeEnabled = true, onlyWhenUnlocked = true, deviceLocked = false))
+        assertTrue(!ShizukuLiveUpdateSuppressor.shouldMinimizeChannelForLockState(minimizeEnabled = true, onlyWhenUnlocked = true, deviceLocked = true))
+        assertTrue(ShizukuLiveUpdateSuppressor.shouldMinimizeChannelForLockState(minimizeEnabled = true, onlyWhenUnlocked = false, deviceLocked = true))
+
+        // Only channels above IMPORTANCE_LOW (2) need silencing; already-silent/min/none channels are left untouched.
+        assertTrue(!ShizukuLiveUpdateSuppressor.shouldSilenceChannelImportance(android.app.NotificationManager.IMPORTANCE_NONE))
+        assertTrue(!ShizukuLiveUpdateSuppressor.shouldSilenceChannelImportance(android.app.NotificationManager.IMPORTANCE_MIN))
+        assertTrue(!ShizukuLiveUpdateSuppressor.shouldSilenceChannelImportance(android.app.NotificationManager.IMPORTANCE_LOW))
+        assertTrue(ShizukuLiveUpdateSuppressor.shouldSilenceChannelImportance(android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        assertTrue(ShizukuLiveUpdateSuppressor.shouldSilenceChannelImportance(android.app.NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    @Test fun legacyMinimizedChannelsUpgradeToSilentOrRestoreAlreadySilentChannels() {
+        val restored = mutableListOf<Triple<String, String, Int>>()
+        val upgraded = mutableListOf<Pair<String, String>>()
+        val store = object : SuppressedPackageStore {
+            var channels = listOf(
+                PersistedMinimizedChannel("app.valenced", 10505, "mediaConnections", MinimizedChannelRestoreToken(2, true)),
+                PersistedMinimizedChannel("com.example.timer", 10506, "timers", MinimizedChannelRestoreToken(3, false)),
+            )
+            override fun load(): List<PersistedSuppressedPackage> = emptyList()
+            override fun save(entries: List<PersistedSuppressedPackage>) {}
+            override fun loadMinimizedChannels(): List<PersistedMinimizedChannel> = channels
+            override fun saveMinimizedChannels(entries: List<PersistedMinimizedChannel>) {
+                channels = entries
+            }
+        }
+        val backend = object : LiveUpdatePromotionBackend {
+            override fun isReady(): Boolean = true
+            override fun revokePromotion(packageName: String, uid: Int): PromotedRestoreToken? = null
+            override fun restorePromotion(packageName: String, uid: Int, token: PromotedRestoreToken): Boolean = true
+            override fun restoreChannel(
+                packageName: String,
+                uid: Int,
+                channelId: String,
+                token: MinimizedChannelRestoreToken,
+            ): Boolean {
+                restored += Triple(packageName, channelId, token.originalImportance)
+                return true
+            }
+            override fun upgradeMinimizedChannelToSilent(packageName: String, uid: Int, channelId: String): Boolean {
+                upgraded += packageName to channelId
+                return true
+            }
+        }
+
+        val tracker = LiveUpdateSuppressionTracker("ca.saboor.larpdot", backend, store)
+        tracker.upgradeLegacyMinimizedChannels(silentImportance = 2)
+
+        assertEquals(listOf(Triple("app.valenced", "mediaConnections", 2)), restored)
+        assertEquals(listOf("com.example.timer" to "timers"), upgraded)
+        assertEquals(setOf("com.example.timer" to "timers"), tracker.minimizedChannelIds())
+        assertEquals(1, store.channels.size)
+        assertEquals("com.example.timer", store.channels.single().packageName)
+    }
+
+    @Test fun notificationShadeWindowDetectionMatchesShadeAndRejectsBarsAndOverlays() {
+        val screenW = 1344
+        val screenH = 2992
+        val typeSystem = android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM
+        val typeApp = android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+
+        // Status bar, decor overlay, taskbar, back-gesture strip, volume panel, and heads-up banner -> false
+        assertTrue(!DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.android.systemui", null, 0, 0, screenW, 200, screenW, screenH))
+        assertTrue(!DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.android.systemui", null, 1274, 0, screenW, 200, screenW, screenH))
+        assertTrue(!DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.google.android.apps.nexuslauncher", null, 0, 2884, screenW, screenH, screenW, screenH))
+        assertTrue(!DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.android.systemui", null, 1029, 1039, screenW, 1843, screenW, screenH))
+        assertTrue(!DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.android.systemui", null, 1100, 700, 1320, 1900, screenW, screenH))
+        assertTrue(!DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.android.systemui", null, 0, 0, screenW, 480, screenW, screenH))
+        assertTrue(!DotAccessibilityService.isNotificationShadeWindow(typeApp, "com.android.systemui", null, 0, 0, screenW, screenH, screenW, screenH))
+
+        // Unfocused full-height shade, null-root shade, compact/split shade, and titled notification shade -> true
+        assertTrue(DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.android.systemui", null, 0, 0, screenW, screenH, screenW, screenH))
+        assertTrue(DotAccessibilityService.isNotificationShadeWindow(typeSystem, null, null, 0, 0, screenW, screenH, screenW, screenH))
+        assertTrue(DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.android.systemui", null, 0, 0, 645, 1050, screenW, screenH))
+        assertTrue(DotAccessibilityService.isNotificationShadeWindow(typeSystem, "com.android.systemui", "Notification shade", 0, 0, screenW, 600, screenW, screenH))
     }
 }

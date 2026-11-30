@@ -118,6 +118,8 @@ fun FlashlightScreen(
 
     val showInIsland by OverlayPreferences.showFlashlightIslandFlow.collectAsState()
     val showExpandedOutline by OverlayPreferences.showExpandedFlashlightOutlineFlow.collectAsState()
+    val alwaysShowSecondaryInfo by OverlayPreferences.flashlightAlwaysShowSecondaryInfoFlow.collectAsState()
+    val collapseRightWing by OverlayPreferences.flashlightCollapseRightWingFlow.collectAsState()
 
     LaunchedEffect(Unit) {
         FlashlightController.init(context)
@@ -128,6 +130,8 @@ fun FlashlightScreen(
         OverlayPreferences.getMinimizedFlashlightLeftSide(context)
         OverlayPreferences.getMinimizedFlashlightRightSide(context)
         OverlayPreferences.isShowExpandedFlashlightOutlineEnabled(context)
+        OverlayPreferences.isFlashlightAlwaysShowSecondaryInfoEnabled(context)
+        OverlayPreferences.isFlashlightCollapseRightWingEnabled(context)
         OverlayPreferences.isFlashlightBoostEnabled(context)
     }
 
@@ -172,6 +176,8 @@ fun FlashlightScreen(
                 context = context,
                 showInIsland = showInIsland,
                 showExpandedOutline = showExpandedOutline,
+                alwaysShowSecondaryInfo = alwaysShowSecondaryInfo,
+                collapseRightWing = collapseRightWing,
                 isFlashlightOn = isFlashlightOn,
                 isBoostSupported = isBoostSupported,
                 isBoostStarting = isBoostStarting,
@@ -266,6 +272,8 @@ private fun LazyListScope.flashlightSettingsItems(
     context: Context,
     showInIsland: Boolean,
     showExpandedOutline: Boolean,
+    alwaysShowSecondaryInfo: Boolean,
+    collapseRightWing: Boolean,
     isFlashlightOn: Boolean,
     isBoostSupported: Boolean,
     isBoostStarting: Boolean,
@@ -298,6 +306,37 @@ private fun LazyListScope.flashlightSettingsItems(
                             title = "Expanded Radial Progress",
                             checked = showExpandedOutline,
                             onCheckedChange = { OverlayPreferences.setShowExpandedFlashlightOutlineEnabled(context, it) },
+                        )
+
+                        LarpDivider()
+
+                        val backgroundColor by OverlayPreferences.flashlightExpandedBackgroundColorFlow.collectAsState()
+                        ExpandedBackgroundColorSettings(
+                            setting = backgroundColor,
+                            onChange = { OverlayPreferences.setFlashlightExpandedBackgroundColor(context, it) },
+                        )
+                        LarpDivider()
+
+                        LarpSwitchRow(
+                            title = "Always Show Secondary Info",
+                            subtitle = "Keep brightness info visible when Flashlight is in a secondary dot",
+                            icon = LarpIcons.Info,
+                            checked = alwaysShowSecondaryInfo,
+                            onCheckedChange = {
+                                OverlayPreferences.setFlashlightAlwaysShowSecondaryInfoEnabled(context, it)
+                            },
+                        )
+
+                        LarpDivider()
+
+                        LarpSwitchRow(
+                            title = "Collapse Right Wing for Bubbles",
+                            subtitle = "Hide right-side content when secondary bubbles are shown to give them more space",
+                            icon = LarpIcons.BubbleChart,
+                            checked = collapseRightWing,
+                            onCheckedChange = {
+                                OverlayPreferences.setFlashlightCollapseRightWingEnabled(context, it)
+                            },
                         )
                     }
                 }

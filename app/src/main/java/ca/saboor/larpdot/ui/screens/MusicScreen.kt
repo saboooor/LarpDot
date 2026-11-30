@@ -43,6 +43,7 @@ import ca.saboor.larpdot.ui.components.IslandPreviewType
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
+import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.MusicPreviewElement
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -53,7 +54,7 @@ import ca.saboor.larpdot.visualizer.LiveAudioVisualizer
 import ca.saboor.larpdot.visualizer.PreviewAudioPlayer
 
 private enum class MusicSettingsSection(val label: String) {
-    LAYOUT("Layout"), ELEMENTS("Elements"), PLAYBACK("Playback"),
+    LAYOUT("Layout"), BEHAVIOUR("Behaviour"),
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -68,8 +69,11 @@ fun MusicScreen(
     val showExpandedProgressOutline by OverlayPreferences.showExpandedProgressOutlineFlow.collectAsState()
     val musicPauseTimeoutSeconds by OverlayPreferences.musicPauseTimeoutSecondsFlow.collectAsState()
     val musicQuickSeekSeconds by OverlayPreferences.musicQuickSeekSecondsFlow.collectAsState()
+    val musicSecondaryBubbleSwipeControl by OverlayPreferences.musicSecondaryBubbleSwipeControlFlow.collectAsState()
+    val musicAlwaysShowSecondaryInfo by OverlayPreferences.musicAlwaysShowSecondaryInfoFlow.collectAsState()
+    val musicCollapseRightWing by OverlayPreferences.musicCollapseRightWingFlow.collectAsState()
 
-    val showSongAnnouncement by OverlayPreferences.showSongAnnouncementFlow.collectAsState()
+    val songChangeAlertMode by OverlayPreferences.songChangeAlertModeFlow.collectAsState()
     val minimizedStyle by OverlayPreferences.minimizedAlbumArtStyleFlow.collectAsState()
     val expandedStyle by OverlayPreferences.expandedAlbumArtStyleFlow.collectAsState()
     val showExpandedAlbumArt by OverlayPreferences.showExpandedAlbumArtFlow.collectAsState()
@@ -186,6 +190,16 @@ fun MusicScreen(
         }
         val section = settingsSection
         if (section == MusicSettingsSection.LAYOUT) {
+            item(key = "expanded_background_color") {
+                val backgroundColor by OverlayPreferences.musicExpandedBackgroundColorFlow.collectAsState()
+                LarpCard {
+                    ExpandedBackgroundColorSettings(
+                        setting = backgroundColor,
+                        onChange = { OverlayPreferences.setMusicExpandedBackgroundColor(context, it) },
+                        sourceLabel = "Album Color",
+                    )
+                }
+            }
             item(key = "player_layout") {
                 LarpConnectedButtons(
                     options = OverlayPreferences.ExpandedPlayerLayout.entries.map { layout ->
@@ -203,12 +217,13 @@ fun MusicScreen(
             musicSettingsItems(
                 section = section,
                 context = context,
-                showSongAnnouncement = showSongAnnouncement,
+                songChangeAlertMode = songChangeAlertMode,
                 pulseEntireIslandEnabled = pulseEntireIslandEnabled,
-                showExpandedAlbumArt = showExpandedAlbumArt,
-                expandedElementVisibility = expandedElementVisibility,
                 musicPauseTimeoutSeconds = musicPauseTimeoutSeconds,
                 musicQuickSeekSeconds = musicQuickSeekSeconds,
+                musicSecondaryBubbleSwipeControl = musicSecondaryBubbleSwipeControl,
+                musicAlwaysShowSecondaryInfo = musicAlwaysShowSecondaryInfo,
+                musicCollapseRightWing = musicCollapseRightWing,
                 pulseAmount = pulseAmount,
             )
         }
@@ -317,146 +332,48 @@ fun MusicScreen(
 private fun LazyListScope.musicSettingsItems(
     section: MusicSettingsSection,
     context: Context,
-    showSongAnnouncement: Boolean,
+    songChangeAlertMode: ca.saboor.larpdot.notification.AutoAlertMode,
     pulseEntireIslandEnabled: Boolean,
-    showExpandedAlbumArt: Boolean,
-    expandedElementVisibility: OverlayPreferences.ExpandedElementVisibility,
     musicPauseTimeoutSeconds: Int,
     musicQuickSeekSeconds: Int,
+    musicSecondaryBubbleSwipeControl: Boolean,
+    musicAlwaysShowSecondaryInfo: Boolean,
+    musicCollapseRightWing: Boolean,
     pulseAmount: Float,
 ) {
     when (section) {
         MusicSettingsSection.LAYOUT -> Unit
-        MusicSettingsSection.ELEMENTS -> {
-            motionItem(key = "minimized_elements") {
-                Text("Minimized", style = MaterialTheme.typography.labelLarge)
-                LarpConnectedButtons(
-                    singleSelection = false,
-                    scrollable = true,
-                    options = listOf(
-                        LarpButtonOption(
-                            label = "Song Change",
-                            icon = LarpIcons.NotificationsActive,
-                            checked = showSongAnnouncement,
-                            onCheckedChange = {
-                                OverlayPreferences.setShowSongAnnouncementEnabled(context, it)
-                            },
-                        ),
-                        LarpButtonOption(
-                            label = "Pulse Island",
-                            icon = LarpIcons.Vibration,
-                            checked = pulseEntireIslandEnabled,
-                            onCheckedChange = {
-                                OverlayPreferences.setPulseEntireIslandEnabled(context, it)
-                            },
-                        ),
-                    ),
-                )
-            }
-
-            motionItem(key = "expanded_elements") {
-                Text("Expanded", style = MaterialTheme.typography.labelLarge)
-                LarpConnectedButtons(
-                    singleSelection = false,
-                    scrollable = true,
-                    options = listOf(
-                        LarpButtonOption(
-                            label = "Album Art",
-                            icon = LarpIcons.PhotoLibrary,
-                            checked = showExpandedAlbumArt,
-                            onCheckedChange = {
-                                OverlayPreferences.setShowExpandedAlbumArtEnabled(context, it)
-                            },
-                        ),
-                        LarpButtonOption(
-                            label = "Track Info",
-                            icon = LarpIcons.MusicNote,
-                            checked = expandedElementVisibility.trackInfo,
-                            onCheckedChange = {
-                                OverlayPreferences.setExpandedElementVisibility(
-                                    context,
-                                    OverlayPreferences.expandedElementVisibilityFlow.value.copy(trackInfo = it),
-                                )
-                            },
-                        ),
-                        LarpButtonOption(
-                            label = "Visualizer",
-                            icon = LarpIcons.GraphicEq,
-                            checked = expandedElementVisibility.visualizer,
-                            onCheckedChange = {
-                                OverlayPreferences.setExpandedElementVisibility(
-                                    context,
-                                    OverlayPreferences.expandedElementVisibilityFlow.value.copy(visualizer = it),
-                                )
-                            },
-                        ),
-                        LarpButtonOption(
-                            label = "Progress Bar",
-                            icon = LarpIcons.Tune,
-                            checked = expandedElementVisibility.progress,
-                            onCheckedChange = {
-                                OverlayPreferences.setExpandedElementVisibility(
-                                    context,
-                                    OverlayPreferences.expandedElementVisibilityFlow.value.copy(progress = it),
-                                )
-                            },
-                        ),
-                        LarpButtonOption(
-                            label = "Player Controls",
-                            icon = LarpIcons.PlayArrow,
-                            checked = expandedElementVisibility.mainControls,
-                            onCheckedChange = {
-                                OverlayPreferences.setExpandedElementVisibility(
-                                    context,
-                                    OverlayPreferences.expandedElementVisibilityFlow.value.copy(mainControls = it),
-                                )
-                            },
-                        ),
-                        LarpButtonOption(
-                            label = "App Actions",
-                            icon = LarpIcons.Apps,
-                            checked = expandedElementVisibility.appActions,
-                            onCheckedChange = {
-                                OverlayPreferences.setExpandedElementVisibility(
-                                    context,
-                                    OverlayPreferences.expandedElementVisibilityFlow.value.copy(appActions = it),
-                                )
-                            },
-                        ),
-                        LarpButtonOption(
-                            label = "BPM Chip",
-                            icon = LarpIcons.Speed,
-                            checked = expandedElementVisibility.bpm,
-                            onCheckedChange = {
-                                OverlayPreferences.setExpandedElementVisibility(
-                                    context,
-                                    OverlayPreferences.expandedElementVisibilityFlow.value.copy(bpm = it),
-                                )
-                            },
-                        ),
-                    ),
-                )
-            }
-
-            motionItem(key = "pulse_amount") {
-                LarpSliderRow(
-                    title = "Pulse Amount",
-                    valueLabel = "%.2fx".format(pulseAmount),
-                    value = pulseAmount,
-                    valueRange = 0.25f..3.0f,
-                    steps = 10,
-                    onValueChange = { OverlayPreferences.setPulseAmount(context, it) },
-                )
-            }
-        }
-        MusicSettingsSection.PLAYBACK -> {
+        MusicSettingsSection.BEHAVIOUR -> {
             motionItem(key = "overview") {
-                SectionHeader(title = "Playback")
+                SectionHeader(title = "Behaviour")
                 LarpCard {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "On Song Change",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            LarpConnectedButtons(
+                                options = ca.saboor.larpdot.notification.AutoAlertMode.entries.map { option ->
+                                    LarpButtonOption(
+                                        label = option.label,
+                                        checked = songChangeAlertMode == option,
+                                        onCheckedChange = {
+                                            OverlayPreferences.setSongChangeAlertMode(context, option)
+                                        },
+                                    )
+                                },
+                            )
+                        }
+
+                        LarpDivider()
+
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -518,6 +435,63 @@ private fun LazyListScope.musicSettingsItems(
                                 },
                             )
                         }
+
+                        LarpDivider()
+
+                        LarpSwitchRow(
+                            title = "Pulse Island",
+                            subtitle = "Pulse the minimized music island on the beat",
+                            icon = LarpIcons.Vibration,
+                            checked = pulseEntireIslandEnabled,
+                            onCheckedChange = {
+                                OverlayPreferences.setPulseEntireIslandEnabled(context, it)
+                            },
+                        )
+
+                        LarpSliderRow(
+                            title = "Pulse Amount",
+                            valueLabel = "%.2fx".format(pulseAmount),
+                            value = pulseAmount,
+                            valueRange = 0.25f..3.0f,
+                            steps = 10,
+                            onValueChange = { OverlayPreferences.setPulseAmount(context, it) },
+                        )
+
+                        LarpDivider()
+
+                        LarpSwitchRow(
+                            title = "Secondary Bubble Track Swipe",
+                            subtitle = "Swipe left or right on the Music secondary bubble to skip tracks instead of toggling right-side info",
+                            icon = LarpIcons.SkipNext,
+                            checked = musicSecondaryBubbleSwipeControl,
+                            onCheckedChange = {
+                                OverlayPreferences.setMusicSecondaryBubbleSwipeControlEnabled(context, it)
+                            },
+                        )
+
+                        LarpDivider()
+
+                        LarpSwitchRow(
+                            title = "Always Show Secondary Info",
+                            subtitle = "Keep right-side info visible when Music is in a secondary dot",
+                            icon = LarpIcons.Info,
+                            checked = musicAlwaysShowSecondaryInfo,
+                            onCheckedChange = {
+                                OverlayPreferences.setMusicAlwaysShowSecondaryInfoEnabled(context, it)
+                            },
+                        )
+
+                        LarpDivider()
+
+                        LarpSwitchRow(
+                            title = "Collapse Right Wing for Bubbles",
+                            subtitle = "Hide right-side content when secondary bubbles are shown to give them more space",
+                            icon = LarpIcons.BubbleChart,
+                            checked = musicCollapseRightWing,
+                            onCheckedChange = {
+                                OverlayPreferences.setMusicCollapseRightWingEnabled(context, it)
+                            },
+                        )
                     }
                 }
             }

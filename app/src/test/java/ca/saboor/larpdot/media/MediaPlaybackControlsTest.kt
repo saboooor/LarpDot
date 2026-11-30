@@ -1,16 +1,12 @@
 package ca.saboor.larpdot.media
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.ui.overlay.RotatedShape
 import ca.saboor.larpdot.ui.overlay.formatRemainingTime
 import ca.saboor.larpdot.ui.overlay.formatTime
 import ca.saboor.larpdot.ui.overlay.formatTotalDuration
 import ca.saboor.larpdot.ui.overlay.resolvePlaybackButtonVisuals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class MediaPlaybackControlsTest {
@@ -51,13 +47,6 @@ class MediaPlaybackControlsTest {
         assertEquals("2:00:00", formatTotalDuration(7_200_000L))
         assertEquals("--:--", formatTotalDuration(0L))
         assertEquals("--:--", formatTotalDuration(-1_000L))
-    }
-
-    @Test
-    fun rotatedShapeSupportsStructuralEquality() {
-        val base = RoundedCornerShape(12.dp)
-        assertEquals(RotatedShape(base, 45f), RotatedShape(base, 45f))
-        assertNotEquals(RotatedShape(base, 45f), RotatedShape(base, 90f))
     }
 
     @Test

@@ -17,16 +17,18 @@ import ca.saboor.larpdot.notification.NotificationActivityState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 object ForegroundAppTracker {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -34,6 +36,7 @@ object ForegroundAppTracker {
     val foregroundPackage = _foregroundPackage.asStateFlow()
     private val _hasUsageAccess = MutableStateFlow(false)
     val hasUsageAccess = _hasUsageAccess.asStateFlow()
+    private val pollWakeup = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val isMusicAppOpenFlow = combine(foregroundPackage, MediaPlaybackState.currentTrack) { foreground, track ->
         isActiveMediaAppOpen(foreground, track.playerPackageName)
     }.stateIn(scope, SharingStarted.Eagerly, false)
@@ -46,7 +49,13 @@ object ForegroundAppTracker {
     private var initialized = false
     @Volatile private var keyboardPackages: Set<String> = emptySet()
     @Volatile private var keyboardCacheTime = 0L
-    private val ignored = setOf("com.android.systemui", "android", "com.google.android.permissioncontroller", "com.android.permissioncontroller")
+    private val ignored = setOf(
+        "com.android.systemui",
+        "android",
+        "com.android.intentresolver",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+    )
 
     fun init(context: Context) {
         if (initialized) return
@@ -56,19 +65,26 @@ object ForegroundAppTracker {
         refreshUsageAccess(app)
         scope.launch {
             val usage = app.getSystemService(UsageStatsManager::class.java)
-            combine(
-                ScreenStateTracker.isScreenOn,
+            val islandSignals = combine(
                 OverlayPreferences.hideInRelatedAppFlow,
                 MediaPlaybackState.isMusicActive,
                 NotificationActivityState.eligibleActivities,
                 CustomIslandStore.settings,
-            ) { screenOn, hideEnabled, musicActive, activities, customSettings ->
+            ) { hideEnabled, musicActive, activities, customSettings ->
                 val hasAppBoundActivity = activities.any { it.packageName.isNotBlank() && it.packageName != "android" }
                 val hasAnyTrackableIsland = musicActive || hasAppBoundActivity || customSettings.activeIslands.isNotEmpty()
-                screenOn to (screenOn && hideEnabled && hasAnyTrackableIsland)
+                hideEnabled && hasAnyTrackableIsland
+            }
+            combine(
+                ScreenStateTracker.isScreenOn,
+                islandSignals,
+                OverlayPreferences.breadcrumbsEnabledFlow,
+            ) { screenOn, trackForIslands, breadcrumbsEnabled ->
+                screenOn to (screenOn && (trackForIslands || breadcrumbsEnabled))
             }.distinctUntilChanged().collectLatest { (screenOn, trackingNeeded) ->
                 if (!screenOn) {
                     _foregroundPackage.value = null
+                    BreadcrumbTracker.onKeyguardOrScreenOff()
                     return@collectLatest
                 }
                 if (!trackingNeeded || usage == null) {
@@ -76,37 +92,70 @@ object ForegroundAppTracker {
                     return@collectLatest
                 }
                 var cursor = 0L
+                var lastBreadcrumbEventTimeMs = 0L
                 var previouslyGranted = false
                 while (isActive) {
                     val granted = refreshUsageAccess(app)
-                    if (previouslyGranted && !granted) _foregroundPackage.value = null
+                    if (previouslyGranted && !granted) {
+                        _foregroundPackage.value = null
+                        BreadcrumbTracker.clear()
+                    }
                     previouslyGranted = granted
                     if (granted) {
                         val now = System.currentTimeMillis()
-                        val start = if (cursor == 0L || cursor > now) now - 24 * 60 * 60 * 1000L else cursor
+                        val initialPoll = cursor == 0L || cursor > now
+                        val start = if (initialPoll) now - 24 * 60 * 60 * 1000L else cursor
                         try {
                             val events = usage.queryEvents(start, now)
                             val event = UsageEvents.Event()
                             var foreground = _foregroundPackage.value
+                            var latestEventTimestamp = lastBreadcrumbEventTimeMs
                             while (events.hasNextEvent()) {
                                 events.getNextEvent(event)
-                                if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED && accepted(event.packageName)) {
+                                val isResumed = event.eventType == UsageEvents.Event.ACTIVITY_RESUMED && accepted(event.packageName)
+                                val isKeyguard = event.eventType == UsageEvents.Event.KEYGUARD_SHOWN
+                                if (isResumed) {
                                     foreground = event.packageName
-                                } else if (event.eventType == UsageEvents.Event.KEYGUARD_SHOWN) {
+                                } else if (isKeyguard) {
                                     foreground = null
                                 }
+                                // Only feed incremental post-startup transitions to BreadcrumbTracker so a 24h backfill
+                                // never fabricates historical breadcrumbs, while still seeing fast A -> Home -> B chains.
+                                if (!initialPoll && (isResumed || isKeyguard) && event.timeStamp > lastBreadcrumbEventTimeMs) {
+                                    if (isResumed) {
+                                        BreadcrumbTracker.onForegroundEvent(event.packageName, event.timeStamp)
+                                    } else {
+                                        BreadcrumbTracker.onKeyguardOrScreenOff()
+                                    }
+                                    if (event.timeStamp > latestEventTimestamp) {
+                                        latestEventTimestamp = event.timeStamp
+                                    }
+                                }
+                            }
+                            if (initialPoll) {
+                                lastBreadcrumbEventTimeMs = now
+                                if (foreground != null) {
+                                    BreadcrumbTracker.onForegroundEvent(foreground, now)
+                                }
+                            } else {
+                                lastBreadcrumbEventTimeMs = latestEventTimestamp
                             }
                             if (_hasUsageAccess.value) _foregroundPackage.value = foreground
                             // Usage events can arrive late. Re-read the tail without publishing intermediate events.
                             cursor = now - 5_000L
                         } catch (_: Exception) {
                             cursor = 0L
+                            lastBreadcrumbEventTimeMs = 0L
                             _foregroundPackage.value = null
                         }
                     } else {
                         cursor = 0L
+                        lastBreadcrumbEventTimeMs = 0L
                     }
-                    delay(if (granted) 500L else 2_000L)
+                    val pollDelayMs = if (granted) 500L else 2_000L
+                    withTimeoutOrNull(pollDelayMs) {
+                        pollWakeup.first()
+                    }
                 }
             }
         }
@@ -139,13 +188,23 @@ object ForegroundAppTracker {
     }
 
     fun updateFromAccessibility(event: AccessibilityEvent) {
-        if (_hasUsageAccess.value) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) setForegroundPackage(event.packageName?.toString())
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) return
+        if (_hasUsageAccess.value) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                pollWakeup.tryEmit(Unit)
+            }
+            return
+        }
+        setForegroundPackage(event.packageName?.toString())
     }
 
     fun setForegroundPackage(pkg: String?) {
-        if (!_hasUsageAccess.value && accepted(pkg)) _foregroundPackage.value = pkg
+        if (!_hasUsageAccess.value && accepted(pkg)) {
+            _foregroundPackage.value = pkg
+            BreadcrumbTracker.onForegroundEvent(pkg, System.currentTimeMillis())
+        }
     }
 
     private fun accepted(pkg: String?): Boolean {

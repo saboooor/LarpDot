@@ -1,0 +1,186 @@
+package ca.saboor.larpdot.service
+
+import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.ui.overlay.calculateBreadcrumbLayoutSpec
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BreadcrumbTrackerTest {
+
+    @Test
+    fun directRedirectShowsPreviousAppBreadcrumb() {
+        val sm = BreadcrumbStateMachine()
+
+        assertNull(
+            sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 1_000L),
+        )
+        val breadcrumb = sm.onForegroundApp(
+            "com.google.android.youtube",
+            "YouTube",
+            isLauncher = false,
+            isLaunchable = true,
+            timestampMs = 5_000L,
+        )
+
+        assertEquals(BreadcrumbEntry("com.discord", "Discord"), breadcrumb)
+    }
+
+    @Test
+    fun switchingThroughLauncherClearsBreadcrumbAndDoesNotShowLauncher() {
+        val sm = BreadcrumbStateMachine()
+
+        sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 1_000L)
+        sm.onForegroundApp("com.google.android.youtube", "YouTube", isLauncher = false, isLaunchable = true, timestampMs = 4_000L)
+
+        // Going Home clears the stack.
+        assertNull(
+            sm.onForegroundApp("com.google.android.apps.nexuslauncher", "Pixel Launcher", isLauncher = true, isLaunchable = true, timestampMs = 8_000L),
+        )
+        // Opening another app from Home does not show a breadcrumb.
+        assertNull(
+            sm.onForegroundApp("com.spotify.music", "Spotify", isLauncher = false, isLaunchable = true, timestampMs = 9_000L),
+        )
+    }
+
+    @Test
+    fun clickingBreadcrumbNavigatesBackWithoutCreatingReverseLoop() {
+        val sm = BreadcrumbStateMachine()
+
+        sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 1_000L)
+        sm.onForegroundApp("com.google.android.youtube", "YouTube", isLauncher = false, isLaunchable = true, timestampMs = 4_000L)
+
+        val target = sm.consumeTopForReturn(nowMs = 6_000L)
+        assertEquals(BreadcrumbEntry("com.discord", "Discord"), target)
+        assertNull(sm.currentBreadcrumb)
+
+        // Returning to Discord within the grace window does NOT push YouTube back onto the stack.
+        assertNull(
+            sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 6_400L),
+        )
+    }
+
+    @Test
+    fun systemBackToPreviousAppPopsBreadcrumbInsteadOfReversing() {
+        val sm = BreadcrumbStateMachine()
+
+        sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 1_000L)
+        sm.onForegroundApp("com.google.android.youtube", "YouTube", isLauncher = false, isLaunchable = true, timestampMs = 4_000L)
+
+        // System Back brings Discord back to the foreground.
+        assertNull(
+            sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 8_000L),
+        )
+    }
+
+    @Test
+    fun shortTrampolineRedirectPreservesOriginalApp() {
+        val sm = BreadcrumbStateMachine()
+
+        sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 1_000L)
+        // Discord opens Chrome briefly to resolve a link...
+        assertEquals(
+            BreadcrumbEntry("com.discord", "Discord"),
+            sm.onForegroundApp("com.android.chrome", "Chrome", isLauncher = false, isLaunchable = true, timestampMs = 4_000L),
+        )
+        // ...and Chrome immediately redirects into YouTube 400ms later.
+        assertEquals(
+            BreadcrumbEntry("com.discord", "Discord"),
+            sm.onForegroundApp("com.google.android.youtube", "YouTube", isLauncher = false, isLaunchable = true, timestampMs = 4_400L),
+        )
+    }
+
+    @Test
+    fun chainedRedirectsStackAndPopInOrder() {
+        val sm = BreadcrumbStateMachine()
+
+        sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 1_000L)
+        sm.onForegroundApp("com.android.chrome", "Chrome", isLauncher = false, isLaunchable = true, timestampMs = 5_000L)
+        // User spends >1.5s in Chrome, then opens YouTube.
+        assertEquals(
+            BreadcrumbEntry("com.android.chrome", "Chrome"),
+            sm.onForegroundApp("com.google.android.youtube", "YouTube", isLauncher = false, isLaunchable = true, timestampMs = 10_000L),
+        )
+
+        // Click back to Chrome: Discord remains underneath.
+        assertEquals(BreadcrumbEntry("com.android.chrome", "Chrome"), sm.consumeTopForReturn(12_000L))
+        assertEquals(
+            BreadcrumbEntry("com.discord", "Discord"),
+            sm.onForegroundApp("com.android.chrome", "Chrome", isLauncher = false, isLaunchable = true, timestampMs = 12_300L),
+        )
+    }
+
+    @Test
+    fun dismissTopRemovesCurrentBreadcrumbOnly() {
+        val sm = BreadcrumbStateMachine()
+
+        sm.onForegroundApp("com.discord", "Discord", isLauncher = false, isLaunchable = true, timestampMs = 1_000L)
+        sm.onForegroundApp("com.android.chrome", "Chrome", isLauncher = false, isLaunchable = true, timestampMs = 5_000L)
+        sm.onForegroundApp("com.google.android.youtube", "YouTube", isLauncher = false, isLaunchable = true, timestampMs = 10_000L)
+
+        assertEquals(BreadcrumbEntry("com.discord", "Discord"), sm.dismissTop())
+        assertNull(sm.dismissTop())
+    }
+
+    @Test
+    fun layoutSpecPositionsAboveClockOnCenterAndLeftCutouts() {
+        val density = 3f
+        val centerCutout = CutoutInfo(
+            centerX = 540f,
+            centerY = 72f, // 24dp
+            radiusPx = 39f, // 13dp
+            isAutoDetected = true,
+            displayCornerRadiusPx = 108f, // 36dp
+        )
+        val centerSpec = calculateBreadcrumbLayoutSpec(
+            cutout = centerCutout,
+            screenWidthPx = 1080,
+            density = density,
+            isLandscape = false,
+        )
+        // Sits near the very top (above the clock) and clears the top-left rounded corner.
+        assertTrue(centerSpec.yPx in 3..15)
+        assertTrue(centerSpec.xPx >= (12 * density).toInt())
+        assertTrue(centerSpec.xPx + (centerSpec.maxWidthDp * density) < centerCutout.centerX - centerCutout.radiusPx)
+
+        val leftCutout = CutoutInfo(
+            centerX = 72f, // 24dp
+            centerY = 72f,
+            radiusPx = 39f, // 13dp -> right edge 37dp
+            isAutoDetected = true,
+            displayCornerRadiusPx = 96f,
+        )
+        val leftSpec = calculateBreadcrumbLayoutSpec(
+            cutout = leftCutout,
+            screenWidthPx = 1080,
+            density = density,
+            isLandscape = false,
+        )
+        // Shifts to the right of a top-left punch-hole camera cutout.
+        assertTrue(leftSpec.xPx > (leftCutout.centerX + leftCutout.radiusPx).toInt())
+
+        // User positioning offsets shift x and y cleanly and clamp non-negative.
+        val shiftedSpec = calculateBreadcrumbLayoutSpec(
+            cutout = centerCutout,
+            screenWidthPx = 1080,
+            density = density,
+            isLandscape = false,
+            offsetXDp = 20f,
+            offsetYDp = 12f,
+        )
+        assertEquals(centerSpec.xPx + (20f * density).toInt(), shiftedSpec.xPx)
+        assertEquals(centerSpec.yPx + (12f * density).toInt(), shiftedSpec.yPx)
+
+        val clampedSpec = calculateBreadcrumbLayoutSpec(
+            cutout = centerCutout,
+            screenWidthPx = 1080,
+            density = density,
+            isLandscape = false,
+            offsetXDp = -100f,
+            offsetYDp = -50f,
+        )
+        assertEquals(0, clampedSpec.xPx)
+        assertEquals(0, clampedSpec.yPx)
+    }
+}

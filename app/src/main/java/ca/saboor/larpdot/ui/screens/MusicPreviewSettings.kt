@@ -96,6 +96,8 @@ internal fun MusicPreviewInspectorCard(
         MusicPreviewElement.PLAYBACK_CONTROLS -> "Playback Controls" to LarpIcons.PlayArrow
         MusicPreviewElement.AUDIO_OUTPUT -> "Playing On" to LarpIcons.Speaker
         MusicPreviewElement.TRACK_INFO -> "Track Info" to LarpIcons.MusicNote
+        MusicPreviewElement.BPM_CHIP -> "BPM Chip" to LarpIcons.Speed
+        MusicPreviewElement.APP_ACTIONS -> "App Actions" to LarpIcons.Apps
     }
 
     LarpCard {
@@ -184,6 +186,17 @@ internal fun MusicPreviewInspectorCard(
                     )
                 }
                 MusicPreviewElement.VISUALIZER -> {
+                    LarpSwitchRow(
+                        title = "Show Visualizer",
+                        checked = expandedElementVisibility.visualizer,
+                        onCheckedChange = { enabled ->
+                            OverlayPreferences.setExpandedElementVisibility(
+                                context,
+                                expandedElementVisibility.copy(visualizer = enabled),
+                            )
+                        },
+                    )
+                    LarpDivider()
                     VisualizerSettingsContent(
                         context = context,
                         waveformBandCount = waveformBandCount,
@@ -236,6 +249,32 @@ internal fun MusicPreviewInspectorCard(
                         context = context,
                         expandedElementVisibility = expandedElementVisibility,
                         style = trackInfoStyle,
+                    )
+                }
+                MusicPreviewElement.BPM_CHIP -> {
+                    LarpSwitchRow(
+                        title = "Show BPM Chip",
+                        subtitle = "Display the detected track tempo in the expanded player",
+                        checked = expandedElementVisibility.bpm,
+                        onCheckedChange = { enabled ->
+                            OverlayPreferences.setExpandedElementVisibility(
+                                context,
+                                expandedElementVisibility.copy(bpm = enabled),
+                            )
+                        },
+                    )
+                }
+                MusicPreviewElement.APP_ACTIONS -> {
+                    LarpSwitchRow(
+                        title = "Show App Actions",
+                        subtitle = "Show extra action buttons provided by the media app (like Favorite or Shuffle)",
+                        checked = expandedElementVisibility.appActions,
+                        onCheckedChange = { enabled ->
+                            OverlayPreferences.setExpandedElementVisibility(
+                                context,
+                                expandedElementVisibility.copy(appActions = enabled),
+                            )
+                        },
                     )
                 }
             }
@@ -482,6 +521,28 @@ internal fun PlaybackButtonStyleSettings(
                 checked = style.playPauseAccentColor,
                 onCheckedChange = { onChange(style.copy(playPauseAccentColor = it)) },
             )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Button Color", style = MaterialTheme.typography.titleMedium)
+                LarpConnectedButtons(
+                    options = OverlayPreferences.ButtonColorMode.entries.map { mode ->
+                        LarpButtonOption(
+                            label = mode.label,
+                            checked = style.buttonColorMode == mode,
+                            onCheckedChange = {
+                                val enableBg = mode != OverlayPreferences.ButtonColorMode.DEFAULT &&
+                                    style.buttonColorMode == OverlayPreferences.ButtonColorMode.DEFAULT
+                                onChange(
+                                    style.copy(
+                                        buttonColorMode = mode,
+                                        skipBackground = if (enableBg) true else style.skipBackground,
+                                    ),
+                                )
+                            },
+                        )
+                    },
+                )
+            }
         }
         LarpSwitchRow(
             title = if (forPlayback) "Skip/Previous Background" else "Button Background",

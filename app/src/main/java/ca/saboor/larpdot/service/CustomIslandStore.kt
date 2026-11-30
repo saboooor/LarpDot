@@ -98,6 +98,7 @@ internal data class CustomIslandSlot(
     val text: String? = null,
     val textStyle: CustomTextStyle = CustomTextStyle(size = 12, alignment = CustomTextAlignment.CENTER),
     val iconColor: CustomIslandColor = CustomIslandColor(),
+    val autoWidth: Boolean = true,
 ) {
     val hasContent get() = icon != null || widgetId != null || image != null || !text.isNullOrBlank()
     val supportsIconColor get() = icon != null || image == CustomIslandImage.NOTIFICATION_ICON
@@ -157,10 +158,24 @@ internal data class CustomIsland(
     val tapAppPackage: String? = null,
     val backgroundStyle: OverlayPreferences.ExpandedBackgroundStyle = OverlayPreferences.ExpandedBackgroundStyle.NONE,
     val backgroundImage: CustomIslandImage? = null,
+    val backgroundColor: OverlayPreferences.IslandBackgroundColorSetting = OverlayPreferences.IslandBackgroundColorSetting(),
+    val alertMode: ca.saboor.larpdot.notification.AutoAlertMode? = null,
+    val alwaysShowSecondaryInfo: Boolean = false,
+    val collapseRightWing: Boolean = false,
 ) {
     val expandedComponents get() = components
     val hasExpandedContent get() = expandedComponents.isNotEmpty() || expandedLeft.hasContent || expandedRight.hasContent
     val widgetIds get() = listOfNotNull(left.widgetId, right.widgetId) + expandedComponents.mapNotNull { it.widgetId }
+
+    val effectiveAlertMode: ca.saboor.larpdot.notification.AutoAlertMode
+        get() = alertMode ?: if (
+            visibility == CustomIslandVisibility.CONDITIONAL &&
+            condition == CustomIslandCondition.NOTIFICATION
+        ) {
+            ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE
+        } else {
+            ca.saboor.larpdot.notification.AutoAlertMode.OFF
+        }
 
     val isSwipeDownOnly get() = visibility == CustomIslandVisibility.SWIPE_DOWN
     val hasContent get() = if (isSwipeDownOnly) hasExpandedContent else left.hasContent || right.hasContent || hasExpandedContent
@@ -206,7 +221,30 @@ internal data class CustomIslandWidgetLabels(
 internal data class CustomIslandDisplayInfo(
     val title: String,
     val subtitle: String,
+    val fallbackTitle: String = title,
 )
+
+internal fun CustomIsland.customName(): String? =
+    name.trim().takeIf { it.isNotEmpty() && !it.equals("Custom island", ignoreCase = true) }
+
+internal fun CustomIsland.notificationFilterSummary(): String? {
+    val conditions = notificationRule.effectiveConditions.filter { it.pattern.isNotBlank() }
+    if (conditions.isNotEmpty()) {
+        val first = conditions.first()
+        val trimmed = first.pattern.trim().take(20)
+        val negated = first.operator == CustomNotificationOperator.NOT_CONTAINS
+        val formatted = when (first.field) {
+            CustomNotificationField.TITLE -> if (negated) "Title ≠ \"$trimmed\"" else "Title: \"$trimmed\""
+            CustomNotificationField.TEXT -> if (negated) "Text ≠ \"$trimmed\"" else "Text: \"$trimmed\""
+            CustomNotificationField.CHANNEL -> if (negated) "Channel ≠ $trimmed" else "Channel: $trimmed"
+        }
+        return if (conditions.size > 1) "$formatted +${conditions.size - 1}" else formatted
+    }
+    if (notificationRule.matchChannel && notificationRule.channelId.isNotBlank()) {
+        return "Channel: ${notificationRule.channelId.trim().take(20)}"
+    }
+    return null
+}
 
 internal fun CustomIsland.modeLabel(): String = when (visibility) {
     CustomIslandVisibility.ALWAYS -> "Always"
@@ -217,9 +255,28 @@ internal fun CustomIsland.modeLabel(): String = when (visibility) {
 
 internal fun customIslandDisplayInfo(
     island: CustomIsland,
+    resolveAppName: ((String) -> String?)? = null,
+    resolveWidgetPackage: ((Int) -> String?)? = null,
     resolveWidget: (Int) -> CustomIslandWidgetLabels?,
 ): CustomIslandDisplayInfo {
-    val mode = island.modeLabel()
+    val explicitName = island.customName()
+    val associatedPkg = if (resolveAppName != null) {
+        island.associatedAppPackage { id -> resolveWidgetPackage?.invoke(id) }
+    } else null
+    val appName = associatedPkg?.let { resolveAppName?.invoke(it) }?.trim()?.takeIf(String::isNotEmpty)
+    val activityKindLabel = if (
+        island.visibility == CustomIslandVisibility.CONDITIONAL &&
+        island.condition == CustomIslandCondition.LIVE_ACTIVITY
+    ) {
+        island.activityKind?.name?.lowercase()?.replace('_', ' ')?.replaceFirstChar { it.titlecase() }
+    } else null
+    val filterSummary = if (
+        island.visibility == CustomIslandVisibility.CONDITIONAL &&
+        island.condition == CustomIslandCondition.NOTIFICATION
+    ) {
+        island.notificationFilterSummary()
+    } else null
+    val mode = if (activityKindLabel != null) "${island.modeLabel()} • $activityKindLabel" else island.modeLabel()
     val mainWidgetId = island.expandedComponents.firstNotNullOfOrNull { it.widgetId }
     val mainWidget = mainWidgetId?.let(resolveWidget)
     val leftWidget = if (!island.isSwipeDownOnly) island.left.widgetId?.let(resolveWidget) else null
@@ -236,47 +293,79 @@ internal fun customIslandDisplayInfo(
             ?: island.right.image?.label
             ?: island.right.text?.trim()?.takeIf(String::isNotEmpty)?.take(24)
     }
+    val wingSummary = when {
+        leftLabel != null && rightLabel != null -> "L: $leftLabel, R: $rightLabel"
+        leftLabel != null -> "Left: $leftLabel"
+        rightLabel != null -> "Right: $rightLabel"
+        else -> null
+    }
 
-    val title = when {
+    val fallbackTitle = when {
         mainWidgetId != null -> mainWidget?.label ?: "Expanded widget"
-        island.hasExpandedContent -> "Expanded island"
+        appName != null -> appName
+        island.hasExpandedContent -> when {
+            leftLabel != null && rightLabel != null -> "$leftLabel • $rightLabel"
+            leftLabel != null -> leftLabel
+            rightLabel != null -> rightLabel
+            activityKindLabel != null -> activityKindLabel
+            else -> "Expanded island"
+        }
         leftLabel != null && rightLabel != null -> "$leftLabel • $rightLabel"
         leftLabel != null -> leftLabel
         rightLabel != null -> rightLabel
+        activityKindLabel != null -> activityKindLabel
         island.isSwipeDownOnly -> "Empty swipe-down island"
         else -> "Empty island"
     }
+    val title = explicitName ?: fallbackTitle
 
     val details = buildList {
         add(mode)
+        if (appName != null && !title.contains(appName, ignoreCase = true) && mainWidget?.appName != appName) {
+            add(appName)
+        }
+        filterSummary?.let(::add)
         when {
             mainWidgetId != null -> {
-                mainWidget?.appName?.takeIf { it.isNotBlank() && it != mainWidget.label }?.let(::add)
-                add("${island.main.width}×${island.main.height} dp")
+                mainWidget?.appName?.takeIf { it.isNotBlank() && it != mainWidget.label && it != title }?.let(::add)
+                add(if (island.main.autoWidth) "Fit content" else "${island.main.width}×${island.main.height} dp")
                 if (island.main.spanFullIsland) add("Full island")
-                if (leftLabel != null && rightLabel != null) {
-                    add("L: $leftLabel, R: $rightLabel")
-                } else if (leftLabel != null) {
-                    add("Left: $leftLabel")
-                } else if (rightLabel != null) {
-                    add("Right: $rightLabel")
+                wingSummary?.let(::add)
+            }
+            island.hasExpandedContent -> {
+                if (wingSummary != null &&
+                    title != "$leftLabel • $rightLabel" &&
+                    title != leftLabel &&
+                    title != rightLabel
+                ) {
+                    add(wingSummary)
                 }
             }
-            island.left.image != null || island.right.image != null -> Unit
+            island.left.image != null || island.right.image != null -> {
+                if (explicitName != null || appName != null) {
+                    wingSummary?.let(::add)
+                }
+            }
             leftLabel != null || rightLabel != null -> {
                 when {
                     island.left.widgetId != null && island.right.widgetId != null -> add("Left & Right widgets")
                     island.left.widgetId != null -> {
-                        leftWidget?.appName?.takeIf { it.isNotBlank() && it != leftLabel }?.let(::add)
+                        leftWidget?.appName?.takeIf { it.isNotBlank() && it != leftLabel && it != appName }?.let(::add)
                         add("Left • ${island.left.width} dp")
                     }
                     island.right.widgetId != null -> {
-                        rightWidget?.appName?.takeIf { it.isNotBlank() && it != rightLabel }?.let(::add)
+                        rightWidget?.appName?.takeIf { it.isNotBlank() && it != rightLabel && it != appName }?.let(::add)
                         add("Right • ${island.right.width} dp")
                     }
-                    leftLabel != null && rightLabel != null -> add("Left & Right icons")
-                    leftLabel != null -> add("Left icon")
-                    else -> add("Right icon")
+                    leftLabel != null && rightLabel != null -> {
+                        if (explicitName != null || appName != null) add(wingSummary!!) else add("Left & Right icons")
+                    }
+                    leftLabel != null -> {
+                        if (explicitName != null || appName != null) add(wingSummary!!) else add("Left icon")
+                    }
+                    else -> {
+                        if (explicitName != null || appName != null) add(wingSummary!!) else add("Right icon")
+                    }
                 }
             }
             else -> add("Tap to add widget")
@@ -286,6 +375,7 @@ internal fun customIslandDisplayInfo(
     return CustomIslandDisplayInfo(
         title = title,
         subtitle = details.joinToString(" • "),
+        fallbackTitle = fallbackTitle,
     )
 }
 
@@ -472,7 +562,7 @@ internal object CustomIslandStore {
 
     fun rename(id: String, name: String) {
         val newName = name.trim().take(48)
-        if (newName.isNotBlank()) updateIsland(id) { it.copy(name = newName) }
+        updateIsland(id) { it.copy(name = newName) }
     }
 
     fun setVisibility(id: String, visibility: CustomIslandVisibility) {
@@ -502,6 +592,18 @@ internal object CustomIslandStore {
 
     fun setCondition(id: String, condition: CustomIslandCondition) {
         updateIsland(id) { it.copy(condition = condition) }
+    }
+
+    fun setAlertMode(id: String, mode: ca.saboor.larpdot.notification.AutoAlertMode) {
+        updateIsland(id) { it.copy(alertMode = mode) }
+    }
+
+    fun setAlwaysShowSecondaryInfo(id: String, enabled: Boolean) {
+        updateIsland(id) { it.copy(alwaysShowSecondaryInfo = enabled) }
+    }
+
+    fun setCollapseRightWing(id: String, enabled: Boolean) {
+        updateIsland(id) { it.copy(collapseRightWing = enabled) }
     }
 
     fun setIslandActive(id: String, enabled: Boolean) {
@@ -594,6 +696,10 @@ internal object CustomIslandStore {
 
     fun setBackgroundImage(id: String, image: CustomIslandImage) {
         updateIsland(id) { it.copy(backgroundImage = image) }
+    }
+
+    fun setBackgroundColor(id: String, color: OverlayPreferences.IslandBackgroundColorSetting) {
+        updateIsland(id) { it.copy(backgroundColor = color) }
     }
 
     fun setBackground(

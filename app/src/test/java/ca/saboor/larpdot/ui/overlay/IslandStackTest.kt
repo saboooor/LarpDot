@@ -12,6 +12,23 @@ import org.junit.Test
 class IslandStackTest {
     private val customIsland = CustomIsland("test", "Test island")
 
+    @Test fun secondaryAnnouncementKeepsItsSideAndMovesNeighborsAcross() {
+        val original = SecondarySideSplit(
+            left = listOf("outerLeft", "innerLeft"),
+            right = listOf("innerRight", "outerRight"),
+        )
+
+        assertEquals(
+            SecondarySideSplit(listOf("outerLeft"), listOf("innerRight", "outerRight", "innerLeft")),
+            original.reserveSideFor("outerLeft"),
+        )
+        assertEquals(
+            SecondarySideSplit(listOf("outerRight", "outerLeft", "innerLeft"), listOf("innerRight")),
+            original.reserveSideFor("innerRight"),
+        )
+        assertEquals(original, original.reserveSideFor(null))
+    }
+
     @Test fun customIslandTakesThePrimarySlotWhenBuiltInIslandsAreIdle() {
         val idle = builtInIslandSlots(false, false, null, emptyList(), custom = customIsland)
         assertEquals(listOf(IslandSlot(IslandType.CUSTOM, customIslandId = customIsland.id)), idle.ordered.map { it.content })
@@ -423,7 +440,7 @@ class IslandStackTest {
         assertEquals(nav, resolveIslandSlotActivity(stack.secondary.first().content, nav, listOf(pinnedBt)))
     }
 
-    @Test fun secondaryDotsAlternateRightThenLeftOutwardFromTheMainIsland() {
+    @Test fun secondaryDotsBalanceEvenlyWhenMainIslandHasBothWings() {
         assertEquals(SecondarySideSplit(emptyList<String>(), emptyList()), splitSecondarySlots(emptyList<String>()))
         assertEquals(SecondarySideSplit(emptyList(), listOf("1")), splitSecondarySlots(listOf("1")))
         assertEquals(SecondarySideSplit(listOf("2"), listOf("1")), splitSecondarySlots(listOf("1", "2")))
@@ -433,6 +450,141 @@ class IslandStackTest {
             SecondarySideSplit(listOf("4", "2"), listOf("1", "3", "5")),
             splitSecondarySlots(listOf("1", "2", "3", "4", "5")),
         )
+    }
+
+    @Test fun collapsedMainRightWingWithMiniPillBalancesTwoLeftAndTwoRight() {
+        data class Bubble(val id: String, val weight: Int)
+
+        val dot = Bubble("dot", 1)
+        val miniPill = Bubble("mini", 2)
+
+        // Main island shows only left wing (1) and collapses right wing (0 when a right bubble exists).
+        // Old R/L alternation placed dot on right and mini-pill on left -> 3 left vs 1 right.
+        // Content-balanced sorting puts dot on left (1 + 1 = 2) and mini-pill on right (0 + 2 = 2).
+        val dotFirst = splitSecondarySlots(
+            secondary = listOf(dot, miniPill),
+            primaryLeftContent = 1,
+            primaryRightContentWithRightBubble = 0,
+            primaryRightContentWithoutRightBubble = 1,
+            contentCount = { it.weight },
+        )
+        assertEquals(SecondarySideSplit(left = listOf(dot), right = listOf(miniPill)), dotFirst)
+
+        // Regardless of priority order between the dot and mini-pill, total is still 2 left vs 2 right.
+        val miniFirst = splitSecondarySlots(
+            secondary = listOf(miniPill, dot),
+            primaryLeftContent = 1,
+            primaryRightContentWithRightBubble = 0,
+            primaryRightContentWithoutRightBubble = 1,
+            contentCount = { it.weight },
+        )
+        assertEquals(SecondarySideSplit(left = listOf(dot), right = listOf(miniPill)), miniFirst)
+    }
+
+    @Test fun oddOrIndivisibleContentPlacesMoreOnTheRightThanTheLeft() {
+        data class Bubble(val id: String, val weight: Int)
+
+        val d1 = Bubble("d1", 1)
+        val d2 = Bubble("d2", 1)
+        val d3 = Bubble("d3", 1)
+        val m1 = Bubble("m1", 2)
+        val m2 = Bubble("m2", 2)
+        val m3 = Bubble("m3", 2)
+
+        // Main (1 left, 0 collapsed right) + 2 dots = 3 (odd) -> 1 left, 2 right (both dots on right).
+        assertEquals(
+            SecondarySideSplit(left = emptyList(), right = listOf(d1, d2)),
+            splitSecondarySlots(
+                secondary = listOf(d1, d2),
+                primaryLeftContent = 1,
+                primaryRightContentWithRightBubble = 0,
+                primaryRightContentWithoutRightBubble = 1,
+                contentCount = { it.weight },
+            ),
+        )
+
+        // Adding a 3rd dot keeps d1 and d2 on the right and places d3 on the left (2 left, 2 right).
+        assertEquals(
+            SecondarySideSplit(left = listOf(d3), right = listOf(d1, d2)),
+            splitSecondarySlots(
+                secondary = listOf(d1, d2, d3),
+                primaryLeftContent = 1,
+                primaryRightContentWithRightBubble = 0,
+                primaryRightContentWithoutRightBubble = 1,
+                contentCount = { it.weight },
+            ),
+        )
+
+        // Main (1 left, 1 right) + 1 dot + 1 mini-pill = 5 (odd) -> 2 left (main + dot), 3 right (main + mini).
+        assertEquals(
+            SecondarySideSplit(left = listOf(d1), right = listOf(m1)),
+            splitSecondarySlots(
+                secondary = listOf(d1, m1),
+                primaryLeftContent = 1,
+                primaryRightContentWithRightBubble = 1,
+                contentCount = { it.weight },
+            ),
+        )
+
+        // Main (1 left, 1 right) + 1 mini-pill = 4 (even, but indivisible) -> 1 left, 3 right.
+        assertEquals(
+            SecondarySideSplit(left = emptyList(), right = listOf(m1)),
+            splitSecondarySlots(
+                secondary = listOf(m1),
+                primaryLeftContent = 1,
+                primaryRightContentWithRightBubble = 1,
+                contentCount = { it.weight },
+            ),
+        )
+
+        // Main (1 left, 1 right) + 3 mini-pills = 8 (even, but indivisible) -> 3 left, 5 right.
+        assertEquals(
+            SecondarySideSplit(left = listOf(m2), right = listOf(m1, m3)),
+            splitSecondarySlots(
+                secondary = listOf(m1, m2, m3),
+                primaryLeftContent = 1,
+                primaryRightContentWithRightBubble = 1,
+                contentCount = { it.weight },
+            ),
+        )
+    }
+
+    @Test fun rightOnlyMainIslandPlacesFirstBubbleOnTheLeftToBalance() {
+        assertEquals(
+            SecondarySideSplit(left = listOf("1"), right = emptyList()),
+            splitSecondarySlots(
+                secondary = listOf("1"),
+                primaryLeftContent = 0,
+                primaryRightContentWithRightBubble = 1,
+                primaryRightContentWithoutRightBubble = 1,
+            ),
+        )
+        // With 2 dots: 0+1=1 left vs 1+1=2 right (odd total 3, more on right, keeps "1" on left).
+        assertEquals(
+            SecondarySideSplit(left = listOf("1"), right = listOf("2")),
+            splitSecondarySlots(
+                secondary = listOf("1", "2"),
+                primaryLeftContent = 0,
+                primaryRightContentWithRightBubble = 1,
+                primaryRightContentWithoutRightBubble = 1,
+            ),
+        )
+    }
+
+    @Test fun balancedSplitHandlesManySecondarySlotsEfficiently() {
+        val items = (1..24).map { idx -> idx to if (idx % 3 == 0) 2 else 1 }
+        val split = splitSecondarySlots(
+            secondary = items,
+            primaryLeftContent = 1,
+            primaryRightContentWithRightBubble = 0,
+            primaryRightContentWithoutRightBubble = 1,
+            contentCount = { it.second },
+        )
+        assertEquals(items.size, split.left.size + split.right.size)
+        val leftTotal = 1 + split.left.sumOf { it.second }
+        val rightTotal = split.right.sumOf { it.second }
+        assertTrue("Expected right >= left on odd/even tie, got L=$leftTotal R=$rightTotal", rightTotal >= leftTotal)
+        assertTrue("Expected minimal imbalance <= 1, got L=$leftTotal R=$rightTotal", rightTotal - leftTotal <= 1)
     }
 
     @Test fun swipeDownCustomIslandNeverCreatesAMinimizedSlotAndIsActiveIndependently() {
@@ -518,5 +670,4 @@ class IslandStackTest {
         assertEquals(CustomIslandVisibility.IDLE, normalized[0].visibility)
         assertEquals(CustomIslandVisibility.SWIPE_DOWN, normalized[1].visibility)
     }
-
 }

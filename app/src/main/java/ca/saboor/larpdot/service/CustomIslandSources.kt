@@ -28,6 +28,7 @@ internal fun CustomIsland.resolveSources(
     activities: List<NotificationActivityInfo>,
     notifications: Map<String, CustomNotification>,
     locked: Boolean,
+    lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
 ): CustomIslandSources {
     val source = condition.takeIf { visibility == CustomIslandVisibility.CONDITIONAL }
     val activity = if (source == CustomIslandCondition.LIVE_ACTIVITY) {
@@ -35,8 +36,15 @@ internal fun CustomIsland.resolveSources(
         if (kind == null) currentActivity
         else activities.asSequence().filter { it.kind == kind }.maxByOrNull { it.postedAtMillis }
     } else null
-    val notification = if (source == CustomIslandCondition.NOTIFICATION && !locked) matchingNotification(notifications.values) else null
-    val activityNotification = if (!locked && activity != null) notifications[activity.key] else null
+    val visibleNotifications = if (locked) {
+        notifications.values.filter { it.isVisibleOnLockScreen(lockScreenPolicy) }
+    } else {
+        notifications.values
+    }
+    val notification = if (source == CustomIslandCondition.NOTIFICATION) matchingNotification(visibleNotifications) else null
+    val activityNotification = activity?.let { act ->
+        notifications[act.key]?.takeIf { !locked || it.isVisibleOnLockScreen(lockScreenPolicy) }
+    }
     val app = when (source) {
         CustomIslandCondition.NOTIFICATION -> notification?.packageName
         CustomIslandCondition.LIVE_ACTIVITY -> activity?.packageName
@@ -45,12 +53,16 @@ internal fun CustomIsland.resolveSources(
     return CustomIslandSources(media, activity, notification, activityNotification, app)
 }
 
-private fun CustomIsland.currentSources(locked: Boolean): CustomIslandSources = resolveSources(
+private fun CustomIsland.currentSources(
+    locked: Boolean,
+    lockScreenPolicy: LockScreenNotificationPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value,
+): CustomIslandSources = resolveSources(
     MediaPlaybackState.currentTrack.value,
     NotificationActivityState.current.value,
     NotificationActivityState.eligibleActivities.value,
     CustomIslandNotifications.active.value,
     locked,
+    lockScreenPolicy,
 )
 
 internal fun CustomIsland.performCurrentNotificationAction(key: String?, action: NotificationActivityAction) {
@@ -61,7 +73,13 @@ internal fun CustomIsland.performCurrentNotificationAction(key: String?, action:
     }
 }
 
-internal fun CustomIsland.runTapAction(context: Context, expand: () -> Unit) {
+internal fun CustomIsland.runTapAction(
+    context: Context,
+    expand: () -> Unit,
+    onAppLaunched: ((packageName: String?) -> Unit)? = null,
+) {
+    val isLocked = ScreenStateTracker.isDeviceLocked.value
+    val lockPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value
     val handled = when (tapAction) {
         CustomIslandTapAction.EXPAND -> {
             expand()
@@ -69,23 +87,24 @@ internal fun CustomIsland.runTapAction(context: Context, expand: () -> Unit) {
         }
         CustomIslandTapAction.NONE -> true
         CustomIslandTapAction.OPEN_APP -> {
-            val app = tapAppPackage ?: currentSources(ScreenStateTracker.isDeviceLocked.value).appPackage
-            app != null && NotificationActivityState.openApp(context, app)
+            val app = tapAppPackage ?: currentSources(isLocked, lockPolicy).appPackage
+            val opened = app != null && NotificationActivityState.openApp(context, app)
+            if (opened) onAppLaunched?.invoke(app)
+            opened
         }
         CustomIslandTapAction.OPEN_NOTIFICATION -> {
-            if (ScreenStateTracker.isDeviceLocked.value) true
-            else {
-                val sources = currentSources(locked = false)
-                val notification = sources.notification ?: sources.activityNotification
-                when {
-                    notification != null -> NotificationActivityState.open(context, notification.packageName, notification.contentIntent)
-                    sources.activity != null -> NotificationActivityState.open(context, sources.activity)
-                    else -> false
-                }
+            val sources = currentSources(isLocked, lockPolicy)
+            val notification = sources.notification ?: sources.activityNotification
+            val (opened, launchedPkg) = when {
+                notification != null -> NotificationActivityState.open(context, notification.packageName, notification.contentIntent) to notification.packageName
+                sources.activity != null -> NotificationActivityState.open(context, sources.activity) to sources.activity.packageName
+                else -> false to null
             }
+            if (opened) onAppLaunched?.invoke(launchedPkg)
+            opened || isLocked
         }
         CustomIslandTapAction.RUN_NOTIFICATION_ACTION -> {
-            if (ScreenStateTracker.isDeviceLocked.value) true
+            if (isLocked) true
             else {
                 val title = notificationActionTitle.trim()
                 val action = currentSources(locked = false).notificationActions

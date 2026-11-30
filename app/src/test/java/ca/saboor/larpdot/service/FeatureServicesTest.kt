@@ -96,23 +96,6 @@ class FeatureServicesTest {
         )
     }
 
-    @Test fun trackTimestampPlacementIsSavedIndependentlyOfPlayerLayout() {
-        val base = IslandConfigurationBackup.fromJson("""{"expandedPlayerLayout":"IPHONE"}""")!!
-        assertEquals(OverlayPreferences.ProgressTimestampPlacement.HIDDEN, base.progressTimestampPlacement)
-
-        val configured = base.copy(
-            expandedPlayerLayout = OverlayPreferences.ExpandedPlayerLayout.MATERIAL_3_EXPRESSIVE,
-            progressTimestampPlacement = OverlayPreferences.ProgressTimestampPlacement.BELOW,
-        )
-        assertEquals(configured, IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(configured)))
-    }
-
-    @Test fun smallerBubblesModeAndSpacingRoundTripThroughJson() {
-        val explicit = IslandConfigurationBackup.fromJson("""{"smallerBubblesMode":"MORE_THAN_THREE","islandSpacingDp":14}""")!!
-        assertEquals(OverlayPreferences.SmallerBubblesMode.MORE_THAN_THREE, explicit.smallerBubblesMode)
-        assertEquals(14f, explicit.islandSpacingDp, 0.01f)
-    }
-
     @Test fun themePresetsRoundTripThroughJson() {
         val original = IslandBackupConfig(
             islandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,
@@ -121,12 +104,12 @@ class FeatureServicesTest {
             minimizedMaxWidthPercent = 84f,
             islandCornerRadius = 42f,
             islandSquircleEnabled = false,
+            islandBackgroundColorRgb = 0x1A2233,
+            islandBackgroundColorMaterialYou = true,
             expandedBackgroundOpacity = 0.6f,
             backdropBlurEnabled = true,
             backdropBlurRadius = 36f,
             cameraCoverStyle = OverlayPreferences.CameraCoverStyle.CANOPY,
-            islandFontStyle = OverlayPreferences.IslandFontStyle.ROUNDED,
-            islandFontWeight = 700,
             minimizedAlbumArtShape = OverlayPreferences.NestedAlbumArtShape.PENTAGON,
             minimizedAlbumArtRotation = 45f,
             showExpandedAlbumArt = false,
@@ -160,6 +143,11 @@ class FeatureServicesTest {
             flashlightBeamAccentColor = false,
             musicPauseTimeoutSeconds = 30,
             musicQuickSeekSeconds = 15,
+            musicSecondaryBubbleSwipeControl = true,
+            musicAlwaysShowSecondaryInfo = true,
+            musicCollapseRightWing = true,
+            flashlightAlwaysShowSecondaryInfo = true,
+            flashlightCollapseRightWing = true,
             tapToExpand = true,
             hapticsEnabled = false,
             expandedAutoCollapseSeconds = 15,
@@ -172,7 +160,12 @@ class FeatureServicesTest {
             hideInLandscape = true,
             hideInDnd = true,
             hideInRelatedApp = false,
-            showSongAnnouncement = false,
+            breadcrumbsEnabled = false,
+            breadcrumbOffsetXDp = 18f,
+            breadcrumbOffsetYDp = 6f,
+            rightSwipeFullShadeEnabled = true,
+            wakeOnProximityBlackout = true,
+            songChangeAlertMode = ca.saboor.larpdot.notification.AutoAlertMode.EXPAND,
             expandedShowTrackInfo = false,
             expandedShowProgress = false,
             expandedShowMainControls = true,
@@ -201,20 +194,28 @@ class FeatureServicesTest {
             activityPermanentDnd = true,
             activityPermanentBluetooth = true,
             activityPermanentAudioOutput = false,
-            activityAutoExpandLiveUpdates = true,
-            activityAutoExpandLiveUpdatesOnChange = true,
-            activityAutoExpandProgress = true,
-            activityAutoExpandNavigation = true,
-            activityAutoExpandCalls = true,
-            activityAutoExpandTimers = true,
-            activityAutoExpandCharging = true,
-            activityAutoExpandLowBattery = true,
-            activityAutoExpandChargeLimit = true,
-            activityAutoExpandSoundMode = true,
-            activityAutoExpandDnd = true,
-            activityAutoExpandBluetooth = true,
-            activityAutoExpandAudioOutput = true,
+            activityAutoExpandLiveUpdates = ca.saboor.larpdot.notification.AutoAlertMode.EXPAND,
+            activityAutoExpandLiveUpdatesOnChange = ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE,
+            activityAutoExpandProgress = ca.saboor.larpdot.notification.AutoAlertMode.EXPAND,
+            activityAutoExpandNavigation = ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE,
+            activityAutoExpandCalls = ca.saboor.larpdot.notification.AutoAlertMode.EXPAND,
+            activityAutoExpandTimers = ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE,
+            activityAutoExpandCharging = ca.saboor.larpdot.notification.AutoAlertMode.EXPAND,
+            activityAutoExpandLowBattery = ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE,
+            activityAutoExpandChargeLimit = ca.saboor.larpdot.notification.AutoAlertMode.EXPAND,
+            activityAutoExpandSoundMode = ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE,
+            activityAutoExpandDnd = ca.saboor.larpdot.notification.AutoAlertMode.EXPAND,
+            activityAutoExpandBluetooth = ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE,
+            activityAutoExpandAudioOutput = ca.saboor.larpdot.notification.AutoAlertMode.EXPAND,
             activityProgressOutline = false,
+            activityMinimizeStatusBarLiveUpdates = true,
+            activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked = true,
+            activityButtonBackground = false,
+            activityButtonCornerRadius = 12f,
+            activityButtonM3Group = true,
+            activityButtonColorMode = OverlayPreferences.ButtonColorMode.MATERIAL_YOU,
+            activityAlwaysShowSecondaryInfoIds = setOf("timers", "navigation", "charge_limit"),
+            activityCollapseRightWingIds = setOf("timers", "bluetooth"),
             islandPriorityOrder = listOf(
                 ca.saboor.larpdot.ui.overlay.IslandPriorityItem.NAVIGATION,
                 ca.saboor.larpdot.ui.overlay.IslandPriorityItem.MEDIA,

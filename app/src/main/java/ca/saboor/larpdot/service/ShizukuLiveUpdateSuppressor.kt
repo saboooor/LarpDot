@@ -64,6 +64,7 @@ internal interface LiveUpdatePromotionBackend {
     fun revokePromotion(packageName: String, uid: Int): PromotedRestoreToken?
     fun restorePromotion(packageName: String, uid: Int, token: PromotedRestoreToken): Boolean
     fun minimizeChannel(packageName: String, uid: Int, channelId: String): MinimizedChannelRestoreToken? = null
+    fun upgradeMinimizedChannelToSilent(packageName: String, uid: Int, channelId: String): Boolean = true
     fun restoreChannel(
         packageName: String,
         uid: Int,
@@ -249,7 +250,7 @@ internal class LiveUpdateSuppressionTracker(
         }
 
         if (channelToRestore != null) {
-            val (ck, chUid, token) = channelToRestore!!
+            val (ck, chUid, token) = channelToRestore
             if (backend.restoreChannel(ck.packageName, chUid, ck.channelId, token)) {
                 synchronized(lock) {
                     if (trackedKeysByChannel[ck].isNullOrEmpty()) {
@@ -554,6 +555,40 @@ internal class LiveUpdateSuppressionTracker(
         }
     }
 
+    /**
+     * Upgrades any channels that were previously lowered to IMPORTANCE_MIN by older builds:
+     * - Restores channels whose original importance was already silent (<= IMPORTANCE_LOW).
+     * - Bumps channels whose original importance was alerting (> IMPORTANCE_LOW) from MIN to LOW.
+     */
+    fun upgradeLegacyMinimizedChannels(silentImportance: Int = NotificationManager.IMPORTANCE_LOW) {
+        val snapshot = synchronized(lock) {
+            minimizedChannels.entries.map { (ck, entry) -> Triple(ck, entry.uid, entry.restoreToken) }
+        }
+        if (snapshot.isEmpty() || !backend.isReady()) return
+        val restored = mutableSetOf<ChannelKey>()
+        snapshot.forEach { (ck, uid, token) ->
+            if (token.originalImportance <= silentImportance) {
+                if (backend.restoreChannel(ck.packageName, uid, ck.channelId, token)) {
+                    restored += ck
+                }
+            } else {
+                backend.upgradeMinimizedChannelToSilent(ck.packageName, uid, ck.channelId)
+            }
+        }
+        if (restored.isNotEmpty()) {
+            synchronized(lock) {
+                restored.forEach { ck ->
+                    minimizedChannels.remove(ck)
+                    trackedKeysByChannel.remove(ck)?.forEach { key ->
+                        channelByKey.remove(key)
+                        channelReasonsByKey.remove(key)
+                    }
+                }
+                persistChannelsLocked()
+            }
+        }
+    }
+
     fun suppressedPackageNames(): Set<String> = synchronized(lock) { suppressedPackages.keys.toSet() }
 
     fun minimizedChannelIds(): Set<Pair<String, String>> =
@@ -591,7 +626,7 @@ internal object ShizukuLiveUpdateSuppressor {
     // Notification.FLAG_PROMOTED_ONGOING = 262144 (0x00040000) in Android 16 (API 36).
     private const val FLAG_PROMOTED_ONGOING = 0x00040000
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     private val _status = MutableStateFlow(ShizukuLiveUpdateStatus.NOT_RUNNING)
     val status: StateFlow<ShizukuLiveUpdateStatus> = _status.asStateFlow()
@@ -606,6 +641,9 @@ internal object ShizukuLiveUpdateSuppressor {
 
     @Volatile
     private var initialized = false
+
+    @Volatile
+    private var legacyChannelsUpgraded = false
 
     @Volatile
     private var tracker: LiveUpdateSuppressionTracker? = null
@@ -648,23 +686,34 @@ internal object ShizukuLiveUpdateSuppressor {
                 OverlayPreferences.notificationActivitySettingsFlow,
                 CustomIslandStore.settings,
                 status,
-            ) { overlayEnabled, activitySettings, customSettings, shizukuStatus ->
-                listOf(overlayEnabled, activitySettings, customSettings, shizukuStatus)
-            }.collect { values ->
-                val overlayEnabled = values[0] as Boolean
-                val activitySettings = values[1] as ca.saboor.larpdot.notification.NotificationActivitySettings
-                val customSettings = values[2] as CustomIslandSettings
-                val shizukuStatus = values[3] as ShizukuLiveUpdateStatus
-
+                ScreenStateTracker.isDeviceLocked,
+            ) { overlayEnabled, activitySettings, customSettings, shizukuStatus, deviceLocked ->
                 val liveUpdatesActive = isSupportedApi() && isSuppressionEnabled(
                     overlayEnabled,
                     activitySettings.enabled,
                     activitySettings.hideStatusBarLiveUpdates,
                 )
+                val minimizeLiveUpdatesNow = liveUpdatesActive && shouldMinimizeChannelForLockState(
+                    minimizeEnabled = activitySettings.minimizeStatusBarLiveUpdates,
+                    onlyWhenUnlocked = activitySettings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
+                    deviceLocked = deviceLocked,
+                )
                 val customMinimizeActive = overlayEnabled && customSettings.activeIslands.any { island ->
                     island.visibility == CustomIslandVisibility.CONDITIONAL &&
                         island.condition == CustomIslandCondition.NOTIFICATION &&
-                        island.notificationRule.minimizeNotification
+                        shouldMinimizeChannelForLockState(
+                            minimizeEnabled = island.notificationRule.minimizeNotification,
+                            onlyWhenUnlocked = island.notificationRule.minimizeOnlyWhenUnlocked,
+                            deviceLocked = deviceLocked,
+                        )
+                }
+                Triple(shizukuStatus, liveUpdatesActive, minimizeLiveUpdatesNow to customMinimizeActive)
+            }.collect { (shizukuStatus, liveUpdatesActive, minimizeFlags) ->
+                val (minimizeLiveUpdatesNow, customMinimizeActive) = minimizeFlags
+
+                if (shizukuStatus == ShizukuLiveUpdateStatus.READY && !legacyChannelsUpgraded) {
+                    legacyChannelsUpgraded = true
+                    tracker?.upgradeLegacyMinimizedChannels()
                 }
 
                 if (!liveUpdatesActive && !customMinimizeActive) {
@@ -674,7 +723,7 @@ internal object ShizukuLiveUpdateSuppressor {
                     }
                     publishState()
                 } else if (shizukuStatus == ShizukuLiveUpdateStatus.READY) {
-                    if (!liveUpdatesActive || !activitySettings.minimizeStatusBarLiveUpdates) {
+                    if (!minimizeLiveUpdatesNow) {
                         tracker?.restoreLiveUpdateChannels()
                         publishState()
                     }
@@ -704,23 +753,36 @@ internal object ShizukuLiveUpdateSuppressor {
         }
     }
 
-    private fun shouldMinimizeForCustomIsland(overlayEnabled: Boolean, key: String): Boolean {
+    private fun shouldMinimizeForCustomIsland(
+        overlayEnabled: Boolean,
+        key: String,
+        deviceLocked: Boolean = ScreenStateTracker.isDeviceLocked.value,
+    ): Boolean {
         if (!overlayEnabled) return false
         val customNotification = CustomIslandNotifications.active.value[key] ?: return false
-        return matchesMinimizedCustomIsland(customNotification, CustomIslandStore.settings.value.activeIslands)
+        return matchesMinimizedCustomIsland(
+            notification = customNotification,
+            customIslands = CustomIslandStore.settings.value.activeIslands,
+            deviceLocked = deviceLocked,
+        )
     }
 
     fun onNotificationPosted(context: Context, sbn: StatusBarNotification) {
         initialize(context)
         val overlayEnabled = OverlayPreferences.isOverlayEnabled(context)
         val settings = OverlayPreferences.getNotificationActivitySettings(context)
+        val deviceLocked = ScreenStateTracker.isDeviceLocked.value
         val enabled = isSupportedApi() && isSuppressionEnabled(
             overlayEnabled = overlayEnabled,
             activitiesEnabled = settings.enabled,
             hideStatusBarLiveUpdates = settings.hideStatusBarLiveUpdates,
         )
-        val minimizeChannel = enabled && settings.minimizeStatusBarLiveUpdates
-        val minimizeForCustom = shouldMinimizeForCustomIsland(overlayEnabled, sbn.key)
+        val minimizeChannel = enabled && shouldMinimizeChannelForLockState(
+            minimizeEnabled = settings.minimizeStatusBarLiveUpdates,
+            onlyWhenUnlocked = settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
+            deviceLocked = deviceLocked,
+        )
+        val minimizeForCustom = shouldMinimizeForCustomIsland(overlayEnabled, sbn.key, deviceLocked)
         val promoted = if (isSupportedApi()) isPromotedLiveUpdate(sbn.notification) else false
         val key = sbn.key
         val pkg = sbn.packageName
@@ -761,15 +823,20 @@ internal object ShizukuLiveUpdateSuppressor {
         initialize(context)
         val overlayEnabled = OverlayPreferences.isOverlayEnabled(context)
         val settings = OverlayPreferences.getNotificationActivitySettings(context)
+        val deviceLocked = ScreenStateTracker.isDeviceLocked.value
         val enabled = isSupportedApi() && isSuppressionEnabled(
             overlayEnabled = overlayEnabled,
             activitiesEnabled = settings.enabled,
             hideStatusBarLiveUpdates = settings.hideStatusBarLiveUpdates,
         )
-        val minimizeChannel = enabled && settings.minimizeStatusBarLiveUpdates
+        val minimizeChannel = enabled && shouldMinimizeChannelForLockState(
+            minimizeEnabled = settings.minimizeStatusBarLiveUpdates,
+            onlyWhenUnlocked = settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
+            deviceLocked = deviceLocked,
+        )
         val activeKeys = activeNotifications?.map { it.key }?.toSet().orEmpty()
         val customMinimizedKeys = activeNotifications
-            ?.filter { shouldMinimizeForCustomIsland(overlayEnabled, it.key) }
+            ?.filter { shouldMinimizeForCustomIsland(overlayEnabled, it.key, deviceLocked) }
             ?.map { it.key }
             ?.toSet()
             .orEmpty()
@@ -839,6 +906,15 @@ internal object ShizukuLiveUpdateSuppressor {
         activitiesEnabled: Boolean,
         hideStatusBarLiveUpdates: Boolean,
     ): Boolean = overlayEnabled && activitiesEnabled && hideStatusBarLiveUpdates
+
+    internal fun shouldMinimizeChannelForLockState(
+        minimizeEnabled: Boolean,
+        onlyWhenUnlocked: Boolean,
+        deviceLocked: Boolean,
+    ): Boolean = minimizeEnabled && (!onlyWhenUnlocked || !deviceLocked)
+
+    internal fun shouldSilenceChannelImportance(originalImportance: Int): Boolean =
+        originalImportance > NotificationManager.IMPORTANCE_LOW
 
     internal fun isPromotedLiveUpdate(notification: Notification?): Boolean {
         if (notification == null) return false
@@ -1042,30 +1118,51 @@ internal object ShizukuLiveUpdateSuppressor {
                 }.getOrNull() ?: cachedChannels[packageName to channelId]
                     ?: return@runCatching null
                 val originalImportance = channel.importance
-                if (originalImportance == NotificationManager.IMPORTANCE_NONE ||
-                    originalImportance == NotificationManager.IMPORTANCE_MIN
-                ) {
+                if (!shouldSilenceChannelImportance(originalImportance)) {
                     return@runCatching null
                 }
                 val wasLocked = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     channel.hasUserSetImportance()
                 } else false
-                channel.importance = NotificationManager.IMPORTANCE_MIN
+                channel.importance = NotificationManager.IMPORTANCE_LOW
                 ShizukuPromotedApi.lockImportanceField(channel)
                 if (!ShizukuPromotedApi.updateNotificationChannel(nm, packageName, uid, channel)) {
                     throw NoSuchMethodException("updateNotificationChannelForPackage not found")
                 }
                 cachedChannels[packageName to channelId] = channel
-                Log.i(TAG, "Temporarily minimized channel $channelId for $packageName (orig=$originalImportance)")
+                Log.i(TAG, "Temporarily silenced channel $channelId for $packageName (orig=$originalImportance)")
                 MinimizedChannelRestoreToken(
                     originalImportance = originalImportance,
                     wasUserLockedImportance = wasLocked,
                 )
             }.onFailure { err ->
                 val root = unwrap(err)
-                lastError = "${root.javaClass.simpleName}: ${root.message ?: "minimize failed"}"
-                Log.w(TAG, "Failed to minimize channel $channelId for $packageName", root)
+                lastError = "${root.javaClass.simpleName}: ${root.message ?: "silence failed"}"
+                Log.w(TAG, "Failed to silence channel $channelId for $packageName", root)
             }.getOrNull()
+        }
+
+        override fun upgradeMinimizedChannelToSilent(
+            packageName: String,
+            uid: Int,
+            channelId: String,
+        ): Boolean {
+            if (!isReady() || channelId.isBlank()) return false
+            return runCatching {
+                val nm = ShizukuPromotedApi.notificationService() ?: return@runCatching false
+                val channel = runCatching {
+                    ShizukuPromotedApi.getNotificationChannel(nm, packageName, uid, channelId)
+                }.getOrNull() ?: return@runCatching false
+                if (channel.importance != NotificationManager.IMPORTANCE_MIN) return@runCatching true
+                channel.importance = NotificationManager.IMPORTANCE_LOW
+                ShizukuPromotedApi.lockImportanceField(channel)
+                val ok = ShizukuPromotedApi.updateNotificationChannel(nm, packageName, uid, channel)
+                if (ok) {
+                    cachedChannels[packageName to channelId] = channel
+                    Log.i(TAG, "Upgraded legacy minimized channel $channelId for $packageName to silent (importance=LOW)")
+                }
+                ok
+            }.getOrDefault(false)
         }
 
         override fun restoreChannel(

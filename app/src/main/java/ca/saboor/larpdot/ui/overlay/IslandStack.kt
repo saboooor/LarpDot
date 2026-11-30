@@ -124,22 +124,97 @@ fun builtInIslandStack(
 }
 
 /**
- * Splits secondary dots across the right and left sides of the main island in alternating order:
- * 1st -> right, 2nd -> left, 3rd -> right, 4th -> left, ...
- * Left items are reversed so the earlier (higher-priority) left dot stays closest to the main island
- * while additional left dots grow outward to the left.
+ * Splits secondary bubbles across the left and right sides of the camera based on how much
+ * content sits on each side (including the main island's visible left and right wings).
+ *
+ * - Minimizes `|rightTotal - leftTotal|`.
+ * - When the total content is odd or cannot be divided evenly (e.g. indivisible multi-item
+ *   mini-pills), prefers placing more content on the right than on the left.
+ * - Breaks ties among equally balanced splits by matching priority-ordered greedy placement
+ *   earliest, keeping existing equal-weight bubbles on their current side when bubbles appear or
+ *   leave.
+ * - Left items are reversed so higher-priority left bubbles stay closest to the main island while
+ *   additional left bubbles grow outward to the left.
  */
 internal data class SecondarySideSplit<T>(
     val left: List<T>,
     val right: List<T>,
 )
 
-internal fun <T> splitSecondarySlots(secondary: List<T>): SecondarySideSplit<T> {
+internal fun <T : Any> SecondarySideSplit<T>.reserveSideFor(announcing: T?): SecondarySideSplit<T> = when (announcing) {
+    in left -> SecondarySideSplit(listOfNotNull(announcing), right + left.asReversed().filterNot { it == announcing })
+    in right -> SecondarySideSplit(right.asReversed().filterNot { it == announcing } + left, listOfNotNull(announcing))
+    else -> this
+}
+
+internal fun <T> splitSecondarySlots(
+    secondary: List<T>,
+    primaryLeftContent: Int = 1,
+    primaryRightContentWithRightBubble: Int = 1,
+    primaryRightContentWithoutRightBubble: Int = primaryRightContentWithRightBubble,
+    contentCount: (T) -> Int = { 1 },
+): SecondarySideSplit<T> {
+    if (secondary.isEmpty()) return SecondarySideSplit(emptyList(), emptyList())
+
+    val leftBase = primaryLeftContent.coerceAtLeast(0)
+    val rightBaseWithBubble = primaryRightContentWithRightBubble.coerceAtLeast(0)
+    val rightBaseWithoutBubble = primaryRightContentWithoutRightBubble.coerceAtLeast(0)
+    val weights = IntArray(secondary.size) { index -> contentCount(secondary[index]).coerceAtLeast(1) }
+    val totalSecondaryWeight = weights.sum()
+
+    // canReach[i][r] is true iff items i..last can contribute total weight r to the right side.
+    val canReach = Array(secondary.size + 1) { BooleanArray(totalSecondaryWeight + 1) }
+    canReach[secondary.size][0] = true
+    for (i in secondary.lastIndex downTo 0) {
+        val w = weights[i]
+        val next = canReach[i + 1]
+        val curr = canReach[i]
+        for (r in 0..totalSecondaryWeight) {
+            curr[r] = next[r] || (r >= w && next[r - w])
+        }
+    }
+
+    var targetRightWeight = 0
+    var bestImbalance = Int.MAX_VALUE
+    var bestMoreOnLeft = true
+    for (r in 0..totalSecondaryWeight) {
+        if (!canReach[0][r]) continue
+        val leftTotal = leftBase + (totalSecondaryWeight - r)
+        val rightTotal = (if (r > 0) rightBaseWithBubble else rightBaseWithoutBubble) + r
+        val imbalance = kotlin.math.abs(rightTotal - leftTotal)
+        val moreOnLeft = leftTotal > rightTotal
+        if (imbalance < bestImbalance || (imbalance == bestImbalance && !moreOnLeft && bestMoreOnLeft)) {
+            bestImbalance = imbalance
+            bestMoreOnLeft = moreOnLeft
+            targetRightWeight = r
+        }
+    }
+
     val left = mutableListOf<T>()
     val right = mutableListOf<T>()
-    secondary.forEachIndexed { index, slot ->
-        if (index % 2 == 0) right.add(slot) else left.add(slot)
+    var remainingRight = targetRightWeight
+    var runningLeft = leftBase
+    var runningRight = if (targetRightWeight > 0) rightBaseWithBubble else rightBaseWithoutBubble
+
+    for (i in secondary.indices) {
+        val w = weights[i]
+        val canPutRight = remainingRight >= w && canReach[i + 1][remainingRight - w]
+        val canPutLeft = canReach[i + 1][remainingRight]
+        val placeOnRight = when {
+            canPutRight && canPutLeft -> runningRight <= runningLeft
+            canPutRight -> true
+            else -> false
+        }
+        if (placeOnRight) {
+            right.add(secondary[i])
+            remainingRight -= w
+            runningRight += w
+        } else {
+            left.add(secondary[i])
+            runningLeft += w
+        }
     }
+
     return SecondarySideSplit(left = left.asReversed(), right = right)
 }
 
@@ -173,6 +248,7 @@ data class IslandSlot(
         slot = this,
         primaryActivity = ca.saboor.larpdot.notification.NotificationActivityState.current.value,
         shortTerms = ca.saboor.larpdot.notification.NotificationActivityState.shortTermActivities.value,
+        eligibleActivities = ca.saboor.larpdot.notification.NotificationActivityState.eligibleActivities.value,
     )
 }
 
@@ -180,10 +256,12 @@ internal fun resolveIslandSlotActivity(
     slot: IslandSlot?,
     primaryActivity: ca.saboor.larpdot.notification.NotificationActivityInfo?,
     shortTerms: List<ca.saboor.larpdot.notification.NotificationActivityInfo>,
+    eligibleActivities: List<ca.saboor.larpdot.notification.NotificationActivityInfo> = emptyList(),
 ): ca.saboor.larpdot.notification.NotificationActivityInfo? {
     val key = slot?.activityKey ?: return null
     return shortTerms.firstOrNull { it.key == key }
         ?: primaryActivity?.takeIf { it.key == key }
+        ?: eligibleActivities.firstOrNull { it.key == key }
 }
 
 internal fun builtInIslandSlots(

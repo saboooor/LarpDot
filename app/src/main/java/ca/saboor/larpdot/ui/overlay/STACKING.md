@@ -1,11 +1,14 @@
 # Island stacking
 
 `resolveIslandStack` orders candidates by descending priority, then stable ID. The
-first candidate owns the camera island. When there is 1 secondary candidate, it gets
-a trailing dot on the right. When there are 2 secondary candidates, they are placed
-on the left and right of the camera island instead of both on the right. Removing
-a candidate automatically promotes the next one. IDs must be unique and must not
-change when a provider updates its content.
+first candidate owns the camera island. Secondary announcements widen their own
+bubble in place and leave the stack order intact. `splitSecondarySlots` distributes secondary
+bubbles across the left and right sides of the camera to balance the total pieces of
+content on each side (counting the main island's visible left/right wings, 1 for a
+dot bubble, and 2 for a mini-pill bubble showing right-wing content). When content
+cannot be divided evenly, more content is placed on the right than on the left.
+Removing a candidate automatically promotes the next one. IDs must be unique and
+must not change when a provider updates its content.
 
 `builtInIslandStack` is the shared adapter used by the Compose overlay and the
 window controller. Priorities:

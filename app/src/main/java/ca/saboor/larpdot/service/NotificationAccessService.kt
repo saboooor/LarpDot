@@ -70,17 +70,35 @@ class NotificationAccessService : NotificationListenerService() {
         }.onFailure { Log.w(TAG, "Could not connect to media sessions", it) }
 
         runCatching { activeNotifications }.onSuccess { notifications ->
-            notifications?.forEach(::updateNotificationActivities)
+            val ranking = runCatching { currentRanking }.getOrNull()
+            notifications?.forEach { updateNotificationActivities(it, allowAnnouncement = false, rankingMap = ranking) }
             ShizukuLiveUpdateSuppressor.reconcileActiveNotifications(this, notifications)
         }.onFailure { Log.w(TAG, "Could not read active notifications", it) }
     }
 
-    private fun updateNotificationActivities(sbn: StatusBarNotification) {
-        runCatching { NotificationActivityState.update(this, sbn) }
+    private fun updateNotificationActivities(
+        sbn: StatusBarNotification,
+        allowAnnouncement: Boolean = true,
+        rankingMap: RankingMap? = null,
+    ) {
+        val resolvedRanking = rankingMap ?: runCatching { currentRanking }.getOrNull()
+        runCatching { NotificationActivityState.update(this, sbn, allowAnnouncement = allowAnnouncement) }
             .onFailure { NotificationActivityState.remove(sbn.key) }
-        runCatching { CustomIslandNotifications.post(sbn, this) }
-            .onFailure { CustomIslandNotifications.remove(sbn.key) }
+        runCatching {
+            CustomIslandNotifications.post(
+                sbn = sbn,
+                context = this,
+                allowAnnouncement = allowAnnouncement,
+                rankingMap = resolvedRanking,
+            )
+        }.onFailure { CustomIslandNotifications.remove(sbn.key) }
         runCatching { ShizukuLiveUpdateSuppressor.onNotificationPosted(this, sbn) }
+    }
+
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
+        super.onNotificationRankingUpdate(rankingMap)
+        if (!_isListenerConnected.value) return
+        runCatching { CustomIslandNotifications.updateRankings(rankingMap) }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {

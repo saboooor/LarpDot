@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,6 +83,7 @@ import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.LarpSliderRow
+import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity
 import ca.saboor.larpdot.ui.overlay.customIslandPlaceholders
 import ca.saboor.larpdot.ui.overlay.image
@@ -93,7 +95,7 @@ import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlin.math.roundToInt
 
 private enum class CustomIslandSettingsSection(val label: String) {
-    LAYOUT("Layout"), BACKGROUND("Background"), VISIBILITY("Visibility"), TAP("Tap Action"),
+    LAYOUT("Layout"), BACKGROUND("Background"), VISIBILITY("Visibility"), CONDITION("Condition"), TAP("Tap Action"),
 }
 
 private data class BundleShareRequest(
@@ -113,6 +115,7 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     val editingIsland = settings.islands.firstOrNull { it.id == editingId }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var shareIslandId by rememberSaveable { mutableStateOf<String?>(null) }
     var sharePresetId by rememberSaveable { mutableStateOf<String?>(null) }
     var shareBundleState by remember { mutableStateOf<BundleShareRequest?>(null) }
@@ -391,6 +394,7 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                     title = info.title,
                     subtitle = info.subtitle,
                     onBack = { editingId = null },
+                    onTitleClick = { renamingId = pageIsland.id },
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
@@ -436,6 +440,7 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                                 CustomIslandSettingsSection.LAYOUT -> CustomIslandDimensionSettings(pageIsland)
                                 CustomIslandSettingsSection.BACKGROUND -> CustomIslandBackgroundSettings(pageIsland)
                                 CustomIslandSettingsSection.VISIBILITY -> CustomIslandVisibilitySettings(pageIsland, otherSwipeDownTitle)
+                                CustomIslandSettingsSection.CONDITION -> CustomIslandConditionSettings(pageIsland)
                                 CustomIslandSettingsSection.TAP -> CustomIslandTapSettings(pageIsland)
                             }
                         }
@@ -474,6 +479,49 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                     }
                 }
             }
+        }
+    }
+
+    renamingId?.let { id ->
+        val island = settings.islands.firstOrNull { it.id == id }
+        if (island != null) {
+            val info = remember(island) { displayInfo(island) }
+            var draft by rememberSaveable(id) {
+                mutableStateOf(
+                    island.name.trim().takeUnless { it.equals("Custom island", ignoreCase = true) }.orEmpty(),
+                )
+            }
+            AlertDialog(
+                onDismissRequest = { renamingId = null },
+                title = { Text("Rename Island") },
+                text = {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.take(48) },
+                        label = { Text("Island name") },
+                        placeholder = { Text(info.fallbackTitle) },
+                        supportingText = { Text("Leave blank to use the automatic name.") },
+                        singleLine = true,
+                        trailingIcon = if (draft.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { draft = "" }) {
+                                    Icon(LarpIcons.Clear, contentDescription = "Clear name")
+                                }
+                            }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        CustomIslandStore.rename(id, draft)
+                        renamingId = null
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { renamingId = null }) { Text("Cancel") } },
+            )
+        } else {
+            renamingId = null
         }
     }
 
@@ -733,22 +781,63 @@ private fun CustomIslandVisibilitySettings(island: CustomIsland, otherSwipeDownT
                     )
                 }
             }
-            CustomIslandVisibility.CONDITIONAL -> {
-                Text(
-                    "Show when active",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                LarpConnectedButtons(CustomIslandCondition.entries.map { condition ->
-                    LarpButtonOption(condition.label, checked = island.condition == condition) {
-                        CustomIslandStore.setCondition(island.id, condition)
-                    }
-                })
-                when (island.condition) {
-                    CustomIslandCondition.LIVE_ACTIVITY -> CustomLiveActivitySelector(island)
-                    CustomIslandCondition.NOTIFICATION -> CustomNotificationSettings(island)
-                    else -> Unit
+            CustomIslandVisibility.CONDITIONAL -> Text(
+                "Shown when its trigger condition is active. Configure it in the Condition tab.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!island.isSwipeDownOnly) {
+            LarpDivider()
+            LarpSwitchRow(
+                title = "Always show secondary info",
+                subtitle = "Keep right-side info visible when this island is in a secondary dot",
+                icon = LarpIcons.Info,
+                checked = island.alwaysShowSecondaryInfo,
+                onCheckedChange = { CustomIslandStore.setAlwaysShowSecondaryInfo(island.id, it) },
+            )
+            LarpSwitchRow(
+                title = "Collapse right wing for bubbles",
+                subtitle = "Hide right-side content when secondary bubbles are shown to give them more space",
+                icon = LarpIcons.BubbleChart,
+                checked = island.collapseRightWing,
+                onCheckedChange = { CustomIslandStore.setCollapseRightWing(island.id, it) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomIslandConditionSettings(island: CustomIsland) {
+    LarpCard {
+        Text("Condition", style = MaterialTheme.typography.titleMedium)
+        if (island.visibility != CustomIslandVisibility.CONDITIONAL) {
+            Text(
+                "Conditions only apply when Visibility is set to Conditional.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FilledTonalButton(
+                onClick = { CustomIslandStore.setVisibility(island.id, CustomIslandVisibility.CONDITIONAL) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Switch to Conditional Visibility")
+            }
+        } else {
+            Text(
+                "Show when active",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LarpConnectedButtons(CustomIslandCondition.entries.map { condition ->
+                LarpButtonOption(condition.label, checked = island.condition == condition) {
+                    CustomIslandStore.setCondition(island.id, condition)
                 }
+            })
+            when (island.condition) {
+                CustomIslandCondition.LIVE_ACTIVITY -> CustomLiveActivitySelector(island)
+                CustomIslandCondition.NOTIFICATION -> CustomNotificationSettings(island)
+                else -> Unit
             }
         }
     }

@@ -42,6 +42,9 @@ import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberCompactFlashlightStatus
 import ca.saboor.larpdot.ui.overlay.rememberCompactStatusExtraDp
 import ca.saboor.larpdot.ui.overlay.ExpandedFlashlightContent
+import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
+import ca.saboor.larpdot.ui.overlay.IslandType
+import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 
 enum class FlashlightPreviewElement {
     MINIMIZED_PILL,
@@ -73,6 +76,7 @@ fun FlashlightIslandPreview(
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
     val blurEnabled by OverlayPreferences.backdropBlurEnabled.collectAsState()
+    val backgroundColor = rememberExpandedIslandColor(IslandType.FLASHLIGHT)
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
     val showIslandOutline = ca.saboor.larpdot.service.resolveIslandOutlineVisible(
@@ -129,7 +133,7 @@ fun FlashlightIslandPreview(
                             progressColor = Color.Transparent,
                         ),
                     shape = RoundedCornerShape(compactCornerRadius),
-                    color = Color.Black,
+                    color = CompactIslandBackgroundColor,
                     shadowElevation = 6.dp,
                 ) {
                     Box(
@@ -166,7 +170,7 @@ fun FlashlightIslandPreview(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            Surface(
+            ExpandedIslandPreviewSurface(
                 modifier = Modifier
                     .width(previewCardWidth)
                     .height(previewCardHeight)
@@ -183,8 +187,7 @@ fun FlashlightIslandPreview(
                         progressColor = Color.Transparent,
                     ),
                 shape = containerShape,
-                color = Color.Black.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
-                shadowElevation = 14.dp,
+                color = backgroundColor.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),

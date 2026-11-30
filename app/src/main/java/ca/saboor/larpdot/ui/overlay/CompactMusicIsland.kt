@@ -70,6 +70,15 @@ import kotlin.math.roundToInt
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
 @Composable
+internal fun compactMusicWingTextStyle(): androidx.compose.ui.text.TextStyle {
+    return MaterialTheme.typography.labelMedium.copy(
+        fontSize = 14.5.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Bold,
+    )
+}
+
+@Composable
 private fun AnnouncementTrackText(
     title: String,
     artist: String,
@@ -79,6 +88,8 @@ private fun AnnouncementTrackText(
     fadeWidth: Dp,
     fontFamily: androidx.compose.ui.text.font.FontFamily? = null,
 ) {
+    val wingWeight = FontWeight.Bold
+    val resolvedFamily = fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -87,29 +98,31 @@ private fun AnnouncementTrackText(
             text = title.ifBlank { "Playing Track" },
             color = Color.White,
             style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight(OverlayPreferences.islandFontWeightFlow.collectAsState().value),
+                fontWeight = wingWeight,
                 fontSize = titleFontSize.sp,
-                fontFamily = fontFamily,
+                fontFamily = resolvedFamily,
             ),
             textAlign = TextAlign.Center,
             fadeWidth = fadeWidth,
             initialDelayMillis = 600,
             repeatDelayMillis = 1000,
             velocity = 35.dp,
+            minFontSize = 10.sp,
         )
         MarqueeText(
             text = artist.ifBlank { "Media Player" },
             color = accentColor.copy(alpha = 0.95f),
             style = MaterialTheme.typography.labelMedium.copy(
                 fontSize = artistFontSize.sp,
-                fontWeight = FontWeight(OverlayPreferences.islandFontWeightFlow.collectAsState().value),
-                fontFamily = fontFamily,
+                fontWeight = wingWeight,
+                fontFamily = resolvedFamily,
             ),
             textAlign = TextAlign.Center,
             fadeWidth = fadeWidth,
             initialDelayMillis = 600,
             repeatDelayMillis = 1000,
             velocity = 35.dp,
+            minFontSize = 9.5.sp,
         )
     }
 }
@@ -386,12 +399,14 @@ internal fun SecondaryMusicDotContent(
     nestedShape: OverlayPreferences.NestedAlbumArtShape = OverlayPreferences.minimizedAlbumArtShapeFlow.collectAsState().value,
     nestedRotation: Float = OverlayPreferences.minimizedAlbumArtRotationFlow.collectAsState().value,
     showProgressRing: Boolean = OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState().value,
+    announcement: CompactAnnouncementText? = null,
+    announcementTrailingExtent: Dp = 0.dp,
 ) {
     val artworkShape = nestedAlbumArtShape(nestedShape, nestedRotation)
     val density = LocalDensity.current
     val dotRadiusPx = with(density) { (bubbleThickness / 2f).toPx() }
     val extraSpan = if (isLandscape) (bubbleHeight - bubbleWidth).coerceAtLeast(0.dp) else (bubbleWidth - bubbleHeight).coerceAtLeast(0.dp)
-    val isPillShaped = isMiniPill && extraSpan > 4.dp
+    val isPillShaped = (isMiniPill || announcement != null) && extraSpan > 4.dp
     val usesShapedGlow = !isPillShaped || albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
     val artworkGlow = rememberAlbumArtGlow(
         media = mediaInfo,
@@ -498,7 +513,14 @@ internal fun SecondaryMusicDotContent(
                     )
                 }
             }
-            if (isPillShaped) {
+            if (announcement != null) {
+                SecondaryAnnouncementWings(
+                    announcement, accentColor, isLandscape, bubbleThickness, announcementTrailingExtent,
+                    leading = {},
+                    trailing = trailingContent,
+                    scrim = albumArtStyle != OverlayPreferences.AlbumArtStyle.BASIC_FADED,
+                )
+            } else if (isPillShaped) {
                 Box(
                     modifier = Modifier
                         .align(if (isLandscape) Alignment.BottomCenter else Alignment.CenterEnd)
@@ -558,6 +580,15 @@ internal fun SecondaryMusicDotContent(
         } else {
             artworkNode()
         }
+    }
+
+    if (announcement != null) {
+        SecondaryAnnouncementWings(
+            announcement, accentColor, isLandscape, bubbleThickness, announcementTrailingExtent,
+            leading = leadingContent,
+            trailing = trailingContent,
+        )
+        return
     }
 
     if (isLandscape) {
@@ -707,7 +738,6 @@ internal fun CompactIslandContent(
 
     val containerModifier = modifier
         .fillMaxSize()
-        .background(Color.Black)
         .then(if (onBackgroundClick != null) Modifier.clickable(onClick = onBackgroundClick) else Modifier)
 
     val leftWingInteraction = Modifier
@@ -1163,8 +1193,8 @@ private fun CompactMusicSideInfoWing(
                             title = mediaInfo.title,
                             artist = mediaInfo.artist,
                             accentColor = accentColor,
-                            titleFontSize = 12f,
-                            artistFontSize = 10.5f,
+                            titleFontSize = 13.5f,
+                            artistFontSize = 12f,
                             fadeWidth = 6.dp,
                         )
                     }
@@ -1201,7 +1231,7 @@ private fun CompactMusicSideInfoWing(
                         MarqueeText(
                             text = mediaInfo.artist.ifBlank { "Media Player" },
                             color = accentColor.copy(alpha = 0.95f),
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                            style = compactMusicWingTextStyle(),
                             modifier = Modifier
                                 .weight(1f)
                                 .graphicsLayer { alpha = announcementAlpha },
@@ -1210,6 +1240,7 @@ private fun CompactMusicSideInfoWing(
                             initialDelayMillis = 600,
                             repeatDelayMillis = 1000,
                             velocity = 35.dp,
+                            minFontSize = 10.5.sp,
                         )
                     }
                     slotContent()
@@ -1276,13 +1307,15 @@ private fun CompactMusicRightInfoContent(
     maxHeightDp: Float = 13.5f,
 ) {
     val labelModifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier
+    val wingTextStyle = compactMusicWingTextStyle()
     when (info) {
         CompactMusicRightInfo.TITLE -> MarqueeText(
             text = mediaInfo.title,
             color = Color.White,
-            style = MaterialTheme.typography.labelMedium,
+            style = wingTextStyle,
             modifier = labelModifier.fillMaxWidth(),
             fadeWidth = 6.dp,
+            minFontSize = 10.5.sp,
         )
         CompactMusicRightInfo.TIMESTAMP -> MediaTimeLabel(
             positionState = position,
@@ -1291,7 +1324,7 @@ private fun CompactMusicRightInfoContent(
                     formatRemainingTime(time, mediaInfo.durationMs)
                 } else formatTime(time)
             },
-            style = MaterialTheme.typography.labelMedium,
+            style = wingTextStyle,
             modifier = labelModifier,
         )
         CompactMusicRightInfo.VISUALIZER -> FittedEqualizerWaveform(
@@ -1407,16 +1440,14 @@ private fun CompactMusicAnnouncementTitle(
     MarqueeText(
         text = title.ifBlank { "Playing Track" },
         color = Color.White,
-        style = MaterialTheme.typography.labelMedium.copy(
-            fontWeight = MaterialTheme.typography.bodyMedium.fontWeight,
-            fontSize = 13.sp,
-        ),
+        style = compactMusicWingTextStyle(),
         modifier = modifier.graphicsLayer { this.alpha = alpha },
         textAlign = TextAlign.End,
         fadeWidth = 6.dp,
         initialDelayMillis = 600,
         repeatDelayMillis = 1000,
         velocity = 35.dp,
+        minFontSize = 10.5.sp,
     )
 }
 

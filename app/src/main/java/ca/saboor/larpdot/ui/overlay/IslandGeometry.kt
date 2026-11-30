@@ -262,6 +262,34 @@ internal fun fitCompactMediaWings(
 }
 
 /**
+ * Returns true when a song announcement's natural title/artist wings cannot fit at full size
+ * alongside secondary bubbles, allowing the bubbles to hide first before text shrinks or scrolls.
+ */
+internal fun shouldHideSecondaryBubblesForAnnouncement(
+    requested: CompactMediaWings,
+    diameter: Float,
+    screenWidth: Float,
+    cameraX: Float,
+    maxWidthPercent: Float,
+    leftBubbleExtentDp: Float,
+    rightBubbleExtentDp: Float,
+): Boolean {
+    if (leftBubbleExtentDp <= 0f && rightBubbleExtentDp <= 0f) return false
+    val withBubbles = fitCompactMediaWings(
+        requested = requested,
+        diameter = diameter,
+        screenWidth = screenWidth,
+        cameraX = cameraX,
+        maxWidthPercent = maxWidthPercent,
+        beforeExtent = leftBubbleExtentDp,
+        afterExtent = rightBubbleExtentDp,
+        symmetric = false,
+    )
+    return withBubbles.leadingDp + 0.5f < requested.leadingDp ||
+        withBubbles.trailingDp + 0.5f < requested.trailingDp
+}
+
+/**
  * Minimizes an empty trailing (right) wing to zero when a right-side secondary bubble is shown,
  * keeping the pill flush to the camera cutout on the right so the secondary bubble has more room.
  */

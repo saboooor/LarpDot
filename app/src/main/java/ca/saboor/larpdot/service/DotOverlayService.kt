@@ -24,6 +24,8 @@ import kotlinx.coroutines.launch
  */
 class DotOverlayService : Service() {
     private var overlayController: IslandOverlayViewController? = null
+    private var breadcrumbController: ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController? = null
+    private var quickShadeSwipeController: ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController? = null
     private var serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
 
@@ -40,6 +42,7 @@ class DotOverlayService : Service() {
         }
 
         ScreenStateTracker.init(this)
+        BreadcrumbTracker.init(this)
         ForegroundAppTracker.init(this)
         FullscreenStateTracker.updateOrientation(resources.configuration)
 
@@ -49,6 +52,19 @@ class DotOverlayService : Service() {
 
         val controller = IslandOverlayViewController(this, overlayType)
         overlayController = controller
+        val breadcrumbs = ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController(
+            context = this,
+            windowType = overlayType,
+            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
+        )
+        breadcrumbController = breadcrumbs
+        val quickShade = ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController(
+            context = this,
+            windowType = overlayType,
+            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
+            islandRightEdgePxFlow = controller.compactIslandRightEdgePxFlow,
+        )
+        quickShadeSwipeController = quickShade
         _isRunning.value = true
 
         serviceScope.launch {
@@ -57,8 +73,12 @@ class DotOverlayService : Service() {
                 .distinctUntilChanged()
                 .collectLatest { (shouldShow, enabled) ->
                     if (shouldShow) {
+                        quickShade.show()
                         controller.show()
+                        breadcrumbs.show()
                     } else {
+                        breadcrumbs.hide()
+                        quickShade.hide()
                         controller.hide()
                         if (!enabled && !OverlayPreferences.isEnabledFlow.value) stopSelf()
                     }
@@ -85,12 +105,18 @@ class DotOverlayService : Service() {
         super.onConfigurationChanged(newConfig)
         FullscreenStateTracker.updateOrientation(newConfig)
         overlayController?.onConfigurationChanged(newConfig)
+        breadcrumbController?.onConfigurationChanged(newConfig)
+        quickShadeSwipeController?.onConfigurationChanged(newConfig)
     }
 
     override fun onDestroy() {
         _isRunning.value = false
         flashlightBroadcast.unregister(this)
         serviceJob.cancel()
+        quickShadeSwipeController?.destroy()
+        quickShadeSwipeController = null
+        breadcrumbController?.destroy()
+        breadcrumbController = null
         overlayController?.destroy()
         overlayController = null
         super.onDestroy()

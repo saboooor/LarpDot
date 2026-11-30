@@ -25,5 +25,11 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 9. **Material 3 bubble shape**
    - Do not add a Material 3 / grouped flattened-corner bubble shape option (`BubbleStyle.MATERIAL_3`, `groupedIslandShape`, or a bubble shape style selector). Bubbles always use uniform rounded corners.
 
+10. **Secondary bubble announcement priority override**
+    - Do not boost or reorder island priority or move a secondary bubble to the camera for an announcement. Secondary bubbles announce in their own side slot.
+
+11. **Artificial app return animation**
+    - Do not draw an overlay card, icon, or proxy window shrinking into the island when returning Home. A launcher integration may redirect Android's actual closing window animation.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

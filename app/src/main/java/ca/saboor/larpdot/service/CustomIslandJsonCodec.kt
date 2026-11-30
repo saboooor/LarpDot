@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -11,14 +12,51 @@ internal fun matchingCustomNotificationIds(
     customIslands: List<CustomIsland>,
     notifications: Collection<CustomNotification>,
     deviceLocked: Boolean,
+    lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
     isExiting: Boolean = false,
 ): Set<String> {
-    if (deviceLocked || isExiting || customIslands.isEmpty() || notifications.isEmpty()) {
+    if (isExiting || customIslands.isEmpty() || notifications.isEmpty()) {
         return emptySet()
     }
+    val visibleNotifications = if (deviceLocked) {
+        notifications.filter { it.isVisibleOnLockScreen(lockScreenPolicy) }
+    } else {
+        notifications
+    }
+    if (visibleNotifications.isEmpty()) return emptySet()
     return buildSet {
         for (island in customIslands) {
-            if (island.matchingNotification(notifications) != null) {
+            if (island.matchingNotification(visibleNotifications) != null) {
+                add(island.id)
+            }
+        }
+    }
+}
+
+internal fun announcingCustomIslandIds(
+    customIslands: List<CustomIsland>,
+    notifications: Collection<CustomNotification>,
+    announcementKey: String?,
+    deviceLocked: Boolean,
+    lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
+    isExiting: Boolean = false,
+): Set<String> {
+    if (isExiting || announcementKey == null || customIslands.isEmpty() || notifications.isEmpty()) {
+        return emptySet()
+    }
+    val visibleNotifications = if (deviceLocked) {
+        notifications.filter { it.isVisibleOnLockScreen(lockScreenPolicy) }
+    } else {
+        notifications
+    }
+    if (visibleNotifications.isEmpty()) return emptySet()
+    return buildSet {
+        for (island in customIslands) {
+            if (island.visibility == CustomIslandVisibility.CONDITIONAL &&
+                island.condition == CustomIslandCondition.NOTIFICATION &&
+                island.effectiveAlertMode == AutoAlertMode.ANNOUNCE &&
+                island.matchingNotification(visibleNotifications)?.key == announcementKey
+            ) {
                 add(island.id)
             }
         }
@@ -112,6 +150,12 @@ internal object CustomIslandJsonCodec {
             addProperty("backgroundStyle", island.backgroundStyle.name)
         }
         island.backgroundImage?.let { addProperty("backgroundImage", it.name) }
+        if (island.backgroundColor.mode != OverlayPreferences.IslandBackgroundColorMode.DEFAULT) {
+            addProperty("backgroundColor", island.backgroundColor.serialize())
+        }
+        island.alertMode?.let { addProperty("alertMode", it.name) }
+        if (island.alwaysShowSecondaryInfo) addProperty("alwaysShowSecondaryInfo", true)
+        if (island.collapseRightWing) addProperty("collapseRightWing", true)
         add("notificationRule", encodeNotificationRule(island.notificationRule))
         val componentsToEncode = if (includeWidgets) {
             island.components
@@ -168,6 +212,10 @@ internal object CustomIslandJsonCodec {
                 .firstOrNull { it.name == json.str("backgroundStyle") }
                 ?: OverlayPreferences.ExpandedBackgroundStyle.NONE,
             backgroundImage = CustomIslandImage.entries.firstOrNull { it.name == json.str("backgroundImage") },
+            backgroundColor = OverlayPreferences.IslandBackgroundColorSetting.parse(json.str("backgroundColor").takeIf(String::isNotBlank)),
+            alertMode = AutoAlertMode.entries.firstOrNull { it.name == json.str("alertMode") },
+            alwaysShowSecondaryInfo = json.bool("alwaysShowSecondaryInfo", false),
+            collapseRightWing = json.bool("collapseRightWing", false),
         )
     }
 
@@ -179,6 +227,9 @@ internal object CustomIslandJsonCodec {
         addProperty("matchChannel", rule.matchChannel)
         if (rule.minimizeNotification) {
             addProperty("minimizeNotification", true)
+        }
+        if (rule.minimizeOnlyWhenUnlocked) {
+            addProperty("minimizeOnlyWhenUnlocked", true)
         }
         if (rule.conditions.isNotEmpty()) {
             add("conditions", JsonArray().apply {
@@ -217,6 +268,7 @@ internal object CustomIslandJsonCodec {
             textContains = rule?.str("text").orEmpty().take(1000),
             matchChannel = rule?.bool("matchChannel", true) ?: true,
             minimizeNotification = rule?.bool("minimizeNotification", false) ?: false,
+            minimizeOnlyWhenUnlocked = rule?.bool("minimizeOnlyWhenUnlocked", false) ?: false,
             conditions = conditions,
         )
     }
@@ -291,8 +343,9 @@ internal object CustomIslandJsonCodec {
         addProperty("height", slot.height)
         addProperty("paddingX", slot.paddingX)
         addProperty("paddingY", slot.paddingY)
-        if (position == CustomIslandPosition.MAIN && slot.spanFullIsland) {
-            addProperty("spanFullIsland", true)
+        if (position == CustomIslandPosition.MAIN) {
+            addProperty("autoWidth", slot.autoWidth)
+            if (slot.spanFullIsland) addProperty("spanFullIsland", true)
         }
         if (includeWidgets) {
             slot.colorKey?.let { add("colorKey", encodeColorKey(it)) }
@@ -324,6 +377,7 @@ internal object CustomIslandJsonCodec {
                 rgb = colorObj.int("rgb", 0xFFFFFF).coerceIn(0, 0xFFFFFF),
             )
         } ?: CustomIslandColor()
+        val width = entry.int("width", position.defaultWidth).coerceIn(position.minWidth, position.maxWidth)
         return CustomIslandSlot(
             icon = if (widget == null && slotText == null && position != CustomIslandPosition.MAIN) {
                 CustomIslandIcon.entries.firstOrNull { it.name == entry.str("icon") }
@@ -335,7 +389,8 @@ internal object CustomIslandJsonCodec {
             text = slotText,
             textStyle = decodeTextStyle(entry.obj("textStyle"), defaultSize = 12, defaultAlignment = CustomTextAlignment.CENTER),
             iconColor = iconColor,
-            width = entry.int("width", position.defaultWidth).coerceIn(position.minWidth, position.maxWidth),
+            width = width,
+            autoWidth = position != CustomIslandPosition.MAIN || entry.bool("autoWidth", width == position.defaultWidth),
             height = entry.int("height", position.defaultHeight).coerceIn(1, 300),
             colorKey = if (widget != null) decodeColorKey(entry.obj("colorKey")) else null,
             paddingX = entry.int("paddingX", 8).coerceIn(0, 32),
@@ -376,6 +431,9 @@ internal object CustomIslandJsonCodec {
         addProperty("skipBackground", style.skipBackground)
         addProperty("radius", style.cornerRadiusDp.toDouble())
         addProperty("connected", style.material3ButtonGroup)
+        if (style.buttonColorMode != OverlayPreferences.ButtonColorMode.DEFAULT) {
+            addProperty("colorMode", style.buttonColorMode.name)
+        }
     }
 
     private fun decodeButtonStyle(obj: JsonObject?): OverlayPreferences.PlaybackControlsStyle =
@@ -387,6 +445,9 @@ internal object CustomIslandJsonCodec {
             cornerRadiusDp = obj.double("radius", 20.0).takeIf(Double::isFinite)
                 ?.coerceIn(0.0, 32.0)?.toFloat() ?: 20f,
             material3ButtonGroup = obj.bool("connected", false),
+            buttonColorMode = OverlayPreferences.ButtonColorMode.entries
+                .firstOrNull { it.name == obj.str("colorMode") }
+                ?: OverlayPreferences.ButtonColorMode.DEFAULT,
         )
 
     private fun encodeColorKey(key: WidgetColorKey): JsonObject = JsonObject().apply {

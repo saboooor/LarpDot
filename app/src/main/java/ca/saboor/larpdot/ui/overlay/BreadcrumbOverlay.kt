@@ -1,0 +1,396 @@
+package ca.saboor.larpdot.ui.overlay
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.os.Build
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ca.saboor.larpdot.cutout.CutoutDetector
+import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.service.BreadcrumbEntry
+import ca.saboor.larpdot.service.BreadcrumbTracker
+import ca.saboor.larpdot.service.OverlayLifecycleOwner
+import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.theme.LarpDotTheme
+import ca.saboor.larpdot.ui.theme.LarpIcons
+import ca.saboor.larpdot.ui.theme.LarpMotion
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/** Screen-space anchor and width budget for the status-bar breadcrumb above the clock. */
+internal data class BreadcrumbLayoutSpec(
+    val xPx: Int,
+    val yPx: Int,
+    val maxWidthDp: Float,
+)
+
+/**
+ * Places the breadcrumb directly above the top-left status bar clock while clearing
+ * the display's top-left rounded corner and avoiding any overlap with the camera cutout.
+ */
+internal fun calculateBreadcrumbLayoutSpec(
+    cutout: CutoutInfo,
+    screenWidthPx: Int,
+    density: Float,
+    isLandscape: Boolean,
+    offsetXDp: Float = 0f,
+    offsetYDp: Float = 0f,
+): BreadcrumbLayoutSpec {
+    val safeDensity = density.coerceAtLeast(0.5f)
+    val screenWidthDp = screenWidthPx / safeDensity
+    val cornerRadiusDp = cutout.displayCornerRadiusPx / safeDensity
+    val cutoutCenterXDp = cutout.centerX / safeDensity
+    val cutoutCenterYDp = cutout.centerY / safeDensity
+    val cutoutRadiusDp = cutout.radiusPx / safeDensity
+    val cutoutLeftDp = cutoutCenterXDp - cutoutRadiusDp
+    val cutoutRightDp = cutoutCenterXDp + cutoutRadiusDp
+
+    val defaultStartDp = if (isLandscape) {
+        (cornerRadiusDp * 0.45f).coerceIn(10f, 22f)
+    } else {
+        (cornerRadiusDp * 0.56f).coerceIn(12f, 26f)
+    }
+
+    val cutoutNearTopLeft = !isLandscape && cutoutLeftDp < defaultStartDp + 44f
+    val baseStartDp = if (cutoutNearTopLeft) {
+        (cutoutRightDp + 6f).coerceAtMost((screenWidthDp * 0.4f).coerceAtLeast(defaultStartDp))
+    } else {
+        defaultStartDp
+    }
+
+    // Position right above the status bar clock (typically centered near cutoutCenterY).
+    val baseTopDp = if (isLandscape) {
+        1f
+    } else {
+        (cutoutCenterYDp - 20f).coerceIn(1f, 5f)
+    }
+
+    val startDp = (baseStartDp + offsetXDp).coerceIn(0f, (screenWidthDp - 48f).coerceAtLeast(0f))
+    val topDp = (baseTopDp + offsetYDp).coerceAtLeast(0f)
+
+    val maxWidthDp = if (offsetXDp == 0f && !isLandscape && !cutoutNearTopLeft && cutoutLeftDp > startDp + 24f) {
+        (cutoutLeftDp - startDp - 4f).coerceIn(72f, 148f)
+    } else {
+        (screenWidthDp - startDp - 8f).coerceIn(60f, 148f)
+    }
+
+    return BreadcrumbLayoutSpec(
+        xPx = (startDp * safeDensity).roundToInt().coerceAtLeast(0),
+        yPx = (topDp * safeDensity).roundToInt().coerceAtLeast(0),
+        maxWidthDp = maxWidthDp,
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun BreadcrumbChip(
+    entry: BreadcrumbEntry?,
+    maxWidth: Dp,
+    onClick: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    var lastEntry by remember { mutableStateOf(entry) }
+    if (entry != null) lastEntry = entry
+
+    AnimatedVisibility(
+        visible = entry != null,
+        enter = fadeIn(LarpMotion.fade(160)) + slideInHorizontally(LarpMotion.fade(180)) { -it / 3 },
+        exit = fadeOut(LarpMotion.fade(140)) + slideOutHorizontally(LarpMotion.fade(140)) { -it / 3 },
+        modifier = modifier,
+    ) {
+        val visibleEntry = lastEntry ?: return@AnimatedVisibility
+        Box(
+            modifier = Modifier
+                .widthIn(min = 60.dp)
+                .heightIn(min = 34.dp)
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {
+                        haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    },
+                    onLongClick = {
+                        haptic.performIslandHaptic(HapticFeedbackType.LongPress)
+                        onDismiss()
+                    },
+                )
+                .padding(end = 12.dp, bottom = 14.dp),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            Row(
+                modifier = Modifier.widthIn(max = maxWidth),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+            ) {
+                Icon(
+                    imageVector = LarpIcons.ArrowForwardIos,
+                    contentDescription = "Back to ${visibleEntry.appLabel}",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(10.5.dp)
+                        .rotate(180f),
+                )
+                Text(
+                    text = visibleEntry.appLabel,
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 3f,
+                        ),
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Hosts a tiny, self-contained touchable overlay window positioned above the status bar clock.
+ * Detached from WindowManager whenever no breadcrumb is active so it uses zero touch area or GPU overhead.
+ */
+class BreadcrumbOverlayController(
+    private val context: Context,
+    private val windowType: Int,
+    private val isIslandExpandedFlow: StateFlow<Boolean>,
+) {
+    private var windowManager: WindowManager? = null
+    private var breadcrumbView: ComposeView? = null
+    private var lifecycleOwner: OverlayLifecycleOwner? = null
+    private var windowParams: WindowManager.LayoutParams? = null
+    private var isWindowAttached = false
+    private var isVisibleAllowed = false
+
+    private var controllerJob = SupervisorJob()
+    private var controllerScope = CoroutineScope(Dispatchers.Main + controllerJob)
+
+    private var activeEntry by mutableStateOf<BreadcrumbEntry?>(null)
+    private var maxWidthDp by mutableStateOf(96.dp)
+
+    fun show() {
+        if (isVisibleAllowed) return
+        isVisibleAllowed = true
+        windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+
+        controllerJob.cancel()
+        controllerJob = SupervisorJob()
+        controllerScope = CoroutineScope(Dispatchers.Main + controllerJob)
+
+        controllerScope.launch {
+            val visibleEntryFlow = combine(
+                OverlayPreferences.breadcrumbsEnabledFlow,
+                BreadcrumbTracker.currentBreadcrumb,
+                BreadcrumbTracker.positionPreviewActive,
+                isIslandExpandedFlow,
+            ) { enabled, entry, previewActive, islandExpanded ->
+                if (!enabled || islandExpanded) null
+                else entry ?: if (previewActive) PREVIEW_BREADCRUMB else null
+            }
+            combine(
+                visibleEntryFlow,
+                OverlayPreferences.breadcrumbOffsetXDpFlow,
+                OverlayPreferences.breadcrumbOffsetYDpFlow,
+            ) { visibleEntry, offsetX, offsetY ->
+                Triple(visibleEntry, offsetX, offsetY)
+            }.distinctUntilChanged().collectLatest { (visibleEntry, _, _) ->
+                activeEntry = visibleEntry
+                if (visibleEntry != null) {
+                    attachOrUpdateWindow()
+                } else {
+                    detachWindow()
+                }
+            }
+        }
+    }
+
+    fun onConfigurationChanged(@Suppress("UNUSED_PARAMETER") newConfig: Configuration) {
+        if (isWindowAttached) {
+            attachOrUpdateWindow()
+        }
+    }
+
+    fun hide() {
+        if (!isVisibleAllowed) return
+        isVisibleAllowed = false
+        controllerJob.cancel()
+        activeEntry = null
+        detachWindow()
+    }
+
+    fun destroy() {
+        hide()
+    }
+
+    @SuppressLint("RtlHardcoded")
+    private fun attachOrUpdateWindow() {
+        if (!isVisibleAllowed) return
+        val wm = windowManager ?: return
+        val cutout = CutoutDetector.detect(context)
+        val dm = context.resources.displayMetrics
+        val screenWidthPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            wm.currentWindowMetrics.bounds.width()
+        } else {
+            dm.widthPixels
+        }
+        val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val spec = calculateBreadcrumbLayoutSpec(
+            cutout = cutout,
+            screenWidthPx = screenWidthPx,
+            density = dm.density,
+            isLandscape = isLandscape,
+            offsetXDp = OverlayPreferences.breadcrumbOffsetXDpFlow.value,
+            offsetYDp = OverlayPreferences.breadcrumbOffsetYDpFlow.value,
+        )
+        maxWidthDp = spec.maxWidthDp.dp
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = spec.xPx
+            y = spec.yPx
+            windowAnimations = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                fitInsetsTypes = 0
+                fitInsetsSides = 0
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        val existing = breadcrumbView
+        if (existing != null && isWindowAttached) {
+            val prev = windowParams
+            if (prev == null || prev.x != params.x || prev.y != params.y) {
+                windowParams = params
+                runCatching { wm.updateViewLayout(existing, params) }
+            }
+            return
+        }
+
+        val owner = OverlayLifecycleOwner()
+        val view = ComposeView(context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setContent {
+                LarpDotTheme(darkTheme = true) {
+                    BreadcrumbChip(
+                        entry = activeEntry,
+                        maxWidth = maxWidthDp,
+                        onClick = {
+                            if (activeEntry?.packageName.isNullOrEmpty()) {
+                                BreadcrumbTracker.setPositionPreviewActive(false)
+                            } else {
+                                BreadcrumbTracker.navigateBack(context)
+                            }
+                        },
+                        onDismiss = {
+                            if (activeEntry?.packageName.isNullOrEmpty()) {
+                                BreadcrumbTracker.setPositionPreviewActive(false)
+                            } else {
+                                BreadcrumbTracker.dismiss()
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        owner.attach(view)
+        owner.onCreate()
+        try {
+            wm.addView(view, params)
+            lifecycleOwner = owner
+            breadcrumbView = view
+            windowParams = params
+            isWindowAttached = true
+        } catch (e: Exception) {
+            owner.onDestroy()
+            e.printStackTrace()
+        }
+    }
+
+    private fun detachWindow() {
+        val view = breadcrumbView
+        val owner = lifecycleOwner
+        breadcrumbView = null
+        lifecycleOwner = null
+        windowParams = null
+        if (view != null && isWindowAttached) {
+            runCatching { windowManager?.removeViewImmediate(view) }
+        }
+        owner?.onDestroy()
+        isWindowAttached = false
+    }
+
+    companion object {
+        private val PREVIEW_BREADCRUMB = BreadcrumbEntry(packageName = "", appLabel = "Previous")
+    }
+}

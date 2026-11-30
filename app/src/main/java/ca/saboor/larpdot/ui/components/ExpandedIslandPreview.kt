@@ -57,6 +57,9 @@ import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberLiveMediaPositionMs
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
+import ca.saboor.larpdot.ui.overlay.IslandType
+import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 
 enum class IslandPreviewMode {
     MINIMIZED,
@@ -75,6 +78,8 @@ enum class MusicPreviewElement {
     VISUALIZER,
     PROGRESS_BAR,
     PLAYBACK_CONTROLS,
+    BPM_CHIP,
+    APP_ACTIONS,
 }
 
 /**
@@ -148,6 +153,7 @@ fun ExpandedIslandPreview(
 
     // Always display realistic media so styles, shapes, blur, and waveforms are immediately visible
     val previewTrack = if (nowPlaying.hasMedia) nowPlaying else sampleTrack
+    val backgroundColor = rememberExpandedIslandColor(IslandType.MEDIA, media = previewTrack)
     val livePositionMsState = rememberLiveMediaPositionMs(previewTrack, useLiveStream = nowPlaying.hasMedia)
     val previewProgressProvider: () -> Float = {
         if (previewTrack.durationMs > 0L) {
@@ -156,7 +162,6 @@ fun ExpandedIslandPreview(
     }
     val pulseEntireIsland by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
     val pulseAmount by OverlayPreferences.pulseAmountFlow.collectAsState()
-    val islandFontStyle by OverlayPreferences.islandFontStyleFlow.collectAsState()
     val currentBpm by BpmDetector.currentBpm.collectAsState()
     val isBpmResolved by BpmDetector.isResolved.collectAsState()
     val bpmPulseState = rememberBpmPulse(
@@ -293,7 +298,7 @@ fun ExpandedIslandPreview(
                             )
                         ),
                     shape = RoundedCornerShape(compactCornerRadius),
-                    color = Color.Black,
+                    color = CompactIslandBackgroundColor,
                     shadowElevation = 6.dp,
                 ) {
                     Box(
@@ -337,7 +342,7 @@ fun ExpandedIslandPreview(
             enter = LarpMotion.reveal,
             exit = LarpMotion.conceal,
         ) {
-            Surface(
+            ExpandedIslandPreviewSurface(
                 modifier = Modifier
                     .width(previewCardWidth)
                     .onSizeChanged { size -> previewHeight = with(density) { size.height.toDp() } }
@@ -358,8 +363,7 @@ fun ExpandedIslandPreview(
                     .animateContentSize(LarpMotion.resize())
                     .then(if (titleBar) Modifier.height(52.dp) else Modifier.heightIn(max = expandedMediaCardMaxHeight(screenHeightDp))),
                 shape = containerShape,
-                color = Color.Black.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
-                shadowElevation = 14.dp,
+                color = backgroundColor.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
             ) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -377,9 +381,9 @@ fun ExpandedIslandPreview(
                         cutoutCenterX = punchHoleCenterXDp,
                         cutoutCenterY = punchHoleCenterYDp,
                         topContentInset = punchHoleCenterYDp + cutoutDiameterDp / 2f,
+                        backgroundShape = containerShape,
                         waveformBandCount = waveformBandCount,
                         pulseAmount = pulseAmount,
-                        fontStyle = islandFontStyle,
                         showExpandedProgressRing = showExpandedProgressOutline,
                         progressProvider = previewProgressProvider,
                         onAlbumArtClick = onElementClick?.let { callback ->
@@ -400,12 +404,21 @@ fun ExpandedIslandPreview(
                         onPlaybackControlsClick = onElementClick?.let { callback ->
                             { callback(MusicPreviewElement.PLAYBACK_CONTROLS) }
                         },
+                        onBpmChipClick = onElementClick?.let { callback ->
+                            { callback(MusicPreviewElement.BPM_CHIP) }
+                        },
+                        onAppActionsClick = onElementClick?.let { callback ->
+                            { callback(MusicPreviewElement.APP_ACTIONS) }
+                        },
                         highlightAlbumArt = selectedElement == MusicPreviewElement.EXPANDED_ALBUM_ART,
                         highlightTrackInfo = selectedElement == MusicPreviewElement.TRACK_INFO,
                         highlightAudioOutput = selectedElement == MusicPreviewElement.AUDIO_OUTPUT,
                         highlightVisualizer = selectedElement == MusicPreviewElement.VISUALIZER,
                         highlightProgressBar = selectedElement == MusicPreviewElement.PROGRESS_BAR,
                         highlightPlaybackControls = selectedElement == MusicPreviewElement.PLAYBACK_CONTROLS,
+                        highlightBpmChip = selectedElement == MusicPreviewElement.BPM_CHIP,
+                        highlightAppActions = selectedElement == MusicPreviewElement.APP_ACTIONS,
+                        showHiddenElements = onElementClick != null,
                     )
 
                     Box(Modifier.matchParentSize()) {
@@ -422,7 +435,7 @@ fun ExpandedIslandPreview(
             }
             if (onElementClick != null) {
                 Text(
-                    text = "Tap any element or empty space on the preview to customize",
+                    text = "Tap any element (including grayed-out hidden ones) or empty space to customize",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.CenterHorizontally),

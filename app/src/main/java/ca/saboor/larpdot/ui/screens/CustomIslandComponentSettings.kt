@@ -2,6 +2,7 @@ package ca.saboor.larpdot.ui.screens
 
 import android.os.Build
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,6 +81,7 @@ import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.overlay.customIslandPlaceholders
 import ca.saboor.larpdot.ui.overlay.placeholderIcon
 import ca.saboor.larpdot.ui.theme.LarpIcons
+import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlin.math.roundToInt
 
 @Composable
@@ -89,7 +91,15 @@ internal fun CustomIslandDimensionSettings(island: CustomIsland) {
         CustomIslandStore.configureSlot(island.id, CustomIslandPosition.MAIN, value)
     }
     LarpCard {
-        CustomDimensionSlider("Content width", slot.width, 80..440) { updateSlot(slot.copy(width = it)) }
+        LarpSwitchRow(
+            title = "Fit content",
+            checked = slot.autoWidth,
+            onCheckedChange = { updateSlot(slot.copy(autoWidth = it)) },
+            subtitle = "Size the expanded island to its contents",
+        )
+        if (!slot.autoWidth) {
+            CustomDimensionSlider("Content width", slot.width, 80..440) { updateSlot(slot.copy(width = it)) }
+        }
         CustomDimensionSlider("X padding", slot.paddingX, 0..32) { updateSlot(slot.copy(paddingX = it)) }
         CustomDimensionSlider("Y padding", slot.paddingY, 0..32) { updateSlot(slot.copy(paddingY = it)) }
         LarpSwitchRow(
@@ -104,6 +114,12 @@ internal fun CustomIslandDimensionSettings(island: CustomIsland) {
 @Composable
 internal fun CustomIslandBackgroundSettings(island: CustomIsland) {
     LarpCard {
+        ExpandedBackgroundColorSettings(
+            setting = island.backgroundColor,
+            onChange = { CustomIslandStore.setBackgroundColor(island.id, it) },
+            sourceLabel = "App Color",
+        )
+        LarpDivider()
         CustomIslandBackgroundStylePicker(
             selected = island.backgroundStyle,
             onSelect = { style -> CustomIslandStore.setBackgroundStyle(island.id, style) },
@@ -424,26 +440,47 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
     OutlinedButton(onClick = { picking = true }) { Text("Choose recent notification") }
     if (rule.packageName.isNotBlank()) {
         Text(rule.packageName, style = MaterialTheme.typography.bodySmall)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("On notification", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Briefly expand or announce in the pill when a matching notification arrives or updates",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val currentAlertMode = island.effectiveAlertMode
+            LarpConnectedButtons(
+                options = ca.saboor.larpdot.notification.AutoAlertMode.entries.map { option ->
+                    LarpButtonOption(
+                        label = option.label,
+                        checked = currentAlertMode == option,
+                        onCheckedChange = { CustomIslandStore.setAlertMode(island.id, option) },
+                    )
+                },
+            )
+        }
         if (rule.channelId.isNotBlank()) {
             LarpSwitchRow("Match notification channel", rule.matchChannel, { save(rule.copy(matchChannel = it)) })
         }
         val needsShizuku = rule.minimizeNotification && shizukuStatus != ShizukuLiveUpdateStatus.READY
         LarpSwitchRow(
-            title = "Minimize notification",
+            title = "Silence notification",
             subtitle = when {
                 !rule.minimizeNotification ->
-                    "Temporarily minimize the notification channel via Shizuku while active"
+                    "Temporarily set the notification channel to silent via Shizuku while active to hide its status bar icon without collapsing it"
                 shizukuStatus == ShizukuLiveUpdateStatus.READY && !shizukuLastError.isNullOrBlank() ->
                     "Shizuku error: $shizukuLastError"
                 shizukuStatus == ShizukuLiveUpdateStatus.READY ->
-                    "Minimizes the notification channel and restores it when dismissed"
+                    "Sets the notification channel to silent and restores it when dismissed"
                 shizukuStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION ->
-                    "Allow LarpDot in Shizuku to minimize notifications"
+                    "Allow LarpDot in Shizuku to silence notifications"
                 shizukuStatus == ShizukuLiveUpdateStatus.PERMISSION_DENIED ->
                     "Shizuku permission denied — enable LarpDot in Shizuku"
-                else -> "Start Shizuku to minimize notifications"
+                else -> "Start Shizuku to silence notifications"
             },
-            icon = LarpIcons.Remove,
+            icon = LarpIcons.VolumeOff,
             checked = rule.minimizeNotification,
             onCheckedChange = { minimize ->
                 save(rule.copy(minimizeNotification = minimize))
@@ -454,6 +491,24 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                 }
             },
         )
+        AnimatedVisibility(
+            visible = rule.minimizeNotification,
+            enter = LarpMotion.reveal,
+            exit = LarpMotion.conceal,
+        ) {
+            LarpSwitchRow(
+                title = "Only when unlocked",
+                subtitle = "Restore while locked so it still shows on the lock screen while hiding the status bar icon",
+                icon = LarpIcons.Lock,
+                checked = rule.minimizeOnlyWhenUnlocked,
+                onCheckedChange = { onlyWhenUnlocked ->
+                    save(rule.copy(minimizeOnlyWhenUnlocked = onlyWhenUnlocked))
+                    if (shizukuStatus == ShizukuLiveUpdateStatus.READY) {
+                        NotificationAccessService.reconcileLiveUpdates()
+                    }
+                },
+            )
+        }
         if (needsShizuku) {
             val requestPermission = shizukuStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION
             val launchIntent = if (!requestPermission) {
@@ -697,6 +752,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                                     packageName = item.packageName,
                                     channelId = item.channelId,
                                     minimizeNotification = rule.minimizeNotification,
+                                    minimizeOnlyWhenUnlocked = rule.minimizeOnlyWhenUnlocked,
                                     conditions = initialConditions,
                                 ),
                             )

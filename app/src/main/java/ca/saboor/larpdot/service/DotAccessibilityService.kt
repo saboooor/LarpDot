@@ -2,10 +2,12 @@ package ca.saboor.larpdot.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Path
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -32,12 +34,15 @@ import kotlinx.coroutines.launch
  */
 class DotAccessibilityService : AccessibilityService() {
     private var overlayController: IslandOverlayViewController? = null
+    private var breadcrumbController: ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController? = null
+    private var quickShadeSwipeController: ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController? = null
     private var serviceJob = SupervisorJob()
     private var serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
 
     private val flashlightBroadcast = FlashlightBroadcastRegistration()
     private var fullscreenCheckJob: Job? = null
     private var fullscreenConfirmationJob: Job? = null
+    private var shadeRecheckJob: Job? = null
     private var pendingFullscreenPackage: String? = null
     private var lastFullscreenCheckMs: Long = 0L
 
@@ -47,9 +52,63 @@ class DotAccessibilityService : AccessibilityService() {
         if (OverlayPreferences.hideInFullscreenFlow.value) {
             scheduleFullscreenCheck(event.packageName?.toString())
         }
+        if (OverlayPreferences.rightSwipeFullShadeEnabledFlow.value) {
+            updateNotificationShadeState()
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+                event.packageName?.toString() == "com.android.systemui"
+            ) {
+                scheduleNotificationShadeRecheck()
+            }
+        } else {
+            shadeRecheckJob?.cancel()
+            shadeRecheckJob = null
+            if (_isNotificationShadeOpen.value) {
+                _isNotificationShadeOpen.value = false
+            }
+        }
         if (OverlayPreferences.islandOutlineModeFlow.value == OverlayPreferences.IslandOutlineMode.DYNAMIC) {
             IslandBackdropLuminanceTracker.requestSample()
         }
+    }
+
+    private fun scheduleNotificationShadeRecheck() {
+        shadeRecheckJob?.cancel()
+        shadeRecheckJob = serviceScope.launch {
+            delay(SHADE_RECHECK_MS)
+            shadeRecheckJob = null
+            if (OverlayPreferences.rightSwipeFullShadeEnabledFlow.value) {
+                updateNotificationShadeState()
+            }
+        }
+    }
+
+    private fun updateNotificationShadeState() {
+        val activeWindows = runCatching { windows }.getOrNull() ?: return
+        val (screenW, screenH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.currentWindowMetrics?.bounds
+            if (bounds != null) bounds.width() to bounds.height()
+            else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+        } else {
+            resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+        }
+        val rect = android.graphics.Rect()
+        val shadeOpen = activeWindows.any { win ->
+            val pkg = runCatching { win.root?.packageName?.toString() }.getOrNull()
+            val title = runCatching { win.title?.toString() }.getOrNull()
+            win.getBoundsInScreen(rect)
+            isNotificationShadeWindow(
+                type = win.type,
+                packageName = pkg,
+                title = title,
+                left = rect.left,
+                top = rect.top,
+                right = rect.right,
+                bottom = rect.bottom,
+                screenWidth = screenW,
+                screenHeight = screenH,
+            )
+        }
+        _isNotificationShadeOpen.value = shadeOpen
     }
 
     private fun scheduleFullscreenCheck(foregroundPackage: String?) {
@@ -112,6 +171,7 @@ class DotAccessibilityService : AccessibilityService() {
         _isServiceConnected.value = true
 
         ScreenStateTracker.init(this)
+        BreadcrumbTracker.init(this)
         ForegroundAppTracker.init(this)
         FullscreenStateTracker.updateOrientation(resources.configuration)
 
@@ -120,6 +180,10 @@ class DotAccessibilityService : AccessibilityService() {
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
         info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         serviceInfo = info
+
+        if (OverlayPreferences.rightSwipeFullShadeEnabledFlow.value) {
+            updateNotificationShadeState()
+        }
 
         // Stop standard fallback overlay if it was running
         DotOverlayService.stop(this)
@@ -131,13 +195,30 @@ class DotAccessibilityService : AccessibilityService() {
             windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         )
         overlayController = controller
+        val breadcrumbs = ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController(
+            context = this,
+            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
+        )
+        breadcrumbController = breadcrumbs
+        val quickShade = ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController(
+            context = this,
+            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
+            islandRightEdgePxFlow = controller.compactIslandRightEdgePxFlow,
+        )
+        quickShadeSwipeController = quickShade
 
         // Apply the master toggle and device visibility settings.
         serviceScope.launch {
             OverlayVisibilityPolicy.visibilityFlow().distinctUntilChanged().collectLatest { shouldShow ->
                 if (shouldShow) {
+                    quickShade.show()
                     controller.show()
+                    breadcrumbs.show()
                 } else {
+                    breadcrumbs.hide()
+                    quickShade.hide()
                     controller.hide()
                 }
             }
@@ -167,6 +248,8 @@ class DotAccessibilityService : AccessibilityService() {
         super.onConfigurationChanged(newConfig)
         FullscreenStateTracker.updateOrientation(newConfig)
         overlayController?.onConfigurationChanged(newConfig)
+        breadcrumbController?.onConfigurationChanged(newConfig)
+        quickShadeSwipeController?.onConfigurationChanged(newConfig)
         if (OverlayPreferences.islandOutlineModeFlow.value == OverlayPreferences.IslandOutlineMode.DYNAMIC) {
             IslandBackdropLuminanceTracker.requestSample()
         }
@@ -177,12 +260,19 @@ class DotAccessibilityService : AccessibilityService() {
         fullscreenCheckJob = null
         fullscreenConfirmationJob?.cancel()
         fullscreenConfirmationJob = null
+        shadeRecheckJob?.cancel()
+        shadeRecheckJob = null
         serviceJob.cancel()
         if (instance == this) instance = null
         _isServiceConnected.value = false
+        _isNotificationShadeOpen.value = false
         FullscreenStateTracker.reset()
         IslandBackdropLuminanceTracker.reset()
         flashlightBroadcast.unregister(this)
+        quickShadeSwipeController?.destroy()
+        quickShadeSwipeController = null
+        breadcrumbController?.destroy()
+        breadcrumbController = null
         overlayController?.destroy()
         overlayController = null
         return super.onUnbind(intent)
@@ -193,11 +283,18 @@ class DotAccessibilityService : AccessibilityService() {
         fullscreenCheckJob = null
         fullscreenConfirmationJob?.cancel()
         fullscreenConfirmationJob = null
+        shadeRecheckJob?.cancel()
+        shadeRecheckJob = null
         if (instance == this) instance = null
         _isServiceConnected.value = false
+        _isNotificationShadeOpen.value = false
         IslandBackdropLuminanceTracker.reset()
         flashlightBroadcast.unregister(this)
         serviceJob.cancel()
+        quickShadeSwipeController?.destroy()
+        quickShadeSwipeController = null
+        breadcrumbController?.destroy()
+        breadcrumbController = null
         overlayController?.destroy()
         overlayController = null
         super.onDestroy()
@@ -206,6 +303,36 @@ class DotAccessibilityService : AccessibilityService() {
     companion object {
         internal const val FULLSCREEN_CHECK_MIN_INTERVAL_MS = 120L
         private const val FULLSCREEN_CONFIRMATION_MS = 300L
+        private const val SHADE_RECHECK_MS = 250L
+
+        internal fun isNotificationShadeWindow(
+            type: Int,
+            packageName: String?,
+            title: String?,
+            left: Int,
+            top: Int,
+            right: Int,
+            bottom: Int,
+            screenWidth: Int,
+            screenHeight: Int,
+        ): Boolean {
+            if (type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return false
+            if (packageName != null && packageName != "com.android.systemui") return false
+            if (screenWidth <= 0 || screenHeight <= 0) return false
+            val width = right - left
+            val height = bottom - top
+            if (width <= 0 || height <= 0) return false
+            if (title != null && (
+                    title.contains("Notification shade", ignoreCase = true) ||
+                        title.contains("Quick settings", ignoreCase = true)
+                    )
+            ) {
+                return height > (screenHeight * 0.12f).toInt()
+            }
+            return top <= (screenHeight * 0.20f).toInt() &&
+                width >= (screenWidth * 0.40f).toInt() &&
+                height >= (screenHeight * 0.28f).toInt()
+        }
 
         internal fun fullscreenCheckDelayMs(
             nowMs: Long,
@@ -222,6 +349,9 @@ class DotAccessibilityService : AccessibilityService() {
 
         private val _isServiceConnected = MutableStateFlow(false)
         val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
+
+        private val _isNotificationShadeOpen = MutableStateFlow(false)
+        val isNotificationShadeOpenFlow: StateFlow<Boolean> = _isNotificationShadeOpen.asStateFlow()
 
         /**
          * Triggers opening the Android Notification Shade using Accessibility action,
@@ -244,11 +374,59 @@ class DotAccessibilityService : AccessibilityService() {
             }
         }
 
+        /**
+         * Opens the full Quick Settings / expanded notification shade in a single action.
+         */
+        fun openQuickSettings(context: Context): Boolean {
+            val service = instance
+            if (service != null && service.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)) {
+                return true
+            }
+            return try {
+                @android.annotation.SuppressLint("WrongConstant")
+                val statusBarService = context.getSystemService("statusbar")
+                val statusBarManager = Class.forName("android.app.StatusBarManager")
+                val expandMethod = statusBarManager.getMethod("expandSettingsPanel")
+                expandMethod.invoke(statusBarService)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun dismissNotificationShade(): Boolean {
             val service = instance ?: return false
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 service.performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
             } else false
+        }
+
+        /**
+         * Replays a single tap at screen coordinates ([x], [y]) onto the window beneath an overlay.
+         * Returns true if the gesture was accepted by Android's Accessibility framework.
+         */
+        fun dispatchTap(x: Float, y: Float, onDone: () -> Unit = {}): Boolean {
+            val service = instance ?: return false
+            if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return false
+            return runCatching {
+                val path = Path().apply { moveTo(x, y) }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 25L))
+                    .build()
+                service.dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            onDone()
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            onDone()
+                        }
+                    },
+                    null,
+                )
+            }.getOrDefault(false)
         }
 
         fun takeScreenshotBitmap(onResult: (Bitmap?) -> Unit) {

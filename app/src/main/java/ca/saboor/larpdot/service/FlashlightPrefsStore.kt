@@ -29,6 +29,8 @@ internal object FlashlightPrefsStore {
         },
     )
     private val showExpandedOutline = BooleanPref("show_expanded_flashlight_outline", true)
+    private val alwaysShowSecondaryInfo = BooleanPref("flashlight_always_show_secondary_info", false)
+    private val collapseRightWing = BooleanPref("flashlight_collapse_right_wing", false)
     private val boost = BooleanPref("flashlight_boost_enabled", false)
     private val beamBlur = BooleanPref(KEY_FLASHLIGHT_BEAM_BLUR, false)
     private val beamAccentColor = BooleanPref("flashlight_beam_accent_color", true)
@@ -46,6 +48,8 @@ internal object FlashlightPrefsStore {
     val minimizedLeftSideFlow: StateFlow<OverlayPreferences.MinimizedFlashlightSideContent> get() = minimizedLeftSide.flow
     val minimizedRightSideFlow: StateFlow<OverlayPreferences.MinimizedFlashlightSideContent> get() = minimizedRightSide.flow
     val showExpandedFlashlightOutlineFlow: StateFlow<Boolean> get() = showExpandedOutline.flow
+    val alwaysShowSecondaryInfoFlow: StateFlow<Boolean> get() = alwaysShowSecondaryInfo.flow
+    val collapseRightWingFlow: StateFlow<Boolean> get() = collapseRightWing.flow
     val flashlightBoostFlow: StateFlow<Boolean> get() = boost.flow
     val flashlightBeamBlurFlow: StateFlow<Boolean> get() = beamBlur.flow
     val flashlightBeamAccentColorFlow: StateFlow<Boolean> get() = beamAccentColor.flow
@@ -79,6 +83,12 @@ internal object FlashlightPrefsStore {
 
     fun isShowExpandedFlashlightOutlineEnabled(prefs: SharedPreferences): Boolean = showExpandedOutline.get(prefs)
     fun setShowExpandedFlashlightOutlineEnabled(prefs: SharedPreferences, enabled: Boolean) = showExpandedOutline.set(prefs, enabled)
+
+    fun isAlwaysShowSecondaryInfoEnabled(prefs: SharedPreferences): Boolean = alwaysShowSecondaryInfo.get(prefs)
+    fun setAlwaysShowSecondaryInfoEnabled(prefs: SharedPreferences, enabled: Boolean) = alwaysShowSecondaryInfo.set(prefs, enabled)
+
+    fun isCollapseRightWingEnabled(prefs: SharedPreferences): Boolean = collapseRightWing.get(prefs)
+    fun setCollapseRightWingEnabled(prefs: SharedPreferences, enabled: Boolean) = collapseRightWing.set(prefs, enabled)
 
     fun isFlashlightBoostEnabled(prefs: SharedPreferences): Boolean = boost.get(prefs)
     fun setFlashlightBoostEnabled(prefs: SharedPreferences, enabled: Boolean) = boost.set(prefs, enabled)

@@ -24,9 +24,4 @@ class BpmDetectorTest {
         assertEquals("Kendrick Lamar", BpmDetector.cleanArtist("Kendrick Lamar feat. Future"))
         assertEquals("Sabrina Carpenter", BpmDetector.cleanArtist("Sabrina Carpenter"))
     }
-
-    @Test
-    fun defaultBpm_isStandard120() {
-        assertEquals(120f, BpmDetector.DEFAULT_BPM)
-    }
 }

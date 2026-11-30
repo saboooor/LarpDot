@@ -2,8 +2,9 @@ package ca.saboor.larpdot.ui.overlay
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,12 +19,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,7 +47,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -56,8 +56,11 @@ import ca.saboor.larpdot.media.DominantColorExtractor
 import androidx.core.graphics.get
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.service.IslandAnnouncement
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.MarqueeText
 import ca.saboor.larpdot.ui.theme.LarpIcons
+import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlinx.coroutines.delay
 import kotlin.math.absoluteValue
 
@@ -171,6 +174,48 @@ private fun isMonochromeBitmap(bitmap: Bitmap): Boolean {
     return visiblePixels > 0 && colorfulPixels * 10 <= visiblePixels
 }
 
+internal fun usesAppIconBitmap(activity: NotificationActivityInfo): Boolean =
+    (activity.kind == NotificationActivityKind.LIVE_UPDATE ||
+        (activity.kind == NotificationActivityKind.PROGRESS && !isCertainDownload(activity))) &&
+        activity.appIcon != null
+
+internal fun resolveActivityAccentColor(
+    activity: NotificationActivityInfo,
+    useAppColor: Boolean,
+    appDominantColor: Color?,
+    primaryColor: Color,
+): Color {
+    if (usesAppIconBitmap(activity)) {
+        (appDominantColor ?: resolveActivityAppColor(activity, null))?.let { return it }
+    }
+    return resolveActivityIconTint(
+        activity = activity,
+        useAppColor = useAppColor,
+        appDominantColor = appDominantColor,
+        primaryColor = primaryColor,
+    )
+}
+
+@Composable
+internal fun rememberActivityAccentColor(activity: NotificationActivityInfo?): Color {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    if (activity == null) return primaryColor
+    val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
+    val useAppColor = activitySettings.useAppColorForIcons
+    val needsAppIconColor = usesAppIconBitmap(activity) || (useAppColor && activity.notificationColor == null)
+    val appDominantColor = if (needsAppIconColor) {
+        rememberAppDominantColor(activity.packageName, activity.appIcon)
+    } else null
+    return remember(activity.packageName, activity.kind, activity.title, activity.text, activity.notificationColor, activity.appIcon, useAppColor, appDominantColor, primaryColor) {
+        resolveActivityAccentColor(
+            activity = activity,
+            useAppColor = useAppColor,
+            appDominantColor = appDominantColor,
+            primaryColor = primaryColor,
+        )
+    }
+}
+
 @Composable
 fun ActivityIcon(
     activity: NotificationActivityInfo,
@@ -181,7 +226,7 @@ fun ActivityIcon(
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
     val useAppColor = activitySettings.useAppColorForIcons
     val appDominantColor = if (useAppColor && activity.notificationColor == null) {
-        rememberAppDominantColor(activity.packageName)
+        rememberAppDominantColor(activity.packageName, activity.appIcon)
     } else null
     val resolvedAppColor = remember(activity.packageName, activity.notificationColor, appDominantColor) {
         resolveActivityAppColor(activity, appDominantColor)
@@ -203,9 +248,7 @@ fun ActivityIcon(
                 colorFilter = maneuverTint,
             )
         }
-        (activity.kind == NotificationActivityKind.LIVE_UPDATE ||
-            (activity.kind == NotificationActivityKind.PROGRESS && !isCertainDownload(activity))) &&
-            appIcon != null -> {
+        usesAppIconBitmap(activity) && appIcon != null -> {
             Image(
                 bitmap = remember(appIcon) { appIcon.asImageBitmap() },
                 contentDescription = activity.appName,
@@ -263,7 +306,7 @@ fun formatCompactStatus(status: String): AnnotatedString {
         var lastIndex = 0
         for (match in PERCENT_CHAR_REGEX.findAll(status)) {
             append(status.substring(lastIndex, match.range.first))
-            withStyle(SpanStyle(fontSize = 9.5.sp, fontWeight = FontWeight.Medium)) {
+            withStyle(SpanStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold)) {
                 append("%")
             }
             lastIndex = match.range.last + 1
@@ -276,7 +319,7 @@ fun formatCompactStatus(status: String): AnnotatedString {
 
 private val compactActivityIconSize = 18.dp
 private val compactActivityOuterPadding = 8.dp
-private val compactActivityIconWing = compactActivityIconSize + compactActivityOuterPadding
+internal val compactActivityIconWing = compactActivityIconSize + compactActivityOuterPadding
 
 /** Size both wings to whichever needs more space, including the padding used by the renderer. */
 fun calculateActivityCompactExtraDp(statusTextWidthDp: Float): Float =
@@ -309,13 +352,11 @@ internal fun rememberCompactActivityExtraDp(
 }
 
 @Composable
-private fun compactActivityStatusStyle(status: String, compactFontSize: Boolean): TextStyle {
-    val fontStyle by OverlayPreferences.islandFontStyleFlow.collectAsState()
-    val fontWeightValue by OverlayPreferences.islandFontWeightFlow.collectAsState()
-    return MaterialTheme.typography.labelSmall.copy(
-        fontSize = if (compactFontSize || status.contains('%')) 12.sp else 13.sp,
-        fontFamily = fontStyle.fontFamily,
-        fontWeight = FontWeight(fontWeightValue),
+internal fun compactActivityStatusStyle(status: String, compactFontSize: Boolean): TextStyle {
+    return MaterialTheme.typography.labelMedium.copy(
+        fontSize = if (compactFontSize || status.contains('%')) 14.sp else 15.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Bold,
     )
 }
 
@@ -364,6 +405,7 @@ internal fun CompactNotificationActivityContent(
     trailingWingFraction: Float = 0.5f,
     iconAnchor: IslandElementAnchor? = null,
     progressAnchor: IslandElementAnchor? = null,
+    announcement: IslandAnnouncement? = null,
 ) {
     activity.pairedEarbudBatteryLevels?.let { levels ->
         CompactEarbudBatteryContent(
@@ -372,6 +414,7 @@ internal fun CompactNotificationActivityContent(
             centerGap = cutoutDiameterDp,
             isLandscape = isLandscape,
             modifier = modifier,
+            trailingWingFraction = trailingWingFraction,
             leftAnchor = iconAnchor,
             rightAnchor = progressAnchor,
         )
@@ -379,8 +422,18 @@ internal fun CompactNotificationActivityContent(
     }
     val status = rememberCompactActivityStatus(activity)
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val radialProgress = activityRadialProgress(activity, activitySettings.progressOutline, primaryColor)
+    val accentColor = rememberActivityAccentColor(activity)
+    val radialProgress = activityRadialProgress(activity, activitySettings.progressOutline, accentColor)
+    val announcementAlpha by animateFloatAsState(
+        targetValue = if (announcement != null) 1f else 0f,
+        animationSpec = LarpMotion.fade(220),
+        label = "activity_announcement_alpha",
+    )
+    var lastAnnouncement by remember(activity.key) { mutableStateOf(announcement) }
+    if (announcement != null) lastAnnouncement = announcement
+    val activeAnnouncement = announcement ?: lastAnnouncement
+    val showAnnouncement = activeAnnouncement != null && announcementAlpha > 0.01f
+    val announcementTextStyle = compactMusicWingTextStyle()
 
     val icon = @Composable {
         ActivityIcon(
@@ -395,15 +448,14 @@ internal fun CompactNotificationActivityContent(
     val formattedStatus = remember(status) { formatCompactStatus(status) }
 
     val summary = @Composable {
-        Text(
-            modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE),
+        MarqueeText(
             text = formattedStatus,
             color = Color.White,
             style = statusStyle,
-            textAlign = TextAlign.Start,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Visible,
+            textAlign = TextAlign.End,
+            fadeWidth = 6.dp,
+            fillWidth = false,
+            minFontSize = 10.5.sp,
         )
     }
 
@@ -432,7 +484,24 @@ internal fun CompactNotificationActivityContent(
                     .padding(bottom = if (radialProgress != null) compactRingInset else compactActivityOuterPadding),
                 contentAlignment = if (radialProgress != null) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
-                if (radialProgress != null) {
+                if (showAnnouncement) {
+                    val label = if (activeAnnouncement.subtitle.isNotBlank()) {
+                        "${activeAnnouncement.title} • ${activeAnnouncement.subtitle}"
+                    } else {
+                        activeAnnouncement.title
+                    }
+                    MarqueeText(
+                        text = label,
+                        color = Color.White,
+                        style = statusStyle.copy(fontSize = 13.sp),
+                        fadeWidth = 6.dp,
+                        fillWidth = false,
+                        minFontSize = 10.sp,
+                        modifier = Modifier
+                            .verticalActivityLabel()
+                            .graphicsLayer { alpha = announcementAlpha },
+                    )
+                } else if (radialProgress != null) {
                     val (percent, ringColor) = radialProgress
                     RadialProgressGauge(
                         progress = percent / 100f,
@@ -442,13 +511,13 @@ internal fun CompactNotificationActivityContent(
                         modifier = Modifier.morphingElement(progressAnchor),
                     )
                 } else if (status.isNotEmpty()) {
-                    Text(
+                    MarqueeText(
                         text = formattedStatus,
                         color = Color.White,
-                        style = statusStyle.copy(fontSize = if (isPercentage) 11.sp else 12.sp),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Visible,
+                        style = statusStyle.copy(fontSize = if (isPercentage) 12.5.sp else 13.5.sp),
+                        fadeWidth = 6.dp,
+                        fillWidth = false,
+                        minFontSize = 10.sp,
                         modifier = Modifier.verticalActivityLabel(),
                     )
                 }
@@ -457,30 +526,72 @@ internal fun CompactNotificationActivityContent(
     } else {
         val leadingWeight = (1f - trailingWingFraction).coerceIn(0f, 1f)
         val trailingWeight = trailingWingFraction.coerceIn(0f, 1f)
+        val announceInset = (cutoutDiameterDp / 3f).coerceAtLeast(compactActivityOuterPadding)
         Row(
             modifier = modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingWeight > 0.001f) {
-                Box(
+                Row(
                     modifier = Modifier
                         .weight(leadingWeight)
                         .fillMaxHeight()
-                        .padding(start = compactActivityOuterPadding),
-                    contentAlignment = Alignment.CenterStart,
+                        .padding(start = if (showAnnouncement) announceInset else compactActivityOuterPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (showAnnouncement) Arrangement.spacedBy(4.dp) else Arrangement.Start,
                 ) {
                     icon()
+                    if (showAnnouncement && activeAnnouncement.title.isNotBlank()) {
+                        MarqueeText(
+                            text = activeAnnouncement.title,
+                            color = Color.White,
+                            style = announcementTextStyle,
+                            textAlign = TextAlign.End,
+                            fadeWidth = 6.dp,
+                            initialDelayMillis = 600,
+                            repeatDelayMillis = 1000,
+                            velocity = 35.dp,
+                            minFontSize = 10.5.sp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .graphicsLayer { alpha = announcementAlpha },
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(cutoutDiameterDp))
             if (trailingWeight > 0.001f) {
-                Box(
+                val showAnnounceSubtitle = showAnnouncement && activeAnnouncement.subtitle.isNotBlank()
+                Row(
                     modifier = Modifier
                         .weight(trailingWeight)
                         .fillMaxHeight()
-                        .padding(end = if (radialProgress != null) compactRingInset else compactActivityOuterPadding),
-                    contentAlignment = Alignment.CenterEnd,
+                        .padding(
+                            end = when {
+                                radialProgress != null -> compactRingInset
+                                showAnnouncement -> announceInset
+                                else -> compactActivityOuterPadding
+                            },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (showAnnounceSubtitle) Arrangement.spacedBy(4.dp) else Arrangement.End,
                 ) {
+                    if (showAnnounceSubtitle) {
+                        MarqueeText(
+                            text = activeAnnouncement.subtitle,
+                            color = accentColor.copy(alpha = 0.95f),
+                            style = announcementTextStyle,
+                            textAlign = TextAlign.Start,
+                            fadeWidth = 6.dp,
+                            initialDelayMillis = 600,
+                            repeatDelayMillis = 1000,
+                            velocity = 35.dp,
+                            minFontSize = 10.5.sp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .graphicsLayer { alpha = announcementAlpha },
+                        )
+                    }
                     if (radialProgress != null) {
                         val (percent, ringColor) = radialProgress
                         RadialProgressGauge(
@@ -490,7 +601,7 @@ internal fun CompactNotificationActivityContent(
                             diameter = compactRingDiameter,
                             modifier = Modifier.morphingElement(progressAnchor),
                         )
-                    } else if (status.isNotEmpty()) {
+                    } else if (!showAnnounceSubtitle && status.isNotEmpty()) {
                         summary()
                     }
                 }

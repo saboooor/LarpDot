@@ -22,6 +22,8 @@ internal fun IslandCompactContent(
     iconAnchor: IslandElementAnchor? = null,
     progressAnchor: IslandElementAnchor? = null,
     customIsland: CustomIsland? = null,
+    activityAnnouncement: ca.saboor.larpdot.service.IslandAnnouncement? = null,
+    customAnnouncement: CompactAnnouncementText? = null,
     onExpand: () -> Unit = {},
     onFlashlightToggle: () -> Unit = {},
 ) {
@@ -33,6 +35,7 @@ internal fun IslandCompactContent(
             trailingWingFraction = trailingWingFraction,
             leftAnchor = iconAnchor,
             rightAnchor = progressAnchor,
+            announcement = customAnnouncement,
         )
         IslandType.MEDIA -> CompactIslandContent(
             mediaInfo = media, cutoutDiameterDp = diameter,
@@ -50,6 +53,7 @@ internal fun IslandCompactContent(
             activity = activity, cutoutDiameterDp = diameter, isLandscape = landscape,
             trailingWingFraction = trailingWingFraction,
             iconAnchor = iconAnchor, progressAnchor = progressAnchor,
+            announcement = activityAnnouncement,
         )
     }
 }

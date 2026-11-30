@@ -380,8 +380,6 @@ internal fun RadialProgressGauge(
     strokeWidth: Dp = 2.dp,
     showPercentSymbol: Boolean = diameter >= 30.dp,
 ) {
-    val fontStyle by OverlayPreferences.islandFontStyleFlow.collectAsState()
-    val fontWeight = FontWeight(OverlayPreferences.islandFontWeightFlow.collectAsState().value)
     val hasThreeOrMoreDigits = text.length >= 3
     val maxFontSize = if (diameter >= 30.dp) 18.sp else 13.sp
     val labelPadding = strokeWidth + if (hasThreeOrMoreDigits) 1.5.dp else 0.5.dp
@@ -410,8 +408,7 @@ internal fun RadialProgressGauge(
                 stepSize = 0.5.sp,
             ),
             modifier = Modifier.padding(horizontal = labelPadding, vertical = strokeWidth),
-            fontWeight = fontWeight,
-            fontFamily = fontStyle.fontFamily,
+            fontWeight = FontWeight.Bold,
             style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
             maxLines = 1,
             softWrap = false,

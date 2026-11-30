@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import android.app.Notification
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -20,8 +21,11 @@ import ca.saboor.larpdot.service.CustomNotificationCondition
 import ca.saboor.larpdot.service.CustomNotificationField
 import ca.saboor.larpdot.service.CustomNotificationOperator
 import ca.saboor.larpdot.service.CustomNotificationRule
+import ca.saboor.larpdot.service.LockScreenNotificationPolicy
 import ca.saboor.larpdot.service.isValidNotificationPattern
+import ca.saboor.larpdot.service.isVisibleOnLockScreen
 import ca.saboor.larpdot.service.matchesNotificationPattern
+import ca.saboor.larpdot.service.matchingCustomNotificationIds
 import ca.saboor.larpdot.service.matchingNotification
 import ca.saboor.larpdot.service.resolveSources
 import ca.saboor.larpdot.ui.components.parseRgbHex
@@ -49,9 +53,37 @@ class CustomIslandComponentsTest {
         val unlocked = island.resolveSources(media, null, emptyList(), items, locked = false)
         assertEquals(artwork, unlocked.image)
         assertEquals("source", unlocked.appPackage)
-        val locked = island.resolveSources(media, null, emptyList(), items, locked = true)
-        assertNull(locked.image)
-        assertNull(locked.appPackage)
+        val lockedDefault = island.resolveSources(media, null, emptyList(), items, locked = true)
+        assertNull(lockedDefault.image)
+        assertNull(lockedDefault.appPackage)
+
+        // When system lock-screen settings allow showing sensitive notification details, show on lockscreen.
+        val allowAllPolicy = LockScreenNotificationPolicy(
+            showNotifications = true,
+            allowPrivateNotifications = true,
+            isSecureLockScreen = true,
+        )
+        val lockedAllowed = island.resolveSources(media, null, emptyList(), items, locked = true, lockScreenPolicy = allowAllPolicy)
+        assertEquals(artwork, lockedAllowed.image)
+        assertEquals("source", lockedAllowed.appPackage)
+        assertEquals(
+            setOf("custom"),
+            matchingCustomNotificationIds(listOf(island), items.values, deviceLocked = true, lockScreenPolicy = allowAllPolicy),
+        )
+
+        // Per-channel or Android 15 OTP private/secret override still hides the notification on lockscreen.
+        val redacted = matching.copy(lockscreenVisibilityOverride = Notification.VISIBILITY_PRIVATE)
+        assertFalse(redacted.isVisibleOnLockScreen(allowAllPolicy))
+
+        // Public notification is allowed when showNotifications=true even if private details are hidden.
+        val hidePrivatePolicy = LockScreenNotificationPolicy(
+            showNotifications = true,
+            allowPrivateNotifications = false,
+            isSecureLockScreen = true,
+        )
+        assertFalse(matching.isVisibleOnLockScreen(hidePrivatePolicy))
+        val publicNotif = matching.copy(visibility = Notification.VISIBILITY_PUBLIC)
+        assertTrue(publicNotif.isVisibleOnLockScreen(hidePrivatePolicy))
     }
 
     @Test fun markdownStylesHeadingsAndKeepsLiveValuesLiteral() {
@@ -167,6 +199,37 @@ class CustomIslandComponentsTest {
             ),
         )
         assertTrue(withBlank.matches(base))
+    }
+
+    @Test fun customAnnouncementFollowsTheRightTitleOrTheWinningTitleCapture() {
+        val rule = CustomNotificationRule(
+            packageName = "com.app",
+            conditions = listOf(
+                CustomNotificationCondition(CustomNotificationField.TITLE, pattern = "/Ride (?<value>.*)/"),
+                CustomNotificationCondition(CustomNotificationField.TEXT, pattern = "/Next: (?<value>.*)/", join = CustomConditionJoin.OR),
+            ),
+        )
+        val island = CustomIsland("custom", notificationRule = rule)
+        val notification = CustomNotification("n", "com.app", "", "Ride Line 2", "Next: King St", 1, emptyList())
+        fun resolve(rightText: String, item: CustomNotification = notification): CompactAnnouncementText =
+            customIslandAnnouncementText(
+                requireNotNull(ca.saboor.larpdot.service.buildCustomNotificationAnnouncement(item)),
+                island.copy(right = island.right.copy(text = rightText)),
+                item,
+            )
+
+        for (rightText in listOf("{title}", "{1}", "{group1}", "Line: {value}")) {
+            val announcement = resolve(rightText)
+            assertEquals("Next: King St", announcement.leadingText)
+            assertEquals("Ride Line 2", announcement.trailingText)
+            assertEquals("Next: King St · Ride Line 2", announcement.label)
+        }
+
+        assertFalse(resolve("{description}").titleOnRight)
+        assertFalse(resolve("{value}", notification.copy(title = "Trip")).titleOnRight)
+        val titleOnly = resolve("{title}", notification.copy(text = ""))
+        assertEquals("", titleOnly.leadingText)
+        assertEquals("Ride Line 2", titleOnly.label)
     }
 
     @Test fun notificationConditionsCaptureWildcardRegexNamedAndBranchGroupsForPlaceholders() {
@@ -369,5 +432,81 @@ class CustomIslandComponentsTest {
         assertEquals(0x000000, "000000".parseRgbHex())
         assertNull("12345".parseRgbHex())
         assertNull("GGGGGG".parseRgbHex())
+    }
+
+    @Test fun actionButtonVisualsSupportDefaultMaterialYouAppColorAndButtonGroup() {
+        val materialPrimary = Color(0xFFD0BCFF)
+        val appAccent = Color(0xFF1A73E8)
+
+        val defaultFilled = resolveActionButtonVisuals(
+            style = ca.saboor.larpdot.service.OverlayPreferences.PlaybackControlsStyle(
+                skipBackground = true,
+                cornerRadiusDp = 20f,
+                material3ButtonGroup = false,
+                buttonColorMode = ca.saboor.larpdot.service.OverlayPreferences.ButtonColorMode.DEFAULT,
+            ),
+            materialYouPrimary = materialPrimary,
+            appColor = appAccent,
+        )
+        assertEquals(Color.White.copy(alpha = 0.14f), defaultFilled.containerColor)
+        assertEquals(Color.White, defaultFilled.contentColor)
+        assertEquals(8f, defaultFilled.spacing.value, 0.01f)
+
+        val materialYouFilled = resolveActionButtonVisuals(
+            style = ca.saboor.larpdot.service.OverlayPreferences.PlaybackControlsStyle(
+                skipBackground = true,
+                cornerRadiusDp = 16f,
+                material3ButtonGroup = true,
+                buttonColorMode = ca.saboor.larpdot.service.OverlayPreferences.ButtonColorMode.MATERIAL_YOU,
+            ),
+            materialYouPrimary = materialPrimary,
+            appColor = appAccent,
+        )
+        assertEquals(materialPrimary, materialYouFilled.containerColor)
+        assertEquals(activityButtonContentColor(materialPrimary), materialYouFilled.contentColor)
+        assertEquals(3f, materialYouFilled.spacing.value, 0.01f)
+        assertTrue(materialYouFilled.isGroup)
+
+        val appColorBorderless = resolveActionButtonVisuals(
+            style = ca.saboor.larpdot.service.OverlayPreferences.PlaybackControlsStyle(
+                skipBackground = false,
+                buttonColorMode = ca.saboor.larpdot.service.OverlayPreferences.ButtonColorMode.APP_COLOR,
+            ),
+            materialYouPrimary = materialPrimary,
+            appColor = appAccent,
+        )
+        assertEquals(Color.Transparent, appColorBorderless.containerColor)
+        assertEquals(appAccent, appColorBorderless.contentColor)
+
+        // Custom island codec round-trips buttonColorMode cleanly
+        val island = CustomIsland(
+            id = "btn-island",
+            components = listOf(
+                ca.saboor.larpdot.service.CustomIslandComponent(
+                    kind = ca.saboor.larpdot.service.CustomComponentKind.BUTTONS,
+                    buttonStyle = ca.saboor.larpdot.service.OverlayPreferences.PlaybackControlsStyle(
+                        skipBackground = true,
+                        cornerRadiusDp = 14f,
+                        material3ButtonGroup = true,
+                        buttonColorMode = ca.saboor.larpdot.service.OverlayPreferences.ButtonColorMode.MATERIAL_YOU,
+                    ),
+                ),
+            ),
+        )
+        val encoded = ca.saboor.larpdot.service.CustomIslandJsonCodec.encodeIsland(
+            island = island,
+            includeWidgets = false,
+            includeIds = true,
+        )
+        val decoded = ca.saboor.larpdot.service.CustomIslandJsonCodec.decodeIsland(
+            json = encoded,
+            includeWidgets = false,
+            freshIds = false,
+        )
+        val decodedStyle = decoded.components.single().buttonStyle
+        assertEquals(ca.saboor.larpdot.service.OverlayPreferences.ButtonColorMode.MATERIAL_YOU, decodedStyle.buttonColorMode)
+        assertEquals(14f, decodedStyle.cornerRadiusDp, 0.01f)
+        assertTrue(decodedStyle.material3ButtonGroup)
+        assertTrue(decodedStyle.skipBackground)
     }
 }

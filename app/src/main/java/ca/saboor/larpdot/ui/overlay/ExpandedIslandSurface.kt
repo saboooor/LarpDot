@@ -3,10 +3,8 @@ package ca.saboor.larpdot.ui.overlay
 import android.content.res.Configuration
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -33,13 +31,16 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -59,34 +60,56 @@ import ca.saboor.larpdot.service.runTapAction
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.theme.motionBlur
 import ca.saboor.larpdot.ui.theme.motionFraction
+import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
+import ca.saboor.larpdot.ui.theme.resolveExpandedIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import kotlinx.coroutines.launch
 
-private const val ISLAND_MORPH_DURATION_MS = 360
-private const val ISLAND_SHELL_MORPH_DURATION_MS = 515
-private const val ISLAND_OVERSHOOT_PEAK = 0.87f
-private val islandMorphCurve = CubicBezierEasing(0.34f, 0f, 0.48f, 1.24f)
-private val islandMorphEasing = Easing { fraction ->
-    val peak = ISLAND_OVERSHOOT_PEAK * ISLAND_MORPH_DURATION_MS / ISLAND_SHELL_MORPH_DURATION_MS
-    val curveFraction = if (fraction <= peak) {
-        fraction * ISLAND_OVERSHOOT_PEAK / peak
-    } else {
-        lerp(ISLAND_OVERSHOOT_PEAK, 1f, (fraction - peak) / (1f - peak))
-    }
-    islandMorphCurve.transform(curveFraction)
-}
-private val minimizeStretchEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+private const val ISLAND_MORPH_DURATION_MS = 430
+private val minimizeStretchEasing = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
 private fun islandMinimizeStretch(speedMultiplier: Float = 1f) = keyframes {
     val scale = speedMultiplier.coerceIn(0.5f, 2.0f)
-    durationMillis = (525 * scale).toInt().coerceAtLeast(180)
-    0f at (50 * scale).toInt().coerceAtLeast(16) using minimizeStretchEasing
-    0.12f at (325 * scale).toInt().coerceAtLeast(90) using minimizeStretchEasing
+    durationMillis = (580 * scale).toInt().coerceAtLeast(200)
+    0f at (55 * scale).toInt().coerceAtLeast(18) using minimizeStretchEasing
+    0.10f at (355 * scale).toInt().coerceAtLeast(100) using minimizeStretchEasing
 }
 
 // Reach zero with zero velocity while matching the original slope outside the eased range.
 private fun easeMorphDistance(distance: Float, range: Float): Float {
     val fraction = (distance / range).coerceAtMost(1f)
     return distance * fraction * (2f - fraction)
+}
+
+@Composable
+internal fun rememberExpandedIslandColor(
+    type: IslandType,
+    media: MediaTrackInfo? = null,
+    activity: NotificationActivityInfo? = null,
+    custom: CustomIsland? = null,
+): Color {
+    val override = when (type) {
+        IslandType.MEDIA -> OverlayPreferences.musicExpandedBackgroundColorFlow.collectAsState().value
+        IslandType.NOTIFICATION_ACTIVITY -> OverlayPreferences.activityExpandedBackgroundColorFlow.collectAsState().value
+        IslandType.FLASHLIGHT -> OverlayPreferences.flashlightExpandedBackgroundColorFlow.collectAsState().value
+        IslandType.CUSTOM -> custom?.backgroundColor ?: OverlayPreferences.IslandBackgroundColorSetting()
+    }
+    val sourceColor = if (override.mode == OverlayPreferences.IslandBackgroundColorMode.DOMINANT) {
+        when (type) {
+            IslandType.MEDIA -> media?.takeIf { it.albumArt != null }?.dominantColor
+            IslandType.NOTIFICATION_ACTIVITY -> rememberAppDominantColor(activity?.packageName, activity?.appIcon)
+            IslandType.FLASHLIGHT -> null
+            IslandType.CUSTOM -> custom?.let { island ->
+                val sources = customIslandSources(island)
+                val appPackage = island.tapAppPackage
+                    ?: sources.notification?.packageName
+                    ?: sources.activity?.packageName
+                    ?: island.associatedAppPackage { ca.saboor.larpdot.service.CustomIslandWidgets.info(it)?.provider?.packageName }
+                    ?: sources.appPackage
+                rememberAppDominantColor(appPackage)
+            }
+        }
+    } else null
+    return resolveExpandedIslandBackgroundColor(override, sourceColor)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -109,6 +132,7 @@ internal fun IslandSurfaceOverlay(
     onExpandedBoundsChanged: (Rect) -> Unit = {},
     customIsland: CustomIsland? = null,
     interactiveProgress: Float? = null,
+    onAppLaunch: (IslandLaunchRequest) -> Unit = {},
 ) {
     val statusArrivalOffset = rememberStatusArrivalOffset(notificationActivity, !isExpanded && expandedType == IslandType.NOTIFICATION_ACTIVITY)
     val morphProgress = remember { Animatable(0f) }
@@ -123,8 +147,8 @@ internal fun IslandSurfaceOverlay(
     val expansion by remember {
         derivedStateOf {
             val progress = rawMorphProgress.coerceIn(0f, 1f)
-            if (progress <= 0.5f) easeMorphDistance(progress, 0.1f)
-            else 1f - easeMorphDistance(1f - progress, 0.1f)
+            if (progress <= 0.5f) easeMorphDistance(progress, 0.08f)
+            else 1f - easeMorphDistance(1f - progress, 0.08f)
         }
     }
     val contentExpansion by remember {
@@ -160,12 +184,8 @@ internal fun IslandSurfaceOverlay(
         val speedMultiplier = OverlayPreferences.animationSpeedFlow.value.durationMultiplier
         val target = if (isExpanded) 1f else 0f
         val currentClamped = morphProgress.value.coerceIn(0f, 1f)
-        val remaining = (if (isExpanded) 1f - currentClamped else currentClamped).coerceIn(0.28f, 1f)
-        val contentDuration = (ISLAND_MORPH_DURATION_MS * remaining).toInt().coerceAtLeast(140)
-        val shellDuration = LarpMotion.scaleIslandDuration(
-            baseMillis = (ISLAND_SHELL_MORPH_DURATION_MS * remaining).toInt().coerceAtLeast(180),
-            multiplier = speedMultiplier,
-        )
+        val remaining = (if (isExpanded) 1f - currentClamped else currentClamped).coerceIn(0.32f, 1f)
+        val contentDuration = (ISLAND_MORPH_DURATION_MS * remaining).toInt().coerceAtLeast(180)
         val contentAnimation = launch {
             contentProgress.animateTo(
                 targetValue = target,
@@ -175,9 +195,24 @@ internal fun IslandSurfaceOverlay(
         val stretchAnimation = if (!isExpanded && currentClamped > 0.6f) launch {
             minimizeStretch.animateTo(0f, animationSpec = islandMinimizeStretch(speedMultiplier))
         } else null
+        val shellSpring = if (isExpanded) {
+            LarpMotion.islandSpring(
+                dampingRatio = 0.78f,
+                stiffness = 210f,
+                speedMultiplier = speedMultiplier,
+                visibilityThreshold = 0.0005f,
+            )
+        } else {
+            LarpMotion.islandSpring(
+                dampingRatio = 0.88f,
+                stiffness = 240f,
+                speedMultiplier = speedMultiplier,
+                visibilityThreshold = 0.0005f,
+            )
+        }
         morphProgress.animateTo(
             targetValue = target,
-            animationSpec = tween(durationMillis = shellDuration, easing = islandMorphEasing),
+            animationSpec = shellSpring,
         )
         contentAnimation.join()
         stretchAnimation?.join()
@@ -269,12 +304,13 @@ internal fun IslandSurfaceOverlay(
         drawWindowWidthDp = drawWindowWidthDp,
         isLandscape = isLandscape,
     )
+    val customWidthLimit = (if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp else screenWidthDp - 28.dp)
+        .coerceAtLeast(1.dp)
+    val customWidths = customIsland?.takeIf { expandedType == IslandType.CUSTOM }?.let { island ->
+        rememberCustomExpandedWidths(island, customWidthLimit, cutoutDiameterDp)
+    }
     val cardWidth = when (expandedType) {
-        IslandType.CUSTOM -> minOf(
-            (customIsland?.main?.width ?: 300).dp + (customIsland?.main?.paddingX ?: 8).dp * 2,
-            (if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp else screenWidthDp - 28.dp)
-                .coerceAtLeast(1.dp),
-        )
+        IslandType.CUSTOM -> customWidths?.card ?: minOf(316.dp, customWidthLimit)
         IslandType.FLASHLIGHT -> if (wideFlashlight) {
             if (isLandscape) minOf(drawWindowWidthDp - horizontalMarginDp - 14.dp, 420.dp)
             else screenWidthDp - (horizontalMarginDp * 2)
@@ -328,13 +364,15 @@ internal fun IslandSurfaceOverlay(
     val artworkMotion = remember(fromTinyDot, artwork != null) {
         if (artwork != null) IslandArtworkMotion { expansion } else null
     }
-    val expandedWidth by animateDpAsState(cardWidth, LarpMotion.resize(), label = "expanded_width")
+    val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
+    val expandedResizeSpec = LarpMotion.islandResize<Dp>(animationSpeed.durationMultiplier)
+    val expandedWidth by animateDpAsState(cardWidth, expandedResizeSpec, label = "expanded_width")
     val awaitingHeightMeasurement = (expandedType == IslandType.MEDIA && measuredMediaHeight == null) ||
         (expandedType == IslandType.CUSTOM && measuredCustomHeight == null)
     val expandedHeight = if (awaitingHeightMeasurement) {
         cardHeight
     } else {
-        animateDpAsState(cardHeight, LarpMotion.resize(), label = "expanded_height").value
+        animateDpAsState(cardHeight, expandedResizeSpec, label = "expanded_height").value
     }
     val currentWidth = androidx.compose.ui.unit.lerp(startWidth, expandedWidth, expansion)
     val currentHeight = androidx.compose.ui.unit.lerp(startHeight, expandedHeight, expansion)
@@ -376,6 +414,10 @@ internal fun IslandSurfaceOverlay(
         curvatureFactor = 0.5522848f + 0.2477152f * expansion,
     )
 
+    // The morph still masks the transition layers. At rest only the shell decorations need its shape.
+    val clipToMorphShape = !isExpanded || expansion < 0.999f || contentExpansion < 0.999f
+    val expandedBackgroundShape = if (clipToMorphShape) RectangleShape else containerShape
+
     val compactAlpha = 1f - motionFraction(contentExpansion, 0.04f, 0.54f)
     val expandedAlpha = motionFraction(contentExpansion, 0.23f, 0.85f)
     val expandedContentScale = 0.96f + (0.04f * contentExpansion)
@@ -384,8 +426,11 @@ internal fun IslandSurfaceOverlay(
 
     val surfacePress = rememberIslandPressFeedback(expandedType, isExpanded)
 
+    val expandedColor = rememberExpandedIslandColor(expandedType, mediaInfo, notificationActivity, customIsland)
+    val backgroundReveal = motionFraction(expansion, 0.08f, 0.94f)
+    val backgroundColor = lerp(CompactIslandBackgroundColor, expandedColor, backgroundReveal)
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
-    val backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, motionFraction(expansion, 0.08f, 0.94f))
+    val backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, backgroundReveal)
 
     val currentElevation = androidx.compose.ui.unit.lerp(4.dp, 12.dp, expansion)
 
@@ -415,6 +460,22 @@ internal fun IslandSurfaceOverlay(
         isExpanded && expandedType == IslandType.CUSTOM &&
             it.tapAction != CustomIslandTapAction.EXPAND && it.tapAction != CustomIslandTapAction.NONE &&
             (!it.isSwipeDownOnly || it.tapAction == CustomIslandTapAction.OPEN_APP)
+    }
+    fun launchFromExpanded(
+        accent: Color,
+        iconBitmap: android.graphics.Bitmap? = null,
+        packageName: String? = null,
+    ) {
+        onAppLaunch(
+            IslandLaunchRequest(
+                sourceBounds = targetExpandedBounds,
+                startCornerRadiusPx = with(density) { expandedCornerRadiusDp.toPx() },
+                accentColor = accent,
+                iconBitmap = iconBitmap,
+                packageName = packageName,
+                fromExpanded = true,
+            ),
+        )
     }
 
     Box(
@@ -468,9 +529,20 @@ internal fun IslandSurfaceOverlay(
                 .shadow(currentElevation, containerShape, clip = false),
         ) {
             Box(
-                modifier = Modifier.fillMaxSize().clip(containerShape).then(
+                modifier = Modifier.fillMaxSize().then(
+                    if (clipToMorphShape) Modifier.clip(containerShape) else Modifier.clipToBounds(),
+                ).then(
                     if (expandedTapIsland != null) Modifier.clickable(onClickLabel = expandedTapIsland.tapAction.label) {
-                        expandedTapIsland.runTapAction(context) {}
+                        expandedTapIsland.runTapAction(
+                            context = context,
+                            expand = {},
+                            onAppLaunched = { pkg ->
+                                launchFromExpanded(
+                                    accent = presentations.getValue(IslandType.CUSTOM).accent,
+                                    packageName = pkg,
+                                )
+                            },
+                        )
                     } else Modifier,
                 ),
                 contentAlignment = Alignment.Center,
@@ -479,10 +551,10 @@ internal fun IslandSurfaceOverlay(
                     IslandBackdropBlur(
                         radiusPx = with(density) { blurRadius.dp.toPx() } * blurReveal,
                         cornerRadiusPx = with(density) { currentCornerRadius.toPx() },
-                        modifier = Modifier.matchParentSize(),
+                        modifier = Modifier.matchParentSize().clip(expandedBackgroundShape),
                     )
                 }
-                Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = backgroundAlpha)))
+                Box(Modifier.matchParentSize().background(backgroundColor.copy(alpha = backgroundAlpha), containerShape))
                 val keepCompactElements = elementMotions.isNotEmpty() && (!isExpanded || expansion < 1f)
                 val keepExpandedElements = elementMotions.isNotEmpty() && (isExpanded || expansion > 0f)
                 if (compactAlpha > 0.01f || (artworkMotion != null && !isExpanded) || keepCompactElements) {
@@ -585,6 +657,9 @@ internal fun IslandSurfaceOverlay(
                                     cutoutDiameterDp = cutoutDiameterDp,
                                     leftWingAnchor = expandedLeftAnchor,
                                     rightWingAnchor = expandedRightAnchor,
+                                    leftWingWidth = customWidths?.leftWing ?: Dp.Unspecified,
+                                    rightWingWidth = customWidths?.rightWing ?: Dp.Unspecified,
+                                    backgroundShape = expandedBackgroundShape,
                                 )
                             }
                             IslandType.NOTIFICATION_ACTIVITY -> {
@@ -593,6 +668,13 @@ internal fun IslandSurfaceOverlay(
                                         activity = notificationActivity,
                                         cardWidth = cardWidth,
                                         onCollapse = onCollapse,
+                                        onAppLaunched = { pkg ->
+                                            launchFromExpanded(
+                                                accent = presentations.getValue(IslandType.NOTIFICATION_ACTIVITY).accent,
+                                                iconBitmap = notificationActivity.appIcon,
+                                                packageName = pkg,
+                                            )
+                                        },
                                         topContentInset = expandedCutoutClearanceDp,
                                         spanIconLeftOfCutout = spanActivityIconLeftOfCutout,
                                         iconAnchor = iconMotion?.expanded,
@@ -608,6 +690,15 @@ internal fun IslandSurfaceOverlay(
                                 )
                             }
                             IslandType.MEDIA -> {
+                                val openMusicFromExpanded: () -> Unit = {
+                                    if (openPlayerApp(context, mediaInfo)) {
+                                        launchFromExpanded(
+                                            accent = presentations.getValue(IslandType.MEDIA).accent,
+                                            iconBitmap = mediaInfo.albumArt,
+                                            packageName = mediaInfo.playerPackageName ?: mediaInfo.controller?.packageName,
+                                        )
+                                    }
+                                }
                                 ExpandedIslandContent(
                                     mediaInfo = mediaInfo,
                                     cutoutDiameterDp = cutoutDiameterDp,
@@ -623,6 +714,9 @@ internal fun IslandSurfaceOverlay(
                                     artworkAnchor = artworkMotion?.expanded,
                                     visualizerAnchor = visualizerMotion?.expanded,
                                     timestampPlacement = timestampPlacement,
+                                    onAlbumArtClick = openMusicFromExpanded,
+                                    onTrackInfoClick = openMusicFromExpanded,
+                                    backgroundShape = expandedBackgroundShape,
                                 )
                             }
                         }

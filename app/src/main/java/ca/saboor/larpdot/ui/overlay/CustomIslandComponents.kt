@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
@@ -31,8 +32,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -40,15 +43,20 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomComponentKind
+import ca.saboor.larpdot.service.CustomIslandComponent
+import ca.saboor.larpdot.service.CustomIslandSlot
 import ca.saboor.larpdot.service.CustomTextAlignment
 import ca.saboor.larpdot.service.CustomTextStyle
 import ca.saboor.larpdot.service.CustomIsland
@@ -56,6 +64,9 @@ import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomIslandVisibility
+import ca.saboor.larpdot.service.CustomNotification
+import ca.saboor.larpdot.service.IslandAnnouncement
+import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.performCurrentNotificationAction
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.ui.components.WidgetProviderPreview
@@ -63,6 +74,15 @@ import ca.saboor.larpdot.ui.components.resolveCustomIslandColor
 import kotlin.math.roundToInt
 
 private val componentSpacing = 6.dp
+internal val expandedCustomWingSpacing = 12.dp
+private val customSkipWidth = 48.dp
+private val customPlayWidth = 60.dp
+private val customActionPadding = 12.dp
+private val previewActionLabels = listOf("Reply", "Mark read")
+
+private fun customButtonSpacing(style: OverlayPreferences.PlaybackControlsStyle): Dp =
+    if (style.material3ButtonGroup) 3.dp else 6.dp
+
 private val placeholder = Regex("""\{([a-zA-Z0-9_]+)\}""")
 
 internal fun customIslandPlaceholders(island: CustomIsland): List<String> {
@@ -88,6 +108,21 @@ internal fun customIslandPlaceholders(island: CustomIsland): List<String> {
 
 internal fun customIslandText(template: String, values: Map<String, String>) =
     placeholder.replace(template) { values[it.groupValues[1]] ?: it.value }
+
+internal fun customIslandAnnouncementText(
+    announcement: IslandAnnouncement,
+    island: CustomIsland,
+    notification: CustomNotification,
+): CompactAnnouncementText {
+    val rightPlaceholders = placeholder.findAll(island.right.text.orEmpty()).map { it.groupValues[1] }.toSet()
+    val titleOnRight = island.right.widgetId == null && when {
+        "title" in rightPlaceholders -> true
+        rightPlaceholders.isEmpty() -> false
+        else -> island.notificationRule.titleCapturePlaceholders(notification)
+            .any { it != "description" && it != "app" && it in rightPlaceholders }
+    }
+    return CompactAnnouncementText(announcement.title, announcement.subtitle, titleOnRight)
+}
 
 @Composable
 internal fun rememberCustomIslandPlaceholderValues(
@@ -145,6 +180,138 @@ internal fun rememberCustomIslandPlaceholderValues(
 }
 
 @Composable
+private fun rememberExpandedComponentText(
+    component: CustomIslandComponent,
+    values: Map<String, String>,
+    preview: Boolean,
+): AnnotatedString = remember(component.text, component.textStyle, values, preview) {
+    val sourceText = component.text.ifBlank { if (preview) "Text" else "" }
+    if (component.textStyle == null) renderCustomIslandMarkdown(sourceText, values)
+    else AnnotatedString(customIslandText(sourceText, values))
+}
+
+private fun expandedComponentTextStyle(base: TextStyle, style: CustomTextStyle): TextStyle = base.copy(
+    fontSize = style.size.sp,
+    lineHeight = (style.size * 1.4f).sp,
+    fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Normal,
+    fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
+    textDecoration = if (style.underline) TextDecoration.Underline else TextDecoration.None,
+    textAlign = when (style.alignment) {
+        CustomTextAlignment.START -> TextAlign.Start
+        CustomTextAlignment.CENTER -> TextAlign.Center
+        CustomTextAlignment.END -> TextAlign.End
+    },
+)
+
+internal data class CustomExpandedWidths(
+    val card: Dp,
+    val leftWing: Dp = Dp.Unspecified,
+    val rightWing: Dp = Dp.Unspecified,
+)
+
+internal fun fitCustomExpandedWidths(
+    contentWidth: Dp,
+    leftWingWidth: Dp,
+    rightWingWidth: Dp,
+    horizontalPadding: Dp,
+    cameraDiameter: Dp,
+    maxWidth: Dp,
+): CustomExpandedWidths {
+    val wingCount = listOf(leftWingWidth, rightWingWidth).count { it > 0.dp }
+    val spacing = expandedCustomWingSpacing * wingCount
+    val chrome = horizontalPadding * 2 + spacing
+    val wings = leftWingWidth + rightWingWidth
+    val centerWidth = if (wingCount == 2) maxOf(contentWidth, cameraDiameter) else contentWidth
+    val cardWidth = maxOf(64.dp, cameraDiameter, centerWidth + chrome + wings).coerceAtMost(maxWidth)
+    val wingSpace = (cardWidth - chrome - minOf(centerWidth, 56.dp)).coerceAtLeast(0.dp)
+    val wingScale = if (wings > wingSpace) wingSpace / wings else 1f
+    return CustomExpandedWidths(cardWidth, leftWingWidth * wingScale, rightWingWidth * wingScale)
+}
+
+@Composable
+internal fun rememberCustomExpandedWidths(
+    island: CustomIsland,
+    maxWidth: Dp,
+    cameraDiameter: Dp,
+    preview: Boolean = false,
+    previewSources: CustomIslandSources? = null,
+): CustomExpandedWidths {
+    val slot = island.main
+    if (!slot.autoWidth) {
+        return CustomExpandedWidths((slot.width.dp + slot.paddingX.dp * 2).coerceAtMost(maxWidth))
+    }
+
+    val sources = previewSources ?: customIslandSources(island)
+    val values = rememberCustomIslandPlaceholderValues(island, sources, preview)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val bodyStyle = MaterialTheme.typography.bodyMedium
+    val wingStyle = MaterialTheme.typography.labelMedium
+    val buttonStyle = LocalTextStyle.current
+    val constraints = Constraints(maxWidth = with(density) { maxWidth.roundToPx() })
+    fun measure(text: AnnotatedString, style: TextStyle): Dp = with(density) {
+        measurer.measure(text, style, softWrap = false, constraints = constraints).size.width.toDp()
+    }
+    fun wingWidth(wing: CustomIslandSlot): Dp = when {
+        !wing.hasContent -> 0.dp
+        wing.text == null -> 48.dp
+        else -> (measure(
+            AnnotatedString(resolveCustomWingText(wing, values, preview)),
+            customWingTextStyle(wing, wingStyle, compact = false),
+        ) + 4.dp).coerceIn(24.dp, 140.dp)
+    }
+    var contentWidth = 0.dp
+    for (component in island.expandedComponents) {
+        val width = key(component.id) {
+            when (component.kind) {
+                CustomComponentKind.TEXT -> measure(
+                    rememberExpandedComponentText(component, values, preview),
+                    expandedComponentTextStyle(bodyStyle, component.textStyle ?: CustomTextStyle()),
+                )
+                CustomComponentKind.WIDGET -> {
+                    val id = component.widgetId
+                    if (id == null) 0.dp else {
+                        val minWidth = remember(id) { CustomIslandWidgets.info(id)?.minWidth }
+                        minWidth?.takeIf { it > 0 }?.let { with(density) { it.toDp() } } ?: slot.width.dp
+                    }
+                }
+                CustomComponentKind.ALBUM_ART, CustomComponentKind.APP_ICON, CustomComponentKind.NOTIFICATION_ICON ->
+                    component.height.dp
+                CustomComponentKind.NOTIFICATION_IMAGE -> {
+                    val aspectRatio = sources.image?.picture?.takeUnless { it.isRecycled }?.let { it.width.toFloat() / it.height }
+                    component.height.dp * (aspectRatio ?: 1f)
+                }
+                CustomComponentKind.NOTIFICATION_CONTENT -> {
+                    // RemoteViews can be responsive. Give them the configured width when there is no intrinsic size.
+                    if (sources.notificationContentView != null || preview) slot.width.dp else 0.dp
+                }
+                CustomComponentKind.BUTTONS -> {
+                    val spacing = customButtonSpacing(component.buttonStyle)
+                    if (island.visibility == CustomIslandVisibility.CONDITIONAL && island.condition == CustomIslandCondition.MUSIC) {
+                        customSkipWidth * 2 + customPlayWidth + spacing * 2
+                    } else {
+                        val labels = if (sources.notificationActions.isNotEmpty()) sources.notificationActions.map { it.title }
+                            else if (preview) previewActionLabels else emptyList()
+                        labels.fold(0.dp) { total, label ->
+                            total + maxOf(48.dp, measure(AnnotatedString(label), buttonStyle) + customActionPadding * 2)
+                        } + spacing * (labels.size - 1).coerceAtLeast(0)
+                    }
+                }
+            }
+        }
+        contentWidth = maxOf(contentWidth, width)
+    }
+    return fitCustomExpandedWidths(
+        contentWidth,
+        wingWidth(island.expandedLeft),
+        wingWidth(island.expandedRight),
+        slot.paddingX.dp,
+        cameraDiameter,
+        maxWidth,
+    )
+}
+
+@Composable
 internal fun CustomExpandedComponents(
     island: CustomIsland,
     modifier: Modifier,
@@ -177,11 +344,7 @@ internal fun CustomExpandedComponents(
                     when (component.kind) {
                         CustomComponentKind.TEXT -> {
                             val format = component.textStyle
-                            val text = remember(component.text, format, values, preview) {
-                                val sourceText = component.text.ifBlank { if (preview) "Text" else "" }
-                                if (format == null) renderCustomIslandMarkdown(sourceText, values)
-                                else AnnotatedString(customIslandText(sourceText, values))
-                            }
+                            val text = rememberExpandedComponentText(component, values, preview)
                             val style = format ?: CustomTextStyle()
                             val textColor = resolveCustomIslandColor(
                                 style.colorChoice,
@@ -190,18 +353,7 @@ internal fun CustomExpandedComponents(
                             )
                             Text(
                                 text,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = style.size.sp,
-                                    lineHeight = (style.size * 1.4f).sp,
-                                    fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Normal,
-                                    fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
-                                    textDecoration = if (style.underline) TextDecoration.Underline else TextDecoration.None,
-                                    textAlign = when (style.alignment) {
-                                        CustomTextAlignment.START -> TextAlign.Start
-                                        CustomTextAlignment.CENTER -> TextAlign.Center
-                                        CustomTextAlignment.END -> TextAlign.End
-                                    },
-                                ),
+                                style = expandedComponentTextStyle(MaterialTheme.typography.bodyMedium, style),
                                 color = textColor,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -254,9 +406,9 @@ internal fun CustomExpandedComponents(
                             val accent = if (media.albumArt != null) media.dominantColor else MaterialTheme.colorScheme.primary
                             if (source == CustomIslandCondition.MUSIC) {
                                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                    val spacing = if (style.material3ButtonGroup) 3.dp else 6.dp
-                                    val skipWidth = minOf(48.dp, (maxWidth - spacing * 2).coerceAtLeast(0.dp) / 3)
-                                    val playWidth = minOf(60.dp, (maxWidth - spacing * 2 - skipWidth * 2).coerceAtLeast(0.dp))
+                                    val spacing = customButtonSpacing(style)
+                                    val skipWidth = minOf(customSkipWidth, (maxWidth - spacing * 2).coerceAtLeast(0.dp) / 3)
+                                    val playWidth = minOf(customPlayWidth, (maxWidth - spacing * 2 - skipWidth * 2).coerceAtLeast(0.dp))
                                     ExpandedPlaybackControlsRow(
                                         isPlaying = media.isPlaying,
                                         accentColor = accent,
@@ -276,36 +428,53 @@ internal fun CustomExpandedComponents(
                                     )
                                 }
                             } else {
-                                val visuals = resolvePlaybackButtonVisuals(style, accent)
+                                val materialPrimary = MaterialTheme.colorScheme.primary
+                                val appColor = rememberCustomIslandDominantColor(island, sources).first ?: materialPrimary
+                                val actionVisuals = resolveActionButtonVisuals(
+                                    style = style,
+                                    materialYouPrimary = materialPrimary,
+                                    appColor = appColor,
+                                    defaultSpacing = 6.dp,
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), enabled = interactive),
-                                    horizontalArrangement = Arrangement.spacedBy(if (style.material3ButtonGroup) 3.dp else 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(actionVisuals.spacing),
                                 ) {
-                                    actions.forEachIndexed { index, action ->
-                                        val shape = when {
-                                            actions.size == 1 -> RoundedCornerShape(visuals.outerRadius)
-                                            index == 0 -> visuals.prevShape
-                                            index == actions.lastIndex -> visuals.nextShape
-                                            style.material3ButtonGroup -> visuals.playShape
-                                            else -> RoundedCornerShape(visuals.outerRadius)
+                                    if (actions.isNotEmpty()) {
+                                        actions.forEachIndexed { index, action ->
+                                            Surface(
+                                                enabled = interactive,
+                                                shape = actionVisuals.shapeFor(index, actions.size),
+                                                color = actionVisuals.containerColor,
+                                                onClick = {
+                                                    island.performCurrentNotificationAction(sources.notificationKey, action)
+                                                },
+                                            ) {
+                                                Text(
+                                                    action.title,
+                                                    modifier = Modifier.padding(horizontal = customActionPadding, vertical = 10.dp),
+                                                    color = actionVisuals.contentColor,
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
-                                        Surface(
-                                            enabled = interactive,
-                                            shape = shape,
-                                            color = visuals.skipBgColor,
-                                            onClick = {
-                                                island.performCurrentNotificationAction(sources.notificationKey, action)
-                                            },
-                                        ) {
-                                            Text(
-                                                action.title,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                color = Color.White,
-                                                maxLines = 1,
-                                            )
+                                    } else if (preview) {
+                                        previewActionLabels.forEachIndexed { index, label ->
+                                            Surface(
+                                                enabled = false,
+                                                shape = actionVisuals.shapeFor(index, previewActionLabels.size),
+                                                color = actionVisuals.containerColor,
+                                                onClick = {},
+                                            ) {
+                                                Text(
+                                                    label,
+                                                    modifier = Modifier.padding(horizontal = customActionPadding, vertical = 10.dp),
+                                                    color = actionVisuals.contentColor,
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
                                     }
-                                    if (actions.isEmpty() && preview) Text("Activity buttons", color = Color.White)
                                 }
                             }
                         }
@@ -376,7 +545,7 @@ private fun CustomNotificationContentView(
                 if (!interactive) disableRemoteViewInteraction(inflated)
             }
         },
-        modifier = modifier.clip(RoundedCornerShape(12.dp)),
+        modifier = modifier.clipToBounds(),
     )
 }
 
