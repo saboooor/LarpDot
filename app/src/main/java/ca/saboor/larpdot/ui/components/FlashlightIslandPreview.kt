@@ -105,8 +105,6 @@ fun FlashlightIslandPreview(
     val expandedCornerRadiusDp = expandedIslandCornerRadius(
         preferredRadius = cornerRadius,
         displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-        displayWidth = screenWidthDp.value,
-        cardWidth = previewCardWidth.value,
     ).dp.coerceAtMost(minOf(previewCardWidth, previewCardHeight) / 2f)
     val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled, cutoutMode, cutoutDiameterDp)
 

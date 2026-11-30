@@ -63,6 +63,7 @@ import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.SectionHeader
+import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
 import ca.saboor.larpdot.ui.overlay.BackdropBlurStatus
 import ca.saboor.larpdot.ui.overlay.attachedIslandShape
 import ca.saboor.larpdot.ui.overlay.drawAttachedIsland
@@ -84,6 +85,7 @@ fun AppearanceScreen(
     val smallerBubblesMode by OverlayPreferences.smallerBubblesModeFlow.collectAsState()
     val islandSpacingDp by OverlayPreferences.islandSpacingDpFlow.collectAsState()
     val cutoutMode by OverlayPreferences.islandCutoutModeFlow.collectAsState()
+    val attachSecondaryBubbles by OverlayPreferences.attachSecondaryBubblesFlow.collectAsState()
     val compactCornerRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
     val configuration = LocalConfiguration.current
     val cutout = remember(context, configuration) { CutoutDetector.detect(context) }
@@ -169,6 +171,13 @@ fun AppearanceScreen(
                 if (cutoutMode == IslandCutoutMode.AUTO) {
                     Text("Detected ${resolvedMode.label.lowercase()} shape", style = MaterialTheme.typography.bodySmall)
                 }
+                if (resolvedMode.attachesToEdge) {
+                    LarpSwitchRow(
+                        title = "Attach secondary bubbles",
+                        checked = attachSecondaryBubbles,
+                        onCheckedChange = { OverlayPreferences.setAttachSecondaryBubbles(context, it) },
+                    )
+                }
                 val previewDepth = compactDepth.coerceAtMost(56f).dp
                 Box(
                     Modifier.fillMaxWidth().height(previewDepth + 12.dp)
@@ -204,11 +213,9 @@ fun AppearanceScreen(
                         title = "Automatic expanded corner radius",
                         checked = cornerRadius < 0f,
                         onCheckedChange = { automatic ->
-                            val manualRadius = (cutout.displayCornerRadiusPx / density.density - 16f).coerceIn(0f, 100f)
-                            OverlayPreferences.setIslandCornerRadius(
-                                context,
-                                if (automatic) OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS else manualRadius,
-                            )
+                            val autoRadius = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS
+                            val manualRadius = expandedIslandCornerRadius(autoRadius, cutout.displayCornerRadiusPx / density.density)
+                            OverlayPreferences.setIslandCornerRadius(context, if (automatic) autoRadius else manualRadius)
                         },
                     )
                     if (cornerRadius >= 0f) {

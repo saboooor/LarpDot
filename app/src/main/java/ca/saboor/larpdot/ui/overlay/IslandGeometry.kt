@@ -16,6 +16,7 @@ internal data class CompactIslandFrame(
     val announcing: Boolean = false,
     val isMiniPill: Boolean = false,
     val smallerSecondary: Boolean = false,
+    val isSecondary: Boolean = false,
     val cutoutSpanDp: Float? = null,
     val cornerRadiusDp: Float? = null,
 ) {
@@ -220,8 +221,10 @@ fun islandCameraGeometry(radiusPx: Float, density: Float): IslandCameraGeometry 
 /** Expanded panels share the same camera-side placement regardless of their content size. */
 data class IslandPanelPlacement(val offsetX: Float, val top: Float)
 
+internal const val MIN_EXPANDED_SIDE_PADDING_DP = 14f
+
 fun islandSideMargin(cameraX: Float, screenWidth: Float, cameraRadius: Float): Float =
-    (minOf(cameraX, screenWidth - cameraX) + cameraRadius + 8f).coerceAtLeast(14f)
+    (minOf(cameraX, screenWidth - cameraX) + cameraRadius + 8f).coerceAtLeast(MIN_EXPANDED_SIDE_PADDING_DP)
 
 fun islandPanelPlacement(
     screenWidth: Float,
@@ -244,17 +247,9 @@ fun islandPanelPlacement(
     return IslandPanelPlacement(if (cameraX < screenWidth / 2f) -offset else offset, top)
 }
 
-internal fun expandedIslandCornerRadius(
-    preferredRadius: Float,
-    displayRadius: Float,
-    displayWidth: Float,
-    cardWidth: Float,
-    offsetX: Float = 0f,
-): Float {
-    if (preferredRadius >= 0f) return preferredRadius
-    val edgePadding = ((displayWidth - cardWidth) / 2f - kotlin.math.abs(offsetX)).coerceAtLeast(0f)
-    return (displayRadius - edgePadding).coerceAtLeast(0f)
-}
+internal fun expandedIslandCornerRadius(preferredRadius: Float, displayRadius: Float): Float =
+    if (preferredRadius >= 0f) preferredRadius
+    else (displayRadius - MIN_EXPANDED_SIDE_PADDING_DP).coerceAtLeast(0f)
 
 /** Only expansion reveals transparency; spring overshoot must never change the alpha range. */
 internal fun islandBackgroundAlpha(expandedOpacity: Float, expansion: Float): Float =

@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -267,6 +268,8 @@ internal fun CompactIslandOverlay(
     val cutoutDiameterDp = cameraGeometry.diameter.dp
     val compactPillThickness = cameraGeometry.thickness.dp
     val cutoutMode = islandCutoutMode(cutoutInfo)
+    val attachSecondaryBubbles by OverlayPreferences.attachSecondaryBubblesFlow.collectAsState()
+    val secondaryBubblesAttached = cutoutMode.attachesToEdge && attachSecondaryBubbles
     val cornerRadiusSetting by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
     val hardwareBounds = cutoutInfo.boundingRect.takeIf { cutoutMode.attachesToEdge }
     val cutoutSpan = hardwareBounds?.let {
@@ -862,7 +865,7 @@ internal fun CompactIslandOverlay(
             onFeedback = { hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress) },
         )
 
-    val mainPill = @Composable { edgeExtension: Dp ->
+    val mainPill = @Composable { edgeExtension: Dp, shoulderLimit: Dp ->
         val notchShape = if (cutoutMode.attachesToEdge) {
             with(density) {
                 attachedIslandShape(
@@ -870,6 +873,7 @@ internal fun CompactIslandOverlay(
                     extensionPx = edgeExtension.toPx(),
                     radiusPx = currentCornerRadius.toPx(),
                     teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
+                    shoulderLimitPx = if (shoulderLimit == Dp.Unspecified) Float.POSITIVE_INFINITY else shoulderLimit.toPx(),
                 )
             }
         } else null
@@ -1093,6 +1097,8 @@ internal fun CompactIslandOverlay(
         slideFromLeading: Boolean,
         isActive: Boolean,
         isMiniPill: Boolean,
+        edgeExtension: Dp,
+        shoulderLimit: Dp,
     ) {
         if (fullWidth <= 0.5.dp && fullHeight <= 0.5.dp) return
 
@@ -1131,6 +1137,17 @@ internal fun CompactIslandOverlay(
         val effectiveAlpha = if (hiddenSecondarySlot == type) 0f else bubbleAlpha
         val bubbleCornerRadius = minOf(fullWidth, fullHeight) / 2f
         val bubbleShape = RoundedCornerShape(bubbleCornerRadius)
+        val attachedBubbleShape = if (secondaryBubblesAttached) {
+            with(density) {
+                attachedIslandShape(
+                    edge = cutoutInfo.edge,
+                    extensionPx = edgeExtension.toPx(),
+                    radiusPx = bubbleCornerRadius.toPx(),
+                    teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
+                    shoulderLimitPx = shoulderLimit.toPx() * reveal.coerceIn(0f, 1f),
+                )
+            }
+        } else null
         val canShowMiniPill = secondaryItemWidthDp(
             type = type.type,
             thicknessDp = secondaryDotSize.value,
@@ -1191,6 +1208,7 @@ internal fun CompactIslandOverlay(
                         bounds = it.boundsInRoot(),
                         isMiniPill = isMiniPill,
                         smallerSecondary = smallerBubbles,
+                        isSecondary = true,
                     )
                     if (isActive) {
                         secondaryFrames[type] = frame
@@ -1210,14 +1228,34 @@ internal fun CompactIslandOverlay(
                     }
                     translationX = statusArrivalOffset + if (isLandscape) 0f else slideOffsetPx
                     translationY = if (isLandscape) slideOffsetPx else 0f
+                    if (attachedBubbleShape != null) {
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                        // Scale perpendicular to the display edge around that edge, including the cap.
+                        val pivotX = transformOrigin.pivotFractionX
+                        val pivotY = transformOrigin.pivotFractionY
+                        val extension = edgeExtension.toPx()
+                        transformOrigin = when (cutoutInfo.edge) {
+                            CutoutEdge.TOP -> TransformOrigin(pivotX, -extension / size.height.coerceAtLeast(1f))
+                            CutoutEdge.BOTTOM -> TransformOrigin(pivotX, 1f + extension / size.height.coerceAtLeast(1f))
+                            CutoutEdge.LEFT -> TransformOrigin(-extension / size.width.coerceAtLeast(1f), pivotY)
+                            CutoutEdge.RIGHT -> TransformOrigin(1f + extension / size.width.coerceAtLeast(1f), pivotY)
+                        }
+                    }
                     alpha = effectiveAlpha
                     clip = false
                     shape = bubbleShape
                 }
-                .islandOutline(bubbleShape, bubbleCornerRadius, bubbleAlpha * outlineVisibility, enabled = !cutoutMode.attachesToEdge && outlineVisibility > 0.001f)
-                .shadow(4.dp * bubbleAlpha, bubbleShape, clip = false)
-                .clip(bubbleShape)
-                .background(CompactIslandBackgroundColor),
+                .then(
+                    if (attachedBubbleShape != null) {
+                        Modifier.drawAttachedIsland(attachedBubbleShape, CompactIslandBackgroundColor)
+                    } else {
+                        Modifier
+                            .islandOutline(bubbleShape, bubbleCornerRadius, bubbleAlpha * outlineVisibility, enabled = !cutoutMode.attachesToEdge && outlineVisibility > 0.001f)
+                            .shadow(4.dp * bubbleAlpha, bubbleShape, clip = false)
+                            .clip(bubbleShape)
+                            .background(CompactIslandBackgroundColor)
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val extent = if (isLandscape) fullHeight else fullWidth
@@ -1260,6 +1298,12 @@ internal fun CompactIslandOverlay(
             CutoutEdge.LEFT -> pillStartOffset
             CutoutEdge.RIGHT -> maxWidth - pillStartOffset - currentWidth
         }.coerceAtLeast(0.dp)
+        val mainDepth = if (isLandscape) currentWidth else currentHeight
+        val secondaryEdgeExtension = (edgeExtension + (mainDepth - secondaryDotSize) / 2f).coerceAtLeast(0.dp)
+        val shoulderLimit = ((gapDp - 1.dp) / 2f).coerceAtLeast(0.dp)
+        val mainShoulderLimit = if (secondaryBubblesAttached && (leftAnimatedSlots.isNotEmpty() || rightAnimatedSlots.isNotEmpty())) {
+            shoulderLimit
+        } else Dp.Unspecified
         if (isLandscape) {
             val colTopOffset = pillTopOffsetDp - leftTotalOffset
 
@@ -1288,13 +1332,15 @@ internal fun CompactIslandOverlay(
                                 slideFromLeading = true,
                                 isActive = item.isActive,
                                 isMiniPill = isSlotMiniPill(item.slot),
+                                edgeExtension = secondaryEdgeExtension,
+                                shoulderLimit = shoulderLimit,
                             )
                         }
                         if (item.slotGap > 0.dp) Spacer(modifier = Modifier.height(item.slotGap))
                     }
                 }
                 Box(modifier = mainPillModifier.zIndex(1f)) {
-                    mainPill(edgeExtension)
+                    mainPill(edgeExtension, mainShoulderLimit)
                 }
                 rightAnimatedSlots.forEach { item ->
                     key("right_render", item.slot) {
@@ -1312,6 +1358,8 @@ internal fun CompactIslandOverlay(
                                 slideFromLeading = false,
                                 isActive = item.isActive,
                                 isMiniPill = isSlotMiniPill(item.slot),
+                                edgeExtension = secondaryEdgeExtension,
+                                shoulderLimit = shoulderLimit,
                             )
                         }
                     }
@@ -1342,13 +1390,15 @@ internal fun CompactIslandOverlay(
                                 slideFromLeading = true,
                                 isActive = item.isActive,
                                 isMiniPill = isSlotMiniPill(item.slot),
+                                edgeExtension = secondaryEdgeExtension,
+                                shoulderLimit = shoulderLimit,
                             )
                         }
                         if (item.slotGap > 0.dp) Spacer(modifier = Modifier.width(item.slotGap))
                     }
                 }
                 Box(modifier = mainPillModifier.zIndex(1f)) {
-                    mainPill(edgeExtension)
+                    mainPill(edgeExtension, mainShoulderLimit)
                 }
                 rightAnimatedSlots.forEach { item ->
                     key("right_render", item.slot) {
@@ -1366,6 +1416,8 @@ internal fun CompactIslandOverlay(
                                 slideFromLeading = false,
                                 isActive = item.isActive,
                                 isMiniPill = isSlotMiniPill(item.slot),
+                                edgeExtension = secondaryEdgeExtension,
+                                shoulderLimit = shoulderLimit,
                             )
                         }
                     }

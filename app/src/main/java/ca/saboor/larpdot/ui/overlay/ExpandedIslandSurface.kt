@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
@@ -253,6 +254,10 @@ internal fun IslandSurfaceOverlay(
     val cutoutCenterYDp = with(density) { cutoutInfo.centerY.toDp() }
     val cutoutMode = islandCutoutMode(cutoutInfo)
     val attachedEdge = cutoutInfo.edge.takeIf { cutoutMode.attachesToEdge }
+    val attachSecondaryBubbles by OverlayPreferences.attachSecondaryBubblesFlow.collectAsState()
+    val secondaryShell = if (isExpanded) fromTinyDot else returnFrame?.isSecondary ?: fromTinyDot
+    val attachment = if (secondaryShell && !attachSecondaryBubbles) motionFraction(expansion, 0f, 0.55f) else 1f
+    val surfaceEdge = attachedEdge.takeIf { attachment > 0f }
     val notchBounds = cutoutInfo.boundingRect.takeIf { cutoutMode.attachesToEdge && !isLandscape }
     val cutoutDepth = notchBounds?.let { with(density) { it.height().toDp() } }
         ?.coerceAtLeast(cutoutDiameterDp) ?: cutoutDiameterDp
@@ -289,7 +294,7 @@ internal fun IslandSurfaceOverlay(
     val cutoutCenterXDp = with(density) { cutoutInfo.centerX.toDp() }
     val horizontalMarginDp = if (isLandscape) {
         islandSideMargin(cutoutCenterXDp.value, drawWindowWidthDp.value, cutoutDiameterDp.value / 2f).dp
-    } else topMarginDp.coerceAtLeast(14.dp)
+    } else topMarginDp.coerceAtLeast(MIN_EXPANDED_SIDE_PADDING_DP.dp)
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val flashlightExpandedStyle by OverlayPreferences.flashlightExpandedStyleFlow.collectAsState()
     val wideFlashlight = flashlightExpandedStyle == OverlayPreferences.FlashlightExpandedStyle.SLIDER
@@ -314,8 +319,11 @@ internal fun IslandSurfaceOverlay(
         drawWindowWidthDp = drawWindowWidthDp,
         isLandscape = isLandscape,
     )
-    val customWidthLimit = (if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp else screenWidthDp - 28.dp)
-        .coerceAtLeast(1.dp)
+    val minimumSidePadding = MIN_EXPANDED_SIDE_PADDING_DP.dp
+    val customWidthLimit = (
+        if (isLandscape) drawWindowWidthDp - horizontalMarginDp - minimumSidePadding
+        else screenWidthDp - minimumSidePadding * 2
+    ).coerceAtLeast(1.dp)
     val customWidths = customIsland?.takeIf { expandedType == IslandType.CUSTOM }?.let { island ->
         rememberCustomExpandedWidths(island, customWidthLimit, cutoutDiameterDp)
     }
@@ -397,9 +405,6 @@ internal fun IslandSurfaceOverlay(
     val expandedCornerRadiusDp = expandedIslandCornerRadius(
         preferredRadius = cornerRadius,
         displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-        displayWidth = drawWindowWidthDp.value,
-        cardWidth = expandedWidth.value,
-        offsetX = panelPlacement.offsetX,
     ).dp.coerceAtMost(minOf(expandedWidth, expandedHeight) / 2f)
     val expandedOffsetX = panelPlacement.offsetX.dp
     val expandedOffsetY = panelPlacement.top.dp
@@ -419,6 +424,11 @@ internal fun IslandSurfaceOverlay(
     }
     val currentOffsetX = androidx.compose.ui.unit.lerp(startOffsetX, expandedOffsetX, expansion)
     val currentOffsetY = androidx.compose.ui.unit.lerp(startOffsetY, expandedOffsetY, expansion)
+    val topAttached = surfaceEdge == CutoutEdge.TOP
+    val cameraCoverInContent = expandedType == IslandType.MEDIA || expandedType == IslandType.CUSTOM
+    val anchorExpandedContent = topAttached && cameraCoverInContent
+    val surfaceTop = if (topAttached) currentOffsetY * (1f - attachment) else currentOffsetY
+    val surfaceHeight = if (topAttached) (currentHeight + currentOffsetY - surfaceTop).coerceAtLeast(0.dp) else currentHeight
     val currentCornerRadius = androidx.compose.ui.unit.lerp(startCorner, expandedCornerRadiusDp, expansion)
     val blurEnabled by OverlayPreferences.backdropBlurEnabled.collectAsState()
     val useRoundedCorners = !squircleEnabled || blurEnabled
@@ -427,26 +437,30 @@ internal fun IslandSurfaceOverlay(
     val blurReveal = motionFraction(expansion, 0.12f, 0.88f)
     val useBackdropBlur = blurAvailable && blurReveal > 0f
     val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
-    val containerShape = if (attachedEdge != null) {
+    val containerShape = if (surfaceEdge != null) {
         val left = (drawWindowWidthDp - currentWidth) / 2f + currentOffsetX
-        val edgeGap = when (attachedEdge) {
-            CutoutEdge.TOP -> currentOffsetY
+        val edgeGap = when (surfaceEdge) {
+            CutoutEdge.TOP -> 0.dp
             CutoutEdge.BOTTOM -> placementHeight - currentOffsetY - currentHeight
             CutoutEdge.LEFT -> left
             CutoutEdge.RIGHT -> drawWindowWidthDp - left - currentWidth
         }.coerceAtLeast(0.dp)
-        val extension = if (fromTinyDot) edgeGap * expansion.coerceIn(0f, 1f) else edgeGap
         with(density) {
             attachedIslandShape(
-                edge = attachedEdge,
-                extensionPx = extension.toPx(),
+                edge = surfaceEdge,
+                extensionPx = edgeGap.toPx(),
                 radiusPx = currentCornerRadius.toPx(),
                 teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
                 compactDepthPx = cutoutDepth.toPx(),
                 compactRadiusPx = compactRadius.dp.toPx(),
+                shoulderLimitPx = if (topAttached) {
+                    val sideSpace = minOf(left, drawWindowWidthDp - left - currentWidth)
+                    (sideSpace - 2.dp).toPx().coerceAtLeast(0f)
+                } else Float.POSITIVE_INFINITY,
+                attachment = attachment,
             )
         }
-    } else if (useRoundedCorners) {
+    } else if (useRoundedCorners || attachedEdge != null) {
         RoundedCornerShape(currentCornerRadius)
     } else squircleShape(
         radiusPx = with(density) { currentCornerRadius.toPx() },
@@ -523,8 +537,8 @@ internal fun IslandSurfaceOverlay(
     ) {
         Box(
             modifier = Modifier
-                .absoluteOffset(x = currentOffsetX, y = currentOffsetY)
-                .size(width = currentWidth, height = currentHeight)
+                .absoluteOffset(x = currentOffsetX, y = surfaceTop)
+                .size(width = currentWidth, height = surfaceHeight)
                 .then(surfacePress.modifier)
                 .expandedIslandSwipeToCollapse(
                     identity = expandedType,
@@ -549,9 +563,9 @@ internal fun IslandSurfaceOverlay(
                     scaleX = shellScaleX * swipeScaleX * (1f - horizontalSqueeze)
                     val upwardTravel = startHeight.toPx() * upwardStretch
                     scaleY = shellScaleY + upwardTravel / size.height.coerceAtLeast(1f)
-                    translationY = if (attachedEdge == CutoutEdge.TOP) 0f else -upwardTravel / 2f
+                    translationY = if (topAttached) 0f else -upwardTravel / 2f
                     transformOrigin = when {
-                        attachedEdge == CutoutEdge.TOP -> TransformOrigin(
+                        topAttached -> TransformOrigin(
                             pivotFractionX = when {
                                 stretch > 0.01f -> 0f
                                 stretch < -0.01f -> 1f
@@ -580,19 +594,33 @@ internal fun IslandSurfaceOverlay(
                 ),
         ) {
             if (useBackdropBlur) {
+                val blurCornerRadius = currentCornerRadius.coerceAtMost(minOf(currentWidth, surfaceHeight) / 2f)
                 IslandBackdropBlur(
                     radiusPx = with(density) { blurRadius.dp.toPx() } * blurReveal,
-                    cornerRadiusPx = if (attachedEdge == null) with(density) { currentCornerRadius.toPx() } else 0f,
+                    corners = backdropBlurCorners(with(density) { blurCornerRadius.toPx() }, surfaceEdge, attachment),
                     modifier = Modifier.matchParentSize().clip(containerShape),
                 )
             }
             Box(
                 Modifier.matchParentSize().then(
-                    if (attachedEdge != null) {
+                    if (surfaceEdge != null) {
                         Modifier.drawAttachedIsland(containerShape, backgroundColor.copy(alpha = backgroundAlpha))
                     } else Modifier.background(backgroundColor.copy(alpha = backgroundAlpha), containerShape),
                 ),
             )
+            if (topAttached && expandedAlpha > 0f) {
+                // Media and custom art draw their own cover over the body. Continue it over the shoulders.
+                CameraCover(
+                    style = cameraCoverStyle,
+                    centerX = cutoutCenterXDp - ((drawWindowWidthDp - currentWidth) / 2f + currentOffsetX),
+                    centerY = cutoutCenterYDp,
+                    diameter = cutoutDiameterDp,
+                    modifier = Modifier.matchParentSize(),
+                    attachedShape = containerShape,
+                    alpha = expandedAlpha,
+                    shouldersOnly = cameraCoverInContent,
+                )
+            }
             Box(
                 modifier = Modifier.fillMaxSize().then(
                     if (clipToMorphShape) Modifier.clip(containerShape) else Modifier.clipToBounds(),
@@ -615,8 +643,9 @@ internal fun IslandSurfaceOverlay(
                 val keepCompactElements = elementMotions.isNotEmpty() && (!isExpanded || expansion < 1f)
                 val keepExpandedElements = elementMotions.isNotEmpty() && (isExpanded || expansion > 0f)
                 if (compactAlpha > 0.01f || (artworkMotion != null && !isExpanded) || keepCompactElements) {
+                    val compactPosition = if (topAttached) Modifier.absoluteOffset(y = (currentOffsetY - surfaceTop) / 2f) else Modifier
                     Box(
-                        modifier = Modifier
+                        modifier = compactPosition
                             .requiredSize(startWidth, startHeight)
                             .graphicsLayer {
                                 // Keep shared elements recordable even when their host has faded.
@@ -672,19 +701,29 @@ internal fun IslandSurfaceOverlay(
                             .wrapContentHeight(unbounded = true)
                             .heightIn(max = if (expandedType == IslandType.CUSTOM) maxCustomHeight else maxMediaHeight)
                     } else Modifier.requiredSize(expandedWidth, expandedHeight)
+                    val expandedPosition = when {
+                        anchorExpandedContent -> Modifier.align(Alignment.TopCenter)
+                            .wrapContentSize(Alignment.TopCenter, unbounded = true)
+                        topAttached -> Modifier.absoluteOffset(y = (currentOffsetY - surfaceTop) / 2f)
+                        else -> Modifier
+                    }
                     Box(
-                        modifier = expandedContentSize
+                        modifier = expandedPosition.then(expandedContentSize)
                             .graphicsLayer {
                                 alpha = if (elementMotions.any { it.isMoving }) expandedAlpha.coerceAtLeast(0.01f) else expandedAlpha
                                 renderEffect = contentBlur.motionBlur(1f - expandedAlpha)
                                 scaleX = expandedContentScale
                                 scaleY = expandedContentScale
-                                translationY = with(density) { expandedContentOffsetY.toPx() }
+                                if (anchorExpandedContent) {
+                                    transformOrigin = TransformOrigin(0.5f, 0f)
+                                } else {
+                                    translationY = with(density) { expandedContentOffsetY.toPx() }
+                                }
                             }
                             .artworkContainer(artworkMotion?.expanded)
                             .elementMotionContainer(elementMotions.map { it.expanded }),
                     ) {
-                        if (expandedType != IslandType.MEDIA && expandedType != IslandType.CUSTOM) CameraCover(
+                        if (!topAttached && !cameraCoverInContent) CameraCover(
                             style = cameraCoverStyle,
                             centerX = cutoutCenterXDp - ((drawWindowWidthDp - expandedWidth) / 2f + expandedOffsetX),
                             centerY = cutoutCenterYDp - panelPlacement.top.dp,

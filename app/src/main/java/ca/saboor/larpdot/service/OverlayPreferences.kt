@@ -532,6 +532,7 @@ object OverlayPreferences {
         "island_cutout_mode", IslandCutoutMode.AUTO,
         parse = { saved -> IslandCutoutMode.entries.firstOrNull { it.name == saved } ?: IslandCutoutMode.AUTO },
     )
+    private val attachSecondaryBubblesPref = BooleanPref("attach_secondary_bubbles", false)
     private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, 36f)
     private val islandCornerRadiusPref = FloatPref("island_corner_radius", AUTO_ISLAND_CORNER_RADIUS, AUTO_ISLAND_CORNER_RADIUS, 100f)
     private val islandSquircleEnabledPref = BooleanPref("island_squircle_enabled", true)
@@ -605,6 +606,7 @@ object OverlayPreferences {
     val backdropBlurRadius: StateFlow<Float> = backdropBlurRadiusPref.flow
     val minimizedMaxWidthPercent: StateFlow<Float> = minimizedMaxWidthPercentPref.flow
     val islandCutoutModeFlow: StateFlow<IslandCutoutMode> = islandCutoutModePref.flow
+    val attachSecondaryBubblesFlow: StateFlow<Boolean> = attachSecondaryBubblesPref.flow
     val compactCornerRadiusFlow: StateFlow<Float> = compactCornerRadiusPref.flow
     val islandCornerRadius: StateFlow<Float> = islandCornerRadiusPref.flow
     val islandSquircleEnabled: StateFlow<Boolean> = islandSquircleEnabledPref.flow
@@ -653,6 +655,7 @@ object OverlayPreferences {
         val prefs = getPrefs(context)
         minimizedMaxWidthPercentPref.reload(prefs)
         islandCutoutModePref.reload(prefs)
+        attachSecondaryBubblesPref.reload(prefs)
         compactCornerRadiusPref.reload(prefs)
         islandCornerRadiusPref.reload(prefs)
         islandSquircleEnabledPref.reload(prefs)
@@ -950,6 +953,7 @@ object OverlayPreferences {
 
     fun setMinimizedMaxWidthPercent(context: Context, value: Float) = minimizedMaxWidthPercentPref.set(getPrefs(context), value)
     fun setIslandCutoutMode(context: Context, mode: IslandCutoutMode) = islandCutoutModePref.set(getPrefs(context), mode)
+    fun setAttachSecondaryBubbles(context: Context, enabled: Boolean) = attachSecondaryBubblesPref.set(getPrefs(context), enabled)
     fun setCompactCornerRadius(context: Context, radius: Float) = compactCornerRadiusPref.set(getPrefs(context), radius)
     fun setIslandCornerRadius(context: Context, value: Float) = islandCornerRadiusPref.set(getPrefs(context), value)
     fun setIslandSquircleEnabled(context: Context, enabled: Boolean) = islandSquircleEnabledPref.set(getPrefs(context), enabled)

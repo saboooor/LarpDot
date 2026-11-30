@@ -14,12 +14,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IslandGeometryTest {
-    @Test fun automaticExpandedRadiusSubtractsPaddingToTheNearestSide() {
+    @Test fun backdropBlurRoundsOnlyTheInwardCornersOfAnAttachedIsland() {
+        assertEquals(BackdropBlurCorners(0f, 0f, 20f, 20f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.TOP))
+        assertEquals(BackdropBlurCorners(10f, 10f, 20f, 20f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.TOP, 0.5f))
+        assertEquals(BackdropBlurCorners(20f, 20f, 0f, 0f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.BOTTOM))
+        assertEquals(BackdropBlurCorners(0f, 20f, 0f, 20f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.LEFT))
+        assertEquals(BackdropBlurCorners(20f, 0f, 20f, 0f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.RIGHT))
+        assertEquals(BackdropBlurCorners(20f, 20f, 20f, 20f), backdropBlurCorners(20f, null))
+    }
+
+    @Test fun automaticExpandedRadiusSubtractsTheFixedMinimumSidePadding() {
         val automatic = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS
-        assertEquals(22f, expandedIslandCornerRadius(automatic, 38f, 400f, 368f), 0f)
-        assertEquals(24f, expandedIslandCornerRadius(automatic, 38f, 800f, 400f, -186f), 0f)
-        assertEquals(0f, expandedIslandCornerRadius(automatic, 38f, 400f, 220f), 0f)
-        assertEquals(42f, expandedIslandCornerRadius(42f, 38f, 400f, 220f), 0f)
+        assertEquals(24f, expandedIslandCornerRadius(automatic, 38f), 0f)
+        assertEquals(0f, expandedIslandCornerRadius(automatic, 12f), 0f)
+        assertEquals(42f, expandedIslandCornerRadius(42f, 38f), 0f)
     }
 
     @Test fun attachedExpandedPanelsUseTheDisplayEdgeAndClearAnUpsideDownCutout() {

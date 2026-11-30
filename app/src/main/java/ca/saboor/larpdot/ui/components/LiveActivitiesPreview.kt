@@ -275,8 +275,6 @@ fun LiveActivitiesPreview(
     val expandedCornerRadiusDp = expandedIslandCornerRadius(
         preferredRadius = cornerRadius,
         displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-        displayWidth = screenWidthDp.value,
-        cardWidth = animatedCardWidth.value,
     ).dp.coerceAtMost(minOf(animatedCardWidth, animatedCardHeight) / 2f)
     val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled, cutoutMode, cutoutDiameterDp)
 

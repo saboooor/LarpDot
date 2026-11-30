@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import ca.saboor.larpdot.cutout.CutoutEdge
 import java.lang.reflect.Method
 import java.util.function.Consumer
 import org.lsposed.hiddenapibypass.HiddenApiBypass
@@ -53,6 +54,25 @@ private object BackdropBlurApi {
             Log.w("IslandBackdropBlur", "Backdrop blur method lookup failed; system support does not imply app API access", it)
         }.getOrNull()
     }
+
+    val setIndividualCorners: Method? by lazy {
+        val drawable = methods?.get(3)?.declaringClass ?: return@lazy null
+        val float = Float::class.javaPrimitiveType!!
+        runCatching { method(drawable, "setCornerRadius", float, float, float, float) }.getOrNull()
+    }
+}
+
+internal data class BackdropBlurCorners(val topLeft: Float, val topRight: Float, val bottomLeft: Float, val bottomRight: Float)
+
+internal fun backdropBlurCorners(radius: Float, attachedEdge: CutoutEdge?, attachment: Float = 1f): BackdropBlurCorners {
+    val outerRadius = radius * (1f - attachment)
+    return when (attachedEdge) {
+        CutoutEdge.TOP -> BackdropBlurCorners(outerRadius, outerRadius, radius, radius)
+        CutoutEdge.BOTTOM -> BackdropBlurCorners(radius, radius, outerRadius, outerRadius)
+        CutoutEdge.LEFT -> BackdropBlurCorners(outerRadius, radius, outerRadius, radius)
+        CutoutEdge.RIGHT -> BackdropBlurCorners(radius, outerRadius, radius, outerRadius)
+        null -> BackdropBlurCorners(radius, radius, radius, radius)
+    }
 }
 
 @Composable
@@ -88,17 +108,17 @@ private class IslandBlurView(context: Context) : View(context) {
     private var drawable: Drawable? = null
     private var failed = false
     private var radius = 0
-    private var corner = 0f
+    private var corners = backdropBlurCorners(0f, null)
     private var appliedRadius = -1
-    private var appliedCorner = -1f
+    private var appliedCorners: BackdropBlurCorners? = null
 
     init { setWillNotDraw(false) }
 
-    fun update(radiusPx: Float, cornerRadiusPx: Float) {
+    fun update(radiusPx: Float, cornerRadii: BackdropBlurCorners) {
         val roundedRadius = radiusPx.roundToInt()
-        if (radius == roundedRadius && corner == cornerRadiusPx) return
+        if (radius == roundedRadius && corners == cornerRadii) return
         radius = roundedRadius
-        corner = cornerRadiusPx
+        corners = cornerRadii
         applyBlur()
     }
 
@@ -114,9 +134,16 @@ private class IslandBlurView(context: Context) : View(context) {
                 api[2].invoke(d, radius)
                 appliedRadius = radius
             }
-            if (corner != appliedCorner) {
-                api[3].invoke(d, corner)
-                appliedCorner = corner
+            if (corners != appliedCorners) {
+                val (topLeft, topRight, bottomLeft, bottomRight) = corners
+                val maximum = maxOf(topLeft, topRight, bottomLeft, bottomRight)
+                val individual = BackdropBlurApi.setIndividualCorners
+                if (individual != null && corners != backdropBlurCorners(maximum, null)) {
+                    individual.invoke(d, topLeft, topRight, bottomLeft, bottomRight)
+                } else {
+                    api[3].invoke(d, maximum)
+                }
+                appliedCorners = corners
             }
             d.setBounds(0, 0, width, height)
             invalidate()
@@ -138,7 +165,7 @@ private class IslandBlurView(context: Context) : View(context) {
         }
         drawable = null
         appliedRadius = -1
-        appliedCorner = -1f
+        appliedCorners = null
         invalidate()
     }
 
@@ -150,11 +177,11 @@ private class IslandBlurView(context: Context) : View(context) {
 }
 
 @Composable
-internal fun IslandBackdropBlur(radiusPx: Float, cornerRadiusPx: Float, modifier: Modifier = Modifier) {
+internal fun IslandBackdropBlur(radiusPx: Float, corners: BackdropBlurCorners, modifier: Modifier = Modifier) {
     AndroidView(
         factory = { IslandBlurView(it) },
         modifier = modifier,
-        update = { it.update(radiusPx, cornerRadiusPx) },
+        update = { it.update(radiusPx, corners) },
         onRelease = { it.clearBlur() },
     )
 }

@@ -123,8 +123,6 @@ internal fun CustomIslandPreview(
         val radius = expandedIslandCornerRadius(
             preferredRadius = cornerRadius,
             displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-            displayWidth = maxWidth.value,
-            cardWidth = cardWidth.value,
         ).dp
         val cardShape = previewCardShape(radius, squircle, blur, cutoutMode, diameter)
         val outline = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent

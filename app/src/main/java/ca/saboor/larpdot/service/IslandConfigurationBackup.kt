@@ -19,6 +19,7 @@ data class IslandBackupConfig(
     val islandSpacingDp: Float = OverlayPreferences.DEFAULT_ISLAND_SPACING_DP,
     val minimizedMaxWidthPercent: Float = 72f,
     val islandCutoutMode: IslandCutoutMode = IslandCutoutMode.AUTO,
+    val attachSecondaryBubbles: Boolean = false,
     val compactCornerRadius: Float = 18f,
     val islandCornerRadius: Float = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS,
     val islandSquircleEnabled: Boolean = true,
@@ -174,6 +175,7 @@ object IslandConfigurationBackup {
         OverlayPreferences.setSmallerBubblesMode(context, config.smallerBubblesMode)
         OverlayPreferences.setIslandSpacingDp(context, config.islandSpacingDp)
         OverlayPreferences.setIslandCutoutMode(context, config.islandCutoutMode)
+        OverlayPreferences.setAttachSecondaryBubbles(context, config.attachSecondaryBubbles)
         OverlayPreferences.setCompactCornerRadius(context, config.compactCornerRadius)
         OverlayPreferences.setIslandCornerRadius(context, config.islandCornerRadius)
         OverlayPreferences.setIslandSquircleEnabled(context, config.islandSquircleEnabled)
@@ -266,6 +268,7 @@ object IslandConfigurationBackup {
             add("islandSpacingDp" to config.islandSpacingDp.toString())
             add("minimizedMaxWidthPercent" to config.minimizedMaxWidthPercent.toString())
             add("islandCutoutMode" to quote(config.islandCutoutMode.name))
+            add("attachSecondaryBubbles" to config.attachSecondaryBubbles.toString())
             add("compactCornerRadius" to config.compactCornerRadius.toString())
             add("islandCornerRadius" to config.islandCornerRadius.toString())
             add("islandSquircleEnabled" to config.islandSquircleEnabled.toString())
@@ -436,6 +439,7 @@ object IslandConfigurationBackup {
             minimizedMaxWidthPercent = (finiteFloat("minimizedMaxWidthPercent") ?: defaults.minimizedMaxWidthPercent).coerceIn(40f, 100f),
             islandCutoutMode = IslandCutoutMode.entries.firstOrNull { it.name == fields["islandCutoutMode"] }
                 ?: defaults.islandCutoutMode,
+            attachSecondaryBubbles = fields["attachSecondaryBubbles"]?.toBooleanStrictOrNull() ?: defaults.attachSecondaryBubbles,
             compactCornerRadius = (finiteFloat("compactCornerRadius") ?: defaults.compactCornerRadius).coerceIn(0f, 36f),
             islandCornerRadius = (finiteFloat("islandCornerRadius") ?: defaults.islandCornerRadius)
                 .coerceIn(OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS, 100f),
@@ -656,6 +660,7 @@ object IslandConfigurationBackup {
             islandSpacingDp = OverlayPreferences.getIslandSpacingDp(context),
             minimizedMaxWidthPercent = OverlayPreferences.minimizedMaxWidthPercent.value,
             islandCutoutMode = OverlayPreferences.islandCutoutModeFlow.value,
+            attachSecondaryBubbles = OverlayPreferences.attachSecondaryBubblesFlow.value,
             compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.value,
             islandCornerRadius = OverlayPreferences.islandCornerRadius.value,
             islandSquircleEnabled = OverlayPreferences.islandSquircleEnabled.value,
