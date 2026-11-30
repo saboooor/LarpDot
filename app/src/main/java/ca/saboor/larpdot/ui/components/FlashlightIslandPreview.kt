@@ -115,7 +115,8 @@ fun FlashlightIslandPreview(
         ) {
                 // The camera spans the full thickness; padding belongs to the wing content.
                 val compactHeight = cutoutDiameterDp
-                val compactCornerRadius = compactHeight / 2f
+                val compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
+        .coerceAtMost(compactHeight / 2f)
                 Surface(
                     modifier = Modifier
                         .width(compactWidth)

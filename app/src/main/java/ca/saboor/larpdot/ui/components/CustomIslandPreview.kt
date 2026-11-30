@@ -89,6 +89,7 @@ internal fun CustomIslandPreview(
     val density = LocalDensity.current
     val diameter = islandCameraGeometry(cutoutInfo.radiusPx, density.density).diameter.dp
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
+    val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
     val squircle by OverlayPreferences.islandSquircleEnabled.collectAsState()
     val blur by OverlayPreferences.backdropBlurEnabled.collectAsState()
     val backgroundColor = rememberExpandedIslandColor(IslandType.CUSTOM, custom = island)
@@ -114,7 +115,7 @@ internal fun CustomIslandPreview(
         val cardWidth = widths.card
         val fitContent = island.main.autoWidth
         val cameraTop = (with(density) { cutoutInfo.centerY.toDp() } - diameter / 2 - 14.dp).coerceAtLeast(0.dp)
-        val compactShape = RoundedCornerShape(diameter / 2)
+        val compactShape = RoundedCornerShape(compactRadius.dp.coerceAtMost(diameter / 2))
         val cardShape = previewCardShape(cornerRadius.dp, squircle, blur)
         val outline = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent
 

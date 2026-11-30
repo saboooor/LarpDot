@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.cutout.IslandCutoutMode
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -525,6 +526,11 @@ object OverlayPreferences {
     private val backdropBlurEnabledPref = BooleanPref("backdrop_blur_enabled", false)
     private val backdropBlurRadiusPref = FloatPref("backdrop_blur_radius", 40f, 5f, 120f)
     private val minimizedMaxWidthPercentPref = FloatPref("minimized_max_width_percent", 50f, 40f, 100f)
+    private val islandCutoutModePref = EnumPref(
+        "island_cutout_mode", IslandCutoutMode.AUTO,
+        parse = { saved -> IslandCutoutMode.entries.firstOrNull { it.name == saved } ?: IslandCutoutMode.AUTO },
+    )
+    private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, 36f)
     private val islandCornerRadiusPref = FloatPref("island_corner_radius", 60f, 0f, 100f)
     private val islandSquircleEnabledPref = BooleanPref("island_squircle_enabled", true)
 
@@ -596,6 +602,8 @@ object OverlayPreferences {
     val backdropBlurEnabled: StateFlow<Boolean> = backdropBlurEnabledPref.flow
     val backdropBlurRadius: StateFlow<Float> = backdropBlurRadiusPref.flow
     val minimizedMaxWidthPercent: StateFlow<Float> = minimizedMaxWidthPercentPref.flow
+    val islandCutoutModeFlow: StateFlow<IslandCutoutMode> = islandCutoutModePref.flow
+    val compactCornerRadiusFlow: StateFlow<Float> = compactCornerRadiusPref.flow
     val islandCornerRadius: StateFlow<Float> = islandCornerRadiusPref.flow
     val islandSquircleEnabled: StateFlow<Boolean> = islandSquircleEnabledPref.flow
 
@@ -642,6 +650,8 @@ object OverlayPreferences {
     fun loadIslandAppearance(context: Context) {
         val prefs = getPrefs(context)
         minimizedMaxWidthPercentPref.reload(prefs)
+        islandCutoutModePref.reload(prefs)
+        compactCornerRadiusPref.reload(prefs)
         islandCornerRadiusPref.reload(prefs)
         islandSquircleEnabledPref.reload(prefs)
         islandOutlineModePref.reload(prefs)
@@ -937,6 +947,8 @@ object OverlayPreferences {
     fun setPreviewAudioSource(context: Context, source: PreviewAudioSource) = previewAudioSourcePref.set(getPrefs(context), source)
 
     fun setMinimizedMaxWidthPercent(context: Context, value: Float) = minimizedMaxWidthPercentPref.set(getPrefs(context), value)
+    fun setIslandCutoutMode(context: Context, mode: IslandCutoutMode) = islandCutoutModePref.set(getPrefs(context), mode)
+    fun setCompactCornerRadius(context: Context, radius: Float) = compactCornerRadiusPref.set(getPrefs(context), radius)
     fun setIslandCornerRadius(context: Context, value: Float) = islandCornerRadiusPref.set(getPrefs(context), value)
     fun setIslandSquircleEnabled(context: Context, enabled: Boolean) = islandSquircleEnabledPref.set(getPrefs(context), enabled)
     fun setIslandBackgroundColorRgb(context: Context, rgb: Int) = islandBackgroundColorRgbPref.set(getPrefs(context), rgb and 0xFFFFFF)

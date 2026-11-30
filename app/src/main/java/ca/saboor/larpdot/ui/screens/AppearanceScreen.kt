@@ -7,16 +7,20 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,8 +37,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.cutout.CutoutDetector
+import ca.saboor.larpdot.cutout.CutoutEdge
+import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomIslandColor
 import ca.saboor.larpdot.service.DotAccessibilityService
@@ -53,6 +64,9 @@ import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.overlay.BackdropBlurStatus
+import ca.saboor.larpdot.ui.overlay.compactNotchShape
+import ca.saboor.larpdot.ui.overlay.drawCompactNotch
+import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurStatus
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -69,6 +83,18 @@ fun AppearanceScreen(
     val isAccessibilityConnected by DotAccessibilityService.isServiceConnected.collectAsState()
     val smallerBubblesMode by OverlayPreferences.smallerBubblesModeFlow.collectAsState()
     val islandSpacingDp by OverlayPreferences.islandSpacingDpFlow.collectAsState()
+    val cutoutMode by OverlayPreferences.islandCutoutModeFlow.collectAsState()
+    val compactCornerRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
+    val configuration = LocalConfiguration.current
+    val cutout = remember(context, configuration) { CutoutDetector.detect(context) }
+    val resolvedMode = if (cutoutMode == IslandCutoutMode.AUTO) cutout.detectedMode else cutoutMode
+    val density = LocalDensity.current
+    val hardwareDepth = cutout.boundingRect?.takeIf { resolvedMode.attachesToEdge }?.let { bounds ->
+        if (cutout.edge == CutoutEdge.LEFT || cutout.edge == CutoutEdge.RIGHT) bounds.width() else bounds.height()
+    } ?: 0
+    val compactDepth = maxOf(islandCameraGeometry(cutout.radiusPx, density.density).thickness, hardwareDepth / density.density)
+    val maxCompactRadius = (compactDepth / 2f).coerceAtMost(36f)
+    val visibleCompactRadius = compactCornerRadius.coerceAtMost(maxCompactRadius)
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
     val backgroundColorRgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
@@ -127,6 +153,50 @@ fun AppearanceScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        item {
+            SectionHeader(title = "Compact Island")
+            LarpCard {
+                LarpConnectedButtons(
+                    options = IslandCutoutMode.entries.map { mode ->
+                        LarpButtonOption(
+                            label = mode.label,
+                            checked = cutoutMode == mode,
+                            onCheckedChange = { OverlayPreferences.setIslandCutoutMode(context, mode) },
+                        )
+                    },
+                    maxButtonsPerRow = 2,
+                )
+                if (cutoutMode == IslandCutoutMode.AUTO) {
+                    Text("Detected ${resolvedMode.label.lowercase()} shape", style = MaterialTheme.typography.bodySmall)
+                }
+                val previewDepth = compactDepth.coerceAtMost(56f).dp
+                Box(
+                    Modifier.fillMaxWidth().height(previewDepth + 12.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh).clipToBounds(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    val previewColor = Color.Black
+                    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                    val previewShell = if (resolvedMode.attachesToEdge) {
+                        val shape = with(density) {
+                            compactNotchShape(CutoutEdge.TOP, 12.dp.toPx(), visibleCompactRadius.dp.toPx(), resolvedMode == IslandCutoutMode.TEARDROP)
+                        }
+                        Modifier.drawCompactNotch(shape, previewColor, outline, 0.75.dp)
+                    } else Modifier.background(previewColor, RoundedCornerShape(visibleCompactRadius.dp))
+                    Box(Modifier.width(if (resolvedMode == IslandCutoutMode.TEARDROP) 68.dp else 116.dp)
+                        .height(previewDepth).then(previewShell))
+                }
+                CutoutSliderRow(
+                    label = "Compact corner radius",
+                    value = visibleCompactRadius,
+                    valueRange = 0f..maxCompactRadius,
+                    unit = "dp",
+                    onValueChange = { OverlayPreferences.setCompactCornerRadius(context, it) },
+                    onNudge = { OverlayPreferences.setCompactCornerRadius(context, (visibleCompactRadius + it).coerceIn(0f, maxCompactRadius)) },
+                )
+            }
+        }
+
         item {
             SectionHeader(title = "Island Background")
             LarpCard {

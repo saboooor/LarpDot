@@ -251,6 +251,12 @@ class FeatureServicesTest {
         )
         assertEquals(swappedSides, IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(swappedSides)))
 
+        val notch = IslandBackupConfig(
+            islandCutoutMode = ca.saboor.larpdot.cutout.IslandCutoutMode.TEARDROP,
+            compactCornerRadius = 9f,
+        )
+        assertEquals(notch, IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(notch)))
+
         // Animation speed scaling clamps cleanly
         assertEquals(259, ca.saboor.larpdot.ui.theme.LarpMotion.scaleIslandDuration(360, OverlayPreferences.AnimationSpeed.SNAPPY.durationMultiplier))
         assertEquals(360, ca.saboor.larpdot.ui.theme.LarpMotion.scaleIslandDuration(360, OverlayPreferences.AnimationSpeed.DEFAULT.durationMultiplier))

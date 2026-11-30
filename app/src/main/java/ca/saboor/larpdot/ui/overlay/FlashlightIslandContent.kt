@@ -148,6 +148,7 @@ internal fun CompactFlashlightContent(
     highlightRadial: Boolean = false,
     iconAnchor: IslandElementAnchor? = null,
     progressAnchor: IslandElementAnchor? = null,
+    cutoutSpan: Dp = cutoutDiameterDp,
 ) {
     val accentColor = FlashlightWhite
     val highlightColor = MaterialTheme.colorScheme.primary
@@ -238,7 +239,7 @@ internal fun CompactFlashlightContent(
             ) {
                 RenderFlashlightWingContent(leftSide, leftIconAnchor, leftProgressAnchor)
             }
-            Spacer(modifier = Modifier.height(cutoutDiameterDp))
+            Spacer(modifier = Modifier.height(cutoutSpan))
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -282,7 +283,7 @@ internal fun CompactFlashlightContent(
                     RenderFlashlightWingContent(leftSide, leftIconAnchor, leftProgressAnchor)
                 }
             }
-            Spacer(modifier = Modifier.width(cutoutDiameterDp))
+            Spacer(modifier = Modifier.width(cutoutSpan))
             if (trailingWeight > 0.001f) {
                 Box(
                     modifier = Modifier

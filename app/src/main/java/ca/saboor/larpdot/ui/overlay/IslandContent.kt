@@ -26,6 +26,7 @@ internal fun IslandCompactContent(
     customAnnouncement: CompactAnnouncementText? = null,
     onExpand: () -> Unit = {},
     onFlashlightToggle: () -> Unit = {},
+    cutoutSpan: Dp = diameter,
 ) {
     when (model.type) {
         IslandType.CUSTOM -> if (customIsland != null) CustomIslandCompactContent(
@@ -36,24 +37,28 @@ internal fun IslandCompactContent(
             leftAnchor = iconAnchor,
             rightAnchor = progressAnchor,
             announcement = customAnnouncement,
+            cutoutSpan = cutoutSpan,
         )
         IslandType.MEDIA -> CompactIslandContent(
             mediaInfo = media, cutoutDiameterDp = diameter,
             showMinimizedTitle = showTitle, isSongAnnouncement = announcing,
             trailingWingFraction = trailingWingFraction, artworkAnchor = artworkAnchor,
             visualizerAnchor = visualizerAnchor,
+            cutoutSpan = cutoutSpan,
         )
         IslandType.FLASHLIGHT -> CompactFlashlightContent(
             cutoutDiameterDp = diameter, onExpand = onExpand,
             onFlashlightToggle = onFlashlightToggle, isLandscape = landscape,
             trailingWingFraction = trailingWingFraction, status = model.presentation.status,
             iconAnchor = iconAnchor, progressAnchor = progressAnchor,
+            cutoutSpan = cutoutSpan,
         )
         IslandType.NOTIFICATION_ACTIVITY -> if (activity != null) CompactNotificationActivityContent(
             activity = activity, cutoutDiameterDp = diameter, isLandscape = landscape,
             trailingWingFraction = trailingWingFraction,
             iconAnchor = iconAnchor, progressAnchor = progressAnchor,
             announcement = activityAnnouncement,
+            cutoutSpan = cutoutSpan,
         )
     }
 }

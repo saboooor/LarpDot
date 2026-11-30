@@ -10,6 +10,15 @@ import org.junit.Test
 class CutoutDetectorTest {
 
     @Test
+    fun classifiesEdgeCutoutsWithoutTreatingAReportedHoleAsANotch() {
+        assertEquals(IslandCutoutMode.ISLAND, classifyIslandCutout(52f, 96f, 96f, 76f, 76f))
+        assertEquals(IslandCutoutMode.ISLAND, classifyIslandCutout(0f, 109f, 200f))
+        assertEquals(IslandCutoutMode.NOTCH, classifyIslandCutout(0f, 360f, 90f))
+        assertEquals(IslandCutoutMode.NOTCH, classifyIslandCutout(0f, 360f, 90f, 350f, 285f))
+        assertEquals(IslandCutoutMode.TEARDROP, classifyIslandCutout(0f, 105f, 75f, 95f, 52f))
+    }
+
+    @Test
     fun applyManualCutoutConfigPreservesHardwareWhenDisabledAndOffsetsWhenEnabled() {
         val hw = CutoutInfo(
             centerX = 540f,

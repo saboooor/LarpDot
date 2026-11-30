@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.cutout.IslandCutoutMode
 import android.content.Context
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
@@ -17,6 +18,8 @@ data class IslandBackupConfig(
     val smallerBubblesMode: OverlayPreferences.SmallerBubblesMode = OverlayPreferences.SmallerBubblesMode.OFF,
     val islandSpacingDp: Float = OverlayPreferences.DEFAULT_ISLAND_SPACING_DP,
     val minimizedMaxWidthPercent: Float = 72f,
+    val islandCutoutMode: IslandCutoutMode = IslandCutoutMode.AUTO,
+    val compactCornerRadius: Float = 18f,
     val islandCornerRadius: Float = 36f,
     val islandSquircleEnabled: Boolean = true,
     val islandBackgroundColorRgb: Int = 0x000000,
@@ -170,6 +173,8 @@ object IslandConfigurationBackup {
         OverlayPreferences.setIslandOutlineMode(context, config.islandOutlineMode)
         OverlayPreferences.setSmallerBubblesMode(context, config.smallerBubblesMode)
         OverlayPreferences.setIslandSpacingDp(context, config.islandSpacingDp)
+        OverlayPreferences.setIslandCutoutMode(context, config.islandCutoutMode)
+        OverlayPreferences.setCompactCornerRadius(context, config.compactCornerRadius)
         OverlayPreferences.setIslandCornerRadius(context, config.islandCornerRadius)
         OverlayPreferences.setIslandSquircleEnabled(context, config.islandSquircleEnabled)
         OverlayPreferences.setIslandBackgroundColorRgb(context, config.islandBackgroundColorRgb)
@@ -260,6 +265,8 @@ object IslandConfigurationBackup {
             add("smallerBubblesMode" to quote(config.smallerBubblesMode.name))
             add("islandSpacingDp" to config.islandSpacingDp.toString())
             add("minimizedMaxWidthPercent" to config.minimizedMaxWidthPercent.toString())
+            add("islandCutoutMode" to quote(config.islandCutoutMode.name))
+            add("compactCornerRadius" to config.compactCornerRadius.toString())
             add("islandCornerRadius" to config.islandCornerRadius.toString())
             add("islandSquircleEnabled" to config.islandSquircleEnabled.toString())
             add("islandBackgroundColorRgb" to (config.islandBackgroundColorRgb and 0xFFFFFF).toString())
@@ -427,6 +434,9 @@ object IslandConfigurationBackup {
             smallerBubblesMode = enumOrDefault(fields["smallerBubblesMode"], defaults.smallerBubblesMode),
             islandSpacingDp = (finiteFloat("islandSpacingDp") ?: defaults.islandSpacingDp).coerceIn(0f, 24f),
             minimizedMaxWidthPercent = (finiteFloat("minimizedMaxWidthPercent") ?: defaults.minimizedMaxWidthPercent).coerceIn(40f, 100f),
+            islandCutoutMode = IslandCutoutMode.entries.firstOrNull { it.name == fields["islandCutoutMode"] }
+                ?: defaults.islandCutoutMode,
+            compactCornerRadius = (finiteFloat("compactCornerRadius") ?: defaults.compactCornerRadius).coerceIn(0f, 36f),
             islandCornerRadius = (finiteFloat("islandCornerRadius") ?: defaults.islandCornerRadius).coerceIn(0f, 100f),
             islandSquircleEnabled = fields["islandSquircleEnabled"]?.toBooleanStrictOrNull() ?: defaults.islandSquircleEnabled,
             islandBackgroundColorRgb = (fields["islandBackgroundColorRgb"]?.toIntOrNull() ?: defaults.islandBackgroundColorRgb).coerceIn(0x000000, 0xFFFFFF),
@@ -644,6 +654,8 @@ object IslandConfigurationBackup {
             smallerBubblesMode = OverlayPreferences.getSmallerBubblesMode(context),
             islandSpacingDp = OverlayPreferences.getIslandSpacingDp(context),
             minimizedMaxWidthPercent = OverlayPreferences.minimizedMaxWidthPercent.value,
+            islandCutoutMode = OverlayPreferences.islandCutoutModeFlow.value,
+            compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.value,
             islandCornerRadius = OverlayPreferences.islandCornerRadius.value,
             islandSquircleEnabled = OverlayPreferences.islandSquircleEnabled.value,
             islandBackgroundColorRgb = OverlayPreferences.islandBackgroundColorRgb.value,

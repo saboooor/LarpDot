@@ -409,6 +409,7 @@ internal fun CustomIslandCompactContent(
     leftAnchor: IslandElementAnchor? = null,
     rightAnchor: IslandElementAnchor? = null,
     announcement: CompactAnnouncementText? = null,
+    cutoutSpan: Dp = thickness,
 ) {
     val iconSize = secondaryBubbleIconSize(thickness)
     val announcementAlpha by animateFloatAsState(
@@ -443,6 +444,7 @@ internal fun CustomIslandCompactContent(
     CustomIslandWings(
         diameter = thickness,
         island = island,
+        cutoutSpan = cutoutSpan,
         modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
         trailingWingFraction = if (isLandscape) 0.5f else trailingWingFraction,
         left = {
@@ -514,6 +516,7 @@ internal fun CustomIslandWings(
     island: CustomIsland,
     modifier: Modifier = Modifier,
     trailingWingFraction: Float = 0.5f,
+    cutoutSpan: Dp = diameter,
     left: @Composable () -> Unit,
     right: @Composable () -> Unit,
 ) {
@@ -538,7 +541,7 @@ internal fun CustomIslandWings(
                     left()
                 }
             }
-            Spacer(Modifier.width(diameter))
+            Spacer(Modifier.width(cutoutSpan))
             if (trailingWeight > 0.001f) {
                 Box(
                     Modifier.weight(trailingWeight).fillMaxHeight()

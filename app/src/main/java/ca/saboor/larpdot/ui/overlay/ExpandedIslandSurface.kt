@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.notification.NotificationActivityInfo
@@ -250,9 +251,16 @@ internal fun IslandSurfaceOverlay(
         compactFrame.smallerSecondary || smallerBubblesMode == OverlayPreferences.SmallerBubblesMode.ALWAYS,
     ).dp
     val cutoutCenterYDp = with(density) { cutoutInfo.centerY.toDp() }
-    // The expanded card starts 14dp below the screen top; the camera dot itself is the top inset.
+    val requestedMode by OverlayPreferences.islandCutoutModeFlow.collectAsState()
+    val cutoutMode = if (requestedMode == IslandCutoutMode.AUTO) cutoutInfo.detectedMode else requestedMode
+    val notchBounds = cutoutInfo.boundingRect.takeIf { cutoutMode.attachesToEdge && !isLandscape }
+    val cutoutDepth = notchBounds?.let { with(density) { it.height().toDp() } }
+        ?.coerceAtLeast(cutoutDiameterDp) ?: cutoutDiameterDp
+    val expandedCutoutSpan = notchBounds?.let { with(density) { it.width().toDp() } }
+        ?.coerceAtLeast(cutoutDiameterDp) ?: cutoutDiameterDp
+    // The expanded card starts 14dp below the screen top and its content clears the cutout.
     val expandedCutoutClearanceDp = if (isLandscape) 0.dp else
-        (cutoutCenterYDp + cutoutDiameterDp / 2f - 14.dp).coerceAtLeast(0.dp)
+        (cutoutCenterYDp + cutoutDepth / 2f - 14.dp).coerceAtLeast(0.dp)
 
     val musicLeftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
     val musicRightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()
@@ -287,7 +295,7 @@ internal fun IslandSurfaceOverlay(
         isLandscape = isLandscape,
         topInsetDp = expandedCutoutClearanceDp.value,
         cutoutCenterXDp = cutoutCenterXDp.value,
-        cutoutDiameterDp = cutoutDiameterDp.value,
+        cutoutDiameterDp = expandedCutoutSpan.value,
     )
     val activitySize = expandedActivitySize(
         notificationActivity,
@@ -358,7 +366,7 @@ internal fun IslandSurfaceOverlay(
     val startHeight = with(density) { startBounds.height.toDp() }
     val startOffsetX = with(density) { (startBounds.center.x - drawWindowWidthPx / 2f).toDp() }
     val startOffsetY = with(density) { startBounds.top.toDp() } - 14.dp
-    val startCorner = minOf(startWidth, startHeight) / 2f
+    val startCorner = compactFrame.cornerRadiusDp?.dp ?: minOf(startWidth, startHeight) / 2f
 
     val artwork = mediaInfo.albumArt?.takeIf { expandedType == IslandType.MEDIA && showExpandedAlbumArt }
     val artworkMotion = remember(fromTinyDot, artwork != null) {
@@ -592,6 +600,7 @@ internal fun IslandSurfaceOverlay(
                                 model = IslandModel(expandedType, {}, presentation = presentations.getValue(expandedType)),
                                 media = mediaInfo, activity = notificationActivity,
                                 diameter = cutoutDiameterDp, landscape = isLandscape,
+                                cutoutSpan = compactFrame.cutoutSpanDp?.dp ?: cutoutDiameterDp,
                                 showTitle = showMinimizedTitle,
                                 announcing = announcementActive, trailingWingFraction = compactFrame.trailingFraction,
                                 artworkAnchor = artworkMotion?.compact,
@@ -717,6 +726,7 @@ internal fun IslandSurfaceOverlay(
                                     onAlbumArtClick = openMusicFromExpanded,
                                     onTrackInfoClick = openMusicFromExpanded,
                                     backgroundShape = expandedBackgroundShape,
+                                    expandedCutoutSpan = expandedCutoutSpan,
                                 )
                             }
                         }

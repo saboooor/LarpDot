@@ -406,12 +406,13 @@ internal fun CompactNotificationActivityContent(
     iconAnchor: IslandElementAnchor? = null,
     progressAnchor: IslandElementAnchor? = null,
     announcement: IslandAnnouncement? = null,
+    cutoutSpan: Dp = cutoutDiameterDp,
 ) {
     activity.pairedEarbudBatteryLevels?.let { levels ->
         CompactEarbudBatteryContent(
             levels = levels,
             thickness = cutoutDiameterDp,
-            centerGap = cutoutDiameterDp,
+            centerGap = cutoutSpan,
             isLandscape = isLandscape,
             modifier = modifier,
             trailingWingFraction = trailingWingFraction,
@@ -476,7 +477,7 @@ internal fun CompactNotificationActivityContent(
             ) {
                 icon()
             }
-            Spacer(modifier = Modifier.height(cutoutDiameterDp))
+            Spacer(modifier = Modifier.height(cutoutSpan))
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -559,7 +560,7 @@ internal fun CompactNotificationActivityContent(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(cutoutDiameterDp))
+            Spacer(modifier = Modifier.width(cutoutSpan))
             if (trailingWeight > 0.001f) {
                 val showAnnounceSubtitle = showAnnouncement && activeAnnouncement.subtitle.isNotBlank()
                 Row(

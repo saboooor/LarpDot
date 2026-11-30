@@ -208,6 +208,7 @@ internal fun configuredCompactMediaWings(
     hasRightBubble: Boolean = false,
     requestedWings: CompactMediaWings? = null,
     fitSymmetrically: Boolean = true,
+    cameraSpanDp: Float = cameraDiameterDp,
 ): CompactMediaWings {
     val collapseRightWing = !landscape && !announcing && !hasRightWingContent && hasRightBubble
     val requested = if (collapseRightWing) {
@@ -235,7 +236,7 @@ internal fun configuredCompactMediaWings(
     if (landscape) return requested
     val adjusted = collapseEmptyTrailingWing(requested, hasRightWingContent, hasRightBubble)
     return rememberFittedCompactWings(
-        adjusted, cameraDiameterDp, cameraCenterXPx,
+        adjusted, cameraSpanDp, cameraCenterXPx,
         leadingBubbleExtentDp, trailingBubbleExtentDp,
         symmetric = fitSymmetrically && !announcing && (hasRightWingContent || !hasRightBubble),
     )

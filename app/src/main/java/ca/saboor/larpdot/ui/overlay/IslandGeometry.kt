@@ -15,6 +15,8 @@ internal data class CompactIslandFrame(
     val announcing: Boolean = false,
     val isMiniPill: Boolean = false,
     val smallerSecondary: Boolean = false,
+    val cutoutSpanDp: Float? = null,
+    val cornerRadiusDp: Float? = null,
 ) {
     fun toward(target: CompactIslandFrame, fraction: Float): CompactIslandFrame {
         if (fraction <= 0f) return this

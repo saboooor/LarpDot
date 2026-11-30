@@ -673,6 +673,7 @@ internal fun CompactIslandContent(
     onBackgroundClick: (() -> Unit)? = null,
     highlightAlbumArt: Boolean = false,
     highlightRightWing: Boolean = false,
+    cutoutSpan: Dp = cutoutDiameterDp,
 ) {
     val artworkShape = nestedAlbumArtShape(nestedShape, nestedRotation)
     val usesShapedGlow = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
@@ -831,7 +832,7 @@ internal fun CompactIslandContent(
                 wingArtworkAnchor = leftArtworkAnchor,
                 wingVisualizerAnchor = leftVisualizerAnchor,
             )
-            Spacer(modifier = Modifier.height(cutoutDiameterDp))
+            Spacer(modifier = Modifier.height(cutoutSpan))
             RenderMusicWing(
                 sideContent = rightSide,
                 isTrailing = true,
@@ -859,7 +860,7 @@ internal fun CompactIslandContent(
                     wingVisualizerAnchor = leftVisualizerAnchor,
                 )
             }
-            Spacer(modifier = Modifier.width(cutoutDiameterDp))
+            Spacer(modifier = Modifier.width(cutoutSpan))
             if (trailingFraction > 0.001f) {
                 RenderMusicWing(
                     sideContent = rightSide,

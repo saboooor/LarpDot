@@ -234,7 +234,8 @@ fun LiveActivitiesPreview(
     val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
     val cutoutDiameterDp = cameraGeometry.diameter.dp
     val compactThickness = cameraGeometry.thickness.dp
-    val compactCornerRadius = cameraGeometry.cornerRadius.dp
+    val compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
+        .coerceAtMost(cameraGeometry.cornerRadius.dp)
 
     val compactStatus = rememberCompactActivityStatus(sampleActivity)
     val targetCompactExtra = rememberCompactActivityExtraDp(

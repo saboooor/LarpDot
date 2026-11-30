@@ -174,7 +174,8 @@ fun ExpandedIslandPreview(
     val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
     val cutoutDiameterDp = cameraGeometry.diameter.dp
     val compactPillThickness = cameraGeometry.thickness.dp
-    val compactCornerRadius = cameraGeometry.cornerRadius.dp
+    val compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
+        .coerceAtMost(cameraGeometry.cornerRadius.dp)
     val compactExtraDp = compactMediaBaseExtraDp(
         artStyle = minimizedStyle,
         thickness = compactPillThickness,
