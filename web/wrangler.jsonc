@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "larpdot",
+  "account_id": "f7cdf8ff5cd3c84cbc1dd9e428a4ff15",
   "compatibility_date": "2026-04-01",
   "compatibility_flags": ["nodejs_compat"],
   "main": "./dist/_worker.js",
@@ -18,7 +19,7 @@
     {
       "binding": "DB",
       "database_name": "larpdot",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "373785fb-21af-4d80-85ae-2b19d8ae775f",
       "migrations_dir": "./drizzle/migrations"
     }
   ],
