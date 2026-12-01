@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -254,6 +255,9 @@ internal fun IslandSurfaceOverlay(
     val cutoutCenterYDp = with(density) { cutoutInfo.centerY.toDp() }
     val cutoutMode = islandCutoutMode(cutoutInfo)
     val attachedEdge = cutoutInfo.edge.takeIf { cutoutMode.attachesToEdge }
+    val flushSide = cutoutInfo.boundingRect?.takeIf { attachedEdge != null }?.let {
+        expandedCutoutFlushSide(drawWindowWidthPx, it.left, it.right)
+    }
     val attachSecondaryBubbles by OverlayPreferences.attachSecondaryBubblesFlow.collectAsState()
     val secondaryShell = if (isExpanded) fromTinyDot else returnFrame?.isSecondary ?: fromTinyDot
     val attachment = if (secondaryShell && !attachSecondaryBubbles) motionFraction(expansion, 0f, 0.55f) else 1f
@@ -292,9 +296,13 @@ internal fun IslandSurfaceOverlay(
     val topMarginDp = (cutoutCenterYDp - compactPillThickness / 2f).coerceAtLeast(0.dp)
     val drawWindowWidthDp = with(density) { drawWindowWidthPx.toDp() }
     val cutoutCenterXDp = with(density) { cutoutInfo.centerX.toDp() }
-    val horizontalMarginDp = if (isLandscape) {
-        islandSideMargin(cutoutCenterXDp.value, drawWindowWidthDp.value, cutoutDiameterDp.value / 2f).dp
-    } else topMarginDp.coerceAtLeast(MIN_EXPANDED_SIDE_PADDING_DP.dp)
+    val horizontalMarginDp = when {
+        isLandscape && flushSide != null -> 0.dp
+        isLandscape -> islandSideMargin(cutoutCenterXDp.value, drawWindowWidthDp.value, cutoutDiameterDp.value / 2f).dp
+        else -> topMarginDp.coerceAtLeast(MIN_EXPANDED_SIDE_PADDING_DP.dp)
+    }
+    val portraitMargins = if (flushSide != null) 1 else 2
+    val portraitPanelSpace = if (flushSide != null) drawWindowWidthDp else screenWidthDp
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val flashlightExpandedStyle by OverlayPreferences.flashlightExpandedStyleFlow.collectAsState()
     val wideFlashlight = flashlightExpandedStyle == OverlayPreferences.FlashlightExpandedStyle.SLIDER
@@ -306,7 +314,10 @@ internal fun IslandSurfaceOverlay(
     )
     val activitySize = expandedActivitySize(
         notificationActivity,
-        maxWidth = (if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp else screenWidthDp - 32.dp).coerceAtLeast(80.dp),
+        maxWidth = (
+            if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp
+            else portraitPanelSpace - 16.dp * portraitMargins
+        ).coerceAtLeast(80.dp),
         maxHeight = (screenHeightDp - 36.dp).coerceAtLeast(80.dp),
         topInset = expandedCutoutClearanceDp,
         cutoutDiameterDp = cutoutDiameterDp,
@@ -314,15 +325,16 @@ internal fun IslandSurfaceOverlay(
     )
     val mediaCardWidth = expandedMediaCardWidth(
         playerLayout = expandedPlayerLayout,
-        screenWidthDp = screenWidthDp,
+        screenWidthDp = portraitPanelSpace,
         horizontalMarginDp = horizontalMarginDp,
         drawWindowWidthDp = drawWindowWidthDp,
         isLandscape = isLandscape,
+        portraitHorizontalPadding = horizontalMarginDp * portraitMargins,
     )
     val minimumSidePadding = MIN_EXPANDED_SIDE_PADDING_DP.dp
     val customWidthLimit = (
         if (isLandscape) drawWindowWidthDp - horizontalMarginDp - minimumSidePadding
-        else screenWidthDp - minimumSidePadding * 2
+        else portraitPanelSpace - minimumSidePadding * portraitMargins
     ).coerceAtLeast(1.dp)
     val customWidths = customIsland?.takeIf { expandedType == IslandType.CUSTOM }?.let { island ->
         rememberCustomExpandedWidths(island, customWidthLimit, cutoutDiameterDp)
@@ -331,7 +343,7 @@ internal fun IslandSurfaceOverlay(
         IslandType.CUSTOM -> customWidths?.card ?: minOf(316.dp, customWidthLimit)
         IslandType.FLASHLIGHT -> if (wideFlashlight) {
             if (isLandscape) minOf(drawWindowWidthDp - horizontalMarginDp - 14.dp, 420.dp)
-            else screenWidthDp - (horizontalMarginDp * 2)
+            else portraitPanelSpace - horizontalMarginDp * portraitMargins
         } else minOf(screenWidthDp - 96.dp, 220.dp)
         IslandType.NOTIFICATION_ACTIVITY -> activitySize.width
         IslandType.MEDIA -> mediaCardWidth
@@ -400,7 +412,7 @@ internal fun IslandSurfaceOverlay(
     val placementRadius = if (attachedEdge == CutoutEdge.BOTTOM) cutoutDepth / 2f else cutoutDiameterDp / 2f
     val panelPlacement = islandPanelPlacement(
         drawWindowWidthDp.value, placementHeight.value, cutoutCenterXDp.value,
-        cutoutCenterYDp.value, placementRadius.value, expandedWidth.value, expandedHeight.value, isLandscape, attachedEdge,
+        cutoutCenterYDp.value, placementRadius.value, expandedWidth.value, expandedHeight.value, isLandscape, attachedEdge, flushSide,
     )
     val expandedCornerRadiusDp = expandedIslandCornerRadius(
         preferredRadius = cornerRadius,
@@ -423,6 +435,7 @@ internal fun IslandSurfaceOverlay(
         )
     }
     val currentOffsetX = androidx.compose.ui.unit.lerp(startOffsetX, expandedOffsetX, expansion)
+    val currentLeft = (drawWindowWidthDp - currentWidth) / 2f + currentOffsetX
     val currentOffsetY = androidx.compose.ui.unit.lerp(startOffsetY, expandedOffsetY, expansion)
     val topAttached = surfaceEdge == CutoutEdge.TOP
     val cameraCoverInContent = expandedType == IslandType.MEDIA || expandedType == IslandType.CUSTOM
@@ -437,12 +450,11 @@ internal fun IslandSurfaceOverlay(
     val useBackdropBlur = blurEnabled && blurReveal > 0f
     val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
     val containerShape = if (surfaceEdge != null) {
-        val left = (drawWindowWidthDp - currentWidth) / 2f + currentOffsetX
         val edgeGap = when (surfaceEdge) {
             CutoutEdge.TOP -> 0.dp
             CutoutEdge.BOTTOM -> placementHeight - currentOffsetY - currentHeight
-            CutoutEdge.LEFT -> left
-            CutoutEdge.RIGHT -> drawWindowWidthDp - left - currentWidth
+            CutoutEdge.LEFT -> currentLeft
+            CutoutEdge.RIGHT -> drawWindowWidthDp - currentLeft - currentWidth
         }.coerceAtLeast(0.dp)
         with(density) {
             attachedIslandShape(
@@ -452,11 +464,12 @@ internal fun IslandSurfaceOverlay(
                 teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
                 compactDepthPx = cutoutDepth.toPx(),
                 compactRadiusPx = compactRadius.dp.toPx(),
-                shoulderLimitPx = if (topAttached) {
-                    val sideSpace = minOf(left, drawWindowWidthDp - left - currentWidth)
-                    (sideSpace - 2.dp).toPx().coerceAtLeast(0f)
-                } else Float.POSITIVE_INFINITY,
+                shoulderLimitPx = if (topAttached) (currentLeft - 2.dp).toPx().coerceAtLeast(0f)
+                    else Float.POSITIVE_INFINITY,
                 attachment = attachment,
+                endShoulderLimitPx = if (topAttached) {
+                    (drawWindowWidthDp - currentLeft - currentWidth - 2.dp).toPx().coerceAtLeast(0f)
+                } else Float.POSITIVE_INFINITY,
             )
         }
     } else if (useRoundedCorners || attachedEdge != null) {
@@ -488,11 +501,11 @@ internal fun IslandSurfaceOverlay(
 
     val targetExpandedBounds = remember(
         drawWindowWidthPx, placementHeight, cutoutCenterXDp, cutoutCenterYDp,
-        placementRadius, cardWidth, cardHeight, isLandscape, density, attachedEdge,
+        placementRadius, cardWidth, cardHeight, isLandscape, density, attachedEdge, flushSide,
     ) {
         val placement = islandPanelPlacement(
             drawWindowWidthDp.value, placementHeight.value, cutoutCenterXDp.value,
-            cutoutCenterYDp.value, placementRadius.value, cardWidth.value, cardHeight.value, isLandscape, attachedEdge,
+            cutoutCenterYDp.value, placementRadius.value, cardWidth.value, cardHeight.value, isLandscape, attachedEdge, flushSide,
         )
         with(density) {
             val wPx = cardWidth.toPx()
@@ -534,11 +547,11 @@ internal fun IslandSurfaceOverlay(
 
     Box(
         modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter,
+        contentAlignment = if (flushSide == null) Alignment.TopCenter else AbsoluteAlignment.TopLeft,
     ) {
         Box(
             modifier = Modifier
-                .absoluteOffset(x = currentOffsetX, y = surfaceTop)
+                .absoluteOffset(x = if (flushSide == null) currentOffsetX else currentLeft, y = surfaceTop)
                 .size(width = currentWidth, height = surfaceHeight)
                 .then(surfacePress.modifier)
                 .expandedIslandSwipeToCollapse(
@@ -616,7 +629,7 @@ internal fun IslandSurfaceOverlay(
                 // Media and custom art draw their own cover over the body. Continue it over the shoulders.
                 CameraCover(
                     style = cameraCoverStyle,
-                    centerX = cutoutCenterXDp - ((drawWindowWidthDp - currentWidth) / 2f + currentOffsetX),
+                    centerX = cutoutCenterXDp - currentLeft,
                     centerY = cutoutCenterYDp,
                     diameter = cutoutDiameterDp,
                     modifier = Modifier.matchParentSize(),
@@ -734,6 +747,7 @@ internal fun IslandSurfaceOverlay(
                             centerX = cutoutCenterXDp - ((drawWindowWidthDp - expandedWidth) / 2f + expandedOffsetX),
                             centerY = cutoutCenterYDp - panelPlacement.top.dp,
                             diameter = cutoutDiameterDp,
+                            modifier = Modifier.matchParentSize().clip(expandedBackgroundShape),
                         )
                         when (expandedType) {
                             IslandType.CUSTOM -> customIsland?.let {

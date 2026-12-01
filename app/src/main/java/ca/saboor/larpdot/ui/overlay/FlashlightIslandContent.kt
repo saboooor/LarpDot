@@ -131,6 +131,32 @@ internal fun CompactFlashlightIcon(size: Dp, iconAnchor: IslandElementAnchor? = 
  * Symmetrically aligned capsule keeping the camera cutout centered.
  */
 @Composable
+internal fun rememberFlashlightCornerWings(
+    status: String,
+    thickness: Dp,
+    placement: CompactWingPlacement,
+): CompactMediaWings {
+    val left by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
+    val right by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
+    val text = rememberCompactStatusTextWidthDp(status)
+    val ring = compactBatteryRingDiameter(thickness)
+    fun extent(side: OverlayPreferences.MinimizedFlashlightSideContent, padOuter: Boolean): Float {
+        val inset = if (padOuter) 8.dp else 0.dp
+        return when (side) {
+            OverlayPreferences.MinimizedFlashlightSideContent.ICON -> (18.dp + inset).value
+            OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE -> if (text > 0.dp) (text + inset).value else 0f
+            OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS -> if (status.removeSuffix("%").isNotBlank()) {
+                (ring + if (padOuter) compactEndInset(thickness, ring) else 0.dp).value
+            } else 0f
+        }
+    }
+    return CompactMediaWings(
+        extent(left, placement != CompactWingPlacement.TRAILING),
+        extent(right, placement != CompactWingPlacement.LEADING),
+    )
+}
+
+@Composable
 internal fun CompactFlashlightContent(
     cutoutDiameterDp: Dp,
     modifier: Modifier = Modifier,
@@ -246,7 +272,7 @@ internal fun CompactFlashlightContent(
             if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(modifier = Modifier.height(cutoutSpan))
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight((1f - trailingWingFraction).coerceAtLeast(0.001f))
                     .fillMaxWidth()
                     .padding(top = leadingInset),
                 contentAlignment = if (wingsTogether) Alignment.BottomCenter else Alignment.TopCenter,
@@ -256,7 +282,7 @@ internal fun CompactFlashlightContent(
             Spacer(Modifier.height(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(trailingWingFraction.coerceAtLeast(0.001f))
                     .fillMaxWidth()
                     .padding(bottom = trailingInset),
                 contentAlignment = if (!wingsTogether && rightHasRadial && percentLabel.isNotEmpty()) Alignment.BottomCenter else Alignment.TopCenter,

@@ -3,6 +3,7 @@ package ca.saboor.larpdot.ui.overlay
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandIcon
 import ca.saboor.larpdot.service.CustomIslandVisibility
@@ -392,6 +393,28 @@ class IslandGeometryTest {
             60f,
             islandPanelPlacement(400f, 800f, 260f, 28f, 14f, 240f, 200f, false).offsetX,
             0.001f,
+        )
+    }
+
+    @Test fun expandedNotchPanelSitsFlushOnTheEdgeTouchedByTheCutout() {
+        val left = expandedCutoutFlushSide(400f, 0, 90)
+        val right = expandedCutoutFlushSide(400f, 310, 400)
+        assertEquals(CutoutEdge.LEFT, left)
+        assertEquals(CutoutEdge.RIGHT, right)
+        assertNull(expandedCutoutFlushSide(400f, 2, 92))
+        assertNull(expandedCutoutFlushSide(400f, 0, 400))
+
+        assertEquals(
+            IslandPanelPlacement(-80f, 0f),
+            islandPanelPlacement(400f, 800f, 45f, 20f, 14f, 240f, 200f, false, CutoutEdge.TOP, left),
+        )
+        assertEquals(
+            IslandPanelPlacement(80f, 0f),
+            islandPanelPlacement(400f, 800f, 355f, 20f, 14f, 240f, 200f, false, CutoutEdge.TOP, right),
+        )
+        assertEquals(
+            IslandPanelPlacement(350f, 100f),
+            islandPanelPlacement(1000f, 400f, 980f, 200f, 12f, 300f, 200f, true, CutoutEdge.RIGHT, right),
         )
     }
 

@@ -781,7 +781,20 @@ internal fun CompactIslandContent(
     ) {
         val cutoutFacesOuterEdge = if (isTrailing) wingPlacement == CompactWingPlacement.LEADING
             else wingPlacement == CompactWingPlacement.TRAILING
-        if (sideContent == OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART) {
+        val hasArtwork = sideContent == OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART
+        val glowOnThisWing = when (wingPlacement) {
+            CompactWingPlacement.SPLIT -> !hasArtwork
+            CompactWingPlacement.LEADING -> !isTrailing
+            CompactWingPlacement.TRAILING -> isTrailing
+        }
+        val decoratedWing = wingModifier.compactDominantGlow(
+            enabled = showDominantGlow && glowOnThisWing,
+            vertical = isLandscape,
+            reverse = !isTrailing,
+            accentColor = accentColor,
+            alphaProvider = glowAlphaProvider,
+        )
+        if (hasArtwork) {
             CompactMusicArtworkWing(
                 mediaInfo = mediaInfo,
                 isLandscape = isLandscape,
@@ -802,7 +815,7 @@ internal fun CompactIslandContent(
                 accentColor = accentColor,
                 showAnnouncementText = !isLandscape && showAnnouncementText && !isTrailing,
                 announcementAlpha = if (!isLandscape && !isTrailing) announcementAlpha else 0f,
-                modifier = wingModifier,
+                modifier = decoratedWing,
             )
         } else {
             CompactMusicSideInfoWing(
@@ -814,8 +827,6 @@ internal fun CompactIslandContent(
                 isLandscape = isLandscape,
                 cutoutDiameterDp = cutoutDiameterDp,
                 accentColor = accentColor,
-                showDominantGlow = showDominantGlow,
-                glowAlphaProvider = glowAlphaProvider,
                 showAnnouncementText = showAnnouncementText,
                 announcementAlpha = announcementAlpha,
                 livePositionMs = liveMediaPositionMs,
@@ -823,7 +834,7 @@ internal fun CompactIslandContent(
                 waveformBarWidth = waveformBarWidth,
                 waveformBarSpacing = waveformBarSpacing,
                 visualizerAnchor = wingVisualizerAnchor,
-                modifier = wingModifier,
+                modifier = decoratedWing,
             )
         }
     }
@@ -837,7 +848,7 @@ internal fun CompactIslandContent(
             RenderMusicWing(
                 sideContent = leftSide,
                 isTrailing = false,
-                wingModifier = Modifier.weight(1f).fillMaxWidth().then(leftWingInteraction),
+                wingModifier = Modifier.weight((1f - trailingWingFraction).coerceAtLeast(0.001f)).fillMaxWidth().then(leftWingInteraction),
                 wingArtworkAnchor = leftArtworkAnchor,
                 wingVisualizerAnchor = leftVisualizerAnchor,
             )
@@ -845,7 +856,7 @@ internal fun CompactIslandContent(
             RenderMusicWing(
                 sideContent = rightSide,
                 isTrailing = true,
-                wingModifier = Modifier.weight(1f).fillMaxWidth().then(rightWingInteraction),
+                wingModifier = Modifier.weight(trailingWingFraction.coerceAtLeast(0.001f)).fillMaxWidth().then(rightWingInteraction),
                 wingArtworkAnchor = rightArtworkAnchor,
                 wingVisualizerAnchor = rightVisualizerAnchor,
             )
@@ -1171,8 +1182,6 @@ private fun CompactMusicSideInfoWing(
     isLandscape: Boolean,
     cutoutDiameterDp: Dp,
     accentColor: Color,
-    showDominantGlow: Boolean,
-    glowAlphaProvider: () -> Float,
     showAnnouncementText: Boolean,
     announcementAlpha: Float,
     livePositionMs: androidx.compose.runtime.State<Long>,
@@ -1197,13 +1206,7 @@ private fun CompactMusicSideInfoWing(
         )
     }
     Box(
-        modifier = modifier.compactDominantGlow(
-            enabled = showDominantGlow,
-            vertical = isLandscape,
-            reverse = isLeading,
-            accentColor = accentColor,
-            alphaProvider = glowAlphaProvider,
-        ),
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         if (isLandscape) {

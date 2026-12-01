@@ -63,8 +63,8 @@ internal fun CompactEarbudBatteryContent(
     }
     val inset = compactEndInset(thickness, diameter)
     val wingsTogether = wingPlacement != CompactWingPlacement.SPLIT
-    val leadingWeight = if (isLandscape) 1f else (1f - trailingWingFraction).coerceIn(0f, 1f)
-    val trailingWeight = if (isLandscape) 1f else trailingWingFraction.coerceIn(0f, 1f)
+    val leadingWeight = if (isLandscape && !wingsTogether) 1f else (1f - trailingWingFraction).coerceIn(0f, 1f)
+    val trailingWeight = if (isLandscape && !wingsTogether) 1f else trailingWingFraction.coerceIn(0f, 1f)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
             modifier = modifier

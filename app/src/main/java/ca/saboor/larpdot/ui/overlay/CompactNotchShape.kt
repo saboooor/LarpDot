@@ -31,6 +31,7 @@ internal fun attachedIslandShape(
     compactRadiusPx: Float = radiusPx,
     shoulderLimitPx: Float = Float.POSITIVE_INFINITY,
     attachment: Float = 1f,
+    endShoulderLimitPx: Float = shoulderLimitPx,
 ): Shape =
     GenericShape { size, _ ->
         val horizontal = edge == CutoutEdge.TOP || edge == CutoutEdge.BOTTOM
@@ -41,15 +42,19 @@ internal fun attachedIslandShape(
         val radius = radiusPx.coerceIn(0f, minOf(span / 2f, bodyDepth / 2f))
         val capDepth = minOf(bodyDepth, compactDepthPx ?: bodyDepth)
         val capRadius = compactRadiusPx.coerceIn(0f, minOf(span / 2f, capDepth / 2f))
-        val shoulder = (if (teardrop) maxOf(capRadius, capDepth * 0.55f) else capRadius * 0.65f)
-            .coerceAtMost(shoulderLimitPx)
-        val shoulderDepth = if (teardrop) {
-            (extension + capDepth * 0.32f).coerceAtMost(depth - radius)
-        } else minOf(shoulder, depth - radius)
-        val edgeInset = lerp(radius, -shoulder, attachment)
-        val edgeDepth = lerp(radius, shoulderDepth, attachment)
+        val shoulder = if (teardrop) maxOf(capRadius, capDepth * 0.55f) else capRadius * 0.65f
+        val startShoulder = minOf(shoulder, shoulderLimitPx)
+        val endShoulder = minOf(shoulder, endShoulderLimitPx)
+        fun edgeDepth(shoulderWidth: Float): Float {
+            val shoulderDepth = if (teardrop) extension + capDepth * 0.32f else shoulderWidth
+            return lerp(radius, minOf(shoulderDepth, depth - radius), attachment)
+        }
+        val startInset = lerp(radius, -startShoulder, attachment)
+        val endInset = lerp(radius, -endShoulder, attachment)
+        val startDepth = edgeDepth(startShoulder)
+        val endDepth = edgeDepth(endShoulder)
         val controlInset = radius * 0.45f * (1f - attachment)
-        val controlDepth = edgeDepth * lerp(0.45f, 0.55f, attachment)
+        val controlDepthScale = lerp(0.45f, 0.55f, attachment)
 
         fun point(along: Float, inward: Float): Offset = when (edge) {
             CutoutEdge.TOP -> Offset(along, inward - extension)
@@ -68,16 +73,16 @@ internal fun attachedIslandShape(
             cubicTo(first.x, first.y, second.x, second.y, end.x, end.y)
         }
 
-        val start = point(edgeInset, 0f)
+        val start = point(startInset, 0f)
         moveTo(start.x, start.y)
-        line(span - edgeInset, 0f)
-        curve(span - controlInset, 0f, span, controlDepth, span, edgeDepth)
+        line(span - endInset, 0f)
+        curve(span - controlInset, 0f, span, endDepth * controlDepthScale, span, endDepth)
         line(span, depth - radius)
         curve(span, depth - radius * 0.45f, span - radius * 0.45f, depth, span - radius, depth)
         line(radius, depth)
         curve(radius * 0.45f, depth, 0f, depth - radius * 0.45f, 0f, depth - radius)
-        line(0f, edgeDepth)
-        curve(0f, controlDepth, controlInset, 0f, edgeInset, 0f)
+        line(0f, startDepth)
+        curve(0f, startDepth * controlDepthScale, controlInset, 0f, startInset, 0f)
         close()
     }
 

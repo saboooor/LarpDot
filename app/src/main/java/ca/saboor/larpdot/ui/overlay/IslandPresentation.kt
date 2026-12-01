@@ -44,11 +44,12 @@ internal fun expandedMediaCardWidth(
     horizontalMarginDp: Dp,
     drawWindowWidthDp: Dp = screenWidthDp,
     isLandscape: Boolean = false,
+    portraitHorizontalPadding: Dp = horizontalMarginDp * 2,
 ): Dp = when {
     playerLayout == OverlayPreferences.ExpandedPlayerLayout.MATERIAL_3_EXPRESSIVE ->
         minOf(screenWidthDp - 88.dp, 248.dp)
     isLandscape -> minOf(drawWindowWidthDp - horizontalMarginDp - 14.dp, 420.dp)
-    else -> screenWidthDp - (horizontalMarginDp * 2)
+    else -> screenWidthDp - portraitHorizontalPadding
 }
 
 internal fun expandedMediaCardMaxHeight(screenHeight: Dp, isLandscape: Boolean = false): Dp =

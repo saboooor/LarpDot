@@ -177,10 +177,41 @@ internal fun rememberCustomIslandCompactExtra(
     return customIslandCompactExtra(island, thickness, leftTextWidth, rightTextWidth)
 }
 
+@Composable
+internal fun rememberCustomCornerWings(
+    island: CustomIsland,
+    thickness: Dp,
+    placement: CompactWingPlacement,
+): CompactMediaWings {
+    val placeholders = if (island.left.text != null || island.right.text != null) {
+        rememberCustomIslandPlaceholderValues(island, customIslandSources(island), preview = false)
+    } else emptyMap()
+    val leftText = rememberMeasuredCustomWingTextWidth(island.left, placeholders, preview = false)
+    val rightText = rememberMeasuredCustomWingTextWidth(island.right, placeholders, preview = false)
+    val left = customSlotWingWidth(
+        island.left, thickness, leftText,
+        padOuter = placement != CompactWingPlacement.TRAILING,
+        padInner = false,
+    )
+    val right = customSlotWingWidth(
+        island.right, thickness, rightText,
+        padOuter = placement != CompactWingPlacement.LEADING,
+        padInner = false,
+    )
+    val leading = if (!island.left.hasContent && !island.right.hasContent) {
+        secondaryBubbleIconSize(thickness) + if (placement != CompactWingPlacement.TRAILING) {
+            customWingOuterInset(island.left, thickness, hasText = false)
+        } else 0.dp
+    } else left
+    return CompactMediaWings(leading.value, right.value)
+}
+
 internal fun customSlotWingWidth(
     slot: CustomIslandSlot,
     thickness: Dp,
     measuredTextWidth: Dp? = null,
+    padOuter: Boolean = true,
+    padInner: Boolean = true,
 ): Dp {
     if (!slot.hasContent && measuredTextWidth == null) return 0.dp
     val hasText = slot.widgetId == null && (measuredTextWidth != null || !slot.text.isNullOrBlank())
@@ -190,7 +221,9 @@ internal fun customSlotWingWidth(
         !slot.text.isNullOrBlank() -> slot.width.dp
         else -> secondaryBubbleIconSize(thickness)
     }
-    return contentWidth + customWingOuterInset(slot, thickness, hasText) + customWingInnerInset(slot, hasText)
+    val outer = if (padOuter) customWingOuterInset(slot, thickness, hasText) else 0.dp
+    val inner = if (padInner) customWingInnerInset(slot, hasText) else 0.dp
+    return contentWidth + outer + inner
 }
 
 @Composable
@@ -450,7 +483,7 @@ internal fun CustomIslandCompactContent(
         wingGap = wingGap,
         cutoutSpan = cutoutSpan,
         modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
-        trailingWingFraction = if (isLandscape) 0.5f else trailingWingFraction,
+        trailingWingFraction = if (isLandscape && wingPlacement == CompactWingPlacement.SPLIT) 0.5f else trailingWingFraction,
         left = {
             if (showAnnouncement && activeAnnouncement.leadingText.isNotBlank()) {
                 Row(

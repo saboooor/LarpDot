@@ -397,6 +397,33 @@ fun rememberCompactStatusExtraDp(
 }
 
 @Composable
+internal fun rememberActivityCornerWings(
+    activity: NotificationActivityInfo?,
+    status: String?,
+    thickness: Dp,
+    progressOutline: Boolean,
+    placement: CompactWingPlacement,
+): CompactMediaWings {
+    val ring = compactBatteryRingDiameter(thickness)
+    val ringInset = compactEndInset(thickness, ring)
+    if (activity?.pairedEarbudBatteryLevels != null) {
+        return CompactMediaWings(
+            (ring + if (placement == CompactWingPlacement.TRAILING) 0.dp else ringInset).value,
+            (ring + if (placement == CompactWingPlacement.LEADING) 0.dp else ringInset).value,
+        )
+    }
+    val text = rememberCompactStatusTextWidthDp(status, activity?.kind == NotificationActivityKind.NAVIGATION)
+    val hasGauge = activityRadialProgress(activity, progressOutline, Color.White) != null
+    val leading = compactActivityIconSize + if (placement == CompactWingPlacement.TRAILING) 0.dp else compactActivityOuterPadding
+    val trailing = when {
+        hasGauge -> ring + if (placement == CompactWingPlacement.LEADING) 0.dp else ringInset
+        text > 0.dp -> text + if (placement == CompactWingPlacement.LEADING) 0.dp else compactActivityOuterPadding
+        else -> 0.dp
+    }
+    return CompactMediaWings(leading.value, trailing.value)
+}
+
+@Composable
 internal fun CompactNotificationActivityContent(
     activity: NotificationActivityInfo,
     cutoutDiameterDp: Dp,
@@ -479,7 +506,7 @@ internal fun CompactNotificationActivityContent(
             if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(modifier = Modifier.height(cutoutSpan))
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight((1f - trailingWingFraction).coerceAtLeast(0.001f))
                     .fillMaxWidth()
                     .padding(top = leadingInset),
                 contentAlignment = if (wingsTogether) Alignment.BottomCenter else Alignment.TopCenter,
@@ -489,7 +516,7 @@ internal fun CompactNotificationActivityContent(
             Spacer(Modifier.height(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(trailingWingFraction.coerceAtLeast(0.001f))
                     .fillMaxWidth()
                     .padding(bottom = trailingInset),
                 contentAlignment = if (!wingsTogether && radialProgress != null) Alignment.BottomCenter else Alignment.TopCenter,

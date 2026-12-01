@@ -259,6 +259,13 @@ internal const val MIN_EXPANDED_SIDE_PADDING_DP = 14f
 fun islandSideMargin(cameraX: Float, screenWidth: Float, cameraRadius: Float): Float =
     (minOf(cameraX, screenWidth - cameraX) + cameraRadius + 8f).coerceAtLeast(MIN_EXPANDED_SIDE_PADDING_DP)
 
+internal fun expandedCutoutFlushSide(screenWidthPx: Float, leftPx: Int, rightPx: Int): CutoutEdge? =
+    when {
+        leftPx <= 1 && rightPx < screenWidthPx - 1f -> CutoutEdge.LEFT
+        rightPx >= screenWidthPx - 1f && leftPx > 1 -> CutoutEdge.RIGHT
+        else -> null
+    }
+
 fun islandPanelPlacement(
     screenWidth: Float,
     screenHeight: Float,
@@ -269,7 +276,13 @@ fun islandPanelPlacement(
     panelHeight: Float,
     landscape: Boolean,
     attachedEdge: CutoutEdge? = null,
+    flushSide: CutoutEdge? = null,
 ): IslandPanelPlacement {
+    val flushOffset = when (flushSide) {
+        CutoutEdge.LEFT -> (panelWidth - screenWidth) / 2f
+        CutoutEdge.RIGHT -> (screenWidth - panelWidth) / 2f
+        else -> null
+    }
     if (!landscape || attachedEdge == CutoutEdge.TOP || attachedEdge == CutoutEdge.BOTTOM) {
         val leftPadding = (cameraX - cameraRadius).coerceIn(0f, MIN_EXPANDED_SIDE_PADDING_DP)
         val rightPadding = (screenWidth - cameraX - cameraRadius).coerceIn(0f, MIN_EXPANDED_SIDE_PADDING_DP)
@@ -280,11 +293,11 @@ fun islandPanelPlacement(
             CutoutEdge.BOTTOM -> (cameraY - cameraRadius - panelHeight).coerceAtLeast(0f)
             else -> 14f
         }
-        return IslandPanelPlacement(left + (panelWidth - screenWidth) / 2f, top)
+        return IslandPanelPlacement(flushOffset ?: (left + (panelWidth - screenWidth) / 2f), top)
     }
     val offset = (screenWidth - panelWidth) / 2f - islandSideMargin(cameraX, screenWidth, cameraRadius)
     val top = (cameraY - panelHeight / 2f).coerceIn(14f, (screenHeight - panelHeight - 14f).coerceAtLeast(14f))
-    return IslandPanelPlacement(if (cameraX < screenWidth / 2f) -offset else offset, top)
+    return IslandPanelPlacement(flushOffset ?: if (cameraX < screenWidth / 2f) -offset else offset, top)
 }
 
 internal fun expandedIslandCornerRadius(preferredRadius: Float, displayRadius: Float): Float =

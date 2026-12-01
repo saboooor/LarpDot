@@ -526,7 +526,7 @@ internal fun CompactIslandOverlay(
     }
     val rawLeftReserve = sideReserve(rawLeftSlots)
     val rawRightReserve = sideReserve(rawRightSlots)
-    val requestedMediaWings = if (!isLandscape && activeDisplayType == IslandType.MEDIA) {
+    val requestedMediaWings = if ((!isLandscape || oneSided) && activeDisplayType == IslandType.MEDIA) {
         rememberRequestedCompactMediaWings(
             mediaInfo = mediaInfo,
             extraWidthDp = activeExtraDp.value,
@@ -534,7 +534,8 @@ internal fun CompactIslandOverlay(
             announcing = isAnnouncing,
             visualizerWidthDp = visualizerWidthDp,
             cameraDiameterDp = cutoutDiameterDp.value,
-            landscape = false,
+            landscape = isLandscape,
+            wingPlacement = wingPlacement,
         )
     } else null
     val requestedActivityAnnouncementWings = if (!isLandscape && activeActivityAnnouncement != null) {
@@ -615,8 +616,16 @@ internal fun CompactIslandOverlay(
     val hasBothWings = isAnyAnnouncing || (presentation.hasLeftWingContent && presentation.hasRightWingContent)
     val preferredWingGap = if (hasBothWings && oneSidedWingRoom > bubbleGap.value) bubbleGap else 0.dp
     val compactWings = if (oneSided) {
-        val halfWidth = (if (isLandscape) presentation.landscapeExtra else activeExtraDp).value / 2f
-        val requested = activeRequestedAnnouncementWings ?: requestedMediaWings ?: CompactMediaWings(halfWidth, halfWidth)
+        val requested = activeRequestedAnnouncementWings ?: when (activeDisplayType) {
+            IslandType.MEDIA -> requireNotNull(requestedMediaWings)
+            IslandType.CUSTOM -> displayCustomIsland?.let {
+                rememberCustomCornerWings(it, cutoutDiameterDp, wingPlacement)
+            } ?: CompactMediaWings(0f, 0f)
+            IslandType.FLASHLIGHT -> rememberFlashlightCornerWings(flashlightStatus, cutoutDiameterDp, wingPlacement)
+            IslandType.NOTIFICATION_ACTIVITY -> rememberActivityCornerWings(
+                displayPrimaryActivity, notificationActivityStatus, cutoutDiameterDp, activitySettings.progressOutline, wingPlacement,
+            )
+        }
         val reservedGap = if (requested.leadingDp > 0f && requested.trailingDp > 0f) preferredWingGap.value else 0f
         fitWingsOnOneSide(requested, oneSidedWingRoom - reservedGap)
     } else if (isLandscape) {
@@ -720,7 +729,7 @@ internal fun CompactIslandOverlay(
     }
     val trailingSpan = totalSpan - leadingSpan
     val currentWidth = if (isLandscape) mainThickness else cutoutSpan + totalSpan.dp
-    val trailingWingFraction = if (!isLandscape && wingsSpan > 0f) trailingWing / wingsSpan else 0.5f
+    val trailingWingFraction = if ((!isLandscape || oneSided) && wingsSpan > 0f) trailingWing / wingsSpan else 0.5f
     val currentHeight = if (isLandscape) cutoutSpan + totalSpan.dp
         else lerp(cutoutDiameterDp, mainThickness, clampedPillProgress.coerceAtMost(1f))
     val shellAlpha = motionFraction(pillProgress, 0f, 0.30f)
