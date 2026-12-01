@@ -33,6 +33,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -40,15 +41,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import ca.saboor.larpdot.service.LARPDOT_CATALOG_BASE_URL
 
 /**
  * Checks if Notification Access (NotificationListenerService) is enabled for the app.
@@ -122,7 +126,9 @@ fun PermissionsSetupDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val uriHandler = LocalUriHandler.current
     val shizukuStatus by ShizukuEarbudBattery.status.collectAsState()
+    var disclosure by rememberSaveable { mutableStateOf<PermissionDisclosure?>(null) }
 
     var notificationAccessGranted by remember {
         mutableStateOf(hasNotificationAccess(context))
@@ -184,10 +190,7 @@ fun PermissionsSetupDialog(
                     description = "Read media playback and live notifications.",
                     icon = LarpIcons.NotificationsActive,
                     isGranted = notificationAccessGranted,
-                    onGrantClick = {
-                        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                        context.startActivity(intent)
-                    },
+                    onGrantClick = { disclosure = PermissionDisclosure.NOTIFICATIONS },
                 )
 
                 PermissionSetupCard(
@@ -206,12 +209,11 @@ fun PermissionsSetupDialog(
 
                 PermissionSetupCard(
                     title = "Accessibility Service",
-                    description = "Show on the lock screen and notification shade, and hide in fullscreen.",
+                    description = "Show on the lock screen and notification shade, detect fullscreen apps, and enable screen color sampling.",
                     icon = LarpIcons.Security,
                     isGranted = accessibilityGranted,
-                    onGrantClick = {
-                        ca.saboor.larpdot.service.DotAccessibilityService.openAccessibilitySettings(context)
-                    },
+                    pendingStatus = "Optional",
+                    onGrantClick = { disclosure = PermissionDisclosure.ACCESSIBILITY },
                 )
 
                 PermissionSetupCard(
@@ -264,8 +266,63 @@ fun PermissionsSetupDialog(
                 Text("Done")
             }
         },
+        dismissButton = {
+            TextButton(onClick = { uriHandler.openUri("$LARPDOT_CATALOG_BASE_URL/privacy.html") }) {
+                Text("Privacy policy")
+            }
+        },
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    )
+
+    disclosure?.let { selected ->
+        PermissionDisclosureDialog(
+            disclosure = selected,
+            onDismiss = { disclosure = null },
+            onAccept = {
+                disclosure = null
+                when (selected) {
+                    PermissionDisclosure.ACCESSIBILITY -> DotAccessibilityService.openAccessibilitySettings(context)
+                    PermissionDisclosure.NOTIFICATIONS -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+            },
+        )
+    }
+}
+
+private enum class PermissionDisclosure(val title: String, val explanation: String) {
+    ACCESSIBILITY(
+        "Accessibility access",
+        "LarpDot reads the active app and Android window information to position or hide the island, detect fullscreen apps, and show a shortcut back to your previous app.\n\n" +
+            "LarpDot can take temporary screenshots to sample screen colors and adjust the island outline. This screen data stays on your device. Enabled gestures can open or close the notification shade or pass a tap through the overlay.\n\n" +
+            "You can use Display Over Other Apps for the basic overlay instead, or turn off this service in Android settings at any time.",
+    ),
+    NOTIFICATIONS(
+        "Notification access",
+        "LarpDot reads notification content such as app names, titles, messages and progress to show live activities and custom islands. It uses media information and playback controls to show and control your music.\n\n" +
+            "Notification content stays on your device. The music analysis features can send the playing track's title and artist to ReccoBeats, Deezer or Apple to find tempo data or a short audio preview.\n\n" +
+            "You can turn off Notification Access in Android settings at any time.",
+    ),
+}
+
+@Composable
+private fun PermissionDisclosureDialog(
+    disclosure: PermissionDisclosure,
+    onDismiss: () -> Unit,
+    onAccept: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(disclosure.title) },
+        text = {
+            Text(disclosure.explanation, modifier = Modifier.verticalScroll(rememberScrollState()))
+        },
+        confirmButton = {
+            Button(onClick = onAccept) { Text("Agree and open settings") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Not now") }
+        },
     )
 }
 
