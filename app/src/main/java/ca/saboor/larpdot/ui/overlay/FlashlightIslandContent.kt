@@ -149,6 +149,8 @@ internal fun CompactFlashlightContent(
     iconAnchor: IslandElementAnchor? = null,
     progressAnchor: IslandElementAnchor? = null,
     cutoutSpan: Dp = cutoutDiameterDp,
+    wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    wingGap: Dp = 0.dp,
 ) {
     val accentColor = FlashlightWhite
     val highlightColor = MaterialTheme.colorScheme.primary
@@ -225,30 +227,43 @@ internal fun CompactFlashlightContent(
         }
     }
 
+    val wingsTogether = wingPlacement != CompactWingPlacement.SPLIT
+    val leadingInset = when {
+        wingPlacement == CompactWingPlacement.TRAILING -> 0.dp
+        leftHasRadial && percentLabel.isNotEmpty() -> compactRingInset
+        else -> 8.dp
+    }
+    val trailingInset = when {
+        wingPlacement == CompactWingPlacement.LEADING -> 0.dp
+        rightHasRadial && percentLabel.isNotEmpty() -> compactRingInset
+        else -> 8.dp
+    }
     if (isLandscape) {
         Column(
             modifier = modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(modifier = Modifier.height(cutoutSpan))
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(top = if (leftHasRadial && percentLabel.isNotEmpty()) compactRingInset else 8.dp),
-                contentAlignment = Alignment.TopCenter,
+                    .padding(top = leadingInset),
+                contentAlignment = if (wingsTogether) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
                 RenderFlashlightWingContent(leftSide, leftIconAnchor, leftProgressAnchor)
             }
-            Spacer(modifier = Modifier.height(cutoutSpan))
+            Spacer(Modifier.height(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(bottom = if (rightHasRadial && percentLabel.isNotEmpty()) compactRingInset else 8.dp),
-                contentAlignment = if (rightHasRadial && percentLabel.isNotEmpty()) Alignment.BottomCenter else Alignment.TopCenter,
+                    .padding(bottom = trailingInset),
+                contentAlignment = if (!wingsTogether && rightHasRadial && percentLabel.isNotEmpty()) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
                 RenderFlashlightWingContent(rightSide, rightIconAnchor, rightProgressAnchor)
             }
+            if (wingPlacement == CompactWingPlacement.LEADING) Spacer(modifier = Modifier.height(cutoutSpan))
         }
     } else {
         Row(
@@ -267,6 +282,7 @@ internal fun CompactFlashlightContent(
             )
             val leadingWeight = (1f - trailingWingFraction).coerceIn(0f, 1f)
             val trailingWeight = trailingWingFraction.coerceIn(0f, 1f)
+            if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(modifier = Modifier.width(cutoutSpan))
             if (leadingWeight > 0.001f) {
                 Box(
                     modifier = Modifier
@@ -277,13 +293,15 @@ internal fun CompactFlashlightContent(
                             if (highlightIcon) Modifier.border(1.5.dp, highlightColor, startHighlightShape)
                             else Modifier
                         )
-                        .padding(start = if (leftHasRadial && percentLabel.isNotEmpty()) compactRingInset else 8.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .padding(start = leadingInset),
+                    contentAlignment = if (wingsTogether && trailingWeight > 0.001f) {
+                        Alignment.CenterEnd
+                    } else Alignment.CenterStart,
                 ) {
                     RenderFlashlightWingContent(leftSide, leftIconAnchor, leftProgressAnchor)
                 }
             }
-            Spacer(modifier = Modifier.width(cutoutSpan))
+            Spacer(Modifier.width(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             if (trailingWeight > 0.001f) {
                 Box(
                     modifier = Modifier
@@ -294,12 +312,15 @@ internal fun CompactFlashlightContent(
                             if (highlightRadial) Modifier.border(1.5.dp, highlightColor, endHighlightShape)
                             else Modifier
                         )
-                        .padding(end = if (rightHasRadial && percentLabel.isNotEmpty()) compactRingInset else 8.dp),
-                    contentAlignment = Alignment.CenterEnd,
+                        .padding(end = trailingInset),
+                    contentAlignment = if (wingsTogether && leadingWeight > 0.001f) {
+                        Alignment.CenterStart
+                    } else Alignment.CenterEnd,
                 ) {
                     RenderFlashlightWingContent(rightSide, rightIconAnchor, rightProgressAnchor)
                 }
             }
+            if (wingPlacement == CompactWingPlacement.LEADING) Spacer(modifier = Modifier.width(cutoutSpan))
         }
     }
 }

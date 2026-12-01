@@ -15,12 +15,17 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.cutout.CutoutEdge
+import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.service.OverlayPreferences.CameraCoverStyle
 import kotlin.math.ceil
 import kotlin.math.sin
@@ -30,6 +35,50 @@ internal fun DrawScope.drawCameraCutoutOutline(center: Offset, radius: Float, ou
     val strokeRadius = if (outside) radius + width / 2f else radius - width / 2f
     if (strokeRadius > 0f) {
         drawCircle(Color(0x28FFFFFF), radius = strokeRadius, center = center, style = Stroke(width))
+    }
+}
+
+internal fun DrawScope.drawCameraCutoutOutline(cutout: CutoutInfo, mode: IslandCutoutMode) {
+    val center = Offset(cutout.centerX, cutout.centerY)
+    if (!mode.attachesToEdge) {
+        drawCameraCutoutOutline(center, cutout.radiusPx, outside = true)
+        return
+    }
+
+    val strokeWidth = ceil(0.75.dp.toPx())
+    val hardwarePath = cutout.hardwarePath?.takeIf { cutout.isAutoDetected && cutout.detectedMode == mode }
+    if (hardwarePath != null) {
+        val path = hardwarePath.asComposePath()
+        // The inside of the cutout can be physically obscured by the display.
+        clipPath(path, ClipOp.Difference) {
+            drawPath(path, Color(0x28FFFFFF), style = Stroke(strokeWidth * 2))
+        }
+        return
+    }
+
+    val bounds = cutout.boundingRect?.takeIf { cutout.detectedMode.attachesToEdge }
+    val diameter = cutout.radiusPx * 2f
+    val width = if (cutout.manualDiameterDp > 0f) diameter else bounds?.width()?.toFloat() ?: diameter
+    val height = if (cutout.manualDiameterDp > 0f) diameter else bounds?.height()?.toFloat() ?: diameter
+    val left = if (cutout.isAutoDetected && bounds != null) bounds.left.toFloat() else center.x - width / 2f
+    val top = if (cutout.isAutoDetected && bounds != null) bounds.top.toFloat() else center.y - height / 2f
+    val extension = when (cutout.edge) {
+        CutoutEdge.TOP -> top
+        CutoutEdge.BOTTOM -> size.height - top - height
+        CutoutEdge.LEFT -> left
+        CutoutEdge.RIGHT -> size.width - left - width
+    }
+    val shape = attachedIslandShape(
+        edge = cutout.edge,
+        extensionPx = extension.coerceAtLeast(0f) + strokeWidth,
+        radiusPx = minOf(width, height) * if (mode == IslandCutoutMode.TEARDROP) 0.5f else 0.3f,
+        teardrop = mode == IslandCutoutMode.TEARDROP,
+    )
+    val path = (shape.createOutline(Size(width, height), layoutDirection, this) as Outline.Generic).path
+    translate(left, top) {
+        clipPath(path, ClipOp.Difference) {
+            drawPath(path, Color(0x28FFFFFF), style = Stroke(strokeWidth * 2))
+        }
     }
 }
 

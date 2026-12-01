@@ -590,7 +590,7 @@ object MediaPlaybackState {
         val track = _currentTrack.value
         if (track.isSimulated) {
             val nextTitle = if (track.title == "Starboy") "Blinding Lights" else "Starboy"
-            val artwork = DominantColorExtractor.createSampleArtwork(nextTitle)
+            val artwork = DominantColorExtractor.createArtworkPlaceholder()
             val artworkColors = DominantColorExtractor.extractArtworkColors(artwork)
             lastAnnouncedTrackKey = "${nextTitle}_The Weeknd"
             _positionMs.value = 0L
@@ -611,7 +611,7 @@ object MediaPlaybackState {
         val track = _currentTrack.value
         if (track.isSimulated) {
             val prevTitle = if (track.title == "Starboy") "Die For You" else "Starboy"
-            val artwork = DominantColorExtractor.createSampleArtwork(prevTitle)
+            val artwork = DominantColorExtractor.createArtworkPlaceholder()
             val artworkColors = DominantColorExtractor.extractArtworkColors(artwork)
             lastAnnouncedTrackKey = "${prevTitle}_The Weeknd"
             _positionMs.value = 0L

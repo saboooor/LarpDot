@@ -19,6 +19,9 @@ internal data class CompactIslandFrame(
     val isSecondary: Boolean = false,
     val cutoutSpanDp: Float? = null,
     val cornerRadiusDp: Float? = null,
+    val wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    val attachedBounds: Rect? = null,
+    val wingGapDp: Float = 0f,
 ) {
     fun toward(target: CompactIslandFrame, fraction: Float): CompactIslandFrame {
         if (fraction <= 0f) return this
@@ -31,6 +34,7 @@ internal data class CompactIslandFrame(
                 lerp(bounds.bottom, target.bounds.bottom, fraction),
             ),
             trailingFraction = lerp(trailingFraction, target.trailingFraction, fraction),
+            wingGapDp = lerp(wingGapDp, target.wingGapDp, fraction),
         )
     }
 }
@@ -218,7 +222,36 @@ fun islandCameraGeometry(radiusPx: Float, density: Float): IslandCameraGeometry 
     return IslandCameraGeometry(diameter, diameter, diameter / 2f)
 }
 
-/** Expanded panels share the same camera-side placement regardless of their content size. */
+internal enum class CompactWingPlacement { SPLIT, LEADING, TRAILING }
+
+internal fun compactWingPlacement(leadingRoom: Float, trailingRoom: Float, minimumWingRoom: Float): CompactWingPlacement =
+    when {
+        leadingRoom < minimumWingRoom && trailingRoom >= minimumWingRoom -> CompactWingPlacement.TRAILING
+        trailingRoom < minimumWingRoom && leadingRoom >= minimumWingRoom -> CompactWingPlacement.LEADING
+        else -> CompactWingPlacement.SPLIT
+    }
+
+internal fun fitWingsOnOneSide(requested: CompactMediaWings, available: Float): CompactMediaWings {
+    val requestedWidth = requested.widthDp
+    if (requestedWidth <= 0f) return requested
+    val scale = (available / requestedWidth).coerceIn(0f, 1f)
+    return CompactMediaWings(requested.leadingDp * scale, requested.trailingDp * scale)
+}
+
+internal fun fitSecondaryExtentsOnOneSide(requested: List<Float>, dotExtent: Float, available: Float): List<Float> {
+    if (available <= 0f) return List(requested.size) { 0f }
+    val total = requested.sum()
+    if (total <= available) return requested
+
+    val dots = requested.map { minOf(it, dotExtent) }
+    val dotsTotal = dots.sum()
+    if (dotsTotal >= available) return dots.map { it * (available / dotsTotal) }
+
+    val extraFraction = (available - dotsTotal) / (total - dotsTotal)
+    return requested.mapIndexed { index, extent -> lerp(dots[index], extent, extraFraction) }
+}
+
+/** Expanded panels follow the camera and clamp to the display where the card would otherwise overflow. */
 data class IslandPanelPlacement(val offsetX: Float, val top: Float)
 
 internal const val MIN_EXPANDED_SIDE_PADDING_DP = 14f
@@ -237,11 +270,18 @@ fun islandPanelPlacement(
     landscape: Boolean,
     attachedEdge: CutoutEdge? = null,
 ): IslandPanelPlacement {
-    if (attachedEdge == CutoutEdge.TOP) return IslandPanelPlacement(0f, 0f)
-    if (attachedEdge == CutoutEdge.BOTTOM) {
-        return IslandPanelPlacement(0f, (cameraY - cameraRadius - panelHeight).coerceAtLeast(0f))
+    if (!landscape || attachedEdge == CutoutEdge.TOP || attachedEdge == CutoutEdge.BOTTOM) {
+        val leftPadding = (cameraX - cameraRadius).coerceIn(0f, MIN_EXPANDED_SIDE_PADDING_DP)
+        val rightPadding = (screenWidth - cameraX - cameraRadius).coerceIn(0f, MIN_EXPANDED_SIDE_PADDING_DP)
+        val maxLeft = (screenWidth - panelWidth - rightPadding).coerceAtLeast(0f)
+        val left = (cameraX - panelWidth / 2f).coerceIn(minOf(leftPadding, maxLeft), maxLeft)
+        val top = when (attachedEdge) {
+            CutoutEdge.TOP -> 0f
+            CutoutEdge.BOTTOM -> (cameraY - cameraRadius - panelHeight).coerceAtLeast(0f)
+            else -> 14f
+        }
+        return IslandPanelPlacement(left + (panelWidth - screenWidth) / 2f, top)
     }
-    if (!landscape) return IslandPanelPlacement(0f, 14f)
     val offset = (screenWidth - panelWidth) / 2f - islandSideMargin(cameraX, screenWidth, cameraRadius)
     val top = (cameraY - panelHeight / 2f).coerceIn(14f, (screenHeight - panelHeight - 14f).coerceAtLeast(14f))
     return IslandPanelPlacement(if (cameraX < screenWidth / 2f) -offset else offset, top)

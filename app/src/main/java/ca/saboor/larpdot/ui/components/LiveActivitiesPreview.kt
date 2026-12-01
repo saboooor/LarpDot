@@ -316,11 +316,14 @@ fun LiveActivitiesPreview(
                         cutoutSpan = cutoutSpan,
                     )
                     val leadingWidthDp = (animatedCompactWidth - cutoutDiameterDp) / 2f
-                    PreviewCameraCutoutDot(
+                    PreviewCameraCutout(
                         diameter = cutoutDiameterDp,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset(x = leadingWidthDp),
+                        mode = cutoutMode,
+                        span = cutoutSpan,
+                        modifier = if (cutoutMode.attachesToEdge) Modifier.align(Alignment.TopCenter) else {
+                            Modifier.align(Alignment.CenterStart).offset(x = leadingWidthDp)
+                        },
+                        minimized = true,
                     )
                 }
             }
@@ -356,11 +359,12 @@ fun LiveActivitiesPreview(
                         topContentInset = cutoutDiameterDp + 8.dp,
                         spanIconLeftOfCutout = true,
                     )
-                    PreviewCameraCutoutDot(
+                    PreviewCameraCutout(
                         diameter = cutoutDiameterDp,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .offset(y = 6.dp),
+                        mode = cutoutMode,
+                        span = cutoutSpan,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .offset(y = if (cutoutMode.attachesToEdge) 0.dp else 6.dp),
                     )
                 }
             }

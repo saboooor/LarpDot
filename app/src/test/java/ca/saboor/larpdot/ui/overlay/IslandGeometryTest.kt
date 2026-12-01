@@ -378,6 +378,38 @@ class IslandGeometryTest {
         assertEquals(IslandPanelPlacement(310f, 100f), right)
     }
 
+    @Test fun expandedPortraitPanelKeepsCornerCamerasWithinTheCard() {
+        val left = islandPanelPlacement(400f, 800f, 20f, 28f, 14f, 240f, 200f, false)
+        val right = islandPanelPlacement(400f, 800f, 380f, 28f, 14f, 240f, 200f, false)
+        val notch = islandPanelPlacement(
+            400f, 800f, 20f, 28f, 14f, 240f, 200f, false,
+            ca.saboor.larpdot.cutout.CutoutEdge.TOP,
+        )
+        assertEquals(IslandPanelPlacement(-74f, 14f), left)
+        assertEquals(IslandPanelPlacement(74f, 14f), right)
+        assertEquals(IslandPanelPlacement(-74f, 0f), notch)
+        assertEquals(
+            60f,
+            islandPanelPlacement(400f, 800f, 260f, 28f, 14f, 240f, 200f, false).offsetX,
+            0.001f,
+        )
+    }
+
+    @Test fun compactWingsMoveTogetherWhenOneSideCannotFit() {
+        assertEquals(CompactWingPlacement.TRAILING, compactWingPlacement(4f, 300f, 32f))
+        assertEquals(CompactWingPlacement.LEADING, compactWingPlacement(300f, 4f, 32f))
+        assertEquals(CompactWingPlacement.SPLIT, compactWingPlacement(100f, 100f, 32f))
+        assertEquals(CompactMediaWings(20f, 40f), fitWingsOnOneSide(CompactMediaWings(40f, 80f), 60f))
+    }
+
+    @Test fun allSecondaryBubblesStayOnTheAvailableSideInPriorityOrder() {
+        val bubbles = listOf("first", "second", "third")
+        assertEquals(SecondarySideSplit(emptyList(), bubbles), splitSecondarySlots(bubbles, wingPlacement = CompactWingPlacement.TRAILING))
+        assertEquals(SecondarySideSplit(bubbles.reversed(), emptyList()), splitSecondarySlots(bubbles, wingPlacement = CompactWingPlacement.LEADING))
+        assertArrayEquals(floatArrayOf(30f, 50f, 30f), fitSecondaryExtentsOnOneSide(listOf(30f, 90f, 30f), 30f, 110f).toFloatArray(), 0.001f)
+        assertArrayEquals(floatArrayOf(20f, 20f, 20f), fitSecondaryExtentsOnOneSide(listOf(30f, 90f, 30f), 30f, 60f).toFloatArray(), 0.001f)
+    }
+
     @Test fun expandedPanelStaysInsideVerticalEdges() {
         assertEquals(14f, islandPanelPlacement(1000f, 400f, 20f, 10f, 12f, 300f, 200f, true).top)
         assertEquals(186f, islandPanelPlacement(1000f, 400f, 20f, 390f, 12f, 300f, 200f, true).top)

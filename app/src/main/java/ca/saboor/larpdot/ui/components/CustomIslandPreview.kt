@@ -169,7 +169,13 @@ internal fun CustomIslandPreview(
                                 CustomWingPreview(island.right, CustomIslandPosition.RIGHT, diameter, selected, onSelect, sources, placeholderValues, appOverride, dominantColor)
                             },
                         )
-                        PreviewCameraCutoutDot(diameter)
+                        PreviewCameraCutout(
+                            diameter = diameter,
+                            mode = cutoutMode,
+                            span = cutoutSpan,
+                            modifier = Modifier.align(if (cutoutMode.attachesToEdge) Alignment.TopCenter else Alignment.Center),
+                            minimized = true,
+                        )
                     }
                 }
             }
@@ -242,7 +248,13 @@ internal fun CustomIslandPreview(
                             )
                         }
                     }
-                    PreviewCameraCutoutDot(diameter, Modifier.align(Alignment.TopCenter).offset(y = cameraTop))
+                    PreviewCameraCutout(
+                        diameter = diameter,
+                        mode = cutoutMode,
+                        span = cutoutSpan,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .offset(y = if (cutoutMode.attachesToEdge) 0.dp else cameraTop),
+                    )
                 }
             }
             if (fitContent) {

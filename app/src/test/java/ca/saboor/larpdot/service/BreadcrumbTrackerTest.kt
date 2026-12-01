@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import androidx.compose.ui.geometry.Rect
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.ui.overlay.calculateBreadcrumbLayoutSpec
 import org.junit.Assert.assertEquals
@@ -182,5 +183,53 @@ class BreadcrumbTrackerTest {
         )
         assertEquals(0, clampedSpec.xPx)
         assertEquals(0, clampedSpec.yPx)
+    }
+
+    @Test
+    fun breadcrumbWidthStopsBeforeTheNearestVisibleBubble() {
+        val cutout = CutoutInfo(centerX = 180f, centerY = 24f, radiusPx = 12f, isAutoDetected = true)
+        val spec = calculateBreadcrumbLayoutSpec(
+            cutout = cutout,
+            screenWidthPx = 360,
+            density = 1f,
+            isLandscape = false,
+            islandBoundsPx = listOf(
+                Rect(100f, 4f, 260f, 32f),
+                Rect(72f, 4f, 94f, 32f),
+                Rect(16f, 60f, 70f, 80f),
+            ),
+        )
+
+        assertEquals(12, spec.xPx)
+        assertEquals(56f, spec.maxWidthDp, 0.01f)
+    }
+
+    @Test
+    fun breadcrumbMovesPastACornerIslandWhenThereIsNoRoomBeforeIt() {
+        val cutout = CutoutInfo(centerX = 24f, centerY = 24f, radiusPx = 12f, isAutoDetected = true)
+        val spec = calculateBreadcrumbLayoutSpec(
+            cutout = cutout,
+            screenWidthPx = 360,
+            density = 1f,
+            isLandscape = false,
+            islandBoundsPx = listOf(Rect(12f, 4f, 160f, 32f), Rect(166f, 4f, 192f, 32f)),
+        )
+
+        assertEquals(196, spec.xPx)
+        assertEquals(148f, spec.maxWidthDp, 0.01f)
+    }
+
+    @Test
+    fun breadcrumbHidesWhenNoGapCanFitTheArrowAndLabel() {
+        val cutout = CutoutInfo(centerX = 120f, centerY = 24f, radiusPx = 12f, isAutoDetected = true)
+        val spec = calculateBreadcrumbLayoutSpec(
+            cutout = cutout,
+            screenWidthPx = 240,
+            density = 1f,
+            isLandscape = false,
+            islandBoundsPx = listOf(Rect(20f, 4f, 208f, 32f)),
+        )
+
+        assertEquals(0f, spec.maxWidthDp, 0.01f)
     }
 }

@@ -28,7 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -68,16 +72,42 @@ internal fun IslandPreviewInspectorHeader(title: String, icon: ImageVector, onDi
     LarpDivider()
 }
 
-/** Shared camera punch-hole indicator used inside in-app island previews. */
+private val MinimizedPreviewEdgeGap = 8.dp
+
+/** Shared camera or edge cutout shown in the in-app island previews. */
 @Composable
-internal fun PreviewCameraCutoutDot(
+internal fun PreviewCameraCutout(
     diameter: Dp,
+    mode: IslandCutoutMode,
+    span: Dp,
     modifier: Modifier = Modifier,
+    minimized: Boolean = false,
 ) {
-    Canvas(modifier.size(diameter)) {
-        val radius = size.minDimension / 2f
-        drawCircle(Color(0xFF0D0D0D), radius = radius)
-        drawCameraCutoutOutline(center, radius)
+    if (!mode.attachesToEdge) {
+        Canvas(modifier.size(diameter)) {
+            val radius = size.minDimension / 2f
+            drawCircle(Color(0xFF0D0D0D), radius = radius)
+            drawCameraCutoutOutline(center, radius)
+        }
+        return
+    }
+
+    Canvas(modifier.width(span).height(diameter)) {
+        val shoulder = minOf(3.dp.toPx(), size.width / 4f)
+        val strokeWidth = 0.75.dp.toPx()
+        val shape = attachedIslandShape(
+            edge = CutoutEdge.TOP,
+            extensionPx = (if (minimized) MinimizedPreviewEdgeGap.toPx() else 0f) + strokeWidth,
+            radiusPx = size.height * if (mode == IslandCutoutMode.TEARDROP) 0.5f else 0.3f,
+            teardrop = mode == IslandCutoutMode.TEARDROP,
+            shoulderLimitPx = shoulder,
+        )
+        val body = Size(size.width - shoulder * 2f, size.height)
+        val outline = shape.createOutline(body, layoutDirection, this) as Outline.Generic
+        translate(left = shoulder) {
+            drawPath(outline.path, Color(0xFF0D0D0D))
+            drawPath(outline.path, Color(0x28FFFFFF), style = Stroke(strokeWidth))
+        }
     }
 }
 
@@ -118,7 +148,7 @@ internal fun MinimizedIslandPreviewSurface(
     val hardwareDepth = cutoutInfo.boundingRect?.let { if (horizontalCutout) it.height() else it.width() } ?: 0
     val bodyHeight = maxOf(height, with(density) { hardwareDepth.toDp() })
     // This is a portrait preview even while the settings window is in landscape.
-    val edgeGap = 8.dp
+    val edgeGap = MinimizedPreviewEdgeGap
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth()
             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)

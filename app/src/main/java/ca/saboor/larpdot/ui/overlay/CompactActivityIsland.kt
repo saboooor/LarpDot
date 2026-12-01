@@ -407,12 +407,16 @@ internal fun CompactNotificationActivityContent(
     progressAnchor: IslandElementAnchor? = null,
     announcement: IslandAnnouncement? = null,
     cutoutSpan: Dp = cutoutDiameterDp,
+    wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    wingGap: Dp = 0.dp,
 ) {
     activity.pairedEarbudBatteryLevels?.let { levels ->
         CompactEarbudBatteryContent(
             levels = levels,
             thickness = cutoutDiameterDp,
             centerGap = cutoutSpan,
+            wingPlacement = wingPlacement,
+            wingGap = wingGap,
             isLandscape = isLandscape,
             modifier = modifier,
             trailingWingFraction = trailingWingFraction,
@@ -462,28 +466,33 @@ internal fun CompactNotificationActivityContent(
 
     val compactRingDiameter = compactBatteryRingDiameter(cutoutDiameterDp)
     val compactRingInset = compactEndInset(cutoutDiameterDp, compactRingDiameter)
+    val wingsTogether = wingPlacement != CompactWingPlacement.SPLIT
+    val leadingInset = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp else compactActivityOuterPadding
+    val progressInset = if (radialProgress != null) compactRingInset else compactActivityOuterPadding
+    val trailingInset = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp else progressInset
 
     if (isLandscape) {
         Column(
             modifier = modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(modifier = Modifier.height(cutoutSpan))
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(top = compactActivityOuterPadding),
-                contentAlignment = Alignment.TopCenter,
+                    .padding(top = leadingInset),
+                contentAlignment = if (wingsTogether) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
                 icon()
             }
-            Spacer(modifier = Modifier.height(cutoutSpan))
+            Spacer(Modifier.height(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(bottom = if (radialProgress != null) compactRingInset else compactActivityOuterPadding),
-                contentAlignment = if (radialProgress != null) Alignment.BottomCenter else Alignment.TopCenter,
+                    .padding(bottom = trailingInset),
+                contentAlignment = if (!wingsTogether && radialProgress != null) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
                 if (showAnnouncement) {
                     val label = if (activeAnnouncement.subtitle.isNotBlank()) {
@@ -523,6 +532,7 @@ internal fun CompactNotificationActivityContent(
                     )
                 }
             }
+            if (wingPlacement == CompactWingPlacement.LEADING) Spacer(modifier = Modifier.height(cutoutSpan))
         }
     } else {
         val leadingWeight = (1f - trailingWingFraction).coerceIn(0f, 1f)
@@ -532,14 +542,21 @@ internal fun CompactNotificationActivityContent(
             modifier = modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(modifier = Modifier.width(cutoutSpan))
             if (leadingWeight > 0.001f) {
                 Row(
                     modifier = Modifier
                         .weight(leadingWeight)
                         .fillMaxHeight()
-                        .padding(start = if (showAnnouncement) announceInset else compactActivityOuterPadding),
+                        .padding(start = if (showAnnouncement && wingPlacement != CompactWingPlacement.TRAILING) {
+                            announceInset
+                        } else leadingInset),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (showAnnouncement) Arrangement.spacedBy(4.dp) else Arrangement.Start,
+                    horizontalArrangement = when {
+                        showAnnouncement -> Arrangement.spacedBy(4.dp)
+                        wingsTogether && trailingWeight > 0.001f -> Arrangement.End
+                        else -> Arrangement.Start
+                    },
                 ) {
                     icon()
                     if (showAnnouncement && activeAnnouncement.title.isNotBlank()) {
@@ -560,7 +577,7 @@ internal fun CompactNotificationActivityContent(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(cutoutSpan))
+            Spacer(Modifier.width(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             if (trailingWeight > 0.001f) {
                 val showAnnounceSubtitle = showAnnouncement && activeAnnouncement.subtitle.isNotBlank()
                 Row(
@@ -569,13 +586,18 @@ internal fun CompactNotificationActivityContent(
                         .fillMaxHeight()
                         .padding(
                             end = when {
+                                wingPlacement == CompactWingPlacement.LEADING -> 0.dp
                                 radialProgress != null -> compactRingInset
                                 showAnnouncement -> announceInset
                                 else -> compactActivityOuterPadding
                             },
                         ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (showAnnounceSubtitle) Arrangement.spacedBy(4.dp) else Arrangement.End,
+                    horizontalArrangement = when {
+                        showAnnounceSubtitle -> Arrangement.spacedBy(4.dp)
+                        wingsTogether && leadingWeight > 0.001f -> Arrangement.Start
+                        else -> Arrangement.End
+                    },
                 ) {
                     if (showAnnounceSubtitle) {
                         MarqueeText(
@@ -607,6 +629,7 @@ internal fun CompactNotificationActivityContent(
                     }
                 }
             }
+            if (wingPlacement == CompactWingPlacement.LEADING) Spacer(modifier = Modifier.width(cutoutSpan))
         }
     }
 }

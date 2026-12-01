@@ -1,6 +1,7 @@
 package ca.saboor.larpdot.cutout
 
 import android.content.Context
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
@@ -52,6 +53,7 @@ data class CutoutInfo(
     val manualDiameterDp: Float = 0f,
     val detectedMode: IslandCutoutMode = IslandCutoutMode.ISLAND,
     val edge: CutoutEdge = CutoutEdge.TOP,
+    val hardwarePath: Path? = null,
 )
 
 object CutoutDetector {
@@ -300,6 +302,7 @@ object CutoutDetector {
                         displayCornerRadiusPx = displayCornerRadius,
                         detectedMode = mode,
                         edge = edge,
+                        hardwarePath = exactPath.takeIf { mode.attachesToEdge },
                     )
                 }
             }

@@ -151,10 +151,8 @@ fun MusicScreen(
         expandedBpmPulseEnabled,
         pulseEntireIslandEnabled,
     ) {
-        val title = if (nowPlaying.hasMedia) nowPlaying.title else "Starboy"
-        val artist = if (nowPlaying.hasMedia) nowPlaying.artist else "The Weeknd"
         if (visualizerMode == OverlayPreferences.VisualizerMode.BPM || minimizedBpmPulseEnabled || expandedBpmPulseEnabled || pulseEntireIslandEnabled) {
-            BpmDetector.syncTrack(title, artist)
+            BpmDetector.syncTrack(nowPlaying.title, nowPlaying.artist)
         }
     }
 
@@ -253,7 +251,7 @@ fun MusicScreen(
                     }
                     val followingTour = target != null && tour?.step == target
                     selectedPreviewElement = if (selectedPreviewElement == element && !followingTour) null else element
-                    if (followingTour && target != null) tour?.activate(target)
+                    if (followingTour) tour.activate(target)
                 },
             )
         }

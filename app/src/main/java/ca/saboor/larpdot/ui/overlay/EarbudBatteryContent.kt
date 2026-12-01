@@ -44,6 +44,8 @@ internal fun CompactEarbudBatteryContent(
     leftAnchor: IslandElementAnchor? = null,
     rightAnchor: IslandElementAnchor? = null,
     announcement: CompactAnnouncementText? = null,
+    wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    wingGap: Dp = 0.dp,
 ) {
     val diameter = compactBatteryRingDiameter(thickness)
     if (announcement != null) {
@@ -60,30 +62,39 @@ internal fun CompactEarbudBatteryContent(
         return
     }
     val inset = compactEndInset(thickness, diameter)
+    val wingsTogether = wingPlacement != CompactWingPlacement.SPLIT
     val leadingWeight = if (isLandscape) 1f else (1f - trailingWingFraction).coerceIn(0f, 1f)
     val trailingWeight = if (isLandscape) 1f else trailingWingFraction.coerceIn(0f, 1f)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
             modifier = modifier
                 .then(if (isLandscape) Modifier.verticalActivityLabel() else Modifier)
-                .fillMaxSize()
-                .padding(
-                    start = if (leadingWeight > 0.001f) inset else 0.dp,
-                    end = if (trailingWeight > 0.001f) inset else 0.dp,
-                ),
+                .fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(Modifier.width(centerGap))
             if (leadingWeight > 0.001f) {
-                Box(Modifier.weight(leadingWeight), contentAlignment = Alignment.CenterStart) {
+                Box(
+                    Modifier.weight(leadingWeight).padding(start = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp else inset),
+                    contentAlignment = if (wingsTogether && trailingWeight > 0.001f) {
+                        Alignment.CenterEnd
+                    } else Alignment.CenterStart,
+                ) {
                     CompactEarbudBattery(levels.left, left = true, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
                 }
             }
-            Spacer(Modifier.width(centerGap))
+            Spacer(Modifier.width(if (wingPlacement == CompactWingPlacement.SPLIT) centerGap else wingGap))
             if (trailingWeight > 0.001f) {
-                Box(Modifier.weight(trailingWeight), contentAlignment = Alignment.CenterEnd) {
+                Box(
+                    Modifier.weight(trailingWeight).padding(end = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp else inset),
+                    contentAlignment = if (wingsTogether && leadingWeight > 0.001f) {
+                        Alignment.CenterStart
+                    } else Alignment.CenterEnd,
+                ) {
                     CompactEarbudBattery(levels.right, left = false, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
                 }
             }
+            if (wingPlacement == CompactWingPlacement.LEADING) Spacer(Modifier.width(centerGap))
         }
     }
 }

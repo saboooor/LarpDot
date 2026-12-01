@@ -29,7 +29,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -46,6 +45,7 @@ import ca.saboor.larpdot.ui.overlay.IslandLifecycle
 import ca.saboor.larpdot.ui.overlay.activeIslandTouchBounds
 import ca.saboor.larpdot.ui.overlay.cameraDotSwipeBounds
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
+import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.interactivePullProgress
 import ca.saboor.larpdot.ui.overlay.isCameraDotSwipeDown
 import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
@@ -137,6 +137,8 @@ class IslandOverlayViewController(
 
     private val _compactIslandRightEdgePx = MutableStateFlow(0f)
     val compactIslandRightEdgePxFlow: StateFlow<Float> = _compactIslandRightEdgePx.asStateFlow()
+    private val _compactIslandBoundsPx = MutableStateFlow<List<Rect>>(emptyList())
+    val compactIslandBoundsPxFlow: StateFlow<List<Rect>> = _compactIslandBoundsPx.asStateFlow()
 
     private var currentCutoutInfo by mutableStateOf<CutoutInfo?>(null)
     private var isIslandExpanded by mutableStateOf(false)
@@ -796,7 +798,8 @@ class IslandOverlayViewController(
                     onDismiss = ::dismissIsland,
                     onCompactFrameChanged = { frame ->
                         if (compactSurfaceFrame != frame) {
-                            val boundsChanged = compactSurfaceFrame?.bounds != frame.bounds
+                            val previous = compactSurfaceFrame
+                            val boundsChanged = previous?.bounds != frame.bounds || previous.attachedBounds != frame.attachedBounds
                             compactSurfaceFrame = frame
                             if (boundsChanged) scheduleTouchLayout()
                         }
@@ -809,7 +812,8 @@ class IslandOverlayViewController(
                     },
                     onSecondaryFrameChanged = { slot, frame ->
                         if (slot in secondaryTypes && secondarySurfaceFrames[slot] != frame) {
-                            val boundsChanged = secondarySurfaceFrames[slot]?.bounds != frame.bounds
+                            val previous = secondarySurfaceFrames[slot]
+                            val boundsChanged = previous?.bounds != frame.bounds || previous.attachedBounds != frame.attachedBounds
                             secondarySurfaceFrames[slot] = frame
                             if (boundsChanged) scheduleTouchLayout()
                         }
@@ -873,12 +877,9 @@ class IslandOverlayViewController(
                     )
                 }
                 if (debugModeEnabled) {
+                    val cutoutMode = islandCutoutMode(activeCutout)
                     Canvas(Modifier.fillMaxSize()) {
-                        drawCameraCutoutOutline(
-                            center = Offset(activeCutout.centerX, activeCutout.centerY),
-                            radius = activeCutout.radiusPx,
-                            outside = true,
-                        )
+                        drawCameraCutoutOutline(activeCutout, cutoutMode)
                     }
                 }
             }
@@ -1392,12 +1393,18 @@ class IslandOverlayViewController(
         )
         val winOffsetX = (compactWindowParams?.x ?: 0).toFloat()
         val winOffsetY = (compactWindowParams?.y ?: 0).toFloat()
-        _compactIslandRightEdgePx.value = if (!isIslandExpanded) {
-            (listOfNotNull(compactBounds) + secondaryBounds)
-                .maxOfOrNull { it.right + winOffsetX }
-                ?: 0f
+        if (isIslandExpanded) {
+            _compactIslandBoundsPx.value = emptyList()
+            _compactIslandRightEdgePx.value = 0f
         } else {
-            0f
+            val primaryVisualBounds = compactSurfaceFrame?.attachedBounds ?: compactBounds
+            val secondaryVisualBounds = stack.secondary.mapNotNull { slot ->
+                secondarySurfaceFrames[slot.content]?.let { it.attachedBounds ?: it.bounds }
+            }
+            _compactIslandBoundsPx.value = (listOfNotNull(primaryVisualBounds.takeIf { compactBounds != null }) + secondaryVisualBounds)
+                .map { it.translate(winOffsetX, winOffsetY) }
+            _compactIslandRightEdgePx.value = (listOfNotNull(compactBounds) + secondaryBounds)
+                .maxOfOrNull { it.right + winOffsetX } ?: 0f
         }
         val samplePrimary = (if (isIslandExpanded) expandedCardBounds else compactBounds)
             ?.translate(winOffsetX, winOffsetY)
@@ -1449,6 +1456,7 @@ class IslandOverlayViewController(
 
     private fun removeTouchWindow() {
         _compactIslandRightEdgePx.value = 0f
+        _compactIslandBoundsPx.value = emptyList()
         if (!touchAdded) return
         val view = touchView ?: return
         val wm = windowManager ?: return
@@ -1867,6 +1875,7 @@ class IslandOverlayViewController(
         launchOverlayController.destroy()
         _isExpandedOrMorphing.value = false
         _compactIslandRightEdgePx.value = 0f
+        _compactIslandBoundsPx.value = emptyList()
         isCompactSurfaceHidden = false
         compactPressScale = 1f
         compactStretch = 0f

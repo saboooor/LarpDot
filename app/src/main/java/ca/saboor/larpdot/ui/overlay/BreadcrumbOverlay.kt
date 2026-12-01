@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -62,11 +62,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** Screen-space anchor and width budget for the status-bar breadcrumb above the clock. */
+private const val BREADCRUMB_HEIGHT_DP = 34f
+private const val BREADCRUMB_MIN_WIDTH_DP = 34f
+
+/** Screen-space anchor and total width budget for the status-bar breadcrumb above the clock. */
 internal data class BreadcrumbLayoutSpec(
     val xPx: Int,
     val yPx: Int,
@@ -75,7 +77,7 @@ internal data class BreadcrumbLayoutSpec(
 
 /**
  * Places the breadcrumb directly above the top-left status bar clock while clearing
- * the display's top-left rounded corner and avoiding any overlap with the camera cutout.
+ * the display's top-left rounded corner, the camera cutout, and active compact bubbles.
  */
 internal fun calculateBreadcrumbLayoutSpec(
     cutout: CutoutInfo,
@@ -84,15 +86,22 @@ internal fun calculateBreadcrumbLayoutSpec(
     isLandscape: Boolean,
     offsetXDp: Float = 0f,
     offsetYDp: Float = 0f,
+    islandBoundsPx: List<Rect> = emptyList(),
 ): BreadcrumbLayoutSpec {
     val safeDensity = density.coerceAtLeast(0.5f)
     val screenWidthDp = screenWidthPx / safeDensity
     val cornerRadiusDp = cutout.displayCornerRadiusPx / safeDensity
-    val cutoutCenterXDp = cutout.centerX / safeDensity
     val cutoutCenterYDp = cutout.centerY / safeDensity
-    val cutoutRadiusDp = cutout.radiusPx / safeDensity
-    val cutoutLeftDp = cutoutCenterXDp - cutoutRadiusDp
-    val cutoutRightDp = cutoutCenterXDp + cutoutRadiusDp
+    val cameraBounds = cutout.boundingRect?.let {
+        Rect(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat())
+    } ?: Rect(
+        cutout.centerX - cutout.radiusPx,
+        cutout.centerY - cutout.radiusPx,
+        cutout.centerX + cutout.radiusPx,
+        cutout.centerY + cutout.radiusPx,
+    )
+    val cutoutLeftDp = cameraBounds.left / safeDensity
+    val cutoutRightDp = cameraBounds.right / safeDensity
 
     val defaultStartDp = if (isLandscape) {
         (cornerRadiusDp * 0.45f).coerceIn(10f, 22f)
@@ -114,14 +123,25 @@ internal fun calculateBreadcrumbLayoutSpec(
         (cutoutCenterYDp - 20f).coerceIn(1f, 5f)
     }
 
-    val startDp = (baseStartDp + offsetXDp).coerceIn(0f, (screenWidthDp - 48f).coerceAtLeast(0f))
+    var startDp = (baseStartDp + offsetXDp).coerceIn(0f, (screenWidthDp - 48f).coerceAtLeast(0f))
     val topDp = (baseTopDp + offsetYDp).coerceAtLeast(0f)
-
-    val maxWidthDp = if (offsetXDp == 0f && !isLandscape && !cutoutNearTopLeft && cutoutLeftDp > startDp + 24f) {
-        (cutoutLeftDp - startDp - 4f).coerceIn(72f, 148f)
-    } else {
-        (screenWidthDp - startDp - 8f).coerceIn(60f, 148f)
+    val screenEndDp = (screenWidthDp - 8f).coerceAtLeast(0f)
+    val obstacles = (islandBoundsPx + cameraBounds)
+        .filter { it.bottom > topDp * safeDensity && it.top < (topDp + BREADCRUMB_HEIGHT_DP) * safeDensity }
+        .sortedBy { it.left }
+    var endDp = screenEndDp
+    for (bounds in obstacles) {
+        val right = bounds.right / safeDensity + 4f
+        if (right <= startDp) continue
+        val left = bounds.left / safeDensity - 4f
+        if (left - startDp >= BREADCRUMB_MIN_WIDTH_DP) {
+            endDp = minOf(endDp, left)
+            break
+        }
+        startDp = right
     }
+    val availableWidth = endDp - startDp
+    val maxWidthDp = if (availableWidth >= BREADCRUMB_MIN_WIDTH_DP) minOf(availableWidth, 148f) else 0f
 
     return BreadcrumbLayoutSpec(
         xPx = (startDp * safeDensity).roundToInt().coerceAtLeast(0),
@@ -152,8 +172,8 @@ internal fun BreadcrumbChip(
         val visibleEntry = lastEntry ?: return@AnimatedVisibility
         Box(
             modifier = Modifier
-                .widthIn(min = 60.dp)
-                .heightIn(min = 34.dp)
+                .widthIn(min = minOf(60.dp, maxWidth), max = maxWidth)
+                .heightIn(min = BREADCRUMB_HEIGHT_DP.dp)
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -170,7 +190,6 @@ internal fun BreadcrumbChip(
             contentAlignment = Alignment.TopStart,
         ) {
             Row(
-                modifier = Modifier.widthIn(max = maxWidth),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.5.dp),
             ) {
@@ -213,6 +232,7 @@ class BreadcrumbOverlayController(
     private val context: Context,
     private val windowType: Int,
     private val isIslandExpandedFlow: StateFlow<Boolean>,
+    private val compactIslandBoundsPxFlow: StateFlow<List<Rect>>,
 ) {
     private var windowManager: WindowManager? = null
     private var breadcrumbView: ComposeView? = null
@@ -220,6 +240,8 @@ class BreadcrumbOverlayController(
     private var windowParams: WindowManager.LayoutParams? = null
     private var isWindowAttached = false
     private var isVisibleAllowed = false
+    private var hardwareCutout: CutoutInfo? = null
+    private var screenWidthPx = 0
 
     private var controllerJob = SupervisorJob()
     private var controllerScope = CoroutineScope(Dispatchers.Main + controllerJob)
@@ -231,6 +253,8 @@ class BreadcrumbOverlayController(
         if (isVisibleAllowed) return
         isVisibleAllowed = true
         windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        OverlayPreferences.getCutoutConfig(context)
+        updateDisplayGeometry()
 
         controllerJob.cancel()
         controllerJob = SupervisorJob()
@@ -250,9 +274,11 @@ class BreadcrumbOverlayController(
                 visibleEntryFlow,
                 OverlayPreferences.breadcrumbOffsetXDpFlow,
                 OverlayPreferences.breadcrumbOffsetYDpFlow,
-            ) { visibleEntry, offsetX, offsetY ->
-                Triple(visibleEntry, offsetX, offsetY)
-            }.distinctUntilChanged().collectLatest { (visibleEntry, _, _) ->
+                compactIslandBoundsPxFlow,
+                OverlayPreferences.cutoutConfigFlow,
+            ) { visibleEntry, _, _, _, _ ->
+                visibleEntry
+            }.collectLatest { visibleEntry ->
                 activeEntry = visibleEntry
                 if (visibleEntry != null) {
                     attachOrUpdateWindow()
@@ -264,8 +290,17 @@ class BreadcrumbOverlayController(
     }
 
     fun onConfigurationChanged(@Suppress("UNUSED_PARAMETER") newConfig: Configuration) {
-        if (isWindowAttached) {
-            attachOrUpdateWindow()
+        if (!isVisibleAllowed) return
+        updateDisplayGeometry()
+        if (activeEntry != null) attachOrUpdateWindow()
+    }
+
+    private fun updateDisplayGeometry() {
+        hardwareCutout = CutoutDetector.detectHardwareCutout(context)
+        screenWidthPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager?.currentWindowMetrics?.bounds?.width() ?: context.resources.displayMetrics.widthPixels
+        } else {
+            context.resources.displayMetrics.widthPixels
         }
     }
 
@@ -285,22 +320,23 @@ class BreadcrumbOverlayController(
     private fun attachOrUpdateWindow() {
         if (!isVisibleAllowed) return
         val wm = windowManager ?: return
-        val cutout = CutoutDetector.detect(context)
-        val dm = context.resources.displayMetrics
-        val screenWidthPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            wm.currentWindowMetrics.bounds.width()
-        } else {
-            dm.widthPixels
-        }
+        val hardware = hardwareCutout ?: return
+        val density = context.resources.displayMetrics.density
+        val cutout = CutoutDetector.applyManualCutoutConfig(hardware, OverlayPreferences.cutoutConfigFlow.value, density)
         val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val spec = calculateBreadcrumbLayoutSpec(
             cutout = cutout,
             screenWidthPx = screenWidthPx,
-            density = dm.density,
+            density = density,
             isLandscape = isLandscape,
             offsetXDp = OverlayPreferences.breadcrumbOffsetXDpFlow.value,
             offsetYDp = OverlayPreferences.breadcrumbOffsetYDpFlow.value,
+            islandBoundsPx = compactIslandBoundsPxFlow.value,
         )
+        if (spec.maxWidthDp <= 0f) {
+            detachWindow()
+            return
+        }
         maxWidthDp = spec.maxWidthDp.dp
 
         val params = WindowManager.LayoutParams(

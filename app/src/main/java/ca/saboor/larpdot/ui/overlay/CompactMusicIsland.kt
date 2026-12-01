@@ -674,6 +674,8 @@ internal fun CompactIslandContent(
     highlightAlbumArt: Boolean = false,
     highlightRightWing: Boolean = false,
     cutoutSpan: Dp = cutoutDiameterDp,
+    wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    wingGap: Dp = 0.dp,
 ) {
     val artworkShape = nestedAlbumArtShape(nestedShape, nestedRotation)
     val usesShapedGlow = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
@@ -777,11 +779,15 @@ internal fun CompactIslandContent(
         wingArtworkAnchor: ArtworkAnchor?,
         wingVisualizerAnchor: IslandElementAnchor?,
     ) {
+        val cutoutFacesOuterEdge = if (isTrailing) wingPlacement == CompactWingPlacement.LEADING
+            else wingPlacement == CompactWingPlacement.TRAILING
         if (sideContent == OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART) {
             CompactMusicArtworkWing(
                 mediaInfo = mediaInfo,
                 isLandscape = isLandscape,
                 isTrailing = isTrailing,
+                wingsTogether = wingPlacement != CompactWingPlacement.SPLIT,
+                padOuterEdge = !cutoutFacesOuterEdge,
                 albumArtStyle = albumArtStyle,
                 nestedShape = nestedShape,
                 nestedRotation = nestedRotation,
@@ -802,6 +808,8 @@ internal fun CompactIslandContent(
             CompactMusicSideInfoWing(
                 sideContent = sideContent,
                 isLeading = !isTrailing,
+                wingsTogether = wingPlacement != CompactWingPlacement.SPLIT,
+                padOuterEdge = !cutoutFacesOuterEdge,
                 mediaInfo = mediaInfo,
                 isLandscape = isLandscape,
                 cutoutDiameterDp = cutoutDiameterDp,
@@ -825,6 +833,7 @@ internal fun CompactIslandContent(
             modifier = containerModifier,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(modifier = Modifier.height(cutoutSpan))
             RenderMusicWing(
                 sideContent = leftSide,
                 isTrailing = false,
@@ -832,7 +841,7 @@ internal fun CompactIslandContent(
                 wingArtworkAnchor = leftArtworkAnchor,
                 wingVisualizerAnchor = leftVisualizerAnchor,
             )
-            Spacer(modifier = Modifier.height(cutoutSpan))
+            Spacer(Modifier.height(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             RenderMusicWing(
                 sideContent = rightSide,
                 isTrailing = true,
@@ -840,6 +849,7 @@ internal fun CompactIslandContent(
                 wingArtworkAnchor = rightArtworkAnchor,
                 wingVisualizerAnchor = rightVisualizerAnchor,
             )
+            if (wingPlacement == CompactWingPlacement.LEADING) Spacer(modifier = Modifier.height(cutoutSpan))
         }
     } else {
         val leadingWingFraction = (1f - trailingWingFraction).coerceIn(0f, 1f)
@@ -848,6 +858,7 @@ internal fun CompactIslandContent(
             modifier = containerModifier,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(modifier = Modifier.width(cutoutSpan))
             if (leadingWingFraction > 0.001f) {
                 RenderMusicWing(
                     sideContent = leftSide,
@@ -860,7 +871,7 @@ internal fun CompactIslandContent(
                     wingVisualizerAnchor = leftVisualizerAnchor,
                 )
             }
-            Spacer(modifier = Modifier.width(cutoutSpan))
+            Spacer(Modifier.width(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             if (trailingFraction > 0.001f) {
                 RenderMusicWing(
                     sideContent = rightSide,
@@ -873,6 +884,7 @@ internal fun CompactIslandContent(
                     wingVisualizerAnchor = rightVisualizerAnchor,
                 )
             }
+            if (wingPlacement == CompactWingPlacement.LEADING) Spacer(modifier = Modifier.width(cutoutSpan))
         }
     }
 }
@@ -882,6 +894,8 @@ private fun CompactMusicArtworkWing(
     mediaInfo: MediaTrackInfo,
     isLandscape: Boolean,
     isTrailing: Boolean,
+    wingsTogether: Boolean,
+    padOuterEdge: Boolean,
     albumArtStyle: OverlayPreferences.AlbumArtStyle,
     nestedShape: OverlayPreferences.NestedAlbumArtShape,
     nestedRotation: Float,
@@ -900,6 +914,12 @@ private fun CompactMusicArtworkWing(
 ) {
     val isBlendedStyle = albumArtStyle == OverlayPreferences.AlbumArtStyle.BLENDED ||
         albumArtStyle == OverlayPreferences.AlbumArtStyle.FULL_BACKGROUND
+    val joinAlignment = if (isLandscape) {
+        if (isTrailing) Alignment.TopCenter else Alignment.BottomCenter
+    } else {
+        if (isTrailing) Alignment.CenterStart else Alignment.CenterEnd
+    }
+    val titleInset = if (padOuterEdge) 6.dp else 0.dp
     val albumArt = mediaInfo.albumArt
     if (albumArt == null) {
         val isNested = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
@@ -909,8 +929,9 @@ private fun CompactMusicArtworkWing(
             cutoutDiameterDp.coerceIn(16.dp, 32.dp)
         }
         val renderedSize = if (hasProgressRing) compactRingDiameter else placeholderSize
-        val artInset = if (isNested) compactEndInset(cutoutDiameterDp, renderedSize) else 0.dp
+        val artInset = if (padOuterEdge && isNested) compactEndInset(cutoutDiameterDp, renderedSize) else 0.dp
         val alignment = when {
+            wingsTogether -> joinAlignment
             isLandscape && isNested -> if (isTrailing) Alignment.BottomCenter else Alignment.TopCenter
             isNested && !showAnnouncementText -> if (isTrailing) Alignment.CenterEnd else Alignment.CenterStart
             isLandscape -> when {
@@ -935,7 +956,7 @@ private fun CompactMusicArtworkWing(
                 CompactMusicAnnouncementTitle(
                     title = mediaInfo.title,
                     alpha = announcementAlpha,
-                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = titleInset),
                 )
             } else {
                 CompactMusicPlaceholderWithRing(
@@ -958,14 +979,15 @@ private fun CompactMusicArtworkWing(
             val albumArtSize = compactNestedArtworkSize(cutoutDiameterDp)
             val renderedArtSize = if (hasProgressRing) maxOf(albumArtSize, compactRingDiameter) else albumArtSize
             val innerArtSize = if (hasProgressRing) (renderedArtSize - 5.dp).coerceAtLeast(11.dp) else albumArtSize
-            val artInset = compactEndInset(cutoutDiameterDp, renderedArtSize)
+            val artInset = if (padOuterEdge) compactEndInset(cutoutDiameterDp, renderedArtSize) else 0.dp
             if (isLandscape) {
                 Box(
                     modifier = modifier.padding(
                         top = if (!isTrailing) artInset else 0.dp,
                         bottom = if (isTrailing) artInset else 0.dp,
                     ),
-                    contentAlignment = if (isTrailing) Alignment.BottomCenter else Alignment.TopCenter,
+                    contentAlignment = if (wingsTogether) joinAlignment
+                        else if (isTrailing) Alignment.BottomCenter else Alignment.TopCenter,
                 ) {
                     CompactMusicNestedArtworkWithRing(
                         bitmap = albumArt,
@@ -983,7 +1005,7 @@ private fun CompactMusicArtworkWing(
                 Row(
                     modifier = modifier.padding(end = artInset),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, if (wingsTogether) Alignment.Start else Alignment.End),
                 ) {
                     CompactMusicNestedArtworkWithRing(
                         bitmap = albumArt,
@@ -1001,7 +1023,7 @@ private fun CompactMusicArtworkWing(
                 Row(
                     modifier = modifier.padding(start = artInset),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, if (wingsTogether) Alignment.End else Alignment.Start),
                 ) {
                     CompactMusicNestedArtworkWithRing(
                         bitmap = albumArt,
@@ -1028,6 +1050,7 @@ private fun CompactMusicArtworkWing(
             Box(
                 modifier = modifier,
                 contentAlignment = when {
+                    wingsTogether && isLandscape -> joinAlignment
                     isLandscape && isTrailing -> Alignment.BottomCenter
                     isLandscape && hasProgressRing -> Alignment.TopCenter
                     isLandscape -> Alignment.BottomCenter
@@ -1040,6 +1063,7 @@ private fun CompactMusicArtworkWing(
                     Modifier
                         .align(
                             when {
+                                wingsTogether && !showAnnouncementText -> joinAlignment
                                 isTrailing -> Alignment.CenterEnd
                                 showAnnouncementText || hasProgressRing -> Alignment.CenterStart
                                 else -> Alignment.CenterEnd
@@ -1066,7 +1090,7 @@ private fun CompactMusicArtworkWing(
                     }
                 }
                 if (!isLandscape && showAnnouncementText) {
-                    CompactMusicAnnouncementScrimAndTitle(mediaInfo.title, announcementAlpha)
+                    CompactMusicAnnouncementScrimAndTitle(mediaInfo.title, announcementAlpha, titleInset)
                 }
             }
         }
@@ -1093,6 +1117,7 @@ private fun CompactMusicArtworkWing(
                         modifier = Modifier
                             .align(
                                 when {
+                                    wingsTogether -> joinAlignment
                                     isLandscape && isTrailing -> Alignment.BottomCenter
                                     isLandscape -> Alignment.TopCenter
                                     isTrailing -> Alignment.CenterEnd
@@ -1110,7 +1135,7 @@ private fun CompactMusicArtworkWing(
                     }
                 }
                 if (!isLandscape && showAnnouncementText) {
-                    CompactMusicAnnouncementScrimAndTitle(mediaInfo.title, announcementAlpha)
+                    CompactMusicAnnouncementScrimAndTitle(mediaInfo.title, announcementAlpha, titleInset)
                 }
             }
         }
@@ -1121,6 +1146,7 @@ private fun CompactMusicArtworkWing(
 private fun BoxScope.CompactMusicAnnouncementScrimAndTitle(
     title: String,
     announcementAlpha: Float,
+    titleInset: Dp,
 ) {
     Box(
         modifier = Modifier
@@ -1131,7 +1157,7 @@ private fun BoxScope.CompactMusicAnnouncementScrimAndTitle(
     CompactMusicAnnouncementTitle(
         title = title,
         alpha = announcementAlpha,
-        modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = titleInset),
     )
 }
 
@@ -1139,6 +1165,8 @@ private fun BoxScope.CompactMusicAnnouncementScrimAndTitle(
 private fun CompactMusicSideInfoWing(
     sideContent: OverlayPreferences.MinimizedMusicSideContent,
     isLeading: Boolean,
+    wingsTogether: Boolean,
+    padOuterEdge: Boolean,
     mediaInfo: MediaTrackInfo,
     isLandscape: Boolean,
     cutoutDiameterDp: Dp,
@@ -1165,6 +1193,7 @@ private fun CompactMusicSideInfoWing(
         CompactMusicRightInfoContent(
             info, mediaInfo, livePositionMs, timestamp, isLandscape, waveformBandCount,
             waveformBarWidth, waveformBarSpacing, visualizerAnchor,
+            textAlign = if (wingsTogether && isLeading) TextAlign.End else TextAlign.Start,
         )
     }
     Box(
@@ -1182,11 +1211,19 @@ private fun CompactMusicSideInfoWing(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (showAnnouncementText && !isLeading) Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
-                        else Modifier
+                        if (showAnnouncementText && !isLeading) {
+                            Modifier.padding(start = 4.dp, end = 4.dp, bottom = if (padOuterEdge) 4.dp else 0.dp)
+                        } else Modifier
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(
+                    4.dp,
+                    when {
+                        !wingsTogether -> Alignment.CenterVertically
+                        isLeading -> Alignment.Bottom
+                        else -> Alignment.Top
+                    },
+                ),
             ) {
                 if (showAnnouncementText && !isLeading) {
                     Box(modifier = Modifier.graphicsLayer { alpha = announcementAlpha }) {
@@ -1203,7 +1240,11 @@ private fun CompactMusicSideInfoWing(
                 slotContent()
             }
         } else {
-            val edgeInset = if (showAnnouncementText) (cutoutDiameterDp / 3f).coerceAtLeast(8.dp) else 8.dp
+            val edgeInset = when {
+                !padOuterEdge -> 0.dp
+                showAnnouncementText -> (cutoutDiameterDp / 3f).coerceAtLeast(8.dp)
+                else -> 8.dp
+            }
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1214,7 +1255,7 @@ private fun CompactMusicSideInfoWing(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = when {
                     showAnnouncementText -> Arrangement.spacedBy(4.dp)
-                    isLeading -> Arrangement.Start
+                    isLeading != wingsTogether -> Arrangement.Start
                     else -> Arrangement.End
                 },
             ) {
@@ -1306,6 +1347,7 @@ private fun CompactMusicRightInfoContent(
     barSpacing: Float,
     visualizerAnchor: IslandElementAnchor?,
     maxHeightDp: Float = 13.5f,
+    textAlign: TextAlign = TextAlign.Start,
 ) {
     val labelModifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier
     val wingTextStyle = compactMusicWingTextStyle()
@@ -1315,6 +1357,7 @@ private fun CompactMusicRightInfoContent(
             color = Color.White,
             style = wingTextStyle,
             modifier = labelModifier.fillMaxWidth(),
+            textAlign = textAlign,
             fadeWidth = 6.dp,
             minFontSize = 10.5.sp,
         )

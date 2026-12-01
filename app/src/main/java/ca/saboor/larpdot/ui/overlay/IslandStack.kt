@@ -152,8 +152,14 @@ internal fun <T> splitSecondarySlots(
     primaryLeftContent: Int = 1,
     primaryRightContentWithRightBubble: Int = 1,
     primaryRightContentWithoutRightBubble: Int = primaryRightContentWithRightBubble,
+    wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     contentCount: (T) -> Int = { 1 },
 ): SecondarySideSplit<T> {
+    when (wingPlacement) {
+        CompactWingPlacement.LEADING -> return SecondarySideSplit(secondary.asReversed(), emptyList())
+        CompactWingPlacement.TRAILING -> return SecondarySideSplit(emptyList(), secondary)
+        CompactWingPlacement.SPLIT -> Unit
+    }
     if (secondary.isEmpty()) return SecondarySideSplit(emptyList(), emptyList())
 
     val leftBase = primaryLeftContent.coerceAtLeast(0)

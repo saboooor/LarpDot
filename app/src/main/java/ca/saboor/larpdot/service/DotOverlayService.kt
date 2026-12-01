@@ -56,6 +56,7 @@ class DotOverlayService : Service() {
             context = this,
             windowType = overlayType,
             isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
+            compactIslandBoundsPxFlow = controller.compactIslandBoundsPxFlow,
         )
         breadcrumbController = breadcrumbs
         val quickShade = ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController(

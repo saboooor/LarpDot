@@ -565,19 +565,22 @@ internal fun IslandSurfaceOverlay(
                     val upwardTravel = startHeight.toPx() * upwardStretch
                     scaleY = shellScaleY + upwardTravel / size.height.coerceAtLeast(1f)
                     translationY = if (topAttached) 0f else -upwardTravel / 2f
+                    val shellLeft = (drawWindowWidthPx - size.width) / 2f + currentOffsetX.toPx()
+                    val cameraPivotX = ((cutoutInfo.centerX - shellLeft) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     transformOrigin = when {
                         topAttached -> TransformOrigin(
                             pivotFractionX = when {
                                 stretch > 0.01f -> 0f
                                 stretch < -0.01f -> 1f
-                                else -> 0.5f
+                                else -> cameraPivotX
                             },
                             pivotFractionY = 0f,
                         )
                         stretch > 0.01f -> TransformOrigin(0f, 0.5f)
                         stretch < -0.01f -> TransformOrigin(1f, 0.5f)
-                        positiveOvershoot > 0f && !isLandscape -> TransformOrigin(0.5f, 0f)
+                        positiveOvershoot > 0f && !isLandscape -> TransformOrigin(cameraPivotX, 0f)
                         positiveOvershoot > 0f -> TransformOrigin(if (cutoutInfo.centerX < drawWindowWidthPx / 2f) 0f else 1f, 0.5f)
+                        !isLandscape -> TransformOrigin(cameraPivotX, 0.5f)
                         else -> TransformOrigin.Center
                     }
                     alpha = when {
@@ -680,6 +683,8 @@ internal fun IslandSurfaceOverlay(
                                 media = mediaInfo, activity = notificationActivity,
                                 diameter = cutoutDiameterDp, landscape = isLandscape,
                                 cutoutSpan = compactFrame.cutoutSpanDp?.dp ?: cutoutDiameterDp,
+                                wingPlacement = compactFrame.wingPlacement,
+                                wingGap = compactFrame.wingGapDp.dp,
                                 showTitle = showMinimizedTitle,
                                 announcing = announcementActive, trailingWingFraction = compactFrame.trailingFraction,
                                 artworkAnchor = artworkMotion?.compact,

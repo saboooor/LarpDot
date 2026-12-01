@@ -199,6 +199,7 @@ class DotAccessibilityService : AccessibilityService() {
             context = this,
             windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
+            compactIslandBoundsPxFlow = controller.compactIslandBoundsPxFlow,
         )
         breadcrumbController = breadcrumbs
         val quickShade = ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController(

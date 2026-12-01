@@ -410,6 +410,8 @@ internal fun CustomIslandCompactContent(
     rightAnchor: IslandElementAnchor? = null,
     announcement: CompactAnnouncementText? = null,
     cutoutSpan: Dp = thickness,
+    wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    wingGap: Dp = 0.dp,
 ) {
     val iconSize = secondaryBubbleIconSize(thickness)
     val announcementAlpha by animateFloatAsState(
@@ -444,6 +446,8 @@ internal fun CustomIslandCompactContent(
     CustomIslandWings(
         diameter = thickness,
         island = island,
+        wingPlacement = wingPlacement,
+        wingGap = wingGap,
         cutoutSpan = cutoutSpan,
         modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
         trailingWingFraction = if (isLandscape) 0.5f else trailingWingFraction,
@@ -519,6 +523,8 @@ internal fun CustomIslandWings(
     cutoutSpan: Dp = diameter,
     left: @Composable () -> Unit,
     right: @Composable () -> Unit,
+    wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    wingGap: Dp = 0.dp,
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
@@ -529,31 +535,37 @@ internal fun CustomIslandWings(
             val rightHasText = island.right.widgetId == null && island.right.text != null
             val leadingWeight = (1f - trailingWingFraction).coerceIn(0f, 1f)
             val trailingWeight = trailingWingFraction.coerceIn(0f, 1f)
+            val wingsTogether = wingPlacement != CompactWingPlacement.SPLIT &&
+                leadingWeight > 0.001f && trailingWeight > 0.001f
+            if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(Modifier.width(cutoutSpan))
             if (leadingWeight > 0.001f) {
                 Box(
                     Modifier.weight(leadingWeight).fillMaxHeight()
                         .padding(
-                            start = customWingOuterInset(island.left, diameter, leftHasText),
-                            end = customWingInnerInset(island.left, leftHasText),
+                            start = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp
+                                else customWingOuterInset(island.left, diameter, leftHasText),
+                            end = if (wingPlacement != CompactWingPlacement.SPLIT) 0.dp else customWingInnerInset(island.left, leftHasText),
                         ),
-                    contentAlignment = Alignment.CenterStart,
+                    contentAlignment = if (wingsTogether) Alignment.CenterEnd else Alignment.CenterStart,
                 ) {
                     left()
                 }
             }
-            Spacer(Modifier.width(cutoutSpan))
+            Spacer(Modifier.width(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             if (trailingWeight > 0.001f) {
                 Box(
                     Modifier.weight(trailingWeight).fillMaxHeight()
                         .padding(
-                            start = customWingInnerInset(island.right, rightHasText),
-                            end = customWingOuterInset(island.right, diameter, rightHasText),
+                            start = if (wingPlacement != CompactWingPlacement.SPLIT) 0.dp else customWingInnerInset(island.right, rightHasText),
+                            end = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp
+                                else customWingOuterInset(island.right, diameter, rightHasText),
                         ),
-                    contentAlignment = Alignment.CenterEnd,
+                    contentAlignment = if (wingsTogether) Alignment.CenterStart else Alignment.CenterEnd,
                 ) {
                     right()
                 }
             }
+            if (wingPlacement == CompactWingPlacement.LEADING) Spacer(Modifier.width(cutoutSpan))
         }
     }
 }

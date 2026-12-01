@@ -139,23 +139,8 @@ fun ExpandedIslandPreview(
 
     val hasNotificationAccess = remember(context) { hasNotificationAccess(context) }
 
-    val sampleTrack = remember {
-        val sampleArt = DominantColorExtractor.createSampleArtwork("Starboy")
-        MediaTrackInfo(
-            title = "Starboy",
-            artist = "The Weeknd",
-            album = "Starboy",
-            albumArt = sampleArt,
-            isPlaying = true,
-            positionMs = 64000L,
-            durationMs = 230000L,
-            artworkColors = DominantColorExtractor.extractArtworkColors(sampleArt),
-            isSimulated = false,
-        )
-    }
-
-    // Always display realistic media so styles, shapes, blur, and waveforms are immediately visible
-    val previewTrack = if (nowPlaying.hasMedia) nowPlaying else sampleTrack
+    val emptyPlayer = remember { MediaTrackInfo(albumArt = DominantColorExtractor.createArtworkPlaceholder()) }
+    val previewTrack = if (nowPlaying.hasMedia) nowPlaying else emptyPlayer
     val backgroundColor = rememberExpandedIslandColor(IslandType.MEDIA, media = previewTrack)
     val livePositionMsState = rememberLiveMediaPositionMs(previewTrack, useLiveStream = nowPlaying.hasMedia)
     val previewProgressProvider: () -> Float = {
@@ -168,7 +153,7 @@ fun ExpandedIslandPreview(
     val currentBpm by BpmDetector.currentBpm.collectAsState()
     val isBpmResolved by BpmDetector.isResolved.collectAsState()
     val bpmPulseState = rememberBpmPulse(
-        bpm = if (isBpmResolved) currentBpm else (if (!nowPlaying.hasMedia) 120f else null),
+        bpm = currentBpm.takeIf { nowPlaying.hasMedia && isBpmResolved },
         positionMsProvider = { livePositionMsState.value },
         isPlaying = previewTrack.isPlaying,
         enabled = pulseEntireIsland,
@@ -326,7 +311,13 @@ fun ExpandedIslandPreview(
                             highlightRightWing = selectedElement == MusicPreviewElement.MINIMIZED_RIGHT_SIDE,
                         )
                         // Hardware camera cutout visualizer centered between wings
-                        PreviewCameraCutoutDot(diameter = cutoutDiameterDp)
+                        PreviewCameraCutout(
+                            diameter = cutoutDiameterDp,
+                            mode = cutoutMode,
+                            span = cutoutSpan,
+                            modifier = Modifier.align(if (cutoutMode.attachesToEdge) Alignment.TopCenter else Alignment.Center),
+                            minimized = true,
+                        )
                     }
                 }
             }
@@ -420,11 +411,14 @@ fun ExpandedIslandPreview(
                     )
 
                     Box(Modifier.matchParentSize()) {
-                        PreviewCameraCutoutDot(
+                        val markerWidth = cutoutSpan.coerceAtMost(previewCardWidth)
+                        PreviewCameraCutout(
                             diameter = cutoutDiameterDp,
+                            mode = cutoutMode,
+                            span = cutoutSpan,
                             modifier = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(
-                                x = punchHoleCenterXDp - (cutoutDiameterDp / 2f),
-                                y = punchHoleCenterYDp - (cutoutDiameterDp / 2f),
+                                x = (punchHoleCenterXDp - markerWidth / 2f).coerceIn(0.dp, previewCardWidth - markerWidth),
+                                y = if (cutoutMode.attachesToEdge) 0.dp else punchHoleCenterYDp - cutoutDiameterDp / 2f,
                             ),
                         )
                     }

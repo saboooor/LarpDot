@@ -218,45 +218,14 @@ object DominantColorExtractor {
             ((b + m) * 255f).toInt().coerceIn(0, 255)
     }
 
-    /**
-     * Creates a high quality sample artwork for Starboy / The Weeknd simulation.
-     * Iconic Starboy electric neon magenta / crimson palette.
-     */
-    fun createSampleArtwork(title: String = "Starboy"): Bitmap {
-        val bm = createBitmap(160, 160, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bm)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        when (title) {
-            "Die For You" -> {
-                // Sunset Amber & Violet
-                paint.color = 0xFF1D0E2B.toInt()
-                canvas.drawRect(0f, 0f, 160f, 160f, paint)
-                paint.color = 0xFFFF6D00.toInt() // Vibrant amber
-                canvas.drawCircle(80f, 80f, 54f, paint)
-                paint.color = 0xFFFFD600.toInt()
-                canvas.drawCircle(80f, 80f, 26f, paint)
-            }
-            "Blinding Lights" -> {
-                // Crimson Red & Electric Gold
-                paint.color = 0xFF0D0204.toInt()
-                canvas.drawRect(0f, 0f, 160f, 160f, paint)
-                paint.color = 0xFFE50914.toInt() // Vibrant red
-                canvas.drawCircle(80f, 80f, 55f, paint)
-                paint.color = 0xFFFFC400.toInt()
-                canvas.drawCircle(80f, 80f, 25f, paint)
-            }
-            else -> {
-                // Starboy: Cobalt Blue & Neon Hot Pink / Magenta Cross
-                paint.color = 0xFF0A1128.toInt() // Deep cobalt
-                canvas.drawRect(0f, 0f, 160f, 160f, paint)
-                paint.color = 0xFF00E5FF.toInt() // Electric cyan circle
-                canvas.drawCircle(80f, 80f, 50f, paint)
-                paint.color = 0xFFFF0055.toInt() // Iconic neon pink cross
-                canvas.drawRect(70f, 35f, 90f, 125f, paint)
-                canvas.drawRect(45f, 55f, 115f, 75f, paint)
-            }
-        }
-        return bm
+    fun createArtworkPlaceholder(): Bitmap {
+        val bitmap = createBitmap(160, 160, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(0xFF292C33.toInt())
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFC2C7D3.toInt() }
+        canvas.drawOval(48f, 91f, 83f, 118f, paint)
+        canvas.drawRect(73f, 43f, 83f, 105f, paint)
+        canvas.drawRoundRect(73f, 43f, 114f, 57f, 4f, 4f, paint)
+        return bitmap
     }
 }

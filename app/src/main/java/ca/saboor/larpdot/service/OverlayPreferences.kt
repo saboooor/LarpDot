@@ -474,8 +474,8 @@ object OverlayPreferences {
     private val pulseAmountPref = FloatPref(KEY_PULSE_AMOUNT, DEFAULT_PULSE_AMOUNT)
     private val cameraCoverStylePref = EnumPref(
         KEY_CAMERA_COVER_STYLE,
-        CameraCoverStyle.SWOOP,
-        parse = { saved -> CameraCoverStyle.entries.firstOrNull { it.name == saved } ?: CameraCoverStyle.SWOOP },
+        CameraCoverStyle.GRADIENT,
+        parse = { saved -> CameraCoverStyle.entries.firstOrNull { it.name == saved } ?: CameraCoverStyle.GRADIENT },
     )
     private val isDebugModePref = BooleanPref(KEY_DEBUG_MODE, false)
     private val hideWhenScreenOffPref = BooleanPref(KEY_HIDE_WHEN_SCREEN_OFF, true)

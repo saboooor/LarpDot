@@ -137,11 +137,7 @@ object AudioPreviewExtractor {
             if (track.hasMedia) track.title to track.artist else null
         }.distinctUntilChanged()
         val previewSong = combine(currentSong, OverlayPreferences.isEnabledFlow, demoPreviewVisible) { song, overlayEnabled, showDemo ->
-            when {
-                showDemo -> song ?: ("Starboy" to "The Weeknd")
-                overlayEnabled -> song
-                else -> null
-            }
+            song.takeIf { showDemo || overlayEnabled }
         }
         extractorScope.launch {
             combine(

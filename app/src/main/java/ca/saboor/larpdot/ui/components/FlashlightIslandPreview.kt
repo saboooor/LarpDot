@@ -155,7 +155,13 @@ fun FlashlightIslandPreview(
                             highlightRadial = selectedElement == FlashlightPreviewElement.MINIMIZED_RADIAL,
                         )
                         // Hardware camera cutout visualizer centered between wings
-                        PreviewCameraCutoutDot(diameter = cutoutDiameterDp)
+                        PreviewCameraCutout(
+                            diameter = cutoutDiameterDp,
+                            mode = cutoutMode,
+                            span = cutoutSpan,
+                            modifier = Modifier.align(if (cutoutMode.attachesToEdge) Alignment.TopCenter else Alignment.Center),
+                            minimized = true,
+                        )
                     }
                 }
         }
@@ -202,12 +208,15 @@ fun FlashlightIslandPreview(
                             previewCardWidth - (cutoutDiameterDp / 2f),
                         )
                         val punchHoleCenterYDp = 18.dp
+                        val markerWidth = cutoutSpan.coerceAtMost(previewCardWidth)
 
-                        PreviewCameraCutoutDot(
+                        PreviewCameraCutout(
                             diameter = cutoutDiameterDp,
+                            mode = cutoutMode,
+                            span = cutoutSpan,
                             modifier = Modifier.offset(
-                                x = punchHoleCenterXDp - (cutoutDiameterDp / 2f),
-                                y = punchHoleCenterYDp - (cutoutDiameterDp / 2f),
+                                x = (punchHoleCenterXDp - markerWidth / 2f).coerceIn(0.dp, previewCardWidth - markerWidth),
+                                y = if (cutoutMode.attachesToEdge) 0.dp else punchHoleCenterYDp - cutoutDiameterDp / 2f,
                             ),
                         )
                     }
