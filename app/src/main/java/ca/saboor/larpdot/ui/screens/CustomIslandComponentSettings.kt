@@ -67,7 +67,6 @@ import ca.saboor.larpdot.service.CustomTextAlignment
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.NotificationAccessService
-import ca.saboor.larpdot.service.ShizukuEarbudBattery
 import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.isValidNotificationPattern
@@ -82,6 +81,7 @@ import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
+import ca.saboor.larpdot.ui.overlay.CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS
 import ca.saboor.larpdot.ui.overlay.customIslandPlaceholders
 import ca.saboor.larpdot.ui.overlay.placeholderIcon
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -115,6 +115,9 @@ internal fun CustomIslandDimensionSettings(island: CustomIsland) {
     }
 }
 
+private val BACKGROUND_IMAGE_ROW1 = listOf(CustomIslandImage.ALBUM_ART, CustomIslandImage.NOTIFICATION_IMAGE)
+private val BACKGROUND_IMAGE_ROW2 = listOf(CustomIslandImage.APP_ICON, CustomIslandImage.NOTIFICATION_ICON)
+
 @Composable
 internal fun CustomIslandBackgroundSettings(island: CustomIsland) {
     LarpCard {
@@ -124,7 +127,7 @@ internal fun CustomIslandBackgroundSettings(island: CustomIsland) {
             sourceLabel = "App Color",
         )
         LarpDivider()
-        CustomIslandBackgroundStylePicker(
+        ExpandedBackgroundStylePicker(
             selected = supportedExpandedArtworkStyle(island.backgroundStyle),
             onSelect = { style -> CustomIslandStore.setBackgroundStyle(island.id, style) },
         )
@@ -132,10 +135,8 @@ internal fun CustomIslandBackgroundSettings(island: CustomIsland) {
             LarpDivider()
             Text("Background Image", style = MaterialTheme.typography.titleMedium)
             val activeImage = island.effectiveBackgroundImage
-            val imageRow1 = listOf(CustomIslandImage.ALBUM_ART, CustomIslandImage.NOTIFICATION_IMAGE)
-            val imageRow2 = listOf(CustomIslandImage.APP_ICON, CustomIslandImage.NOTIFICATION_ICON)
             LarpConnectedButtons(
-                options = imageRow1.map { image ->
+                options = BACKGROUND_IMAGE_ROW1.map { image ->
                     LarpButtonOption(
                         label = image.label,
                         icon = image.placeholderIcon,
@@ -145,7 +146,7 @@ internal fun CustomIslandBackgroundSettings(island: CustomIsland) {
                 },
             )
             LarpConnectedButtons(
-                options = imageRow2.map { image ->
+                options = BACKGROUND_IMAGE_ROW2.map { image ->
                     LarpButtonOption(
                         label = image.label,
                         icon = image.placeholderIcon,
@@ -156,41 +157,6 @@ internal fun CustomIslandBackgroundSettings(island: CustomIsland) {
             )
         }
     }
-}
-
-@Composable
-private fun CustomIslandBackgroundStylePicker(
-    selected: OverlayPreferences.ExpandedBackgroundStyle,
-    onSelect: (OverlayPreferences.ExpandedBackgroundStyle) -> Unit,
-) {
-    val styleRow1 = listOf(
-        OverlayPreferences.ExpandedBackgroundStyle.NONE,
-        OverlayPreferences.ExpandedBackgroundStyle.BASIC_FADED,
-        OverlayPreferences.ExpandedBackgroundStyle.BLENDED,
-    ).filter { supportedExpandedArtworkStyle(it) == it }
-    val styleRow2 = listOf(
-        OverlayPreferences.ExpandedBackgroundStyle.FULL_BACKGROUND,
-        OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND,
-    ).filter { supportedExpandedArtworkStyle(it) == it }
-    Text("Background Style", style = MaterialTheme.typography.titleMedium)
-    LarpConnectedButtons(
-        options = styleRow1.map { style ->
-            LarpButtonOption(
-                label = style.label,
-                checked = selected == style,
-                onCheckedChange = { onSelect(style) },
-            )
-        },
-    )
-    LarpConnectedButtons(
-        options = styleRow2.map { style ->
-            LarpButtonOption(
-                label = style.label,
-                checked = selected == style,
-                onCheckedChange = { onSelect(style) },
-            )
-        },
-    )
 }
 
 @Composable
@@ -258,7 +224,7 @@ private fun CustomComponentSettings(island: CustomIsland, component: CustomIslan
                 minLines = 2,
             )
             FlowRow {
-                customIslandPlaceholders(island).forEach { name ->
+                (customIslandPlaceholders(island) + CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS).distinct().forEach { name ->
                     TextButton(onClick = {
                         update {
                             val existing = editableComponentText(it)
@@ -328,7 +294,7 @@ private fun CustomComponentSettings(island: CustomIsland, component: CustomIslan
                 },
             )
             if (isBackground) {
-                CustomIslandBackgroundStylePicker(
+                ExpandedBackgroundStylePicker(
                     selected = supportedExpandedArtworkStyle(island.backgroundStyle),
                     onSelect = { style -> CustomIslandStore.setBackground(island.id, style, imageKind) },
                 )
@@ -405,24 +371,41 @@ internal fun CustomLiveActivitySelector(island: CustomIsland) {
     var open by remember { mutableStateOf(false) }
     fun label(kind: NotificationActivityKind?) = kind?.name?.lowercase()?.replace('_', ' ')
         ?.replaceFirstChar { it.titlecase() } ?: "Any live activity"
-    Column {
-        OutlinedButton(onClick = { open = true }) { Text(label(island.activityKind)) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            (listOf(null) + NotificationActivityKind.entries).forEach { kind ->
-                DropdownMenuItem(text = { Text(label(kind)) }, onClick = {
-                    CustomIslandStore.setActivityKind(island.id, kind)
-                    open = false
-                })
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box {
+            OutlinedButton(onClick = { open = true }) {
+                Icon(LarpIcons.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(label(island.activityKind))
+                Spacer(Modifier.width(4.dp))
+                Icon(LarpIcons.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                (listOf(null) + NotificationActivityKind.entries).forEach { kind ->
+                    DropdownMenuItem(text = { Text(label(kind)) }, onClick = {
+                        CustomIslandStore.setActivityKind(island.id, kind)
+                        open = false
+                    })
+                }
             }
         }
+        LarpSwitchRow(
+            title = "Has custom notification content",
+            subtitle = "Only show when the app has an active notification with a custom view",
+            checked = island.notificationRule.requireCustomContent,
+            onCheckedChange = { requireCustom ->
+                CustomIslandStore.setNotificationRule(
+                    island.id,
+                    island.notificationRule.copy(requireCustomContent = requireCustom),
+                )
+            },
+        )
     }
 }
 
 @Composable
 internal fun CustomNotificationSettings(island: CustomIsland) {
     val context = LocalContext.current
-    val activeNotifications by CustomIslandNotifications.active.collectAsState()
-    val recent by CustomIslandNotifications.recent.collectAsState()
     val shizukuStatus by ShizukuLiveUpdateSuppressor.status.collectAsState()
     val shizukuLastError by ShizukuLiveUpdateSuppressor.lastError.collectAsState()
     var picking by rememberSaveable { mutableStateOf(false) }
@@ -444,33 +427,35 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
     }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { choosingApps = true }) { Text("Choose apps") }
-        OutlinedButton(onClick = { picking = true }) { Text("Choose recent notification") }
-    }
-    if (packages.isNotEmpty()) {
-        val labels = remember(context, packages) { packages.map { resolveAppLabel(context, it) } }
-        Text(labels.joinToString(", "), style = MaterialTheme.typography.bodySmall)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text("On notification", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "Briefly expand or announce in the pill when a matching notification arrives or updates",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            val currentAlertMode = island.effectiveAlertMode
-            LarpConnectedButtons(
-                options = ca.saboor.larpdot.notification.AutoAlertMode.entries.map { option ->
-                    LarpButtonOption(
-                        label = option.label,
-                        checked = currentAlertMode == option,
-                        onCheckedChange = { CustomIslandStore.setAlertMode(island.id, option) },
-                    )
-                },
-            )
+        OutlinedButton(onClick = { choosingApps = true }) {
+            Icon(LarpIcons.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Choose apps")
         }
+        OutlinedButton(onClick = { picking = true }) {
+            Icon(LarpIcons.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Choose recent notification")
+        }
+    }
+    LarpSwitchRow(
+        title = "Has custom notification content",
+        subtitle = "Only match notifications with a custom view; leave apps empty to match any app",
+        checked = rule.requireCustomContent,
+        onCheckedChange = { save(rule.copy(requireCustomContent = it)) },
+    )
+    if (packages.isNotEmpty() || rule.requireCustomContent) {
+        val labels = remember(context, packages) { packages.map { resolveAppLabel(context, it) } }
+        Text(
+            if (labels.isNotEmpty()) labels.joinToString(", ") else "Any app with custom notification content",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        AutoAlertModeSelectorRow(
+            title = "On notification",
+            subtitle = "Briefly expand or announce in the pill when a matching notification arrives or updates",
+            mode = island.effectiveAlertMode,
+            onModeChange = { CustomIslandStore.setAlertMode(island.id, it) },
+        )
         if (rule.channelId.isNotBlank()) {
             LarpSwitchRow(
                 title = "Match notification channel",
@@ -525,24 +510,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
             )
         }
         if (needsShizuku) {
-            val requestPermission = shizukuStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION
-            val launchIntent = if (!requestPermission) {
-                ShizukuEarbudBattery.managerLaunchIntent(context)
-            } else null
-            if (requestPermission || launchIntent != null) {
-                FilledTonalButton(
-                    onClick = {
-                        if (requestPermission) {
-                            ShizukuLiveUpdateSuppressor.requestPermission()
-                        } else {
-                            launchIntent?.let(context::startActivity)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(if (requestPermission) "Allow Shizuku" else "Open Shizuku")
-                }
-            }
+            ShizukuLiveUpdateActionButton(status = shizukuStatus)
         }
 
         Column(
@@ -581,7 +549,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                         }
                     }
 
-                    val patternValid = isValidNotificationPattern(condition.pattern)
+                    val patternValid = remember(condition.pattern) { isValidNotificationPattern(condition.pattern) }
                     val maxLen = if (condition.field == CustomNotificationField.TEXT) 1000 else 250
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -730,11 +698,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            LiveNotificationRuleTestCard(
-                rule = rule,
-                activeNotifications = activeNotifications.values.toList(),
-                recentNotifications = recent,
-            )
+            LiveNotificationRuleTestCard(rule = rule)
             Text(
                 "Supports * and ? wildcards, (...) capture groups (e.g. Get off in (*) stops), or /regex/ with (?<name>...). AND binds before OR.",
                 style = MaterialTheme.typography.bodySmall,
@@ -743,9 +707,11 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
         }
     }
     if (choosingApps) {
+        val recent by CustomIslandNotifications.recent.collectAsState()
+        val recentPackages = remember(recent) { recent.map { it.packageName }.distinct() }
         NotificationAppsPicker(
             selectedPackages = packages,
-            recentPackages = recent.map { it.packageName }.distinct(),
+            recentPackages = recentPackages,
             onDismiss = { choosingApps = false },
             onApply = {
                 save(rule.withSourcePackages(it))
@@ -754,6 +720,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
         )
     }
     if (picking) {
+        val recent by CustomIslandNotifications.recent.collectAsState()
         AlertDialog(
             onDismissRequest = { picking = false },
             title = { Text("Recent notifications") },
@@ -781,7 +748,8 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                         }) {
                             Column(Modifier.fillMaxWidth()) {
                                 Text(item.title.ifBlank { item.packageName }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(item.packageName, style = MaterialTheme.typography.labelSmall)
+                                val meta = if (item.hasCustomContent) "${item.packageName} • Custom content" else item.packageName
+                                Text(meta, style = MaterialTheme.typography.labelSmall)
                                 if (item.text.isNotBlank()) Text(item.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -802,7 +770,7 @@ private fun NotificationAppsPicker(
 ) {
     val context = LocalContext.current
     val installed = rememberLaunchableApps()
-    var selected by rememberSaveable { mutableStateOf(ArrayList(selectedPackages)) }
+    var selected by rememberSaveable { mutableStateOf(LinkedHashSet(selectedPackages)) }
     var query by rememberSaveable { mutableStateOf("") }
     val apps = remember(context, installed, recentPackages, selectedPackages) {
         val known = installed.orEmpty()
@@ -812,8 +780,11 @@ private fun NotificationAppsPicker(
             .map { it to resolveAppLabel(context, it) }
         (known + extra).sortedBy { it.second.lowercase() }
     }
-    val filtered = apps.filter { (packageName, label) ->
-        label.contains(query, ignoreCase = true) || packageName.contains(query, ignoreCase = true)
+    val filtered = remember(apps, query) {
+        if (query.isEmpty()) apps
+        else apps.filter { (packageName, label) ->
+            label.contains(query, ignoreCase = true) || packageName.contains(query, ignoreCase = true)
+        }
     }
 
     AlertDialog(
@@ -838,7 +809,9 @@ private fun NotificationAppsPicker(
                             Row(
                                 modifier = Modifier.fillMaxWidth()
                                     .toggleable(checked, role = Role.Checkbox) { enabled ->
-                                        selected = ArrayList(if (enabled) selected + packageName else selected - packageName)
+                                        selected = LinkedHashSet(selected).apply {
+                                            if (enabled) add(packageName) else remove(packageName)
+                                        }
                                     }
                                     .padding(vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -857,7 +830,7 @@ private fun NotificationAppsPicker(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onApply(selected) }) { Text("Apply (${selected.size})") } },
+        confirmButton = { TextButton(onClick = { onApply(selected.toList()) }) { Text("Apply (${selected.size})") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -865,14 +838,16 @@ private fun NotificationAppsPicker(
 @Composable
 private fun LiveNotificationRuleTestCard(
     rule: CustomNotificationRule,
-    activeNotifications: List<ca.saboor.larpdot.service.CustomNotification>,
-    recentNotifications: List<ca.saboor.larpdot.service.CustomNotification>,
 ) {
+    val activeMap by CustomIslandNotifications.active.collectAsState()
+    val recentNotifications by CustomIslandNotifications.recent.collectAsState()
+    val activeNotifications = remember(activeMap) { activeMap.values.toList() }
     val activeMatches = remember(rule, activeNotifications) {
         activeNotifications.filter(rule::matches)
     }
     val recentFromApps = remember(rule, recentNotifications) {
-        recentNotifications.filter { rule.matchesPackage(it.packageName) }
+        if (rule.sourcePackages.isEmpty() && rule.requireCustomContent) recentNotifications
+        else recentNotifications.filter { rule.matchesPackage(it.packageName) }
     }
     val recentMatches = remember(rule, recentFromApps) {
         recentFromApps.filter(rule::matches)
@@ -888,8 +863,11 @@ private fun LiveNotificationRuleTestCard(
         recentMatches.isNotEmpty() ->
             "Matches ${recentMatches.size} recent notification${if (recentMatches.size == 1) "" else "s"}"
         recentFromApps.isNotEmpty() ->
-            "No match against ${recentFromApps.size} recent notification${if (recentFromApps.size == 1) "" else "s"} from the selected apps"
-        else -> "No recent notifications seen from the selected apps yet"
+            if (rule.sourcePackages.isEmpty()) "No recent notifications with custom content"
+            else "No match against ${recentFromApps.size} recent notification${if (recentFromApps.size == 1) "" else "s"} from the selected apps"
+        else ->
+            if (rule.sourcePackages.isEmpty()) "No recent notifications seen yet"
+            else "No recent notifications seen from the selected apps yet"
     }
     val statusColor = when {
         activeMatches.isNotEmpty() || recentMatches.isNotEmpty() -> MaterialTheme.colorScheme.primary

@@ -10,6 +10,7 @@ import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.service.AutoExpandAlertQueue
+import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.service.isPermanentShortTermAlert
 import ca.saboor.larpdot.service.resolveFriendlyBluetoothName
 import ca.saboor.larpdot.service.autoExpandActivitySignature
@@ -691,12 +692,17 @@ class NotificationActivityContentTest {
         val dndOff = dndActive.copy(title = "Do Not Disturb Off", text = "Notifications resumed")
 
         assertEquals(LarpIcons.DoNotDisturbOn, activityIcon(dndActive))
+        assertEquals(LarpIcons.Bedtime, activityIcon(dndActive.copy(title = "Bedtime")))
+        assertEquals(LarpIcons.DirectionsCar, activityIcon(dndActive.copy(title = "Driving")))
+        assertEquals(LarpIcons.SportsEsports, activityIcon(dndActive.copy(title = "Gaming")))
         assertEquals("", compactStatusFallback(dndActive))
         assertEquals(Color(0xFF9C7CF8), activityIconTint(NotificationActivityKind.DND, Color.White))
 
         val dndPinnedSettings = NotificationActivitySettings(permanentDnd = true)
         assertTrue(isPermanentShortTermAlert(dndActive, dndPinnedSettings))
+        assertTrue(isPermanentShortTermAlert(dndActive.copy(title = "Office"), dndPinnedSettings))
         assertFalse(isPermanentShortTermAlert(dndOff, dndPinnedSettings))
+        assertFalse(isPermanentShortTermAlert(dndActive.copy(title = "Bedtime Off"), dndPinnedSettings))
         assertEquals(
             dndOff,
             selectAutoExpandActivity(
@@ -705,5 +711,114 @@ class NotificationActivityContentTest {
                 NotificationActivitySettings(autoExpandDnd = AutoAlertMode.EXPAND),
             ) { false },
         )
+    }
+
+    @Test
+    fun callAndChronometerActivitiesPickVideoMicAndRecordingSpecifics() {
+        val voiceCall = createActivity(kind = NotificationActivityKind.CALL, title = "Alex")
+        val videoCall = voiceCall.copy(isVideoCall = true)
+        assertEquals(LarpIcons.Call, activityIcon(voiceCall))
+        assertEquals(LarpIcons.Videocam, activityIcon(videoCall))
+        assertTrue(ca.saboor.larpdot.notification.NotificationActivityState.isVideoCallText("Alex", "Ongoing video call"))
+        assertFalse(ca.saboor.larpdot.notification.NotificationActivityState.isVideoCallText("Alex", "Ongoing call"))
+
+        val countdown = createActivity(kind = NotificationActivityKind.TIMER, title = "Timer", text = "Recording studio")
+            .copy(chronometerCountsDown = true)
+        val voiceRec = createActivity(kind = NotificationActivityKind.TIMER, title = "Recording", text = "Voice memo")
+            .copy(chronometerCountsDown = false)
+        val screenRec = createActivity(kind = NotificationActivityKind.TIMER, title = "Screen recording", text = "Tap to stop")
+            .copy(chronometerCountsDown = false)
+        assertEquals(LarpIcons.Timer, activityIcon(countdown))
+        assertEquals(LarpIcons.Mic, activityIcon(voiceRec))
+        assertEquals(LarpIcons.Videocam, activityIcon(screenRec))
+        assertEquals(Color(0xFFFF5252), resolveActivityIconTint(voiceRec, useAppColor = false, appDominantColor = null, primaryColor = Color.White))
+        assertEquals(Color(0xFFFF5252), resolveActivityIconTint(screenRec, useAppColor = false, appDominantColor = null, primaryColor = Color.White))
+        assertEquals(Color.White, resolveActivityIconTint(countdown, useAppColor = false, appDominantColor = null, primaryColor = Color.White))
+    }
+
+    @Test
+    fun expandedActivitySubtitlesFormatBluetoothCaseCodecCallRouteAndNavDetails() {
+        val buds = createActivity(
+            kind = NotificationActivityKind.BLUETOOTH,
+            title = "Pixel Buds Pro",
+            text = "Earbuds • Connected",
+        ).copy(
+            bluetoothDeviceType = "Earbuds",
+            bluetoothCodec = "LDAC",
+            earbudBatteryLevels = EarbudBatteryLevels(left = 80, right = 85, case = 64, caseCharging = true),
+        )
+        assertEquals("Case 64% ⚡ • LDAC", activitySubtitle(buds))
+
+        val call = createActivity(
+            kind = NotificationActivityKind.CALL,
+            title = "Alex",
+            text = "Ongoing call",
+        )
+        assertEquals("Muted • Speaker", formatCallAudioStatus(isMuted = true, routeLabel = "Speaker"))
+        assertEquals("Ongoing call • Muted • Speaker", activitySubtitle(call, callAudioStatus = "Muted • Speaker"))
+
+        assertEquals(
+            "4.3 mi • 3:45 PM",
+            extractNavigationSecondaryDetail(
+                title = "Turn right on Main St",
+                text = "12 min (4.3 mi) · 3:45 PM ETA",
+                primaryEta = "12 min",
+            ),
+        )
+    }
+
+    @Test
+    fun systemStatusActivitiesResolveIconsTintsCompactLabelsAndPinning() {
+        val vpn = createActivity(
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            title = "VPN Connected",
+            text = "Traffic routed through VPN",
+        ).copy(key = SystemEventManager.SYSTEM_STATUS_VPN_KEY)
+        val airplane = createActivity(
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            title = "Airplane Mode",
+            text = "Wireless radios paused",
+        ).copy(key = SystemEventManager.SYSTEM_STATUS_AIRPLANE_KEY)
+        val hotspot = createActivity(
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            title = "Hotspot Active",
+            text = "Sharing mobile connection",
+        ).copy(key = SystemEventManager.SYSTEM_STATUS_HOTSPOT_KEY)
+        val display = createActivity(
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            title = "Living Room TV",
+            text = "Screen mirroring / display active",
+        ).copy(key = SystemEventManager.SYSTEM_STATUS_DISPLAY_KEY)
+        val usb = createActivity(
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            title = "USB File Transfer",
+            text = "MTP connected",
+        ).copy(key = SystemEventManager.SYSTEM_STATUS_USB_KEY)
+        val thermal = createActivity(
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            title = "Device Overheating",
+            text = "Cooling down to protect hardware",
+        ).copy(key = SystemEventManager.SYSTEM_STATUS_THERMAL_KEY)
+
+        assertEquals(LarpIcons.Security, activityIcon(vpn))
+        assertEquals(LarpIcons.AirplanemodeActive, activityIcon(airplane))
+        assertEquals(LarpIcons.WifiTethering, activityIcon(hotspot))
+        assertEquals(LarpIcons.Cast, activityIcon(display))
+        assertEquals(LarpIcons.Usb, activityIcon(usb))
+        assertEquals(LarpIcons.Thermostat, activityIcon(thermal))
+
+        assertEquals(Color(0xFFFF5252), resolveActivityIconTint(thermal, useAppColor = false, appDominantColor = null, primaryColor = Color.White))
+        assertEquals("VPN", compactStatusFallback(vpn))
+        assertEquals("Flight", compactStatusFallback(airplane))
+        assertEquals("Hotspot", compactStatusFallback(hotspot))
+        assertEquals("Cast", compactStatusFallback(display))
+        assertEquals("USB", compactStatusFallback(usb))
+        assertEquals("Hot", compactStatusFallback(thermal))
+
+        // Pinning honors permanentSystemStatus for regular items, stays off for inactive titles, and pins thermal alerts.
+        assertTrue(isPermanentShortTermAlert(vpn, NotificationActivitySettings(permanentSystemStatus = true)))
+        assertFalse(isPermanentShortTermAlert(vpn, NotificationActivitySettings(permanentSystemStatus = false)))
+        assertFalse(isPermanentShortTermAlert(vpn.copy(title = "VPN Disconnected"), NotificationActivitySettings(permanentSystemStatus = true)))
+        assertTrue(isPermanentShortTermAlert(thermal, NotificationActivitySettings(permanentSystemStatus = false)))
     }
 }

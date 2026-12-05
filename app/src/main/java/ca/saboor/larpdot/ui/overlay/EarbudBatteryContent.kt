@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -53,10 +54,10 @@ internal fun CompactEarbudBatteryContent(
         SecondaryAnnouncementWings(
             announcement, MaterialTheme.colorScheme.primary, isLandscape, wingExtent, wingExtent,
             leading = {
-                CompactEarbudBattery(levels.left, left = true, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
+                CompactEarbudBattery(levels.left, left = true, charging = levels.leftCharging, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
             },
             trailing = {
-                CompactEarbudBattery(levels.right, left = false, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
+                CompactEarbudBattery(levels.right, left = false, charging = levels.rightCharging, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
             },
         )
         return
@@ -80,7 +81,7 @@ internal fun CompactEarbudBatteryContent(
                         Alignment.CenterEnd
                     } else Alignment.CenterStart,
                 ) {
-                    CompactEarbudBattery(levels.left, left = true, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
+                    CompactEarbudBattery(levels.left, left = true, charging = levels.leftCharging, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
                 }
             }
             Spacer(Modifier.width(if (wingPlacement == CompactWingPlacement.SPLIT) centerGap else wingGap))
@@ -91,7 +92,7 @@ internal fun CompactEarbudBatteryContent(
                         Alignment.CenterStart
                     } else Alignment.CenterEnd,
                 ) {
-                    CompactEarbudBattery(levels.right, left = false, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
+                    CompactEarbudBattery(levels.right, left = false, charging = levels.rightCharging, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
                 }
             }
             if (wingPlacement == CompactWingPlacement.LEADING) Spacer(Modifier.width(centerGap))
@@ -100,13 +101,24 @@ internal fun CompactEarbudBatteryContent(
 }
 
 @Composable
-private fun CompactEarbudBattery(percent: Int?, left: Boolean, diameter: Dp, modifier: Modifier = Modifier) {
+private fun CompactEarbudBattery(
+    percent: Int?,
+    left: Boolean,
+    charging: Boolean,
+    diameter: Dp,
+    modifier: Modifier = Modifier,
+) {
     val primary = MaterialTheme.colorScheme.primary
+    val ringColor = if (charging) {
+        Color(0xFF4CAF50)
+    } else {
+        percent?.let { batteryGaugeColor(NotificationActivityKind.BLUETOOTH, it, primary) } ?: primary
+    }
     RadialProgressIcon(
         progress = percent?.div(100f),
-        color = percent?.let { batteryGaugeColor(NotificationActivityKind.BLUETOOTH, it, primary) } ?: primary,
+        color = ringColor,
         diameter = diameter,
-        modifier = modifier.earbudBatterySemantics(left, percent),
+        modifier = modifier.earbudBatterySemantics(left, percent, charging),
     ) { iconSize ->
         EarbudIcon(left, iconSize)
     }
@@ -122,8 +134,8 @@ internal fun ExpandedEarbudBatteryContent(
     modifier: Modifier = Modifier,
 ) {
     val gauges = @Composable {
-        ExpandedEarbudBattery(levels.left, left = true, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
-        ExpandedEarbudBattery(levels.right, left = false, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
+        ExpandedEarbudBattery(levels.left, left = true, charging = levels.leftCharging, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
+        ExpandedEarbudBattery(levels.right, left = false, charging = levels.rightCharging, diameter = diameter, modifier = Modifier.morphingElement(rightAnchor))
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         if (stacked) {
@@ -135,13 +147,24 @@ internal fun ExpandedEarbudBatteryContent(
 }
 
 @Composable
-private fun ExpandedEarbudBattery(percent: Int?, left: Boolean, diameter: Dp, modifier: Modifier = Modifier) {
+private fun ExpandedEarbudBattery(
+    percent: Int?,
+    left: Boolean,
+    charging: Boolean,
+    diameter: Dp,
+    modifier: Modifier = Modifier,
+) {
     val primary = MaterialTheme.colorScheme.primary
+    val ringColor = if (charging) {
+        Color(0xFF4CAF50)
+    } else {
+        percent?.let { batteryGaugeColor(NotificationActivityKind.BLUETOOTH, it, primary) } ?: primary
+    }
     ExpandedActivityGauge(
         percent = percent,
-        color = percent?.let { batteryGaugeColor(NotificationActivityKind.BLUETOOTH, it, primary) } ?: primary,
+        color = ringColor,
         diameter = diameter,
-        modifier = modifier.earbudBatterySemantics(left, percent),
+        modifier = modifier.earbudBatterySemantics(left, percent, charging),
     )
 }
 
@@ -155,8 +178,10 @@ private fun EarbudIcon(left: Boolean, size: Dp) {
     )
 }
 
-private fun Modifier.earbudBatterySemantics(left: Boolean, percent: Int?): Modifier =
+private fun Modifier.earbudBatterySemantics(left: Boolean, percent: Int?, charging: Boolean): Modifier =
     clearAndSetSemantics {
         val side = if (left) "Left" else "Right"
-        contentDescription = if (percent == null) "$side earbud battery unavailable" else "$side earbud battery $percent percent"
+        val chargeSuffix = if (charging) ", charging" else ""
+        contentDescription = if (percent == null) "$side earbud battery unavailable$chargeSuffix"
+        else "$side earbud battery $percent percent$chargeSuffix"
     }

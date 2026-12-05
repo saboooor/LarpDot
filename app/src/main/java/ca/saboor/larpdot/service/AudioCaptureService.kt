@@ -205,6 +205,9 @@ class AudioCaptureService : Service() {
         // Read in ~23ms chunks (1024 samples at 44.1kHz)
         val shortBuffer = ShortArray(1024)
         val bandPeaks = FloatArray(safeBands) { 0.08f }
+        // Double-buffer amplitude arrays so 43Hz updates avoid per-frame FloatArray allocations.
+        val ampBuffers = arrayOf(FloatArray(safeBands), FloatArray(safeBands))
+        var ampBufferIndex = 0
 
         while (isRecording && serviceScope.isActive) {
             // Pause hardware audio capture while the screen is off to save battery.
@@ -224,7 +227,8 @@ class AudioCaptureService : Service() {
                 filterBank.processSample(shortBuffer[i].toDouble() / 32768.0)
             }
 
-            val rawAmps = FloatArray(safeBands)
+            val rawAmps = ampBuffers[ampBufferIndex]
+            ampBufferIndex = ampBufferIndex xor 1
             for (b in 0 until safeBands) {
                 val rms = filterBank.bandRms(b, samplesRead)
                 bandPeaks[b] = max(bandPeaks[b] * 0.990f, max(rms, 0.015f))

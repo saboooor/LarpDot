@@ -155,6 +155,8 @@ internal fun findShapeTopStartAndWinding(
     )
 }
 
+private val NoFontPaddingTextStyle = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+
 @Composable
 internal fun RadialProgressRing(
     progressProvider: () -> Float,
@@ -165,37 +167,41 @@ internal fun RadialProgressRing(
     shape: Shape = CircleShape,
 ) {
     if (shape == CircleShape) {
-        Canvas(modifier = modifier) {
-            val strokePx = strokeWidth.toPx()
-            val arcSide = (minOf(size.width, size.height) - strokePx).coerceAtLeast(0f)
-            val topLeft = Offset(
-                (size.width - arcSide) / 2f,
-                (size.height - arcSide) / 2f,
-            )
-            val arcSize = Size(arcSide, arcSide)
-            val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-            drawArc(
-                color = trackColor,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = stroke,
-            )
-            val fraction = progressProvider().coerceIn(0f, 1f)
-            if (fraction > 0f) {
-                drawArc(
-                    color = color,
-                    startAngle = -90f,
-                    sweepAngle = fraction * 360f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = stroke,
+        Box(
+            modifier = modifier.drawWithCache {
+                val strokePx = strokeWidth.toPx()
+                val arcSide = (minOf(size.width, size.height) - strokePx).coerceAtLeast(0f)
+                val topLeft = Offset(
+                    (size.width - arcSide) / 2f,
+                    (size.height - arcSide) / 2f,
                 )
-            }
-        }
+                val arcSize = Size(arcSide, arcSide)
+                val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                onDrawBehind {
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = stroke,
+                    )
+                    val fraction = progressProvider().coerceIn(0f, 1f)
+                    if (fraction > 0f) {
+                        drawArc(
+                            color = color,
+                            startAngle = -90f,
+                            sweepAngle = fraction * 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = stroke,
+                        )
+                    }
+                }
+            },
+        )
         return
     }
 
@@ -207,13 +213,7 @@ internal fun RadialProgressRing(
             val innerHeight = (size.height - strokePx).coerceAtLeast(0f)
             val valid = innerWidth > 0.5f && innerHeight > 0.5f
             val innerSize = Size(innerWidth, innerHeight)
-            val outline = if (valid) shape.createOutline(innerSize, layoutDirection, this) else null
-            val shapePath = when (outline) {
-                is Outline.Generic -> outline.path
-                is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
-                is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
-                null -> null
-            }
+            val shapePath = if (valid) shape.createOutline(innerSize, layoutDirection, this).toPath() else null
             val pathMeasure = PathMeasure()
             var totalLength = 0f
             var startDistance = 0f
@@ -254,50 +254,12 @@ internal fun RadialProgressRing(
                                 style = stroke,
                             )
                         } else {
-                            progressSegment.rewind()
-                            val progressDistance = totalLength * fraction
-                            if (isClockwise) {
-                                val endDistance = startDistance + progressDistance
-                                pathMeasure.getSegment(
-                                    startDistance,
-                                    endDistance.coerceAtMost(totalLength),
-                                    progressSegment,
-                                    startWithMoveTo = true,
-                                )
-                                if (endDistance > totalLength) {
-                                    pathMeasure.getSegment(
-                                        0f,
-                                        endDistance - totalLength,
-                                        progressSegment,
-                                        startWithMoveTo = false,
-                                    )
-                                }
-                            } else {
-                                val rawStart = startDistance - progressDistance
-                                if (rawStart >= 0f) {
-                                    pathMeasure.getSegment(
-                                        rawStart,
-                                        startDistance,
-                                        progressSegment,
-                                        startWithMoveTo = true,
-                                    )
-                                } else {
-                                    pathMeasure.getSegment(
-                                        totalLength + rawStart,
-                                        totalLength,
-                                        progressSegment,
-                                        startWithMoveTo = true,
-                                    )
-                                    if (startDistance > 0f) {
-                                        pathMeasure.getSegment(
-                                            0f,
-                                            startDistance,
-                                            progressSegment,
-                                            startWithMoveTo = false,
-                                        )
-                                    }
-                                }
-                            }
+                            pathMeasure.extractWrappedSegment(
+                                startDistance = startDistance,
+                                segmentLength = totalLength * fraction,
+                                clockwise = isClockwise,
+                                destination = progressSegment,
+                            )
                             drawPath(
                                 path = progressSegment,
                                 color = color,
@@ -409,7 +371,7 @@ internal fun RadialProgressGauge(
             ),
             modifier = Modifier.padding(horizontal = labelPadding, vertical = strokeWidth),
             fontWeight = FontWeight.Bold,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            style = NoFontPaddingTextStyle,
             maxLines = 1,
             softWrap = false,
         )

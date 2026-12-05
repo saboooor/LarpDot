@@ -13,13 +13,38 @@ internal data class CustomIslandSources(
     val notification: CustomNotification?,
     val activityNotification: CustomNotification?,
     val appPackage: String?,
+    val activityCustomContentNotification: CustomNotification? = null,
 ) {
     val notificationKey get() = notification?.key ?: activity?.key
     val image get() = (notification ?: activityNotification)?.artwork
     val notificationIcon get() = (notification ?: activityNotification)?.smallIcon
     val notificationColor get() = (notification ?: activityNotification)?.notificationColor
-    val notificationContentView get() = (notification ?: activityNotification)?.contentView
-    val notificationActions get() = (notification ?: activityNotification)?.actions ?: activity?.actions.orEmpty()
+    val notificationContentView
+        get() = notification?.contentView
+            ?: activityCustomContentNotification?.customContentView
+            ?: activityCustomContentNotification?.contentView
+            ?: activityNotification?.contentView
+    val hasCustomNotificationContent: Boolean
+        get() = (notification ?: activityCustomContentNotification ?: activityNotification)?.hasCustomContent == true
+    val notificationActions: List<NotificationActivityAction>
+        get() {
+            val target = notification ?: activityNotification
+            return if (target != null) {
+                mergeNotificationActions(target.actions, target.smartActions)
+            } else {
+                activity?.actions.orEmpty()
+            }
+        }
+    val notificationReplyAction: CustomReplyAction?
+        get() = (notification ?: activityNotification)?.replyAction
+    val notificationQuickReplies: List<String>
+        get() {
+            val target = notification ?: activityNotification ?: return emptyList()
+            val reply = target.replyAction ?: return emptyList()
+            return mergeQuickReplyChoices(target.smartReplies, reply.choices)
+        }
+    val notificationMessages: List<CustomChatMessage>
+        get() = (notification ?: activityNotification)?.messages.orEmpty()
 }
 
 internal fun CustomIsland.resolveSources(
@@ -45,12 +70,22 @@ internal fun CustomIsland.resolveSources(
     val activityNotification = activity?.let { act ->
         notifications[act.key]?.takeIf { !locked || it.isVisibleOnLockScreen(lockScreenPolicy) }
     }
+    val activityCustomContentNotification = activity?.let { act ->
+        findAppCustomNotificationContent(act, notifications, locked, lockScreenPolicy)
+    }
     val app = when (source) {
         CustomIslandCondition.NOTIFICATION -> notification?.packageName
         CustomIslandCondition.LIVE_ACTIVITY -> activity?.packageName
         else -> media.playerPackageName
     }
-    return CustomIslandSources(media, activity, notification, activityNotification, app)
+    return CustomIslandSources(
+        media = media,
+        activity = activity,
+        notification = notification,
+        activityNotification = activityNotification,
+        appPackage = app,
+        activityCustomContentNotification = activityCustomContentNotification,
+    )
 }
 
 private fun CustomIsland.currentSources(
@@ -71,6 +106,18 @@ internal fun CustomIsland.performCurrentNotificationAction(key: String?, action:
     if (sources.notificationKey == key && action in sources.notificationActions) {
         NotificationActivityState.perform(action)
     }
+}
+
+internal fun CustomIsland.sendCurrentQuickReply(
+    context: Context,
+    key: String?,
+    replyText: String,
+): Boolean {
+    if (key == null || ScreenStateTracker.isDeviceLocked.value) return false
+    val sources = currentSources(locked = false)
+    val replyAction = sources.notificationReplyAction ?: return false
+    if (sources.notificationKey != key) return false
+    return CustomIslandNotifications.sendQuickReply(context, replyAction, replyText)
 }
 
 internal fun CustomIsland.runTapAction(

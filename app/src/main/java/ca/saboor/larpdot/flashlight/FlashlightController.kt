@@ -20,6 +20,21 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal fun resolveFlashlightBoostMax(
+    standardMaximum: Int,
+    vendorMax: Int?,
+    singleStrengthMax: Int?,
+    isGoogleDevice: Boolean,
+): Int {
+    val safeStandard = standardMaximum.coerceAtLeast(1)
+    if (vendorMax != null && vendorMax > safeStandard) return vendorMax
+    val hasPixelVendorSupport = vendorMax != null || isGoogleDevice
+    if (hasPixelVendorSupport && singleStrengthMax != null && singleStrengthMax > safeStandard) {
+        return singleStrengthMax
+    }
+    return 0
+}
+
 /** Standard Android torch control plus an owned Camera2 boost session on supported Pixels. */
 object FlashlightController {
     private var appContext: Context? = null
@@ -78,7 +93,6 @@ object FlashlightController {
     val isFlashlightOn = _isFlashlightOn.asStateFlow()
     private val _isAvailable = MutableStateFlow(false)
     val isAvailable = _isAvailable.asStateFlow()
-    val isFlashlightAvailable = isAvailable
     private val _hasHardwareFlash = MutableStateFlow(false)
     val hasHardwareFlash = _hasHardwareFlash.asStateFlow()
     private val _torchStrength = MutableStateFlow(1)
@@ -89,8 +103,6 @@ object FlashlightController {
     val maxStrength = _maxStrength.asStateFlow()
     private val _isStrengthSupported = MutableStateFlow(false)
     val isStrengthSupported = _isStrengthSupported.asStateFlow()
-    private val _isSimulated = MutableStateFlow(false)
-    val isSimulated = _isSimulated.asStateFlow()
     private val _isBoostSupported = MutableStateFlow(false)
     val isBoostSupported = _isBoostSupported.asStateFlow()
     private val _isBoostStarting = MutableStateFlow(false)
@@ -175,21 +187,45 @@ object FlashlightController {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && selected != null) {
                 standardMaximum = selected.second.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
             }
-            // Pixel vendor support is determined by the maximum-brightness characteristic.
-            // Vendor request keys need not be advertised in availableCaptureRequestKeys,
-            // and the boost camera need not have standard flash/lens-facing metadata.
+            // Pixel vendor support is determined by the maximum-brightness characteristic,
+            // with fallback to FLASH_SINGLE_STRENGTH_MAX_LEVEL on newer Pixels (e.g., Tensor G5/G6
+            // on Android 15+) where the vendor max characteristic is 0 or filtered while the HAL
+            // still supports Pixel flashlight brightness requests above standard torch max.
+            val isGoogleDevice = Build.MANUFACTURER.equals("Google", ignoreCase = true)
+            val orderedCameras = buildList {
+                selected?.let(::add)
+                cameras.forEach { if (it.first != selected?.first) add(it) }
+            }
             boostConfiguration = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                cameras.firstNotNullOfOrNull { (id, characteristics) ->
+                orderedCameras.mapNotNull { (id, characteristics) ->
                     runCatching {
-                        val max = characteristics.get(CameraCharacteristics.Key<Int>(CameraBoostSession.MAXIMUM_KEY, Integer.TYPE)) ?: 0
+                        val physicalVendorMax = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            characteristics.physicalCameraIds.mapNotNull { physicalId ->
+                                runCatching {
+                                    CameraBoostSession.readVendorBoostMax(cm.getCameraCharacteristics(physicalId))
+                                }.getOrNull()
+                            }.maxOrNull()
+                        } else null
+                        val directVendorMax = CameraBoostSession.readVendorBoostMax(characteristics)
+                        val vendorMax = listOfNotNull(directVendorMax, physicalVendorMax).maxOrNull()
+                        val hasFlashUnit = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                        val singleStrengthMax = if (hasFlashUnit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                            characteristics.get(CameraCharacteristics.FLASH_SINGLE_STRENGTH_MAX_LEVEL)
+                        } else null
+                        val max = resolveFlashlightBoostMax(
+                            standardMaximum = standardMaximum,
+                            vendorMax = vendorMax,
+                            singleStrengthMax = singleStrengthMax,
+                            isGoogleDevice = isGoogleDevice && hasFlashUnit,
+                        )
                         val sizes = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                             ?.getOutputSizes(ImageFormat.YUV_420_888)
                         val size = sizes?.minByOrNull { it.width.toLong() * it.height }
-                        if (max > 1 && size != null) {
+                        if (max > standardMaximum && size != null) {
                             BoostConfiguration(id, max, size)
                         } else null
                     }.onFailure { Log.d("FlashlightController", "Boost probe failed for camera $id", it) }.getOrNull()
-                }
+                }.maxByOrNull { it.maximum }
             } else null
             _isBoostSupported.value = (boostConfiguration?.maximum ?: 0) > standardMaximum
             _standardMaxStrength.value = standardMaximum
@@ -213,8 +249,16 @@ object FlashlightController {
         OverlayPreferences.isFlashlightBoostEnabled(it)
     } == true && _isBoostSupported.value
 
-    private fun needsCamera(level: Int): Boolean = extendedRangeEnabled() &&
-        FlashlightBrightnessRange(standardMaximum, boostConfiguration?.maximum ?: standardMaximum).needsCamera(level)
+    private fun hasCameraPermission(context: Context): Boolean =
+        context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun isTorchActiveOrPending(): Boolean =
+        _isFlashlightOn.value || boostRequested || pendingStandardLevel != null
+
+    private fun needsCamera(level: Int): Boolean {
+        val extendedMax = boostConfiguration?.maximum ?: standardMaximum
+        return extendedRangeEnabled() && extendedMax > standardMaximum && level > standardMaximum
+    }
 
     private fun refreshRange() {
         _maxStrength.value = if (extendedRangeEnabled()) boostConfiguration?.maximum ?: standardMaximum else standardMaximum
@@ -254,7 +298,7 @@ object FlashlightController {
             _lastError.value = "This device does not expose flashlight boost controls."
             return
         }
-        if (enabled && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+        if (enabled && !hasCameraPermission(context)) {
             _lastError.value = "Allow camera access to enable flashlight boost."
             return
         }
@@ -263,17 +307,13 @@ object FlashlightController {
         refreshRange()
     }
 
-    fun toggleFlashlight() = setTorch(!(_isFlashlightOn.value || boostRequested || pendingStandardLevel != null))
+    fun toggleFlashlight() = setTorch(!isTorchActiveOrPending())
     fun turnOn() = setTorch(true)
     fun turnOff() = setTorch(false)
 
     fun setTorch(enabled: Boolean) {
         val context = appContext ?: return
         _lastError.value = null
-        if (_isSimulated.value) {
-            notifyState(enabled)
-            return
-        }
         if (!enabled) {
             val hadBoost = boostRequested || pendingStandardLevel != null
             if (hadBoost) stopBoost()
@@ -286,7 +326,7 @@ object FlashlightController {
         }
         if (enabled && needsCamera(desiredLevel)) {
             if (boostRequested) return
-            if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            if (!hasCameraPermission(context)) {
                 _lastError.value = "Camera permission is required for boost. Open Flashlight settings to grant it or disable boost."
                 return
             }
@@ -343,41 +383,21 @@ object FlashlightController {
         notifyState(false)
     }
 
-    fun setStrengthLevel(level: Int) {
+    fun setStrength(level: Int) {
         desiredLevel = level.coerceIn(1, _maxStrength.value)
         _torchStrength.value = desiredLevel
-        if (_isSimulated.value) return
-        appContext?.let { OverlayPreferences.setBoostStrength(it, desiredLevel) }
-        val active = _isFlashlightOn.value || boostRequested || pendingStandardLevel != null
-        if (!active) return
+        if (!isTorchActiveOrPending()) return
         if (boostRequested && needsCamera(desiredLevel)) {
             handler.removeCallbacks(updateBoostStrength)
             handler.postDelayed(updateBoostStrength, 40L)
         } else setTorch(true)
     }
 
-    fun setStrength(level: Int) = setStrengthLevel(level)
     fun flushStrength(level: Int) {
-        setStrengthLevel(level)
+        setStrength(level)
+        appContext?.let { OverlayPreferences.setBoostStrength(it, desiredLevel) }
         handler.removeCallbacks(updateBoostStrength)
         if (boostRequested) updateBoostStrength.run()
-    }
-
-    fun setSimulated(enabled: Boolean) {
-        if (_isFlashlightOn.value || boostRequested) setTorch(false)
-        _isSimulated.value = enabled
-        if (enabled) {
-            _isAvailable.value = true
-            _isStrengthSupported.value = true
-            _standardMaxStrength.value = 127
-            _maxStrength.value = 127
-            _torchStrength.value = 64
-        } else {
-            notifyState(false)
-            _standardMaxStrength.value = standardMaximum
-            _isAvailable.value = _hasHardwareFlash.value && !cameraBusy
-            refreshRange()
-        }
     }
 
     private fun notifyState(enabled: Boolean) {

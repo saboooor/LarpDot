@@ -2,13 +2,17 @@ package ca.saboor.larpdot.service
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Parcelable
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
 import androidx.core.graphics.drawable.toBitmap
@@ -17,6 +21,7 @@ import androidx.core.os.BundleCompat
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import ca.saboor.larpdot.notification.NotificationActivityAction
+import ca.saboor.larpdot.notification.NotificationActivityInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -25,6 +30,10 @@ private const val PATTERN_CACHE_MAX_SIZE = 64
 private val notificationPatternCacheLock = Any()
 private val notificationPatternCache = object : LinkedHashMap<String, Result<Regex>>(32, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Result<Regex>>?): Boolean =
+        size > PATTERN_CACHE_MAX_SIZE
+}
+private val patternCaptureSpecCache = object : LinkedHashMap<String, PatternCaptureSpec>(32, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PatternCaptureSpec>?): Boolean =
         size > PATTERN_CACHE_MAX_SIZE
 }
 
@@ -88,7 +97,7 @@ private fun wildcardToRegexSource(pattern: String): String {
         while (i < pattern.length) {
             val c = pattern[i]
             when {
-                c == '\\' && i + 1 < pattern.length && pattern[i + 1] in charArrayOf('*', '?', '\\', '(', ')') -> {
+                c == '\\' && i + 1 < pattern.length && isWildcardEscapable(pattern[i + 1]) -> {
                     append(Regex.escape(pattern[i + 1].toString()))
                     i += 2
                 }
@@ -148,7 +157,16 @@ private fun patternToRegexSource(pattern: String): String? {
     return wildcardToRegexSource(pattern)
 }
 
+private fun isWildcardEscapable(ch: Char): Boolean = when (ch) {
+    '*', '?', '\\', '(', ')' -> true
+    else -> false
+}
+
 internal fun inspectPatternCaptures(pattern: String): PatternCaptureSpec {
+    if (pattern.isEmpty()) return PatternCaptureSpec()
+    synchronized(notificationPatternCacheLock) {
+        patternCaptureSpecCache[pattern]?.let { return it }
+    }
     if (!isValidNotificationPattern(pattern)) return PatternCaptureSpec()
     val source = patternToRegexSource(pattern) ?: return PatternCaptureSpec()
     var groupIndex = 0
@@ -189,7 +207,11 @@ internal fun inspectPatternCaptures(pattern: String): PatternCaptureSpec {
             else -> i++
         }
     }
-    return PatternCaptureSpec(groupCount = groupIndex, namedGroups = named)
+    val spec = PatternCaptureSpec(groupCount = groupIndex, namedGroups = named)
+    synchronized(notificationPatternCacheLock) {
+        patternCaptureSpecCache[pattern] = spec
+    }
+    return spec
 }
 
 private fun compileNotificationPattern(pattern: String): Result<Regex> = synchronized(notificationPatternCacheLock) {
@@ -268,9 +290,11 @@ internal data class CustomNotificationRule(
     val minimizeOnlyWhenUnlocked: Boolean = false,
     val conditions: List<CustomNotificationCondition> = emptyList(),
     val additionalPackages: List<String> = emptyList(),
+    val requireCustomContent: Boolean = false,
 ) {
-    val sourcePackages: List<String>
-        get() = (listOf(packageName) + additionalPackages).filter(String::isNotBlank).distinct()
+    val sourcePackages: List<String> by lazy(LazyThreadSafetyMode.NONE) {
+        (listOf(packageName) + additionalPackages).filter(String::isNotBlank).distinct()
+    }
 
     fun withSourcePackages(packages: List<String>): CustomNotificationRule {
         val selected = packages.map(String::trim).filter(String::isNotEmpty).distinct()
@@ -285,9 +309,12 @@ internal data class CustomNotificationRule(
     fun matchesPackage(appPackage: String): Boolean =
         appPackage.isNotBlank() && (appPackage == packageName || appPackage in additionalPackages)
 
-    private fun matchesSource(item: CustomNotification): Boolean =
-        matchesPackage(item.packageName) &&
+    private fun matchesSource(item: CustomNotification): Boolean {
+        if (requireCustomContent && !item.hasCustomContent) return false
+        if (sourcePackages.isEmpty()) return requireCustomContent
+        return matchesPackage(item.packageName) &&
             (item.packageName != packageName || !matchChannel || channelId.isBlank() || item.channelId == channelId)
+    }
 
     val effectiveConditions: List<CustomNotificationCondition>
         get() = if (conditions.isNotEmpty()) {
@@ -317,9 +344,9 @@ internal data class CustomNotificationRule(
             }
         }
 
-    private fun activeAndGroups(): List<List<CustomNotificationCondition>> {
+    private val cachedActiveAndGroups: List<List<CustomNotificationCondition>> by lazy(LazyThreadSafetyMode.NONE) {
         val activeConditions = effectiveConditions.filter { it.pattern.isNotEmpty() }
-        if (activeConditions.isEmpty()) return emptyList()
+        if (activeConditions.isEmpty()) return@lazy emptyList()
         val groups = mutableListOf<MutableList<CustomNotificationCondition>>()
         activeConditions.forEachIndexed { index, condition ->
             if (index == 0 || condition.join == CustomConditionJoin.OR) {
@@ -328,12 +355,12 @@ internal data class CustomNotificationRule(
                 groups.last().add(condition)
             }
         }
-        return groups
+        groups
     }
 
     fun matches(item: CustomNotification): Boolean {
         if (!matchesSource(item)) return false
-        val groups = activeAndGroups()
+        val groups = cachedActiveAndGroups
         if (groups.isEmpty()) return true
         // Standard boolean precedence: AND binds tighter than OR (OR of AND-groups).
         return groups.any { group -> group.all { it.matches(item) } }
@@ -345,7 +372,7 @@ internal data class CustomNotificationRule(
      * while conditions joined by AND accumulate sequentially.
      */
     fun declaredCapturePlaceholders(): List<String> {
-        val groups = activeAndGroups()
+        val groups = cachedActiveAndGroups
         if (groups.isEmpty()) return emptyList()
         val named = LinkedHashSet<String>()
         var maxNumbered = 0
@@ -374,14 +401,11 @@ internal data class CustomNotificationRule(
     fun extractCaptures(item: CustomNotification): Map<String, String> =
         extractCaptureValues(item).mapValues { it.value.text }
 
-    fun titleCapturePlaceholders(item: CustomNotification): Set<String> =
-        extractCaptureValues(item).filterValues { it.field == CustomNotificationField.TITLE }.keys
+    internal data class CaptureValue(val text: String, val field: CustomNotificationField, val range: IntRange?)
 
-    private data class CaptureValue(val text: String, val field: CustomNotificationField)
-
-    private fun extractCaptureValues(item: CustomNotification): Map<String, CaptureValue> {
+    internal fun extractCaptureValues(item: CustomNotification): Map<String, CaptureValue> {
         if (!matchesSource(item)) return emptyMap()
-        val winningGroup = activeAndGroups().firstOrNull { group -> group.all { it.matches(item) } }
+        val winningGroup = cachedActiveAndGroups.firstOrNull { group -> group.all { it.matches(item) } }
             ?: return emptyMap()
         val captured = LinkedHashMap<String, CaptureValue>()
         var nextIndex = 1
@@ -392,13 +416,15 @@ internal data class CustomNotificationRule(
             val match = matchNotificationPattern(condition.valueFor(item), condition.pattern)
             if (match != null) {
                 for (localIdx in 1..spec.groupCount) {
-                    val value = CaptureValue(match.groupValues.getOrNull(localIdx).orEmpty(), condition.field)
+                    val group = match.groups[localIdx]
+                    val value = CaptureValue(group?.value.orEmpty(), condition.field, group?.range)
                     captured[nextIndex.toString()] = value
                     captured["group$nextIndex"] = value
                     nextIndex++
                 }
                 spec.namedGroups.forEach { (name, localIdx) ->
-                    captured[name] = CaptureValue(match.groupValues.getOrNull(localIdx).orEmpty(), condition.field)
+                    val group = match.groups[localIdx]
+                    captured[name] = CaptureValue(group?.value.orEmpty(), condition.field, group?.range)
                 }
             } else {
                 nextIndex += spec.groupCount
@@ -409,6 +435,66 @@ internal data class CustomNotificationRule(
 }
 
 internal const val LOCKSCREEN_VISIBILITY_NO_OVERRIDE = -1000
+
+internal data class CustomReplyAction(
+    val title: String,
+    val remoteInput: RemoteInput,
+    val pendingIntent: PendingIntent,
+    val choices: List<String> = emptyList(),
+)
+
+internal data class CustomChatMessage(
+    val sender: String?,
+    val text: String,
+    val timestampMs: Long = 0L,
+)
+
+internal fun formatConversationHistory(
+    messages: List<CustomChatMessage>,
+    maxMessages: Int = 3,
+): String {
+    if (messages.isEmpty() || maxMessages <= 0) return ""
+    return messages
+        .filter { it.text.isNotBlank() }
+        .takeLast(maxMessages)
+        .joinToString("\n") { msg ->
+            val sender = msg.sender?.trim().orEmpty()
+            val body = msg.text.trim()
+            if (sender.isNotEmpty()) "$sender: $body" else body
+        }
+}
+
+internal fun latestConversationSender(messages: List<CustomChatMessage>): String =
+    messages.asReversed().firstNotNullOfOrNull { it.sender?.trim()?.takeIf(String::isNotEmpty) }.orEmpty()
+
+internal fun mergeQuickReplyChoices(
+    smartReplies: List<String>,
+    remoteInputChoices: List<String>,
+    maxCount: Int = 4,
+): List<String> {
+    if (maxCount <= 0) return emptyList()
+    val seen = LinkedHashSet<String>()
+    val result = ArrayList<String>(maxCount)
+    for (raw in smartReplies + remoteInputChoices) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) continue
+        if (seen.add(trimmed.lowercase())) {
+            result.add(trimmed)
+            if (result.size >= maxCount) break
+        }
+    }
+    return result
+}
+
+internal fun mergeNotificationActions(
+    regular: List<NotificationActivityAction>,
+    smart: List<NotificationActivityAction>,
+): List<NotificationActivityAction> {
+    if (smart.isEmpty()) return regular
+    val seenTitles = regular.mapTo(HashSet()) { it.title.trim().lowercase() }
+    val extras = smart.filter { seenTitles.add(it.title.trim().lowercase()) }
+    return if (extras.isEmpty()) regular else regular + extras
+}
 
 internal data class CustomNotification(
     val key: String,
@@ -421,11 +507,17 @@ internal data class CustomNotification(
     val contentIntent: PendingIntent? = null,
     val artwork: CustomNotificationArtwork? = null,
     val contentView: RemoteViews? = null,
+    val customContentView: RemoteViews? = null,
+    val hasCustomContent: Boolean = customContentView != null,
     val actionLabels: List<String> = actions.map { it.title },
     val smallIcon: Icon? = null,
     val notificationColor: Int? = null,
     val visibility: Int = Notification.VISIBILITY_PRIVATE,
     val lockscreenVisibilityOverride: Int = LOCKSCREEN_VISIBILITY_NO_OVERRIDE,
+    val replyAction: CustomReplyAction? = null,
+    val smartReplies: List<String> = emptyList(),
+    val smartActions: List<NotificationActivityAction> = emptyList(),
+    val messages: List<CustomChatMessage> = emptyList(),
 )
 
 internal fun CustomNotification.isVisibleOnLockScreen(
@@ -439,14 +531,76 @@ internal fun CustomNotification.isVisibleOnLockScreen(
     return policy.allowPrivateNotifications || !policy.isSecureLockScreen
 }
 
+internal data class PixelBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val width: Int get() = right - left + 1
+    val height: Int get() = bottom - top + 1
+}
+
+internal fun findOpaquePixelBounds(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    alphaThreshold: Int = 10,
+): PixelBounds? {
+    if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+    var minX = width
+    var minY = height
+    var maxX = -1
+    var maxY = -1
+    var rowOffset = 0
+    for (y in 0 until height) {
+        for (x in 0 until width) {
+            val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
+            if (alpha > alphaThreshold) {
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+        }
+        rowOffset += width
+    }
+    if (maxX < minX || maxY < minY) return null
+    return PixelBounds(left = minX, top = minY, right = maxX, bottom = maxY)
+}
+
+internal fun trimTransparentBitmap(
+    source: Bitmap,
+    alphaThreshold: Int = 10,
+): Bitmap {
+    if (source.isRecycled || source.width <= 1 || source.height <= 1) return source
+    val width = source.width
+    val height = source.height
+    val pixels = IntArray(width * height)
+    source.getPixels(pixels, 0, width, 0, 0, width, height)
+    val bounds = findOpaquePixelBounds(pixels, width, height, alphaThreshold) ?: return source
+    if (bounds.left == 0 && bounds.top == 0 && bounds.right == width - 1 && bounds.bottom == height - 1) {
+        return source
+    }
+    return runCatching {
+        Bitmap.createBitmap(source, bounds.left, bounds.top, bounds.width, bounds.height)
+    }.getOrDefault(source)
+}
+
 internal fun loadNotificationSmallIconBitmap(context: Context, icon: Icon): Bitmap? = runCatching {
     val drawable = icon.loadDrawable(context) ?: return@runCatching null
-    val intrinsicWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: 96
-    val intrinsicHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: 96
-    val scale = minOf(1f, 96f / maxOf(intrinsicWidth, intrinsicHeight))
+    val intrinsicWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: 128
+    val intrinsicHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: 128
+    val maxIntrinsic = maxOf(intrinsicWidth, intrinsicHeight)
+    val scale = if (drawable is BitmapDrawable) {
+        minOf(1f, 128f / maxIntrinsic)
+    } else {
+        128f / maxIntrinsic
+    }
     val width = (intrinsicWidth * scale).toInt().coerceAtLeast(24)
     val height = (intrinsicHeight * scale).toInt().coerceAtLeast(24)
-    drawable.toBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val raw = drawable.toBitmap(width, height, Bitmap.Config.ARGB_8888)
+    trimTransparentBitmap(raw)
 }.getOrNull()
 
 internal data class CustomNotificationArtwork(
@@ -516,30 +670,45 @@ internal object CustomIslandNotifications {
             return
         }
         val extras = notification.extras
-        val artwork = runCatching { notificationArtwork(notification) }.getOrNull()
-        val contentView = runCatching { notificationContentView(notification, context) }.getOrNull()
+        val parsedMessaging = runCatching { parseMessagingExtras(extras) }.getOrNull()
+        val artwork = runCatching { notificationArtwork(notification, parsedMessaging?.attachmentUri) }.getOrNull()
+        val resolvedViews = runCatching { resolveNotificationContentViews(notification, context) }.getOrNull()
+        val contentView = resolvedViews?.contentView
+        val customContentView = resolvedViews?.customContentView
         val smallIcon = runCatching { notification.smallIcon }.getOrNull()
         val notificationColor = notification.color.takeIf { it != Notification.COLOR_DEFAULT }
-        val lockscreenOverride = readLockscreenVisibilityOverride(sbn.key, rankingMap)
+        val rankingMeta = readRankingMetadata(sbn.key, rankingMap)
+        val rawActions = notification.actions.orEmpty()
+        val replyAction = rawActions.firstNotNullOfOrNull { action ->
+            val intent = action.actionIntent ?: return@firstNotNullOfOrNull null
+            val remoteInput = action.remoteInputs?.firstOrNull() ?: return@firstNotNullOfOrNull null
+            val title = action.title?.toString()?.trim()?.takeIf(String::isNotEmpty) ?: "Reply"
+            val choices = remoteInput.choices
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                .orEmpty()
+            CustomReplyAction(title, remoteInput, intent, choices)
+        }
+        val messages = parsedMessaging?.messages.orEmpty()
         val item = CustomNotification(
             sbn.key, sbn.packageName, notification.channelId.orEmpty(),
             extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().take(250),
             (extras?.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras?.getCharSequence(Notification.EXTRA_TEXT))
                 ?.toString().orEmpty().take(1000),
             sbn.postTime,
-            notification.actions.orEmpty().mapNotNull { action ->
-                val intent = action.actionIntent ?: return@mapNotNull null
-                val title = action.title?.toString()?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
-                if (!action.remoteInputs.isNullOrEmpty()) return@mapNotNull null
-                NotificationActivityAction(title, intent)
-            },
+            rawActions.mapNotNull { it.toActivityAction() },
             contentIntent = notification.contentIntent,
             artwork = artwork,
             contentView = contentView,
+            customContentView = customContentView,
+            hasCustomContent = customContentView != null,
             smallIcon = smallIcon,
             notificationColor = notificationColor,
             visibility = notification.visibility,
-            lockscreenVisibilityOverride = lockscreenOverride,
+            lockscreenVisibilityOverride = rankingMeta.lockscreenVisibilityOverride,
+            replyAction = replyAction,
+            smartReplies = rankingMeta.smartReplies,
+            smartActions = rankingMeta.smartActions,
+            messages = messages,
         )
         if (!allowAnnouncement && !activeItems.value.containsKey(item.key)) {
             synchronized(suppressedInitialAlertKeys) { suppressedInitialAlertKeys.add(item.key) }
@@ -551,10 +720,31 @@ internal object CustomIslandNotifications {
                 contentIntent = null,
                 artwork = null,
                 contentView = null,
+                customContentView = null,
                 smallIcon = null,
+                replyAction = null,
+                smartActions = emptyList(),
             ))
                 .sortedByDescending { it.postedAt }.take(40)
         }
+    }
+
+    fun sendQuickReply(
+        context: Context,
+        replyAction: CustomReplyAction,
+        replyText: String,
+    ): Boolean {
+        val trimmed = replyText.trim()
+        if (trimmed.isEmpty()) return false
+        return runCatching {
+            val fillInIntent = Intent()
+            val results = Bundle().apply {
+                putCharSequence(replyAction.remoteInput.resultKey, trimmed)
+            }
+            RemoteInput.addResultsToIntent(arrayOf(replyAction.remoteInput), fillInIntent, results)
+            replyAction.pendingIntent.send(context, 0, fillInIntent)
+            true
+        }.getOrDefault(false)
     }
 
     fun updateRankings(rankingMap: NotificationListenerService.RankingMap?) {
@@ -565,14 +755,22 @@ internal object CustomIslandNotifications {
             var changed = false
             val updated = LinkedHashMap<String, CustomNotification>(current.size)
             for ((key, item) in current) {
-                val nextOverride = if (rankingMap.getRanking(key, ranking)) {
-                    ranking.lockscreenVisibilityOverride
-                } else {
-                    item.lockscreenVisibilityOverride
-                }
-                if (nextOverride != item.lockscreenVisibilityOverride) {
-                    changed = true
-                    updated[key] = item.copy(lockscreenVisibilityOverride = nextOverride)
+                if (rankingMap.getRanking(key, ranking)) {
+                    val nextOverride = ranking.lockscreenVisibilityOverride
+                    val nextSmartReplies = extractRankingSmartReplies(ranking)
+                    val nextSmartActions = extractRankingSmartActions(ranking)
+                    val repliesChanged = nextSmartReplies != item.smartReplies
+                    val actionsChanged = nextSmartActions.map { it.title } != item.smartActions.map { it.title }
+                    if (nextOverride != item.lockscreenVisibilityOverride || repliesChanged || actionsChanged) {
+                        changed = true
+                        updated[key] = item.copy(
+                            lockscreenVisibilityOverride = nextOverride,
+                            smartReplies = nextSmartReplies,
+                            smartActions = nextSmartActions,
+                        )
+                    } else {
+                        updated[key] = item
+                    }
                 } else {
                     updated[key] = item
                 }
@@ -581,30 +779,121 @@ internal object CustomIslandNotifications {
         }
     }
 
-    private fun readLockscreenVisibilityOverride(
+    private data class RankingMetadata(
+        val lockscreenVisibilityOverride: Int = LOCKSCREEN_VISIBILITY_NO_OVERRIDE,
+        val smartReplies: List<String> = emptyList(),
+        val smartActions: List<NotificationActivityAction> = emptyList(),
+    )
+
+    private fun readRankingMetadata(
         key: String,
         rankingMap: NotificationListenerService.RankingMap?,
-    ): Int {
+    ): RankingMetadata {
         if (rankingMap == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return LOCKSCREEN_VISIBILITY_NO_OVERRIDE
+            return RankingMetadata()
         }
         val ranking = NotificationListenerService.Ranking()
-        return if (rankingMap.getRanking(key, ranking)) {
-            ranking.lockscreenVisibilityOverride
-        } else {
-            LOCKSCREEN_VISIBILITY_NO_OVERRIDE
+        if (!rankingMap.getRanking(key, ranking)) {
+            return RankingMetadata()
         }
+        return RankingMetadata(
+            lockscreenVisibilityOverride = ranking.lockscreenVisibilityOverride,
+            smartReplies = extractRankingSmartReplies(ranking),
+            smartActions = extractRankingSmartActions(ranking),
+        )
     }
 
-    @Suppress("DEPRECATION")
-    private fun notificationContentView(notification: Notification, context: Context?): RemoteViews? {
-        val direct = notification.bigContentView ?: notification.contentView ?: notification.headsUpContentView
-        if (direct != null) return direct
-        if (context == null) return null
-        return runCatching {
-            val builder = Notification.Builder.recoverBuilder(context, notification)
-            builder.createBigContentView() ?: builder.createContentView()
-        }.getOrNull()
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun extractRankingSmartReplies(ranking: NotificationListenerService.Ranking): List<String> =
+        runCatching {
+            ranking.smartReplies.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+        }.getOrDefault(emptyList())
+
+    private fun Notification.Action.toActivityAction(): NotificationActivityAction? {
+        val intent = actionIntent ?: return null
+        val title = title?.toString()?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        if (!remoteInputs.isNullOrEmpty()) return null
+        return NotificationActivityAction(title, intent)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun extractRankingSmartActions(
+        ranking: NotificationListenerService.Ranking,
+    ): List<NotificationActivityAction> = runCatching {
+        ranking.smartActions.mapNotNull { it.toActivityAction() }
+    }.getOrDefault(emptyList())
+
+    private data class ParsedMessagingExtras(
+        val messages: List<CustomChatMessage>,
+        val attachmentUri: Uri?,
+    )
+
+    private fun parseMessagingExtras(extras: Bundle?): ParsedMessagingExtras? {
+        extras ?: return null
+        val raw = BundleCompat.getParcelableArray(extras, Notification.EXTRA_MESSAGES, Parcelable::class.java)
+            ?: return null
+        if (raw.isEmpty()) return null
+        if (Build.VERSION.SDK_INT >= 30) {
+            val parsed = Notification.MessagingStyle.Message.getMessagesFromBundleArray(raw)
+            val messages = parsed.mapNotNull { msg ->
+                val text = msg.text?.toString()?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+                val sender = msg.senderPerson?.name?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                CustomChatMessage(sender = sender, text = text.take(280), timestampMs = msg.timestamp)
+            }.takeLast(3)
+            val attachmentUri = parsed
+                .lastOrNull { it.dataMimeType?.startsWith("image/") == true && it.dataUri?.scheme == "content" }
+                ?.dataUri
+            return ParsedMessagingExtras(messages = messages, attachmentUri = attachmentUri)
+        }
+        val messages = raw.mapNotNull { entry ->
+            val bundle = entry as? Bundle ?: return@mapNotNull null
+            val text = bundle.getCharSequence("text")?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                ?: return@mapNotNull null
+            val sender = bundle.getCharSequence("sender")?.toString()?.trim()?.takeIf(String::isNotEmpty)
+            CustomChatMessage(sender = sender, text = text.take(280), timestampMs = bundle.getLong("time", 0L))
+        }.takeLast(3)
+        return ParsedMessagingExtras(messages = messages, attachmentUri = null)
+    }
+
+    private data class ResolvedNotificationViews(
+        val contentView: RemoteViews?,
+        val customContentView: RemoteViews?,
+    )
+
+    private fun resolveNotificationContentViews(
+        notification: Notification,
+        context: Context?,
+    ): ResolvedNotificationViews {
+        val direct = readLegacyCustomRemoteViews(notification)
+        if (direct != null) {
+            return ResolvedNotificationViews(contentView = direct, customContentView = direct)
+        }
+        val template = notification.extras?.getString(Notification.EXTRA_TEMPLATE)
+        val isDecoratedCustom = isDecoratedCustomViewTemplate(template)
+        if (context == null) {
+            return ResolvedNotificationViews(contentView = null, customContentView = null)
+        }
+        // Avoid expensive Notification.Builder.recoverBuilder() on every standard notification
+        // unless it is a decorated custom view or a configured custom island renders notification content.
+        if (!isDecoratedCustom && !CustomIslandStore.settings.value.usesNotificationContentView) {
+            return ResolvedNotificationViews(contentView = null, customContentView = null)
+        }
+        val recovered = recoverNotificationRemoteViews(context, notification)
+        return ResolvedNotificationViews(
+            contentView = recovered,
+            customContentView = if (isDecoratedCustom) recovered else null,
+        )
+    }
+
+    private fun recoverNotificationRemoteViews(context: Context, notification: Notification): RemoteViews? = runCatching {
+        val builder = Notification.Builder.recoverBuilder(context, notification)
+        @Suppress("DEPRECATION")
+        builder.createBigContentView() ?: builder.createContentView()
+    }.getOrNull()
+
+    private fun readLegacyCustomRemoteViews(notification: Notification): RemoteViews? {
+        @Suppress("DEPRECATION")
+        return notification.bigContentView ?: notification.contentView ?: notification.headsUpContentView
     }
 
     fun remove(key: String) {
@@ -618,24 +907,69 @@ internal object CustomIslandNotifications {
         IslandAnnouncementState.clearCustomNotifications()
     }
 
-    @Suppress("DEPRECATION")
-    private fun notificationArtwork(notification: Notification): CustomNotificationArtwork? {
+    private fun notificationArtwork(notification: Notification, attachmentUri: Uri?): CustomNotificationArtwork? {
         val extras = notification.extras
-        val attachment = if (Build.VERSION.SDK_INT >= 30) {
-            Notification.MessagingStyle.Message
-                .getMessagesFromBundleArray(extras?.getParcelableArray(Notification.EXTRA_MESSAGES))
-                .lastOrNull { it.dataMimeType?.startsWith("image/") == true && it.dataUri?.scheme == "content" }
-                ?.dataUri
-        } else null
         return CustomNotificationArtwork(
             picture = extras?.let { BundleCompat.getParcelable(it, Notification.EXTRA_PICTURE, Bitmap::class.java) },
             pictureIcon = if (Build.VERSION.SDK_INT >= 31) extras?.let {
                 BundleCompat.getParcelable(it, Notification.EXTRA_PICTURE_ICON, Icon::class.java)
             } else null,
             largeIcon = notification.getLargeIcon(),
-            attachmentUri = attachment,
+            attachmentUri = attachmentUri,
         ).takeIf { it.picture != null || it.pictureIcon != null || it.largeIcon != null || it.attachmentUri != null }
     }
+}
+
+internal fun isDecoratedCustomViewTemplate(template: String?): Boolean {
+    if (template.isNullOrBlank()) return false
+    return template.contains("DecoratedCustomViewStyle", ignoreCase = true) ||
+        template.contains("DecoratedMediaCustomViewStyle", ignoreCase = true)
+}
+
+internal fun findAppCustomNotificationContent(
+    activity: NotificationActivityInfo,
+    notifications: Map<String, CustomNotification>,
+    locked: Boolean,
+    lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
+): CustomNotification? {
+    if (activity.isSystemActivity ||
+        activity.packageName.isBlank() ||
+        activity.packageName == "android" ||
+        activity.packageName == "system"
+    ) {
+        return null
+    }
+    fun isEligible(item: CustomNotification): Boolean =
+        item.hasCustomContent && (!locked || item.isVisibleOnLockScreen(lockScreenPolicy))
+
+    notifications[activity.key]?.takeIf(::isEligible)?.let { return it }
+    return notifications.values
+        .asSequence()
+        .filter { it.packageName == activity.packageName && isEligible(it) }
+        .maxByOrNull { it.postedAt }
+}
+
+internal fun findAppCustomNotificationContent(
+    activity: NotificationActivityInfo,
+    notifications: Collection<CustomNotification>,
+    locked: Boolean,
+    lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
+): CustomNotification? {
+    if (activity.isSystemActivity ||
+        activity.packageName.isBlank() ||
+        activity.packageName == "android" ||
+        activity.packageName == "system"
+    ) {
+        return null
+    }
+    fun isEligible(item: CustomNotification): Boolean =
+        item.hasCustomContent && (!locked || item.isVisibleOnLockScreen(lockScreenPolicy))
+
+    notifications.firstOrNull { it.key == activity.key && isEligible(it) }?.let { return it }
+    return notifications
+        .asSequence()
+        .filter { it.packageName == activity.packageName && isEligible(it) }
+        .maxByOrNull { it.postedAt }
 }
 
 internal fun CustomIsland.matchingNotification(items: Collection<CustomNotification>): CustomNotification? =

@@ -2,11 +2,14 @@ package ca.saboor.larpdot.ui.overlay
 
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import androidx.compose.animation.Crossfade
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import androidx.core.graphics.createBitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
@@ -17,6 +20,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -58,9 +63,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ca.saboor.larpdot.media.ArtworkColors
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.OverlayPreferences.MusicColorMode
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
 /**
@@ -80,11 +87,7 @@ data class RotatedShape(
             return baseShape.createOutline(size, layoutDirection, density)
         }
         val baseOutline = baseShape.createOutline(size, layoutDirection, density)
-        val composePath = when (baseOutline) {
-            is Outline.Rectangle -> androidx.compose.ui.graphics.Path().apply { addRect(baseOutline.rect) }
-            is Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(baseOutline.roundRect) }
-            is Outline.Generic -> baseOutline.path
-        }
+        val composePath = baseOutline.toPath()
         val matrix = android.graphics.Matrix().apply {
             postRotate(normalizedRotation, size.width / 2f, size.height / 2f)
         }
@@ -141,10 +144,8 @@ internal fun nestedAlbumArtShape(
         OverlayPreferences.NestedAlbumArtShape.BUN -> MaterialShapes.Bun.toShape()
         OverlayPreferences.NestedAlbumArtShape.HEART -> MaterialShapes.Heart.toShape()
     }
-    return if (rotationDegrees % 360f == 0f) {
-        baseShape
-    } else {
-        RotatedShape(baseShape, rotationDegrees)
+    return androidx.compose.runtime.remember(baseShape, rotationDegrees) {
+        if (rotationDegrees % 360f == 0f) baseShape else RotatedShape(baseShape, rotationDegrees)
     }
 }
 
@@ -173,28 +174,47 @@ internal fun loadMediaSessionActionIcon(
 }
 
 
+private fun sendActivityPendingIntent(context: Context, pendingIntent: PendingIntent): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val launchMode = if (Build.VERSION.SDK_INT >= 36) {
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+        } else {
+            @Suppress("DEPRECATION")
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        }
+        val options = ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(launchMode)
+            .toBundle()
+        pendingIntent.send(context, 0, null, null, null, null, options)
+    } else {
+        pendingIntent.send()
+    }
+    true
+}.getOrDefault(false)
+
 internal fun openPlayerApp(context: Context, track: MediaTrackInfo): Boolean {
     val controller = track.controller
-    val pkg = track.playerPackageName ?: controller?.packageName
 
-    if (pkg != null) {
-        val launched = runCatching {
-            val intent = context.packageManager.getLaunchIntentForPackage(pkg)
-            if (intent != null) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-                true
-            } else {
-                false
-            }
-        }.getOrDefault(false)
-        if (launched) return true
+    // Prefer the player's advertised Now Playing / media-controls action (notification contentIntent
+    // or MediaSession.sessionActivity) so tapping goes straight to the player controls.
+    val candidates = listOfNotNull(
+        track.contentIntent,
+        runCatching { controller?.sessionActivity }.getOrNull(),
+    ).distinct()
+    for (pendingIntent in candidates) {
+        if (sendActivityPendingIntent(context, pendingIntent)) return true
     }
 
-    val sessionActivity = controller?.sessionActivity ?: return false
+    val pkg = track.playerPackageName ?: controller?.packageName ?: return false
     return runCatching {
-        sessionActivity.send()
-        true
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } else {
+            false
+        }
     }.getOrDefault(false)
 }
 
@@ -244,13 +264,27 @@ internal fun formatTotalDuration(durationMs: Long): String {
 }
 
 @Composable
-internal fun PlaybackIcon(playing: Boolean, tint: Color, size: Dp) {
+internal fun PlaybackIcon(
+    playing: Boolean,
+    tint: Color,
+    size: Dp,
+    gradient: ArtworkColors? = null,
+    buffering: Boolean = false,
+) {
+    if (buffering) {
+        CircularProgressIndicator(
+            modifier = Modifier.size((size * 0.72f).coerceAtLeast(14.dp)),
+            color = tint,
+            strokeWidth = 2.dp,
+        )
+        return
+    }
     Crossfade(playing, animationSpec = LarpMotion.fade(145), label = "play_pause") { isPlaying ->
         Icon(
             imageVector = if (isPlaying) LarpIcons.Pause else LarpIcons.PlayArrow,
             contentDescription = if (isPlaying) "Pause" else "Play",
             tint = tint,
-            modifier = Modifier.size(size),
+            modifier = Modifier.size(size).musicGradientMask(gradient),
         )
     }
 }
@@ -281,8 +315,8 @@ internal fun ExpandedMusicProgressBar(
     durationMs: Long,
     isPlaying: Boolean,
     activeFractionProvider: () -> Float,
-    accentColor: Color,
-    useAccentColor: Boolean,
+    colors: ArtworkColors,
+    colorMode: MusicColorMode,
     showSquiggles: Boolean,
     onDragStart: (Float) -> Unit,
     onDragChange: (Float) -> Unit,
@@ -293,8 +327,9 @@ internal fun ExpandedMusicProgressBar(
     highlight: Boolean = false,
     hidden: Boolean = false,
 ) {
-    val activeColor = if (useAccentColor) accentColor else Color.White
-    val trackColor = if (useAccentColor) accentColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.22f)
+    val activeColor = colors.forMusicElement(colorMode).primary
+    val trackColor = activeColor.copy(alpha = if (colorMode == MusicColorMode.WHITE) 0.22f else 0.28f)
+    val gradient = colors.takeIf { colorMode == MusicColorMode.GRADIENT }
     Box(
         modifier = modifier
             .height(28.dp)
@@ -340,7 +375,8 @@ internal fun ExpandedMusicProgressBar(
             progress = activeFractionProvider,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(12.dp),
+                .height(12.dp)
+                .musicGradientMask(gradient),
             color = activeColor,
             trackColor = trackColor,
             amplitude = { if (showSquiggles) if (isPlaying) 0.5f else 0.12f else 0f },
@@ -379,22 +415,36 @@ internal data class ActionButtonVisuals(
     val innerRadius: Dp,
     val isGroup: Boolean,
 ) {
-    fun shapeFor(index: Int, count: Int): RoundedCornerShape = when {
-        !isGroup || count <= 1 -> RoundedCornerShape(outerRadius)
-        index == 0 -> RoundedCornerShape(
-            topStart = outerRadius,
-            bottomStart = outerRadius,
-            topEnd = innerRadius,
-            bottomEnd = innerRadius,
-        )
-        index == count - 1 -> RoundedCornerShape(
-            topStart = innerRadius,
-            bottomStart = innerRadius,
-            topEnd = outerRadius,
-            bottomEnd = outerRadius,
-        )
-        else -> RoundedCornerShape(innerRadius)
-    }
+    fun shapeFor(index: Int, count: Int): RoundedCornerShape = groupedButtonShape(
+        isGroup = isGroup && count > 1,
+        hasBefore = index > 0,
+        hasAfter = index < count - 1,
+        outerRadius = outerRadius,
+        innerRadius = innerRadius,
+    )
+}
+
+internal fun groupedButtonShape(
+    isGroup: Boolean,
+    hasBefore: Boolean,
+    hasAfter: Boolean,
+    outerRadius: Dp,
+    innerRadius: Dp,
+): RoundedCornerShape = when {
+    !isGroup || (!hasBefore && !hasAfter) -> RoundedCornerShape(outerRadius)
+    !hasBefore && hasAfter -> RoundedCornerShape(
+        topStart = outerRadius,
+        bottomStart = outerRadius,
+        topEnd = innerRadius,
+        bottomEnd = innerRadius,
+    )
+    hasBefore && !hasAfter -> RoundedCornerShape(
+        topStart = innerRadius,
+        bottomStart = innerRadius,
+        topEnd = outerRadius,
+        bottomEnd = outerRadius,
+    )
+    else -> RoundedCornerShape(innerRadius)
 }
 
 internal fun resolveActionButtonVisuals(
@@ -438,13 +488,9 @@ internal fun resolvePlaybackButtonVisuals(
     val outerRadius = style.cornerRadiusDp.dp
     val innerRadius = (style.cornerRadiusDp * 0.35f).coerceIn(3f, 8f).dp
     val isGroup = style.material3ButtonGroup
-    val prevShape = if (isGroup) {
-        RoundedCornerShape(topStart = outerRadius, bottomStart = outerRadius, topEnd = innerRadius, bottomEnd = innerRadius)
-    } else RoundedCornerShape(outerRadius)
-    val playShape = RoundedCornerShape(if (isGroup) innerRadius else outerRadius)
-    val nextShape = if (isGroup) {
-        RoundedCornerShape(topStart = innerRadius, bottomStart = innerRadius, topEnd = outerRadius, bottomEnd = outerRadius)
-    } else RoundedCornerShape(outerRadius)
+    val prevShape = groupedButtonShape(isGroup, hasBefore = false, hasAfter = true, outerRadius = outerRadius, innerRadius = innerRadius)
+    val playShape = groupedButtonShape(isGroup, hasBefore = true, hasAfter = true, outerRadius = outerRadius, innerRadius = innerRadius)
+    val nextShape = groupedButtonShape(isGroup, hasBefore = true, hasAfter = false, outerRadius = outerRadius, innerRadius = innerRadius)
     val skipBgColor = if (style.skipBackground) Color.White.copy(alpha = 0.14f) else Color.Transparent
     val playBgColor = if (style.playPauseBackground) {
         if (style.playPauseAccentColor) accentColor else Color.White.copy(alpha = 0.94f)
@@ -488,9 +534,22 @@ internal fun ExpandedPlaybackControlsRow(
     highlight: Boolean = false,
     enabled: Boolean = true,
     hidden: Boolean = false,
+    showPlayPause: Boolean = true,
+    showSkipButtons: Boolean = true,
+    showPrevious: Boolean = showSkipButtons,
+    showNext: Boolean = showSkipButtons,
+    previousHidden: Boolean = false,
+    playPauseHidden: Boolean = false,
+    nextHidden: Boolean = false,
+    playPauseGradient: ArtworkColors? = null,
+    isBuffering: Boolean = false,
 ) {
     val visuals = resolvePlaybackButtonVisuals(style, accentColor)
     val isGroup = style.material3ButtonGroup
+    val innerRadius = (style.cornerRadiusDp * 0.35f).coerceIn(3f, 8f).dp
+    val prevShape = groupedButtonShape(isGroup, hasBefore = false, hasAfter = showPlayPause || showNext, visuals.outerRadius, innerRadius)
+    val playShape = groupedButtonShape(isGroup, hasBefore = showPrevious, hasAfter = showNext, visuals.outerRadius, innerRadius)
+    val nextShape = groupedButtonShape(isGroup, hasBefore = showPrevious || showPlayPause, hasAfter = false, visuals.outerRadius, innerRadius)
 
     Row(
         modifier = modifier
@@ -504,70 +563,75 @@ internal fun ExpandedPlaybackControlsRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (isGroup) 3.dp else defaultSpacing),
     ) {
-        Surface(
-            modifier = Modifier
-                .size(width = skipWidth, height = skipHeight)
-                .clip(visuals.prevShape)
-                .combinedClickable(
-                    enabled = enabled,
-                    onClick = onPrevious,
-                    onLongClick = onLongPressPrevious,
-                ),
-            shape = visuals.prevShape,
-            color = visuals.skipBgColor,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = LarpIcons.SkipPrevious,
-                    contentDescription = "Previous track",
-                    tint = Color.White,
-                    modifier = Modifier.size(skipIconSize),
-                )
-            }
-        }
-        Surface(
+        if (showPrevious) ExpandedSkipButton(
+            next = false, visuals = visuals.copy(prevShape = prevShape), width = skipWidth, height = skipHeight,
+            iconSize = skipIconSize, enabled = enabled, onClick = onPrevious, onLongClick = onLongPressPrevious,
+            modifier = Modifier.hiddenPreview(!hidden && previousHidden),
+        )
+        if (showPlayPause) Surface(
             onClick = onPlayPause,
             enabled = enabled,
             modifier = Modifier
                 .size(width = playWidth, height = playHeight)
+                .hiddenPreview(!hidden && playPauseHidden)
                 .graphicsLayer {
                     val scale = bpmPulseScale()
                     scaleX = scale
                     scaleY = scale
                 },
-            shape = visuals.playShape,
-            color = visuals.playBgColor,
+            shape = playShape,
+            color = if (playPauseGradient != null) Color.Transparent else visuals.playBgColor,
             shadowElevation = if (style.playPauseBackground) 2.dp else 0.dp,
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.fillMaxSize().musicGradientBackground(playPauseGradient.takeIf { style.playPauseBackground }),
+                contentAlignment = Alignment.Center,
+            ) {
                 PlaybackIcon(
                     playing = isPlaying,
                     tint = visuals.playTint,
                     size = playIconSize,
+                    gradient = playPauseGradient.takeUnless { style.playPauseBackground },
+                    buffering = isBuffering,
                 )
             }
         }
-        Surface(
-            modifier = Modifier
-                .size(width = skipWidth, height = skipHeight)
-                .clip(visuals.nextShape)
-                .combinedClickable(
-                    enabled = enabled,
-                    onClick = onNext,
-                    onLongClick = onLongPressNext,
-                ),
-            shape = visuals.nextShape,
-            color = visuals.skipBgColor,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = LarpIcons.SkipNext,
-                    contentDescription = "Next track",
-                    tint = Color.White,
-                    modifier = Modifier.size(skipIconSize),
-                )
-            }
-        }
+        if (showNext) ExpandedSkipButton(
+            next = true, visuals = visuals.copy(nextShape = nextShape), width = skipWidth, height = skipHeight,
+            iconSize = skipIconSize, enabled = enabled, onClick = onNext, onLongClick = onLongPressNext,
+            modifier = Modifier.hiddenPreview(!hidden && nextHidden),
+        )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ExpandedSkipButton(
+    next: Boolean,
+    visuals: PlaybackButtonVisuals,
+    width: Dp,
+    height: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val shape = if (next) visuals.nextShape else visuals.prevShape
+    Surface(
+        modifier = modifier.size(width, height).clip(shape).combinedClickable(
+            enabled = enabled, onClick = onClick, onLongClick = onLongClick,
+        ),
+        shape = shape,
+        color = visuals.skipBgColor,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (next) LarpIcons.SkipNext else LarpIcons.SkipPrevious,
+                contentDescription = if (next) "Next track" else "Previous track",
+                tint = Color.White,
+                modifier = Modifier.size(iconSize),
+            )
+        }
+    }
+}

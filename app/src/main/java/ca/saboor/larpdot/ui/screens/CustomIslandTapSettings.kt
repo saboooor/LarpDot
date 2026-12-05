@@ -4,11 +4,15 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandNotifications
+import ca.saboor.larpdot.service.queryIntentActivitiesCompat
 import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandTapAction
 import ca.saboor.larpdot.service.CustomIslandVisibility
@@ -36,6 +41,7 @@ import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.overlay.customIslandSources
+import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -77,11 +83,13 @@ internal fun CustomIslandTapSettings(island: CustomIsland) {
 private fun CustomTapNotificationAction(island: CustomIsland) {
     val recent by CustomIslandNotifications.recent.collectAsState()
     val sources = customIslandSources(island)
-    val activeLabels = sources.notificationActions.map { it.title }
-    val recentLabels = if (island.condition == CustomIslandCondition.NOTIFICATION) {
-        recent.filter(island.notificationRule::matches).flatMap { it.actionLabels }
-    } else emptyList()
-    val labels = (activeLabels + recentLabels).distinct()
+    val labels = remember(island.condition, island.notificationRule, recent, sources.notificationActions) {
+        val activeLabels = sources.notificationActions.map { it.title }
+        val recentLabels = if (island.condition == CustomIslandCondition.NOTIFICATION) {
+            recent.filter(island.notificationRule::matches).flatMap { it.actionLabels }
+        } else emptyList()
+        (activeLabels + recentLabels).distinct()
+    }
     OutlinedTextField(
         island.notificationActionTitle,
         { CustomIslandStore.setNotificationActionTitle(island.id, it) },
@@ -103,14 +111,19 @@ private fun CustomTapAppOption(island: CustomIsland) {
     val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
     val appName = remember(island.tapAppPackage, context) {
-        island.tapAppPackage?.let { packageName ->
-            val pm = context.packageManager
-            runCatching { pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString() }.getOrDefault(packageName)
-        }
+        island.tapAppPackage?.let { resolveAppLabel(context, it) }
     }
-    OutlinedButton(onClick = { open = true }) { Text(appName ?: "Choose App") }
+    OutlinedButton(onClick = { open = true }) {
+        Icon(LarpIcons.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(appName ?: "Choose App")
+    }
     if (appName != null) {
-        TextButton(onClick = { CustomIslandStore.setTapAppPackage(island.id, null) }) { Text("Use Source App") }
+        TextButton(onClick = { CustomIslandStore.setTapAppPackage(island.id, null) }) {
+            Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Use Source App")
+        }
     } else {
         Text("Defaults to the app supplying the island’s content.", style = MaterialTheme.typography.bodySmall)
     }
@@ -126,8 +139,12 @@ private fun CustomTapAppOption(island: CustomIsland) {
 private fun CustomTapAppPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val apps = rememberLaunchableApps()
     var query by rememberSaveable { mutableStateOf("") }
-    val filtered = apps.orEmpty().filter { (id, label) ->
-        label.contains(query, ignoreCase = true) || id.contains(query, ignoreCase = true)
+    val filtered = remember(apps, query) {
+        val list = apps.orEmpty()
+        if (query.isEmpty()) list
+        else list.filter { (id, label) ->
+            label.contains(query, ignoreCase = true) || id.contains(query, ignoreCase = true)
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -156,9 +173,8 @@ internal fun rememberLaunchableApps(): List<Pair<String, String>>? {
         value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            @Suppress("DEPRECATION")
             runCatching {
-                pm.queryIntentActivities(intent, 0)
+                pm.queryIntentActivitiesCompat(intent)
                     .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
                     .distinctBy { it.first }
                     .sortedBy { it.second.lowercase() }

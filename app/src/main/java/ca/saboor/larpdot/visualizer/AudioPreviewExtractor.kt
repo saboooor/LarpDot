@@ -407,54 +407,44 @@ object AudioPreviewExtractor {
         return null
     }
 
-    data class PreviewFetchResult(
+    private data class PreviewFetchResult(
         val url: String,
         val sourceName: String,
     )
 
-    fun fetchDeezerPreviewUrl(title: String, artist: String): String? {
-        return try {
-            val query = URLEncoder.encode("$title $artist", "UTF-8")
-            val responseText = VisualizerHttp.fetchText(
-                urlString = "https://api.deezer.com/search?q=$query&limit=1",
-                connectTimeoutMs = 5_000,
-                readTimeoutMs = 5_000,
-            )
-            val json = JSONObject(responseText)
-            val data = json.optJSONArray("data")
-            if (data != null && data.length() > 0) {
-                data.optJSONObject(0)?.optString("preview")?.takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Deezer search API error: ${e.message}")
+    private fun fetchPreviewUrlFromJson(
+        urlString: String,
+        arrayKey: String,
+        fieldKey: String,
+        sourceLabel: String,
+    ): String? = try {
+        val responseText = VisualizerHttp.fetchText(
+            urlString = urlString,
+            connectTimeoutMs = 5_000,
+            readTimeoutMs = 5_000,
+        )
+        val items = JSONObject(responseText).optJSONArray(arrayKey)
+        if (items != null && items.length() > 0) {
+            items.optJSONObject(0)?.optString(fieldKey)?.takeIf { it.isNotBlank() }
+        } else {
             null
         }
+    } catch (e: Exception) {
+        Log.w(TAG, "$sourceLabel search API error: ${e.message}")
+        null
     }
 
-    fun fetchItunesPreviewUrl(title: String, artist: String): String? {
-        return try {
-            val query = URLEncoder.encode("$title $artist", "UTF-8")
-            val responseText = VisualizerHttp.fetchText(
-                urlString = "https://itunes.apple.com/search?term=$query&entity=song&limit=1",
-                connectTimeoutMs = 5_000,
-                readTimeoutMs = 5_000,
-            )
-            val json = JSONObject(responseText)
-            val results = json.optJSONArray("results")
-            if (results != null && results.length() > 0) {
-                results.optJSONObject(0)?.optString("previewUrl")?.takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "iTunes search API error: ${e.message}")
-            null
-        }
+    private fun fetchDeezerPreviewUrl(title: String, artist: String): String? {
+        val query = URLEncoder.encode("$title $artist", "UTF-8")
+        return fetchPreviewUrlFromJson("https://api.deezer.com/search?q=$query&limit=1", "data", "preview", "Deezer")
     }
 
-    fun fetchPreview(
+    private fun fetchItunesPreviewUrl(title: String, artist: String): String? {
+        val query = URLEncoder.encode("$title $artist", "UTF-8")
+        return fetchPreviewUrlFromJson("https://itunes.apple.com/search?term=$query&entity=song&limit=1", "results", "previewUrl", "iTunes")
+    }
+
+    private fun fetchPreview(
         title: String,
         artist: String,
         source: OverlayPreferences.PreviewAudioSource = OverlayPreferences.PreviewAudioSource.AUTO,
@@ -483,7 +473,16 @@ object AudioPreviewExtractor {
 
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
-        val result = ArrayList<Float>(1800 * safeBands)
+        var result = FloatArray(1800 * safeBands)
+        var resultCount = 0
+        fun appendBandRms(filterBank: CrossoverFilterBank, sampleCount: Int) {
+            if (resultCount + safeBands > result.size) {
+                result = result.copyOf(maxOf(result.size * 2, resultCount + safeBands))
+            }
+            for (k in 0 until safeBands) {
+                result[resultCount++] = filterBank.bandRms(k, sampleCount)
+            }
+        }
 
         try {
             extractor.setDataSource(audioFile.absolutePath)
@@ -585,9 +584,7 @@ object AudioPreviewExtractor {
                             currentCount++
 
                             if (currentCount >= samplesPerFrame) {
-                                for (k in 0 until safeBands) {
-                                    result.add(filterBank.bandRms(k, currentCount))
-                                }
+                                appendBandRms(filterBank, currentCount)
                                 filterBank.resetAccumulators()
                                 currentCount = 0
                             }
@@ -608,31 +605,34 @@ object AudioPreviewExtractor {
             }
 
             if (currentCount > 0) {
-                for (k in 0 until safeBands) {
-                    result.add(filterBank.bandRms(k, currentCount))
-                }
+                appendBandRms(filterBank, currentCount)
             }
 
-            if (result.isEmpty()) return null
+            if (resultCount == 0) return null
 
             // Per-band Dynamic Range Normalization (AGC) across the safeBands
             val maxPerBand = FloatArray(safeBands) { 0.001f }
-            for (i in result.indices) {
-                val b = i % safeBands
-                if (result[i] > maxPerBand[b]) {
-                    maxPerBand[b] = result[i]
+            var offset = 0
+            while (offset < resultCount) {
+                for (b in 0 until safeBands) {
+                    val v = result[offset + b]
+                    if (v > maxPerBand[b]) maxPerBand[b] = v
                 }
+                offset += safeBands
             }
 
-            val finalAmplitudes = FloatArray(result.size)
-            for (i in result.indices) {
-                val b = i % safeBands
-                val effectivePeak = (maxPerBand[b] * 0.85f).coerceAtLeast(0.001f)
-                val normalized = ((result[i] / effectivePeak) * 0.95f).coerceIn(0.0f, 1.0f)
-                finalAmplitudes[i] = normalized
+            val scalePerBand = FloatArray(safeBands) { b ->
+                0.95f / (maxPerBand[b] * 0.85f).coerceAtLeast(0.001f)
+            }
+            offset = 0
+            while (offset < resultCount) {
+                for (b in 0 until safeBands) {
+                    result[offset + b] = (result[offset + b] * scalePerBand[b]).coerceIn(0.0f, 1.0f)
+                }
+                offset += safeBands
             }
 
-            return finalAmplitudes
+            return if (resultCount == result.size) result else result.copyOf(resultCount)
 
         } catch (e: CancellationException) {
             throw e
@@ -709,11 +709,18 @@ object AudioPreviewExtractor {
         }
     }
 
+    private val hexChars = "0123456789abcdef".toCharArray()
+
     private fun sanitizeKey(title: String, artist: String): String {
         val identity = title.trim().lowercase() + "\u0000" + artist.trim().lowercase()
-        val digest = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-            .take(8).joinToString("") { String.format(Locale.US, "%02x", it) }
+        val digestBytes = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+        val hex = CharArray(16)
+        for (i in 0 until 8) {
+            val v = digestBytes[i].toInt() and 0xFF
+            hex[i * 2] = hexChars[v ushr 4]
+            hex[i * 2 + 1] = hexChars[v and 0x0F]
+        }
         val readable = sanitizeTrackSlug(title, artist)
-        return "${readable}_$digest"
+        return "${readable}_${String(hex)}"
     }
 }

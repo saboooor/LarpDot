@@ -1,22 +1,33 @@
 package ca.saboor.larpdot.ui.components
 
-import androidx.compose.foundation.MarqueeSpacing
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -24,12 +35,15 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * Finds the largest font size in `0.5sp` steps within `[minFontSizeSp, baseFontSizeSp]` that fits
@@ -145,7 +159,9 @@ fun MarqueeText(
 ) {
     val measurer = rememberTextMeasurer()
     val baseStyle = LocalTextStyle.current
-    val mergedStyle = baseStyle.merge(style).let { if (color != Color.Unspecified) it.copy(color = color) else it }
+    val mergedStyle = remember(baseStyle, style, color) {
+        baseStyle.merge(style).let { if (color != Color.Unspecified) it.copy(color = color) else it }
+    }
     val overflowSlopPx = with(LocalDensity.current) { 1.5.dp.toPx() }
     val boxAlignment = when (textAlign) {
         TextAlign.Center -> Alignment.Center
@@ -205,35 +221,96 @@ fun MarqueeText(
                 modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             )
         } else {
-            Text(
-                text = text,
-                style = mergedStyle,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        val f = (fadeWidth.toPx() / size.width).coerceIn(0f, 0.35f)
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to if (fadeStart) Color.Transparent else Color.Black,
-                                f to Color.Black,
-                                (1f - f).coerceAtLeast(f) to Color.Black,
-                                1f to if (fadeEnd) Color.Transparent else Color.Black,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }
-                    .basicMarquee(
-                        iterations = Int.MAX_VALUE,
-                        initialDelayMillis = initialDelayMillis,
-                        repeatDelayMillis = repeatDelayMillis,
-                        velocity = velocity,
-                        spacing = MarqueeSpacing(spacing),
-                    ),
+            ScrollingText(
+                text, mergedStyle.copy(textAlign = TextAlign.Start), fadeStart, fadeEnd, fadeWidth,
+                initialDelayMillis, repeatDelayMillis, velocity, spacing, constraints.maxWidth,
             )
+        }
+    }
+}
+
+internal fun marqueeStartFade(offset: Float, textWidth: Float, fadeWidth: Float): Float =
+    if (fadeWidth <= 0f) 0f else (minOf(offset, textWidth - offset) / fadeWidth).coerceIn(0f, 1f)
+
+@Composable
+private fun ScrollingText(
+    text: AnnotatedString,
+    style: TextStyle,
+    fadeStart: Boolean,
+    fadeEnd: Boolean,
+    fadeWidth: Dp,
+    initialDelayMillis: Int,
+    repeatDelayMillis: Int,
+    velocity: Dp,
+    spacing: Dp,
+    viewportWidth: Int,
+) {
+    val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val spacingPx = with(density) { spacing.roundToPx().coerceAtLeast(0) }
+    val velocityPx = with(density) { velocity.toPx() }
+    var textWidth by remember { mutableIntStateOf(0) }
+    val offset = remember(text, viewportWidth, isRtl) { Animatable(0f) }
+
+    LaunchedEffect(offset, textWidth, spacingPx, velocityPx, initialDelayMillis, repeatDelayMillis) {
+        offset.snapTo(0f)
+        if (textWidth <= viewportWidth || velocityPx <= 0f) return@LaunchedEffect
+        val period = (textWidth + spacingPx).toFloat()
+        val duration = (period / velocityPx * 1000f).roundToInt().coerceAtLeast(1)
+        delay(initialDelayMillis.coerceAtLeast(0).toLong())
+        while (true) {
+            offset.animateTo(period, tween(duration, easing = LinearEasing))
+            offset.snapTo(0f)
+            delay(repeatDelayMillis.coerceAtLeast(1).toLong())
+        }
+    }
+
+    Layout(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                clip = true
+                compositingStrategy = if (fadeStart || fadeEnd) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
+            .drawWithCache {
+                val width = fadeWidth.toPx().coerceIn(0f, size.width * 0.35f)
+                val right = size.width - width
+                val edgeSize = Size(width, size.height)
+                val leftMask = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), endX = width)
+                val rightMask = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = right, endX = size.width)
+                onDrawWithContent {
+                    drawContent()
+                    if (width == 0f || (!fadeStart && !fadeEnd)) return@onDrawWithContent
+                    val shift = offset.value
+                    val startFade = if (fadeStart) marqueeStartFade(shift, textWidth.toFloat(), width) else 0f
+                    val nextStart = textWidth + spacingPx - shift
+                    val overhang = maxOf(
+                        textWidth - shift - size.width,
+                        minOf(size.width - nextStart, nextStart + textWidth - size.width),
+                    )
+                    val endFade = if (fadeEnd) (overhang / width).coerceIn(0f, 1f) else 0f
+                    val leftFade = if (isRtl) endFade else startFade
+                    val rightFade = if (isRtl) startFade else endFade
+                    if (leftFade > 0f) {
+                        drawRect(leftMask, size = edgeSize, alpha = leftFade, blendMode = BlendMode.DstOut)
+                    }
+                    if (rightFade > 0f) {
+                        drawRect(rightMask, topLeft = Offset(right, 0f), size = edgeSize, alpha = rightFade, blendMode = BlendMode.DstOut)
+                    }
+                }
+            },
+        content = {
+            Text(text, modifier = Modifier.onSizeChanged { textWidth = it.width }, style = style, maxLines = 1, softWrap = false)
+            Text(text, modifier = Modifier.clearAndSetSemantics {}, style = style, maxLines = 1, softWrap = false)
+        },
+    ) { children, constraints ->
+        val textConstraints = constraints.copy(minWidth = 0, maxWidth = Int.MAX_VALUE)
+        val first = children[0].measure(textConstraints)
+        val next = children[1].measure(textConstraints)
+        layout(viewportWidth, first.height) {
+            val shift = offset.value.roundToInt()
+            first.placeRelative(-shift, 0)
+            next.placeRelative(first.width + spacingPx - shift, 0)
         }
     }
 }

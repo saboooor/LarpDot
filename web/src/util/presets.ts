@@ -303,6 +303,34 @@ const KNOWN_APPS: Record<string, string> = {
   'com.netflix.mediaclient': 'Netflix',
 };
 
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+
+const IGNORED_PACKAGE_SEGMENTS = new Set([
+  'com',
+  'org',
+  'net',
+  'io',
+  'app',
+  'apps',
+  'android',
+  'google',
+]);
+const VISIBILITY_SET: ReadonlySet<string> = new Set(VISIBILITIES);
+const CONDITION_SET: ReadonlySet<string> = new Set(CONDITIONS);
+const TAP_ACTION_SET: ReadonlySet<string> = new Set(TAP_ACTIONS);
+const COLOR_MODE_SET: ReadonlySet<string> = new Set(COLOR_MODES);
+const TEXT_ALIGNMENT_SET: ReadonlySet<string> = new Set(TEXT_ALIGNMENTS);
+const SLOT_IMAGE_SET: ReadonlySet<string> = new Set(SLOT_IMAGES);
+const BACKGROUND_STYLE_SET: ReadonlySet<string> = new Set(BACKGROUND_STYLES);
+const COMPONENT_KIND_SET: ReadonlySet<string> = new Set(COMPONENT_KINDS);
+const ISLAND_ICON_SET: ReadonlySet<string> = new Set(ISLAND_ICONS);
+const NOTIFICATION_FIELD_SET: ReadonlySet<string> = new Set(NOTIFICATION_FIELDS);
+const NOTIFICATION_OPERATOR_SET: ReadonlySet<string> = new Set(
+  NOTIFICATION_OPERATORS
+);
+const CONDITION_JOIN_SET: ReadonlySet<string> = new Set(CONDITION_JOINS);
+
 export function formatAppDisplayName(
   appPackage?: string | null,
   explicitAppName?: string | null
@@ -315,10 +343,7 @@ export function formatAppDisplayName(
     .split('.')
     .filter(
       (part) =>
-        part.length > 0 &&
-        !['com', 'org', 'net', 'io', 'app', 'apps', 'android', 'google'].includes(
-          part.toLowerCase()
-        )
+        part.length > 0 && !IGNORED_PACKAGE_SEGMENTS.has(part.toLowerCase())
     );
   const candidate = segments.at(-1) ?? pkg;
   return candidate
@@ -532,7 +557,7 @@ export async function encodeShareCode(
   envelope: LarpDotShareEnvelope
 ): Promise<string> {
   const compact = JSON.stringify(envelope);
-  const utf8 = new TextEncoder().encode(compact);
+  const utf8 = TEXT_ENCODER.encode(compact);
   const compressed = await gzipCompress(utf8);
   return `${SHARE_CODE_PREFIX}${bytesToBase64Url(compressed)}`;
 }
@@ -555,7 +580,13 @@ export async function decodeShareInput(
 }
 
 export function parseShareJson(raw: string): DecodedLarpDotShare | null {
-  if (new TextEncoder().encode(raw).byteLength > MAX_IMPORT_BYTES) return null;
+  if (raw.length > MAX_IMPORT_BYTES) return null;
+  if (
+    raw.length * 3 > MAX_IMPORT_BYTES &&
+    TEXT_ENCODER.encode(raw).byteLength > MAX_IMPORT_BYTES
+  ) {
+    return null;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -703,9 +734,21 @@ export function applyMetadataToEnvelope(
 function normalizeIsland(
   raw: Record<string, unknown>
 ): PortableCustomIsland | null {
-  const visibility = readEnum(raw.visibility, VISIBILITIES, 'IDLE');
-  const condition = readEnum(raw.condition, CONDITIONS, 'MUSIC');
-  const tapAction = readEnum(raw.tapAction, TAP_ACTIONS, 'EXPAND');
+  const visibility = readEnum<CustomIslandVisibility>(
+    raw.visibility,
+    VISIBILITY_SET,
+    'IDLE'
+  );
+  const condition = readEnum<CustomIslandCondition>(
+    raw.condition,
+    CONDITION_SET,
+    'MUSIC'
+  );
+  const tapAction = readEnum<CustomIslandTapAction>(
+    raw.tapAction,
+    TAP_ACTION_SET,
+    'EXPAND'
+  );
   const name = readString(raw.name).trim().slice(0, 48);
   const notificationActionTitle = readString(raw.notificationActionTitle)
     .trim()
@@ -719,10 +762,22 @@ function normalizeIsland(
     for (const item of rawRule.conditions) {
       if (!isRecord(item)) continue;
       ruleConditions.push({
-        field: readEnum(item.field, NOTIFICATION_FIELDS, 'TITLE'),
-        operator: readEnum(item.operator, NOTIFICATION_OPERATORS, 'CONTAINS'),
+        field: readEnum<CustomNotificationField>(
+          item.field,
+          NOTIFICATION_FIELD_SET,
+          'TITLE'
+        ),
+        operator: readEnum<CustomNotificationOperator>(
+          item.operator,
+          NOTIFICATION_OPERATOR_SET,
+          'CONTAINS'
+        ),
         pattern: readString(item.pattern).slice(0, 1000),
-        join: readEnum(item.join, CONDITION_JOINS, 'AND'),
+        join: readEnum<CustomConditionJoin>(
+          item.join,
+          CONDITION_JOIN_SET,
+          'AND'
+        ),
       });
     }
   }
@@ -752,9 +807,8 @@ function normalizeIsland(
     for (const item of raw.components) {
       if (!isRecord(item)) continue;
       const kindStr = readString(item.kind);
-      if (kindStr === 'WIDGET') continue;
-      const kind = COMPONENT_KINDS.find((k) => k === kindStr);
-      if (!kind) continue;
+      if (kindStr === 'WIDGET' || !COMPONENT_KIND_SET.has(kindStr)) continue;
+      const kind = kindStr as PortableComponentKind;
 
       const comp: CustomIslandComponent = {
         kind,
@@ -782,12 +836,14 @@ function normalizeIsland(
     }
   }
 
-  const backgroundStyle = BACKGROUND_STYLES.find(
-    (style) => style === readString(raw.backgroundStyle)
-  );
-  const backgroundImage = SLOT_IMAGES.find(
-    (img) => img === readString(raw.backgroundImage)
-  );
+  const rawBgStyle = readString(raw.backgroundStyle);
+  const backgroundStyle = BACKGROUND_STYLE_SET.has(rawBgStyle)
+    ? (rawBgStyle as ExpandedBackgroundStyle)
+    : undefined;
+  const rawBgImage = readString(raw.backgroundImage);
+  const backgroundImage = SLOT_IMAGE_SET.has(rawBgImage)
+    ? (rawBgImage as CustomIslandImage)
+    : undefined;
 
   return {
     name,
@@ -825,13 +881,15 @@ function normalizeSlot(
       : undefined;
   const hasText = rawText !== undefined;
 
+  const rawIcon = readString(entry.icon);
   const icon =
-    !isMain && !hasText
-      ? ISLAND_ICONS.find((candidate) => candidate === readString(entry.icon))
+    !isMain && !hasText && ISLAND_ICON_SET.has(rawIcon)
+      ? (rawIcon as CustomIslandIcon)
       : undefined;
+  const rawImage = readString(entry.image);
   const image =
-    !isMain && !hasText
-      ? SLOT_IMAGES.find((candidate) => candidate === readString(entry.image))
+    !isMain && !hasText && SLOT_IMAGE_SET.has(rawImage)
+      ? (rawImage as CustomIslandImage)
       : undefined;
 
   const supportsIconColor = Boolean(icon || image === 'NOTIFICATION_ICON');
@@ -839,7 +897,11 @@ function normalizeSlot(
   if (supportsIconColor) {
     const colorObj = isRecord(entry.iconColor) ? entry.iconColor : {};
     iconColor = {
-      mode: readEnum(colorObj.mode, COLOR_MODES, 'MATERIAL_YOU'),
+      mode: readEnum<CustomColorMode>(
+        colorObj.mode,
+        COLOR_MODE_SET,
+        'MATERIAL_YOU'
+      ),
       rgb: clampInt(colorObj.rgb, 0, 0xffffff, 0xffffff),
     };
   }
@@ -875,20 +937,26 @@ function normalizeTextStyle(
   return {
     size: clampInt(obj.size, 8, 64, defaultSize),
     rgb: clampInt(obj.rgb, 0, 0xffffff, 0xffffff),
-    colorMode: readEnum(obj.colorMode, COLOR_MODES, 'CUSTOM'),
+    colorMode: readEnum<CustomColorMode>(
+      obj.colorMode,
+      COLOR_MODE_SET,
+      'CUSTOM'
+    ),
     bold: Boolean(obj.bold),
     italic: Boolean(obj.italic),
     underline: Boolean(obj.underline),
-    alignment: readEnum(obj.alignment, TEXT_ALIGNMENTS, defaultAlignment),
+    alignment: readEnum<CustomTextAlignment>(
+      obj.alignment,
+      TEXT_ALIGNMENT_SET,
+      defaultAlignment
+    ),
   };
 }
 
-async function gzipCompress(input: Uint8Array): Promise<Uint8Array> {
+async function gzipCompress(input: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   const stream = new CompressionStream('gzip');
   const writer = stream.writable.getWriter();
-  const copy = new Uint8Array(input.byteLength);
-  copy.set(input);
-  await writer.write(copy);
+  await writer.write(input);
   await writer.close();
   return readStreamWithLimit(stream.readable, MAX_IMPORT_BYTES);
 }
@@ -907,10 +975,8 @@ async function decompressShareToken(token: string): Promise<string | null> {
     }
     const stream = new DecompressionStream('gzip');
     const writer = stream.writable.getWriter();
-    const copy = new Uint8Array(compressed.byteLength);
-    copy.set(compressed);
     const writePromise = writer
-      .write(copy)
+      .write(compressed)
       .then(() => writer.close())
       .catch(() => undefined);
     const decompressed = await readStreamWithLimit(
@@ -918,7 +984,7 @@ async function decompressShareToken(token: string): Promise<string | null> {
       MAX_IMPORT_BYTES
     );
     await writePromise;
-    return new TextDecoder().decode(decompressed);
+    return TEXT_DECODER.decode(decompressed);
   } catch {
     return null;
   }
@@ -952,17 +1018,18 @@ async function readStreamWithLimit(
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
   }
-  return btoa(binary)
+  return btoa(parts.join(''))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/g, '');
 }
 
-function base64UrlToBytes(input: string): Uint8Array | null {
+function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> | null {
   if (!/^[A-Za-z0-9_-]+$/.test(input)) return null;
   const padded = input
     .replace(/-/g, '+')
@@ -1017,9 +1084,9 @@ function clampNumber(
 
 function readEnum<T extends string>(
   value: unknown,
-  allowed: readonly T[],
+  allowed: ReadonlySet<string>,
   fallback: T
 ): T {
   const str = readString(value);
-  return allowed.find((item) => item === str) ?? fallback;
+  return allowed.has(str) ? (str as T) : fallback;
 }

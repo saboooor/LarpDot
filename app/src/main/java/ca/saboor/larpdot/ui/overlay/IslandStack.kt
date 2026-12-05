@@ -4,6 +4,9 @@ import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandVisibility
+import ca.saboor.larpdot.service.CustomNotification
+import ca.saboor.larpdot.service.LockScreenNotificationPolicy
+import ca.saboor.larpdot.service.findAppCustomNotificationContent
 
 /** User-orderable island priority buckets; higher entries take the main island first. */
 sealed class IslandPriorityItem(
@@ -108,7 +111,8 @@ fun builtInIslandStack(
                 activityKind == NotificationActivityKind.SOUND_MODE ||
                 activityKind == NotificationActivityKind.DND ||
                 activityKind == NotificationActivityKind.BLUETOOTH ||
-                activityKind == NotificationActivityKind.AUDIO_OUTPUT
+                activityKind == NotificationActivityKind.AUDIO_OUTPUT ||
+                activityKind == NotificationActivityKind.SYSTEM_STATUS
             val priority = when {
                 isShortTermKind && activityIsPinnedShortTerm -> pinnedShortTermScore
                 isShortTermKind -> shortTermScore
@@ -280,6 +284,9 @@ internal fun builtInIslandSlots(
     eligibleActivities: List<ca.saboor.larpdot.notification.NotificationActivityInfo> = listOfNotNull(activity) + shortTerms,
     customIslands: List<CustomIsland> = listOfNotNull(custom),
     matchingNotificationIds: Set<String> = if (matchingNotification && custom != null) setOf(custom.id) else emptySet(),
+    activeNotifications: Collection<CustomNotification> = emptyList(),
+    deviceLocked: Boolean = false,
+    lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
 ): IslandStack<IslandSlot> {
     val normalized = islandPriorityOrderWithCustom(priorityOrder, customIslands)
     val base = builtInIslandStack(
@@ -308,9 +315,26 @@ internal fun builtInIslandSlots(
             CustomIslandVisibility.CONDITIONAL -> when (island.condition) {
                 CustomIslandCondition.MUSIC -> music
                 CustomIslandCondition.FLASHLIGHT -> flashlight
-                CustomIslandCondition.LIVE_ACTIVITY -> if (island.activityKind == null) {
-                    activity != null || shortTerms.isNotEmpty()
-                } else eligibleActivities.any { it.kind == island.activityKind }
+                CustomIslandCondition.LIVE_ACTIVITY -> {
+                    val matchingActivities = if (island.activityKind == null) {
+                        buildList {
+                            activity?.let(::add)
+                            addAll(shortTerms)
+                            if (isEmpty()) addAll(eligibleActivities)
+                        }
+                    } else {
+                        eligibleActivities.filter { it.kind == island.activityKind }
+                    }
+                    if (island.notificationRule.requireCustomContent) {
+                        matchingActivities.any { act ->
+                            findAppCustomNotificationContent(act, activeNotifications, deviceLocked, lockScreenPolicy) != null
+                        }
+                    } else if (island.activityKind == null) {
+                        activity != null || shortTerms.isNotEmpty()
+                    } else {
+                        matchingActivities.isNotEmpty()
+                    }
+                }
                 CustomIslandCondition.NOTIFICATION -> island.id in matchingNotificationIds
             }
         }

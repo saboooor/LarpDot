@@ -1,22 +1,11 @@
-import { $, component$, useSignal } from '@qwik.dev/core';
+import { $, component$, useSignal, useVisibleTask$ } from '@qwik.dev/core';
 import {
   Link,
   routeLoader$,
   useNavigate,
   type DocumentHead,
 } from '@qwik.dev/router';
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  isNull,
-  like,
-  or,
-  sql,
-  type SQL,
-} from 'drizzle-orm';
+import { count, desc, sql } from 'drizzle-orm';
 import ChevronLeft from 'lucide-icons-qwik/icons/ChevronLeft';
 import ChevronRight from 'lucide-icons-qwik/icons/ChevronRight';
 import Layers from 'lucide-icons-qwik/icons/Layers';
@@ -27,6 +16,10 @@ import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import { PresetCard } from '~/components/PresetCard';
 import { getDB, presets, type CatalogPreset } from '~/util/db';
+import {
+  parseCatalogQueryParams,
+  queryCatalogPresets,
+} from '~/util/presetQueries';
 import { formatAppDisplayName } from '~/util/presets';
 
 interface AppCategoryOption {
@@ -36,69 +29,16 @@ interface AppCategoryOption {
 }
 
 export const useCatalogData = routeLoader$(async ({ query }) => {
-  const search = (query.get('search') ?? '').trim();
-  const app = (query.get('app') ?? '').trim();
-  const kind = (query.get('kind') ?? 'all').trim();
-  const sortBy = (query.get('sortBy') ?? 'createdAt').trim();
-  const sortOrder = (query.get('sortOrder') ?? 'desc').trim();
-  const page = Math.max(1, Number.parseInt(query.get('page') ?? '1', 10) || 1);
-  const perPage = Math.min(
-    48,
-    Math.max(6, Number.parseInt(query.get('perPage') ?? '12', 10) || 12)
-  );
+  const params = parseCatalogQueryParams(query, {
+    defaultPerPage: 12,
+    minPerPage: 6,
+    maxPerPage: 48,
+  });
 
   try {
     const db = getDB();
-    const conditions: SQL[] = [];
-
-    if (search) {
-      const pattern = `%${search}%`;
-      const searchCond = or(
-        like(presets.name, pattern),
-        like(presets.description, pattern),
-        like(presets.author, pattern),
-        like(presets.appName, pattern),
-        like(presets.appPackage, pattern)
-      );
-      if (searchCond) conditions.push(searchCond);
-    }
-
-    if (app === '__general__') {
-      conditions.push(isNull(presets.appPackage));
-    } else if (app) {
-      conditions.push(eq(presets.appPackage, app));
-    }
-
-    if (kind === 'single') {
-      conditions.push(eq(presets.isBundle, false));
-    } else if (kind === 'bundle') {
-      conditions.push(eq(presets.isBundle, true));
-    }
-
-    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-
-    const orderColumn =
-      sortBy === 'copies'
-        ? presets.copies
-        : sortBy === 'name'
-          ? presets.name
-          : presets.createdAt;
-    const orderExpr = sortOrder === 'asc' ? asc(orderColumn) : desc(orderColumn);
-
-    const [items, totalRow, appRows] = await Promise.all([
-      db
-        .select()
-        .from(presets)
-        .where(whereClause)
-        .orderBy(orderExpr, desc(presets.id))
-        .limit(perPage)
-        .offset((page - 1) * perPage)
-        .all(),
-      db
-        .select({ total: count() })
-        .from(presets)
-        .where(whereClause)
-        .get(),
+    const [{ items, total }, appRows] = await Promise.all([
+      queryCatalogPresets(params),
       db
         .select({
           appPackage: presets.appPackage,
@@ -122,15 +62,9 @@ export const useCatalogData = routeLoader$(async ({ query }) => {
 
     return {
       items,
-      totalCount: Number(totalRow?.total ?? 0),
+      totalCount: total,
       appCategories,
-      search,
-      app,
-      kind,
-      sortBy,
-      sortOrder,
-      page,
-      perPage,
+      ...params,
       dbError: null as string | null,
     };
   } catch (err) {
@@ -138,13 +72,7 @@ export const useCatalogData = routeLoader$(async ({ query }) => {
       items: [] as CatalogPreset[],
       totalCount: 0,
       appCategories: [] as AppCategoryOption[],
-      search,
-      app,
-      kind,
-      sortBy,
-      sortOrder,
-      page,
-      perPage,
+      ...params,
       dbError: err instanceof Error ? err.message : 'Database unavailable',
     };
   }
@@ -154,6 +82,12 @@ export default component$(() => {
   const nav = useNavigate();
   const data = useCatalogData().value;
   const searchTimer = useSignal<number | undefined>(undefined);
+
+  useVisibleTask$(({ cleanup }) => {
+    cleanup(() => {
+      if (searchTimer.value) window.clearTimeout(searchTimer.value);
+    });
+  });
 
   const totalPages = Math.max(1, Math.ceil(data.totalCount / data.perPage));
 

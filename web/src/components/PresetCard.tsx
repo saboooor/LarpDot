@@ -4,18 +4,19 @@ import Check from 'lucide-icons-qwik/icons/Check';
 import Copy from 'lucide-icons-qwik/icons/Copy';
 import Download from 'lucide-icons-qwik/icons/Download';
 import Layers from 'lucide-icons-qwik/icons/Layers';
-import Package from 'lucide-icons-qwik/icons/Package';
-import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import type { CatalogPreset } from '~/util/db';
-import { recordPresetCopy } from '~/util/presetActions';
+import {
+  copyPresetShareCode,
+  downloadPresetJson,
+} from '~/util/presetClientActions';
 import {
   formatAppDisplayName,
-  formatShareJson,
   formatVisibilityLabel,
   getEnvelopeIslands,
 } from '~/util/presets';
-import { pushToast, ToastContext } from '~/util/toast';
+import { ToastContext } from '~/util/toast';
 import { IslandPreview } from './IslandPreview';
+import { PresetTypeBadge } from './PresetShared';
 
 interface PresetCardProps {
   preset: CatalogPreset;
@@ -50,27 +51,10 @@ export const PresetCard = component$<PresetCardProps>(({ preset }) => {
               by <span class="text-lum-text-secondary">{preset.author}</span>
             </p>
           </div>
-          <span
-            class={{
-              'inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold': true,
-              'bg-lum-accent/15 text-lum-accent':
-                preset.isBundle,
-              'bg-lum-input-bg text-lum-text-secondary':
-                !preset.isBundle,
-            }}
-          >
-            {preset.isBundle ? (
-              <>
-                <Package size={12} />
-                {preset.islandCount} islands
-              </>
-            ) : (
-              <>
-                <Sparkles size={12} />
-                Single
-              </>
-            )}
-          </span>
+          <PresetTypeBadge
+            isBundle={preset.isBundle}
+            islandCount={preset.islandCount}
+          />
         </div>
 
         {primaryIsland && (
@@ -104,28 +88,16 @@ export const PresetCard = component$<PresetCardProps>(({ preset }) => {
           type="button"
           class="lum-btn lum-bg-lum-accent flex-1 justify-center py-2 text-xs"
           onClick$={async () => {
-            try {
-              await navigator.clipboard.writeText(preset.shareCode);
-              copied.value = true;
-              pushToast(toasts, {
-                title: 'Share code copied',
-                description:
-                  'Paste in LarpDot → Custom Islands → Presets → Import.',
-                tone: 'success',
-              });
-              const updated = await recordPresetCopy(preset.id);
-              if (typeof updated === 'number') copyCount.value = updated;
-              window.setTimeout(() => {
-                copied.value = false;
-              }, 2000);
-            } catch {
-              pushToast(toasts, {
-                title: 'Clipboard copy failed',
-                description:
-                  'Open the preset page to copy the share code manually.',
-                tone: 'error',
-              });
-            }
+            await copyPresetShareCode(preset, {
+              toasts,
+              copied,
+              copyCount,
+              successDescription:
+                'Paste in LarpDot → Custom Islands → Presets → Import.',
+              errorTitle: 'Clipboard copy failed',
+              errorDescription:
+                'Open the preset page to copy the share code manually.',
+            });
           }}
         >
           {copied.value ? <Check size={14} /> : <Copy size={14} />}
@@ -137,16 +109,7 @@ export const PresetCard = component$<PresetCardProps>(({ preset }) => {
           class="lum-btn px-3 py-2 text-xs text-lum-text-secondary"
           title="Download JSON preset file"
           onClick$={async () => {
-            const json = formatShareJson(preset.payload);
-            const blob = new Blob([json], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `${preset.slug}.larpdot.json`;
-            link.click();
-            URL.revokeObjectURL(url);
-            const updated = await recordPresetCopy(preset.id);
-            if (typeof updated === 'number') copyCount.value = updated;
+            await downloadPresetJson(preset, copyCount);
           }}
         >
           <Download size={14} />

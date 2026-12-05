@@ -294,28 +294,17 @@ class QuickShadeSwipeController(
             return
         }
 
-        val params = WindowManager.LayoutParams(
-            bounds.widthPx,
-            bounds.heightPx,
-            windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        val params = createOverlayWindowParams(
+            width = bounds.widthPx,
+            height = bounds.heightPx,
+            windowType = windowType,
+            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.LEFT
-            x = bounds.xPx
-            y = bounds.yPx
-            windowAnimations = 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                fitInsetsTypes = 0
-                fitInsetsSides = 0
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+            x = bounds.xPx,
+            y = bounds.yPx,
+        )
 
         val existing = touchView
         if (existing != null && isWindowAttached) {

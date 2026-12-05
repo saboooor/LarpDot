@@ -5,6 +5,7 @@ import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.DominantColorExtractor
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityState
+import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandImage
@@ -43,6 +45,7 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ScreenStateTracker
 import ca.saboor.larpdot.service.loadNotificationSmallIconBitmap
 import ca.saboor.larpdot.service.resolveSources
+import ca.saboor.larpdot.ui.components.resolveCustomIslandColor
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,6 +102,19 @@ internal fun rememberCustomIslandDominantColor(
         return resolvedSources.media.dominantColor to "Album Color"
     }
     return null to "App Color"
+}
+
+@Composable
+internal fun rememberCustomIslandOutlineAccent(island: CustomIsland?): Color {
+    if (island == null) return Color.White
+    val themeColor = MaterialTheme.colorScheme.primary
+    val iconColor = listOf(island.left, island.right, island.expandedLeft, island.expandedRight)
+        .firstOrNull { it.widgetId == null && it.text.isNullOrBlank() && it.supportsIconColor }
+        ?.iconColor
+    if (iconColor != null && iconColor.mode != CustomColorMode.DOMINANT) {
+        return resolveCustomIslandColor(iconColor, themeColor, null)
+    }
+    return rememberCustomIslandDominantColor(island).first ?: themeColor
 }
 
 @Composable
@@ -239,16 +255,25 @@ internal fun CustomIslandImageContent(
     preview: Boolean,
     appOverride: String? = null,
     tint: Color? = null,
+    preserveAspectRatio: Boolean = false,
 ) {
     val bitmap = rememberCustomIslandImageBitmap(source, sources, appOverride)
 
     if (bitmap != null) {
         val image = remember(bitmap) { bitmap.asImageBitmap() }
         if (source == CustomIslandImage.NOTIFICATION_ICON) {
+            val aspectModifier = if (preserveAspectRatio && bitmap.height > 0 && bitmap.width > 0) {
+                Modifier.aspectRatio(
+                    (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.25f, 6f),
+                    matchHeightConstraintsFirst = true,
+                )
+            } else {
+                Modifier.padding(if (compact) 1.dp else 4.dp)
+            }
             Image(
                 bitmap = image,
                 contentDescription = source.label,
-                modifier = modifier.padding(if (compact) 1.dp else 4.dp),
+                modifier = modifier.then(aspectModifier),
                 contentScale = ContentScale.Fit,
                 colorFilter = tint?.let { ColorFilter.tint(it) },
             )

@@ -4,7 +4,10 @@ import ca.saboor.larpdot.ui.theme.LarpIcons
 
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -25,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -44,6 +49,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -53,7 +62,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import ca.saboor.larpdot.cutout.CutoutDetector
-import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.navigation.Destination
 import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.DotOverlayService
@@ -67,11 +75,8 @@ import ca.saboor.larpdot.ui.components.PermissionsSetupDialog
 import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.hasNotificationAccess
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
-import ca.saboor.larpdot.ui.screens.CustomIslandScreen
-import ca.saboor.larpdot.ui.screens.FlashlightScreen
 import ca.saboor.larpdot.ui.screens.HomeScreen
-import ca.saboor.larpdot.ui.screens.LiveActivitiesScreen
-import ca.saboor.larpdot.ui.screens.MusicScreen
+import ca.saboor.larpdot.ui.screens.IslandsScreen
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -82,7 +87,8 @@ fun LarpDotApp() {
     val tabTravel = with(LocalDensity.current) { 14.dp.roundToPx() }
 
     var selectedDestinationName by rememberSaveable { mutableStateOf(Destination.Home.name) }
-    val selectedDestination = Destination.valueOf(selectedDestinationName)
+    val selectedDestination = Destination.entries.firstOrNull { it.name == selectedDestinationName } ?: Destination.Home
+    var islandsResetTick by rememberSaveable { mutableIntStateOf(0) }
     val tour = remember { AppTourState() }
 
     val isEnabled by OverlayPreferences.isEnabledFlow.collectAsState()
@@ -119,61 +125,39 @@ fun LarpDotApp() {
 
     val cutoutConfig by OverlayPreferences.cutoutConfigFlow.collectAsState()
 
-    // Initialize Flashlight controller
-    LaunchedEffect(Unit) {
-        FlashlightController.init(context)
+    fun syncOverlayService(promptIfMissing: Boolean = false) {
+        val hasAccessibility = DotAccessibilityService.isAccessibilityEnabled(context)
+        val hasOverlay = Settings.canDrawOverlays(context)
+        when {
+            hasAccessibility -> DotOverlayService.stop(context)
+            hasOverlay -> DotOverlayService.start(context)
+            promptIfMissing -> showSetupDialog = true
+        }
     }
 
     LaunchedEffect(isEnabled) {
-        if (isEnabled && !ca.saboor.larpdot.service.DotAccessibilityService.isServiceConnected.value &&
+        if (isEnabled && !DotAccessibilityService.isServiceConnected.value &&
             Settings.canDrawOverlays(context)
         ) {
             DotOverlayService.start(context)
         }
     }
 
-    // Automatically locate the camera hole punch cutout
-    var cutoutInfo by remember { mutableStateOf(CutoutDetector.detect(context)) }
-
-    // Re-detect cutout position when orientation / configuration or manual alignment changes
-    LaunchedEffect(configuration, cutoutConfig) {
-        cutoutInfo = CutoutDetector.detect(context)
-    }
+    // Automatically locate the camera hole punch cutout and re-detect on config or alignment changes
+    val cutoutInfo = remember(configuration, cutoutConfig) { CutoutDetector.detect(context) }
 
     // Synchronize overlay service when toggle state changes
     fun handleToggle(enabled: Boolean) {
-        ca.saboor.larpdot.service.OverlayPreferences.setOverlayEnabled(context, enabled)
-        if (enabled) {
-            val hasAccessibility = ca.saboor.larpdot.service.DotAccessibilityService.isAccessibilityEnabled(context)
-            val hasOverlay = Settings.canDrawOverlays(context)
-            if (hasAccessibility) {
-                // Accessibility Service manages TYPE_ACCESSIBILITY_OVERLAY directly
-                ca.saboor.larpdot.service.DotOverlayService.stop(context)
-            } else if (hasOverlay) {
-                // Fallback standard overlay
-                ca.saboor.larpdot.service.DotOverlayService.start(context)
-            } else {
-                // Prompt user to grant permissions
-                showSetupDialog = true
-            }
-        }
+        OverlayPreferences.setOverlayEnabled(context, enabled)
+        if (enabled) syncOverlayService(promptIfMissing = true)
     }
 
     if (showSetupDialog) {
         PermissionsSetupDialog(
-            cutoutInfo = cutoutInfo,
             onDismiss = {
                 showSetupDialog = false
                 permissionCheckTick++
-                val hasAccessibility = DotAccessibilityService.isAccessibilityEnabled(context)
-                val hasOverlay = Settings.canDrawOverlays(context)
-                if (isEnabled) {
-                    if (hasAccessibility) {
-                        DotOverlayService.stop(context)
-                    } else if (hasOverlay) {
-                        DotOverlayService.start(context)
-                    }
-                }
+                if (isEnabled) syncOverlayService()
             }
         )
     }
@@ -185,11 +169,31 @@ fun LarpDotApp() {
                 topBar = {
                     TopAppBar(
                         title = {
-                            Text(
-                                text = "LarpDot",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = colorResource(R.color.ic_launcher_background),
+                                    border = BorderStroke(
+                                        width = 0.75.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                    ),
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize().scale(1.5f),
+                                    )
+                                }
+                                Text(
+                                    text = "LarpDot",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         },
                         actions = {
                             Row(
@@ -241,19 +245,23 @@ fun LarpDotApp() {
                     ShortNavigationBar {
                         Destination.entries.forEach { item ->
                             val tourStep = when (item) {
-                                Destination.Music -> AppTourStep.MUSIC
-                                Destination.Custom -> AppTourStep.CUSTOM
+                                Destination.Islands -> AppTourStep.ISLANDS
                                 else -> null
                             }
                             ShortNavigationBarItem(
                                 selected = item == selectedDestination,
                                 onClick = {
+                                    if (item == Destination.Islands && selectedDestination == Destination.Islands) {
+                                        islandsResetTick++
+                                    }
                                     selectedDestinationName = item.name
                                     tourStep?.let(tour::activate)
                                 },
                                 modifier = tourStep?.let { Modifier.appTourTarget(it) } ?: Modifier,
                                 icon = { Icon(item.icon, contentDescription = item.label) },
-                                label = { Text(item.label) },
+                                label = {
+                                    Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                },
                             )
                         }
                     }
@@ -270,20 +278,12 @@ fun LarpDotApp() {
                 ) { destination ->
                     when (destination) {
                         Destination.Home -> HomeScreen(
-                            cutoutInfo = cutoutInfo,
-                            isEnabled = isEnabled,
                             onStartTour = tour::start,
                         )
                         Destination.Appearance -> AppearanceScreen()
-                        Destination.Custom -> CustomIslandScreen(cutoutInfo)
-                        Destination.Music -> MusicScreen(
+                        Destination.Islands -> IslandsScreen(
                             cutoutInfo = cutoutInfo,
-                        )
-                        Destination.LiveActivities -> LiveActivitiesScreen(
-                            cutoutInfo = cutoutInfo,
-                        )
-                        Destination.Flashlight -> FlashlightScreen(
-                            cutoutInfo = cutoutInfo,
+                            resetTick = islandsResetTick,
                         )
                     }
                 }

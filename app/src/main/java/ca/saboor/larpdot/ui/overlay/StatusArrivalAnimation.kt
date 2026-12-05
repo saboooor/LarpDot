@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -15,7 +17,7 @@ import ca.saboor.larpdot.ui.theme.LarpMotion
 
 /** A brief burst of horizontal motion for each newly posted vibrate-mode event. */
 @Composable
-internal fun rememberStatusArrivalOffset(activity: NotificationActivityInfo?, enabled: Boolean = true): Float {
+internal fun rememberStatusArrivalOffset(activity: NotificationActivityInfo?, enabled: Boolean = true): State<Float> {
     val arrival = remember { Animatable(1f) }
     val distance = with(LocalDensity.current) { 1.dp.toPx() }
     LaunchedEffect(activity?.key, activity?.postedAtMillis) {
@@ -25,8 +27,13 @@ internal fun rememberStatusArrivalOffset(activity: NotificationActivityInfo?, en
             arrival.animateTo(1f, LarpMotion.timing(360, easing = LinearEasing))
         } else arrival.snapTo(1f)
     }
-    if (!enabled) return 0f
-    val phase = arrival.value
-    val envelope = sin(PI * phase).toFloat() * (1f - phase)
-    return distance * 1.7f * envelope * sin(8 * PI * phase).toFloat()
+    return remember(enabled, distance) {
+        derivedStateOf {
+            if (!enabled) 0f else {
+                val phase = arrival.value
+                val envelope = sin(PI * phase).toFloat() * (1f - phase)
+                distance * 1.7f * envelope * sin(8 * PI * phase).toFloat()
+            }
+        }
+    }
 }

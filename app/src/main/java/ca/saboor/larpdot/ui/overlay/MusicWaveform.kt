@@ -11,7 +11,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -86,21 +85,23 @@ internal fun EqualizerWaveform(
 ) {
     if (barCount <= 0) return
 
-    val scheme = MaterialTheme.colorScheme
-    val accentColor = if (mediaInfo.albumArt == null) scheme.primary else mediaInfo.artworkColors.primary
-    val secondaryColor = if (mediaInfo.albumArt == null) scheme.tertiary else mediaInfo.artworkColors.secondary
-    val gradientStart by animateColorAsState(accentColor, LarpMotion.fade(260), label = "waveform_start")
-    val gradientEnd by animateColorAsState(secondaryColor, LarpMotion.fade(260), label = "waveform_end")
+    val colorMode by OverlayPreferences.visualizerColorModeFlow.collectAsState()
+    val colors = musicArtworkColors(mediaInfo).forMusicElement(colorMode)
+    val gradientStart by animateColorAsState(colors.primary, LarpMotion.fade(260), label = "waveform_start")
+    val gradientEnd by animateColorAsState(colors.secondary, LarpMotion.fade(260), label = "waveform_end")
     val totalWidth = barWidth * barCount + barSpacing * (barCount - 1)
     val maxHeight = maxHeightDp.dp
     val waveformModifier = modifier.width(totalWidth).height(maxHeight).morphingElement(visualizerAnchor)
 
     val visualizerMode by OverlayPreferences.visualizerModeFlow.collectAsState()
-    val realAmplitudes by AudioPreviewExtractor.currentAmplitudes.collectAsState()
-    val currentBpm by BpmDetector.currentBpm.collectAsState()
     val isPreviewPlaying by PreviewAudioPlayer.isPlaying.collectAsState()
 
     val effectiveIsPlaying = isPreviewPlaying || mediaInfo.isPlaying
+    val positionMsProvider: () -> Long = {
+        if (isPreviewPlaying) PreviewAudioPlayer.currentPositionMs.value
+        else if (mediaInfo.hasMedia) MediaPlaybackState.positionMs.value
+        else mediaInfo.positionMs
+    }
 
     if (visualizerMode == OverlayPreferences.VisualizerMode.DEVICE_AUDIO) {
         LiveTrackVisualizer(
@@ -118,37 +119,31 @@ internal fun EqualizerWaveform(
         return
     }
 
-    if ((isPreviewPlaying || visualizerMode == OverlayPreferences.VisualizerMode.AUDIO_PREVIEW) &&
-        realAmplitudes != null && realAmplitudes!!.isNotEmpty()
-    ) {
-        TrackVisualizer(
-            amplitudes = realAmplitudes!!,
-            positionMsProvider = {
-                if (isPreviewPlaying) PreviewAudioPlayer.currentPositionMs.value
-                else if (mediaInfo.hasMedia) MediaPlaybackState.positionMs.value
-                else mediaInfo.positionMs
-            },
-            isPlaying = effectiveIsPlaying,
-            accentColor = gradientStart,
-            secondaryColor = gradientEnd,
-            modifier = waveformModifier,
-            barCount = barCount,
-            barWidth = barWidth,
-            barSpacing = barSpacing,
-            maxHeight = maxHeight,
-            minHeight = minHeight,
-        )
-        return
+    if (isPreviewPlaying || visualizerMode == OverlayPreferences.VisualizerMode.AUDIO_PREVIEW) {
+        val realAmplitudes by AudioPreviewExtractor.currentAmplitudes.collectAsState()
+        if (realAmplitudes != null && realAmplitudes!!.isNotEmpty()) {
+            TrackVisualizer(
+                amplitudes = realAmplitudes!!,
+                positionMsProvider = positionMsProvider,
+                isPlaying = effectiveIsPlaying,
+                accentColor = gradientStart,
+                secondaryColor = gradientEnd,
+                modifier = waveformModifier,
+                barCount = barCount,
+                barWidth = barWidth,
+                barSpacing = barSpacing,
+                maxHeight = maxHeight,
+                minHeight = minHeight,
+            )
+            return
+        }
     }
 
     if (visualizerMode == OverlayPreferences.VisualizerMode.BPM) {
+        val currentBpm by BpmDetector.currentBpm.collectAsState()
         BpmVisualizer(
             bpm = currentBpm,
-            positionMsProvider = {
-                if (isPreviewPlaying) PreviewAudioPlayer.currentPositionMs.value
-                else if (mediaInfo.hasMedia) MediaPlaybackState.positionMs.value
-                else mediaInfo.positionMs
-            },
+            positionMsProvider = positionMsProvider,
             isPlaying = effectiveIsPlaying,
             accentColor = gradientStart,
             secondaryColor = gradientEnd,

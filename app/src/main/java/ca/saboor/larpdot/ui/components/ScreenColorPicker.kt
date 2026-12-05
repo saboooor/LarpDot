@@ -18,7 +18,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.compose.foundation.Canvas
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,14 +44,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -132,13 +136,15 @@ private fun captureActivityWindowBitmap(
                     onCaptured(bitmap)
                 }
             },
-            Handler(Looper.getMainLooper()),
+            mainScreenPickerHandler,
         )
     } catch (_: Throwable) {
         drawDecorFallback(decor, bitmap)
         onCaptured(bitmap)
     }
 }
+
+private val mainScreenPickerHandler by lazy { Handler(Looper.getMainLooper()) }
 
 private fun drawDecorFallback(decor: View, target: Bitmap) {
     runCatching {
@@ -264,7 +270,7 @@ internal object ExternalScreenColorSession {
 
         pickButton.setOnClickListener {
             dismiss(service)
-            Handler(Looper.getMainLooper()).postDelayed({
+            mainScreenPickerHandler.postDelayed({
                 DotAccessibilityService.takeScreenshotBitmap { bitmap ->
                     returnToApp()
                     onCaptured(bitmap)
@@ -298,6 +304,62 @@ internal object ExternalScreenColorSession {
     }
 }
 
+private val ScreenPickerBarShape = RoundedCornerShape(24.dp)
+
+@Composable
+internal fun ScreenColorPickerHost(
+    initialRgb: () -> Int,
+    onColorPicked: (Int) -> Unit,
+    content: @Composable (requestScreenPick: () -> Unit) -> Unit,
+) {
+    val activity = LocalActivity.current
+    var captureRequested by remember { mutableStateOf(false) }
+    var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(captureRequested) {
+        if (!captureRequested) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        val act = activity
+        if (act != null) {
+            captureScreenBitmap(act) { bmp ->
+                capturedBitmap = bmp
+                captureRequested = false
+            }
+        } else {
+            captureRequested = false
+        }
+    }
+
+    val bitmap = capturedBitmap
+    val startExternalPick = remember(activity) {
+        if (canPickFromOtherApps()) {
+            {
+                capturedBitmap = null
+                ExternalScreenColorSession.start(activity) { bmp ->
+                    capturedBitmap = bmp
+                }
+                Unit
+            }
+        } else null
+    }
+
+    if (bitmap != null) {
+        ScreenColorPickerOverlay(
+            bitmap = bitmap,
+            initialRgb = initialRgb(),
+            onPickFromOtherApp = startExternalPick,
+            onConfirm = { pickedRgb ->
+                onColorPicked(pickedRgb)
+                capturedBitmap = null
+            },
+            onDismiss = { capturedBitmap = null },
+        )
+    } else if (!captureRequested) {
+        content { captureRequested = true }
+    }
+}
+
 @Composable
 internal fun ScreenColorPickerOverlay(
     bitmap: Bitmap,
@@ -307,9 +369,9 @@ internal fun ScreenColorPickerOverlay(
     onDismiss: () -> Unit,
 ) {
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-    var samplePoint by remember(bitmap) { mutableStateOf<Offset?>(null) }
-    var sampleNorm by remember(bitmap) { mutableStateOf<Offset?>(null) }
-    var sampledRgb by remember(bitmap, initialRgb) { mutableIntStateOf(initialRgb and 0xFFFFFF) }
+    val samplePointState = remember(bitmap) { mutableStateOf<Offset?>(null) }
+    val sampleNormState = remember(bitmap) { mutableStateOf<Offset?>(null) }
+    val sampledRgbState = remember(bitmap, initialRgb) { mutableIntStateOf(initialRgb and 0xFFFFFF) }
 
     DisposableEffect(bitmap) {
         onDispose {
@@ -344,9 +406,9 @@ internal fun ScreenColorPickerOverlay(
                                 val clampedY = pos.y.coerceIn(0f, size.height.toFloat())
                                 val nx = clampedX / size.width
                                 val ny = clampedY / size.height
-                                samplePoint = Offset(clampedX, clampedY)
-                                sampleNorm = Offset(nx, ny)
-                                sampleBitmapPixelRgb(bitmap, nx, ny)?.let { sampledRgb = it }
+                                samplePointState.value = Offset(clampedX, clampedY)
+                                sampleNormState.value = Offset(nx, ny)
+                                sampleBitmapPixelRgb(bitmap, nx, ny)?.let { sampledRgbState.intValue = it }
                             }
                             down.consume()
                             updateAt(down.position)
@@ -360,69 +422,12 @@ internal fun ScreenColorPickerOverlay(
                     },
             )
 
-            // Magnifier loupe
-            val point = samplePoint
-            val norm = sampleNorm
-            if (point != null && norm != null && !bitmap.isRecycled) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val loupeRadius = 46.dp.toPx()
-                    val offsetY = if (point.y > loupeRadius * 2.5f) -loupeRadius * 1.9f else loupeRadius * 1.9f
-                    val center = Offset(
-                        x = point.x.coerceIn(loupeRadius + 12.dp.toPx(), (size.width - loupeRadius - 12.dp.toPx()).coerceAtLeast(loupeRadius)),
-                        y = (point.y + offsetY).coerceIn(loupeRadius + 24.dp.toPx(), (size.height - loupeRadius - 96.dp.toPx()).coerceAtLeast(loupeRadius)),
-                    )
-
-                    // Target reticle at finger
-                    drawCircle(Color.Black, 6.dp.toPx(), point, style = Stroke(2.5.dp.toPx()))
-                    drawCircle(Color.White, 6.dp.toPx(), point, style = Stroke(1.25.dp.toPx()))
-
-                    // Zoomed 9x9 pixel grid inside circular loupe
-                    val gridHalf = 4
-                    val gridCount = gridHalf * 2 + 1
-                    val cellSize = (loupeRadius * 2f) / gridCount
-                    val bmpX = (norm.x * (bitmap.width - 1)).roundToInt()
-                    val bmpY = (norm.y * (bitmap.height - 1)).roundToInt()
-                    val clip = Path().apply {
-                        addOval(
-                            androidx.compose.ui.geometry.Rect(
-                                center.x - loupeRadius,
-                                center.y - loupeRadius,
-                                center.x + loupeRadius,
-                                center.y + loupeRadius,
-                            ),
-                        )
-                    }
-                    clipPath(clip) {
-                        for (dy in -gridHalf..gridHalf) {
-                            for (dx in -gridHalf..gridHalf) {
-                                val px = (bmpX + dx).coerceIn(0, bitmap.width - 1)
-                                val py = (bmpY + dy).coerceIn(0, bitmap.height - 1)
-                                val pixelColor = Color(bitmap[px, py] or 0xFF000000.toInt())
-                                drawRect(
-                                    color = pixelColor,
-                                    topLeft = Offset(
-                                        center.x + (dx - 0.5f) * cellSize,
-                                        center.y + (dy - 0.5f) * cellSize,
-                                    ),
-                                    size = Size(cellSize + 0.5f, cellSize + 0.5f),
-                                )
-                            }
-                        }
-                        // Highlight center sampled pixel
-                        drawRect(
-                            color = Color.White,
-                            topLeft = Offset(center.x - cellSize / 2f, center.y - cellSize / 2f),
-                            size = Size(cellSize, cellSize),
-                            style = Stroke(1.5.dp.toPx()),
-                        )
-                    }
-
-                    // Loupe rings showing sampled color
-                    drawCircle(Color(sampledRgb or 0xFF000000.toInt()), loupeRadius, center, style = Stroke(6.dp.toPx()))
-                    drawCircle(Color.White, loupeRadius + 3.dp.toPx(), center, style = Stroke(2.dp.toPx()))
-                    drawCircle(Color.Black.copy(alpha = 0.6f), loupeRadius + 4.5.dp.toPx(), center, style = Stroke(1.dp.toPx()))
-                }
-            }
+            ScreenColorLoupeOverlay(
+                bitmap = bitmap,
+                samplePointState = samplePointState,
+                sampleNormState = sampleNormState,
+                sampledRgbState = sampledRgbState,
+            )
 
             // Bottom floating control bar
             Surface(
@@ -430,7 +435,7 @@ internal fun ScreenColorPickerOverlay(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 16.dp),
-                shape = RoundedCornerShape(24.dp),
+                shape = ScreenPickerBarShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                 shadowElevation = 8.dp,
             ) {
@@ -439,17 +444,7 @@ internal fun ScreenColorPickerOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(sampledRgb or 0xFF000000.toInt()))
-                            .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
-                    )
-                    Text(
-                        text = "#${sampledRgb.toRgbHex()}",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    ScreenColorReadout(sampledRgbState)
                     if (onPickFromOtherApp != null) {
                         OutlinedButton(onClick = onPickFromOtherApp) {
                             Icon(LarpIcons.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -460,11 +455,125 @@ internal fun ScreenColorPickerOverlay(
                     TextButton(onClick = onDismiss) {
                         Text("Cancel")
                     }
-                    Button(onClick = { onConfirm(sampledRgb) }) {
+                    Button(onClick = { onConfirm(sampledRgbState.intValue) }) {
                         Text("Use")
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ScreenColorReadout(sampledRgbState: State<Int>) {
+    val sampledRgb = sampledRgbState.value
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(Color(sampledRgb or 0xFF000000.toInt()))
+            .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
+    )
+    Text(
+        text = "#${sampledRgb.toRgbHex()}",
+        style = MaterialTheme.typography.labelLarge,
+    )
+}
+
+@Composable
+private fun ScreenColorLoupeOverlay(
+    bitmap: Bitmap,
+    samplePointState: State<Offset?>,
+    sampleNormState: State<Offset?>,
+    sampledRgbState: State<Int>,
+) {
+    Spacer(
+        Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val loupeRadius = 46.dp.toPx()
+                val edgePadX = loupeRadius + 12.dp.toPx()
+                val topPad = loupeRadius + 24.dp.toPx()
+                val bottomPad = loupeRadius + 96.dp.toPx()
+                val reticleRadius = 6.dp.toPx()
+                val reticleOuterStroke = Stroke(2.5.dp.toPx())
+                val reticleInnerStroke = Stroke(1.25.dp.toPx())
+                val centerCellStroke = Stroke(1.5.dp.toPx())
+                val colorRingStroke = Stroke(6.dp.toPx())
+                val whiteRingStroke = Stroke(2.dp.toPx())
+                val shadowRingStroke = Stroke(1.dp.toPx())
+                val whiteRingRadius = loupeRadius + 3.dp.toPx()
+                val shadowRingRadius = loupeRadius + 4.5.dp.toPx()
+                val gridHalf = 4
+                val gridCount = gridHalf * 2 + 1
+                val cellSize = (loupeRadius * 2f) / gridCount
+                val cellDrawSize = Size(cellSize + 0.5f, cellSize + 0.5f)
+                val centerCellSize = Size(cellSize, cellSize)
+                val clipPath = Path()
+                val pixelBuf = IntArray(gridCount * gridCount)
+
+                onDrawBehind {
+                    val point = samplePointState.value ?: return@onDrawBehind
+                    val norm = sampleNormState.value ?: return@onDrawBehind
+                    if (bitmap.isRecycled) return@onDrawBehind
+
+                    val offsetY = if (point.y > loupeRadius * 2.5f) -loupeRadius * 1.9f else loupeRadius * 1.9f
+                    val center = Offset(
+                        x = point.x.coerceIn(edgePadX, (size.width - edgePadX).coerceAtLeast(loupeRadius)),
+                        y = (point.y + offsetY).coerceIn(topPad, (size.height - bottomPad).coerceAtLeast(loupeRadius)),
+                    )
+
+                    drawCircle(Color.Black, reticleRadius, point, style = reticleOuterStroke)
+                    drawCircle(Color.White, reticleRadius, point, style = reticleInnerStroke)
+
+                    val bmpW = bitmap.width
+                    val bmpH = bitmap.height
+                    val bmpX = (norm.x * (bmpW - 1)).roundToInt()
+                    val bmpY = (norm.y * (bmpH - 1)).roundToInt()
+                    val srcLeft = (bmpX - gridHalf).coerceIn(0, bmpW - 1)
+                    val srcTop = (bmpY - gridHalf).coerceIn(0, bmpH - 1)
+                    val srcRight = (bmpX + gridHalf).coerceIn(0, bmpW - 1)
+                    val srcBottom = (bmpY + gridHalf).coerceIn(0, bmpH - 1)
+                    val readW = srcRight - srcLeft + 1
+                    val readH = srcBottom - srcTop + 1
+                    bitmap.getPixels(pixelBuf, 0, readW, srcLeft, srcTop, readW, readH)
+
+                    clipPath.rewind()
+                    clipPath.addOval(
+                        androidx.compose.ui.geometry.Rect(
+                            center.x - loupeRadius,
+                            center.y - loupeRadius,
+                            center.x + loupeRadius,
+                            center.y + loupeRadius,
+                        ),
+                    )
+                    clipPath(clipPath) {
+                        for (dy in -gridHalf..gridHalf) {
+                            val clampedY = (bmpY + dy).coerceIn(srcTop, srcBottom) - srcTop
+                            val rowOffset = clampedY * readW
+                            val top = center.y + (dy - 0.5f) * cellSize
+                            for (dx in -gridHalf..gridHalf) {
+                                val clampedX = (bmpX + dx).coerceIn(srcLeft, srcRight) - srcLeft
+                                val pixelColor = Color(pixelBuf[rowOffset + clampedX] or 0xFF000000.toInt())
+                                drawRect(
+                                    color = pixelColor,
+                                    topLeft = Offset(center.x + (dx - 0.5f) * cellSize, top),
+                                    size = cellDrawSize,
+                                )
+                            }
+                        }
+                        drawRect(
+                            color = Color.White,
+                            topLeft = Offset(center.x - cellSize / 2f, center.y - cellSize / 2f),
+                            size = centerCellSize,
+                            style = centerCellStroke,
+                        )
+                    }
+
+                    drawCircle(Color(sampledRgbState.value or 0xFF000000.toInt()), loupeRadius, center, style = colorRingStroke)
+                    drawCircle(Color.White, whiteRingRadius, center, style = whiteRingStroke)
+                    drawCircle(Color.Black.copy(alpha = 0.6f), shadowRingRadius, center, style = shadowRingStroke)
+                }
+            },
+    )
 }

@@ -1,0 +1,89 @@
+import { and, asc, count, desc, eq, isNull, like, or, type SQL } from 'drizzle-orm';
+import { getDB, presets, type CatalogPreset } from './db';
+
+export interface CatalogQueryParams {
+  search: string;
+  app: string;
+  kind: string;
+  sortBy: string;
+  sortOrder: string;
+  page: number;
+  perPage: number;
+}
+
+export function parseCatalogQueryParams(
+  query: URLSearchParams,
+  options: { defaultPerPage: number; minPerPage: number; maxPerPage: number }
+): CatalogQueryParams {
+  const search = (query.get('search') ?? '').trim();
+  const app = (query.get('app') ?? '').trim();
+  const kind = (query.get('kind') ?? 'all').trim();
+  const sortBy = (query.get('sortBy') ?? 'createdAt').trim();
+  const sortOrder = (query.get('sortOrder') ?? 'desc').trim();
+  const page = Math.max(1, Number.parseInt(query.get('page') ?? '1', 10) || 1);
+  const parsedPerPage =
+    Number.parseInt(query.get('perPage') ?? String(options.defaultPerPage), 10) ||
+    options.defaultPerPage;
+  const perPage = Math.min(
+    options.maxPerPage,
+    Math.max(options.minPerPage, parsedPerPage)
+  );
+  return { search, app, kind, sortBy, sortOrder, page, perPage };
+}
+
+export async function queryCatalogPresets(
+  params: CatalogQueryParams
+): Promise<{ items: CatalogPreset[]; total: number }> {
+  const db = getDB();
+  const conditions: SQL[] = [];
+
+  if (params.search) {
+    const pattern = `%${params.search}%`;
+    const cond = or(
+      like(presets.name, pattern),
+      like(presets.description, pattern),
+      like(presets.author, pattern),
+      like(presets.appName, pattern),
+      like(presets.appPackage, pattern)
+    );
+    if (cond) conditions.push(cond);
+  }
+
+  if (params.app === '__general__') {
+    conditions.push(isNull(presets.appPackage));
+  } else if (params.app) {
+    conditions.push(eq(presets.appPackage, params.app));
+  }
+
+  if (params.kind === 'single') {
+    conditions.push(eq(presets.isBundle, false));
+  } else if (params.kind === 'bundle') {
+    conditions.push(eq(presets.isBundle, true));
+  }
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+  const orderCol =
+    params.sortBy === 'copies'
+      ? presets.copies
+      : params.sortBy === 'name'
+        ? presets.name
+        : presets.createdAt;
+  const orderExpr = params.sortOrder === 'asc' ? asc(orderCol) : desc(orderCol);
+
+  const [items, totalRow] = await Promise.all([
+    db
+      .select()
+      .from(presets)
+      .where(whereClause)
+      .orderBy(orderExpr, desc(presets.id))
+      .limit(params.perPage)
+      .offset((params.page - 1) * params.perPage)
+      .all(),
+    db.select({ total: count() }).from(presets).where(whereClause).get(),
+  ]);
+
+  return {
+    items,
+    total: Number(totalRow?.total ?? 0),
+  };
+}

@@ -46,15 +46,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.notification.AutoAlertMode
+import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.service.NotificationAccessService
 import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.service.ShizukuEarbudBattery
 import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
-import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
-import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
@@ -87,9 +85,6 @@ fun LiveActivitiesScreen(
 ) {
     val context = LocalContext.current
     val settings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
-    val shizukuLiveUpdateStatus by ShizukuLiveUpdateSuppressor.status.collectAsState()
-    val shizukuSuppressedCount by ShizukuLiveUpdateSuppressor.suppressedCount.collectAsState()
-    val shizukuLastError by ShizukuLiveUpdateSuppressor.lastError.collectAsState()
     var hasBluetoothPermission by remember { mutableStateOf(SystemEventManager.hasBluetoothPermission(context)) }
     var expandedRowId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -109,242 +104,191 @@ fun LiveActivitiesScreen(
         }
     }
 
-    val ongoingItems = listOf(
-        ActivityListItem(
-            id = "live_updates",
-            title = "Live Updates",
-            subtitle = "Android live activities",
-            icon = LarpIcons.NotificationsActive,
-            checked = settings.liveUpdates,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(liveUpdates = it))
-            },
-            autoExpand = settings.autoExpandLiveUpdates,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandLiveUpdates = it))
-            },
-            expandOnUpdates = settings.autoExpandLiveUpdatesOnChange,
-            onExpandOnUpdatesChange = {
-                OverlayPreferences.setNotificationActivitySettings(
-                    context,
-                    settings.copy(autoExpandLiveUpdatesOnChange = it),
-                )
-            },
-        ),
-        ActivityListItem(
-            id = "progress",
-            title = "Progress",
-            subtitle = "Downloads & installs",
-            icon = LarpIcons.Download,
-            checked = settings.progress,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(progress = it))
-            },
-            autoExpand = settings.autoExpandProgress,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandProgress = it))
-            },
-        ),
-        ActivityListItem(
-            id = "navigation",
-            title = "Navigation",
-            subtitle = "Turn-by-turn trips",
-            icon = LarpIcons.Navigation,
-            checked = settings.navigation,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(navigation = it))
-            },
-            autoExpand = settings.autoExpandNavigation,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandNavigation = it))
-            },
-        ),
-        ActivityListItem(
-            id = "calls",
-            title = "Calls",
-            subtitle = "Active call status",
-            icon = LarpIcons.Call,
-            checked = settings.calls,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(calls = it))
-            },
-            autoExpand = settings.autoExpandCalls,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandCalls = it))
-            },
-        ),
-        ActivityListItem(
-            id = "timers",
-            title = "Timers",
-            subtitle = "Countdowns & timers",
-            icon = LarpIcons.Timer,
-            checked = settings.timers,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(timers = it))
-            },
-            autoExpand = settings.autoExpandTimers,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandTimers = it))
-            },
-        ),
-    )
+    fun updateSettings(transform: NotificationActivitySettings.() -> NotificationActivitySettings) {
+        OverlayPreferences.setNotificationActivitySettings(context, settings.transform())
+    }
 
-    val shortTermItems = listOf(
-        ActivityListItem(
-            id = "charging",
-            title = "Charging",
-            subtitle = "Watts & time left",
-            icon = LarpIcons.BatteryChargingFull,
-            checked = settings.batteryCharging,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(batteryCharging = it))
-            },
-            autoExpand = settings.autoExpandCharging,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandCharging = it))
-            },
-            permanent = settings.permanentCharging,
-            onPermanentChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(permanentCharging = it))
-            },
-        ),
-        ActivityListItem(
-            id = "low_battery",
-            title = "Low Battery",
-            subtitle = "At ${settings.lowBatteryThresholdPercent}%",
-            icon = LarpIcons.BatteryAlert,
-            checked = settings.batteryLow,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(batteryLow = it))
-            },
-            autoExpand = settings.autoExpandLowBattery,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandLowBattery = it))
-            },
-            permanent = settings.permanentLowBattery,
-            onPermanentChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(permanentLowBattery = it))
-            },
-            extraContent = {
-                LarpSliderRow(
-                    title = "Low battery alert threshold",
-                    valueLabel = "${settings.lowBatteryThresholdPercent}%",
-                    value = settings.lowBatteryThresholdPercent.toFloat(),
-                    valueRange = 10f..30f,
-                    steps = 3,
-                    onValueChange = { raw ->
-                        val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(10, 30)
-                        OverlayPreferences.setNotificationActivitySettings(
-                            context,
-                            settings.copy(lowBatteryThresholdPercent = snapped),
-                        )
-                    },
-                )
-            },
-        ),
-        ActivityListItem(
-            id = "charge_limit",
-            title = "Charge Limit",
-            subtitle = "At ${settings.chargeLimitPercent}%",
-            icon = LarpIcons.BatterySaver,
-            checked = settings.chargeLimitAlert,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(chargeLimitAlert = it))
-            },
-            autoExpand = settings.autoExpandChargeLimit,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandChargeLimit = it))
-            },
-            extraContent = {
-                LarpSliderRow(
-                    title = "Charge limit target",
-                    valueLabel = "${settings.chargeLimitPercent}%",
-                    value = settings.chargeLimitPercent.toFloat(),
-                    valueRange = 70f..100f,
-                    steps = 5,
-                    onValueChange = { raw ->
-                        val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 100)
-                        OverlayPreferences.setNotificationActivitySettings(
-                            context,
-                            settings.copy(chargeLimitPercent = snapped),
-                        )
-                    },
-                )
-            },
-        ),
-        ActivityListItem(
-            id = "sound_mode",
-            title = "Sound Mode",
-            subtitle = "Ring, vibrate, silent",
-            icon = LarpIcons.VolumeUp,
-            checked = settings.soundMode,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(soundMode = it))
-            },
-            autoExpand = settings.autoExpandSoundMode,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandSoundMode = it))
-            },
-            permanent = settings.permanentSoundMode,
-            onPermanentChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(permanentSoundMode = it))
-            },
-        ),
-        ActivityListItem(
-            id = "dnd",
-            title = "Do Not Disturb",
-            subtitle = "Silence state",
-            icon = LarpIcons.DoNotDisturbOn,
-            checked = settings.dnd,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(dnd = it))
-            },
-            autoExpand = settings.autoExpandDnd,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandDnd = it))
-            },
-            permanent = settings.permanentDnd,
-            onPermanentChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(permanentDnd = it))
-            },
-        ),
-        ActivityListItem(
-            id = "bluetooth",
-            title = "Bluetooth",
-            subtitle = "Watch & earbuds",
-            icon = LarpIcons.Bluetooth,
-            checked = settings.bluetooth,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(bluetooth = it))
-            },
-            autoExpand = settings.autoExpandBluetooth,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandBluetooth = it))
-            },
-            permanent = settings.permanentBluetooth,
-            onPermanentChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(permanentBluetooth = it))
-            },
-        ),
-        ActivityListItem(
-            id = "audio_output",
-            title = "Audio Output",
-            subtitle = "Playback device",
-            icon = LarpIcons.Headphones,
-            checked = settings.audioOutput,
-            onCheckedChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(audioOutput = it))
-            },
-            autoExpand = settings.autoExpandAudioOutput,
-            onAutoExpandChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(autoExpandAudioOutput = it))
-            },
-            permanent = settings.permanentAudioOutput,
-            onPermanentChange = {
-                OverlayPreferences.setNotificationActivitySettings(context, settings.copy(permanentAudioOutput = it))
-            },
-        ),
-    )
+    val ongoingItems = remember(settings) {
+        listOf(
+            ActivityListItem(
+                id = "live_updates",
+                title = "Live Updates",
+                subtitle = "Android live activities",
+                icon = LarpIcons.NotificationsActive,
+                checked = settings.liveUpdates,
+                onCheckedChange = { updateSettings { copy(liveUpdates = it) } },
+                autoExpand = settings.autoExpandLiveUpdates,
+                onAutoExpandChange = { updateSettings { copy(autoExpandLiveUpdates = it) } },
+                expandOnUpdates = settings.autoExpandLiveUpdatesOnChange,
+                onExpandOnUpdatesChange = { updateSettings { copy(autoExpandLiveUpdatesOnChange = it) } },
+            ),
+            ActivityListItem(
+                id = "progress",
+                title = "Progress",
+                subtitle = "Downloads & installs",
+                icon = LarpIcons.Download,
+                checked = settings.progress,
+                onCheckedChange = { updateSettings { copy(progress = it) } },
+                autoExpand = settings.autoExpandProgress,
+                onAutoExpandChange = { updateSettings { copy(autoExpandProgress = it) } },
+            ),
+            ActivityListItem(
+                id = "navigation",
+                title = "Navigation",
+                subtitle = "Turn-by-turn trips",
+                icon = LarpIcons.Navigation,
+                checked = settings.navigation,
+                onCheckedChange = { updateSettings { copy(navigation = it) } },
+                autoExpand = settings.autoExpandNavigation,
+                onAutoExpandChange = { updateSettings { copy(autoExpandNavigation = it) } },
+            ),
+            ActivityListItem(
+                id = "calls",
+                title = "Calls",
+                subtitle = "Active call status",
+                icon = LarpIcons.Call,
+                checked = settings.calls,
+                onCheckedChange = { updateSettings { copy(calls = it) } },
+                autoExpand = settings.autoExpandCalls,
+                onAutoExpandChange = { updateSettings { copy(autoExpandCalls = it) } },
+            ),
+            ActivityListItem(
+                id = "timers",
+                title = "Timers",
+                subtitle = "Countdowns & timers",
+                icon = LarpIcons.Timer,
+                checked = settings.timers,
+                onCheckedChange = { updateSettings { copy(timers = it) } },
+                autoExpand = settings.autoExpandTimers,
+                onAutoExpandChange = { updateSettings { copy(autoExpandTimers = it) } },
+            ),
+        )
+    }
+
+    val shortTermItems = remember(settings) {
+        listOf(
+            ActivityListItem(
+                id = "charging",
+                title = "Charging",
+                subtitle = "Watts & time left",
+                icon = LarpIcons.BatteryChargingFull,
+                checked = settings.batteryCharging,
+                onCheckedChange = { updateSettings { copy(batteryCharging = it) } },
+                autoExpand = settings.autoExpandCharging,
+                onAutoExpandChange = { updateSettings { copy(autoExpandCharging = it) } },
+                permanent = settings.permanentCharging,
+                onPermanentChange = { updateSettings { copy(permanentCharging = it) } },
+            ),
+            ActivityListItem(
+                id = "low_battery",
+                title = "Low Battery",
+                subtitle = "At ${settings.lowBatteryThresholdPercent}%",
+                icon = LarpIcons.BatteryAlert,
+                checked = settings.batteryLow,
+                onCheckedChange = { updateSettings { copy(batteryLow = it) } },
+                autoExpand = settings.autoExpandLowBattery,
+                onAutoExpandChange = { updateSettings { copy(autoExpandLowBattery = it) } },
+                permanent = settings.permanentLowBattery,
+                onPermanentChange = { updateSettings { copy(permanentLowBattery = it) } },
+                extraContent = {
+                    LarpSliderRow(
+                        title = "Low battery alert threshold",
+                        valueLabel = "${settings.lowBatteryThresholdPercent}%",
+                        value = settings.lowBatteryThresholdPercent.toFloat(),
+                        valueRange = 10f..30f,
+                        steps = 3,
+                        onValueChange = { raw ->
+                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(10, 30)
+                            updateSettings { copy(lowBatteryThresholdPercent = snapped) }
+                        },
+                    )
+                },
+            ),
+            ActivityListItem(
+                id = "charge_limit",
+                title = "Charge Limit",
+                subtitle = "At ${settings.chargeLimitPercent}%",
+                icon = LarpIcons.BatterySaver,
+                checked = settings.chargeLimitAlert,
+                onCheckedChange = { updateSettings { copy(chargeLimitAlert = it) } },
+                autoExpand = settings.autoExpandChargeLimit,
+                onAutoExpandChange = { updateSettings { copy(autoExpandChargeLimit = it) } },
+                extraContent = {
+                    LarpSliderRow(
+                        title = "Charge limit target",
+                        valueLabel = "${settings.chargeLimitPercent}%",
+                        value = settings.chargeLimitPercent.toFloat(),
+                        valueRange = 70f..100f,
+                        steps = 5,
+                        onValueChange = { raw ->
+                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(70, 100)
+                            updateSettings { copy(chargeLimitPercent = snapped) }
+                        },
+                    )
+                },
+            ),
+            ActivityListItem(
+                id = "sound_mode",
+                title = "Sound Mode",
+                subtitle = "Ring, vibrate, silent",
+                icon = LarpIcons.VolumeUp,
+                checked = settings.soundMode,
+                onCheckedChange = { updateSettings { copy(soundMode = it) } },
+                autoExpand = settings.autoExpandSoundMode,
+                onAutoExpandChange = { updateSettings { copy(autoExpandSoundMode = it) } },
+                permanent = settings.permanentSoundMode,
+                onPermanentChange = { updateSettings { copy(permanentSoundMode = it) } },
+            ),
+            ActivityListItem(
+                id = "dnd",
+                title = "Do Not Disturb",
+                subtitle = "Silence state",
+                icon = LarpIcons.DoNotDisturbOn,
+                checked = settings.dnd,
+                onCheckedChange = { updateSettings { copy(dnd = it) } },
+                autoExpand = settings.autoExpandDnd,
+                onAutoExpandChange = { updateSettings { copy(autoExpandDnd = it) } },
+                permanent = settings.permanentDnd,
+                onPermanentChange = { updateSettings { copy(permanentDnd = it) } },
+            ),
+            ActivityListItem(
+                id = "bluetooth",
+                title = "Bluetooth",
+                subtitle = "Watch & earbuds",
+                icon = LarpIcons.Bluetooth,
+                checked = settings.bluetooth,
+                onCheckedChange = { updateSettings { copy(bluetooth = it) } },
+                autoExpand = settings.autoExpandBluetooth,
+                onAutoExpandChange = { updateSettings { copy(autoExpandBluetooth = it) } },
+                permanent = settings.permanentBluetooth,
+                onPermanentChange = { updateSettings { copy(permanentBluetooth = it) } },
+            ),
+            ActivityListItem(
+                id = "audio_output",
+                title = "Audio Output",
+                subtitle = "Playback device",
+                icon = LarpIcons.Headphones,
+                checked = settings.audioOutput,
+                onCheckedChange = { updateSettings { copy(audioOutput = it) } },
+                autoExpand = settings.autoExpandAudioOutput,
+                onAutoExpandChange = { updateSettings { copy(autoExpandAudioOutput = it) } },
+                permanent = settings.permanentAudioOutput,
+                onPermanentChange = { updateSettings { copy(permanentAudioOutput = it) } },
+            ),
+            ActivityListItem(
+                id = "system_status",
+                title = "System & Hardware",
+                subtitle = "VPN, Hotspot, Airplane, USB, Display, Thermal",
+                icon = LarpIcons.Security,
+                checked = settings.systemStatus,
+                onCheckedChange = { updateSettings { copy(systemStatus = it) } },
+                autoExpand = settings.autoExpandSystemStatus,
+                onAutoExpandChange = { updateSettings { copy(autoExpandSystemStatus = it) } },
+                permanent = settings.permanentSystemStatus,
+                onPermanentChange = { updateSettings { copy(permanentSystemStatus = it) } },
+            ),
+        )
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -398,110 +342,10 @@ fun LiveActivitiesScreen(
 
                         if (ShizukuLiveUpdateSuppressor.isSupportedApi()) {
                             LarpDivider()
-                            val needsShizuku = settings.hideStatusBarLiveUpdates &&
-                                shizukuLiveUpdateStatus != ShizukuLiveUpdateStatus.READY
-                            LarpSwitchRow(
-                                title = "Hide Status Bar Live Updates",
-                                subtitle = when {
-                                    !settings.hideStatusBarLiveUpdates ->
-                                        "Temporarily revoke Android Live Updates via Shizuku while active"
-                                    shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY && !shizukuLastError.isNullOrBlank() ->
-                                        "Shizuku error: $shizukuLastError"
-                                    shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY && shizukuSuppressedCount > 0 ->
-                                        "Suppressing $shizukuSuppressedCount active Live Update app${if (shizukuSuppressedCount == 1) "" else "s"}"
-                                    shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY ->
-                                        "Revokes promotion on live update and restores it when dismissed"
-                                    shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION ->
-                                        "Allow LarpDot in Shizuku to manage Live Updates"
-                                    shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.PERMISSION_DENIED ->
-                                        "Shizuku permission denied — enable LarpDot in Shizuku"
-                                    else -> "Start Shizuku to manage Android Live Updates"
-                                },
-                                icon = LarpIcons.Block,
-                                checked = settings.hideStatusBarLiveUpdates,
-                                onCheckedChange = { enabled ->
-                                    OverlayPreferences.setNotificationActivitySettings(
-                                        context,
-                                        settings.copy(hideStatusBarLiveUpdates = enabled),
-                                    )
-                                    if (!enabled) {
-                                        ShizukuLiveUpdateSuppressor.restoreAll(context)
-                                    } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION) {
-                                        ShizukuLiveUpdateSuppressor.requestPermission()
-                                    } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
-                                        NotificationAccessService.reconcileLiveUpdates()
-                                    }
-                                },
+                            ShizukuLiveUpdateSuppressionSection(
+                                settings = settings,
+                                onUpdateSettings = ::updateSettings,
                             )
-                            AnimatedVisibility(
-                                visible = settings.hideStatusBarLiveUpdates,
-                                enter = LarpMotion.reveal,
-                                exit = LarpMotion.conceal,
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    LarpSwitchRow(
-                                        title = "Silence Notification",
-                                        subtitle = "Set the notification channel to silent until the live update ends so its status bar icon stays hidden without collapsing it",
-                                        icon = LarpIcons.VolumeOff,
-                                        checked = settings.minimizeStatusBarLiveUpdates,
-                                        onCheckedChange = { minimize ->
-                                            OverlayPreferences.setNotificationActivitySettings(
-                                                context,
-                                                settings.copy(minimizeStatusBarLiveUpdates = minimize),
-                                            )
-                                            if (!minimize) {
-                                                ShizukuLiveUpdateSuppressor.restoreMinimizedChannels(context)
-                                            } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
-                                                NotificationAccessService.reconcileLiveUpdates()
-                                            }
-                                        },
-                                    )
-                                    AnimatedVisibility(
-                                        visible = settings.minimizeStatusBarLiveUpdates,
-                                        enter = LarpMotion.reveal,
-                                        exit = LarpMotion.conceal,
-                                    ) {
-                                        LarpSwitchRow(
-                                            title = "Only When Unlocked",
-                                            subtitle = "Restore while locked so it still shows on the lock screen while hiding the status bar icon",
-                                            icon = LarpIcons.Lock,
-                                            checked = settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
-                                            onCheckedChange = { onlyWhenUnlocked ->
-                                                OverlayPreferences.setNotificationActivitySettings(
-                                                    context,
-                                                    settings.copy(
-                                                        minimizeStatusBarLiveUpdatesOnlyWhenUnlocked = onlyWhenUnlocked,
-                                                    ),
-                                                )
-                                                if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
-                                                    NotificationAccessService.reconcileLiveUpdates()
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                            if (needsShizuku) {
-                                val requestPermission =
-                                    shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION
-                                val launchIntent = if (!requestPermission) {
-                                    ShizukuEarbudBattery.managerLaunchIntent(context)
-                                } else null
-                                if (requestPermission || launchIntent != null) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            if (requestPermission) {
-                                                ShizukuLiveUpdateSuppressor.requestPermission()
-                                            } else {
-                                                launchIntent?.let(context::startActivity)
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(if (requestPermission) "Allow Shizuku" else "Open Shizuku")
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -538,6 +382,8 @@ fun LiveActivitiesScreen(
                         onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
+                        Icon(LarpIcons.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text("Allow Nearby Devices")
                     }
                 }
@@ -600,6 +446,19 @@ fun LiveActivitiesScreen(
                         OverlayPreferences.setNotificationActivitySettings(
                             context,
                             settings.copy(useAppColorForIcons = it),
+                        )
+                    },
+                )
+                LarpDivider()
+                LarpSwitchRow(
+                    title = "Ambient Accent Glow",
+                    subtitle = "Tint expanded activity islands with a soft accent glow",
+                    icon = LarpIcons.WbSunny,
+                    checked = settings.ambientGlow,
+                    onCheckedChange = {
+                        OverlayPreferences.setNotificationActivitySettings(
+                            context,
+                            settings.copy(ambientGlow = it),
                         )
                     },
                 )
@@ -819,21 +678,13 @@ private fun ActivityListRow(
                             onCheckedChange = item.onPermanentChange,
                         )
                     }
-                    LarpSwitchRow(
-                        title = "Always show secondary info",
-                        subtitle = "Keep right-side info visible when in a secondary dot",
-                        icon = LarpIcons.Info,
-                        checked = alwaysShowSecondaryInfo,
+                    SecondaryBubbleBehaviorSwitches(
+                        alwaysShowSecondaryInfo = alwaysShowSecondaryInfo,
+                        collapseRightWing = collapseRightWing,
+                        secondaryInfoSubtitle = "Keep right-side info visible when in a secondary dot",
+                        onAlwaysShowSecondaryInfoChange = onAlwaysShowSecondaryInfoChange,
+                        onCollapseRightWingChange = onCollapseRightWingChange,
                         enabled = item.checked,
-                        onCheckedChange = onAlwaysShowSecondaryInfoChange,
-                    )
-                    LarpSwitchRow(
-                        title = "Collapse right wing for bubbles",
-                        subtitle = "Hide right-side content when secondary bubbles are shown to give them more space",
-                        icon = LarpIcons.BubbleChart,
-                        checked = collapseRightWing,
-                        enabled = item.checked,
-                        onCheckedChange = onCollapseRightWingChange,
                     )
                     if (item.extraContent != null) {
                         LarpDivider()
@@ -846,35 +697,89 @@ private fun ActivityListRow(
 }
 
 @Composable
-private fun AutoAlertModeSelectorRow(
-    title: String,
-    subtitle: String,
-    mode: AutoAlertMode,
-    enabled: Boolean,
-    onModeChange: (AutoAlertMode) -> Unit,
+private fun ShizukuLiveUpdateSuppressionSection(
+    settings: NotificationActivitySettings,
+    onUpdateSettings: (NotificationActivitySettings.() -> NotificationActivitySettings) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (enabled) 1f else 0.5f),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    val context = LocalContext.current
+    val shizukuLiveUpdateStatus by ShizukuLiveUpdateSuppressor.status.collectAsState()
+    val shizukuSuppressedCount by ShizukuLiveUpdateSuppressor.suppressedCount.collectAsState()
+    val shizukuLastError by ShizukuLiveUpdateSuppressor.lastError.collectAsState()
+    val needsShizuku = settings.hideStatusBarLiveUpdates &&
+        shizukuLiveUpdateStatus != ShizukuLiveUpdateStatus.READY
+
+    LarpSwitchRow(
+        title = "Hide Status Bar Live Updates",
+        subtitle = when {
+            !settings.hideStatusBarLiveUpdates ->
+                "Temporarily revoke Android Live Updates via Shizuku while active"
+            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY && !shizukuLastError.isNullOrBlank() ->
+                "Shizuku error: $shizukuLastError"
+            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY && shizukuSuppressedCount > 0 ->
+                "Suppressing $shizukuSuppressedCount active Live Update app${if (shizukuSuppressedCount == 1) "" else "s"}"
+            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY ->
+                "Revokes promotion on live update and restores it when dismissed"
+            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION ->
+                "Allow LarpDot in Shizuku to manage Live Updates"
+            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.PERMISSION_DENIED ->
+                "Shizuku permission denied — enable LarpDot in Shizuku"
+            else -> "Start Shizuku to manage Android Live Updates"
+        },
+        icon = LarpIcons.Block,
+        checked = settings.hideStatusBarLiveUpdates,
+        onCheckedChange = { enabled ->
+            onUpdateSettings { copy(hideStatusBarLiveUpdates = enabled) }
+            if (!enabled) {
+                ShizukuLiveUpdateSuppressor.restoreAll(context)
+            } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION) {
+                ShizukuLiveUpdateSuppressor.requestPermission()
+            } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
+                NotificationAccessService.reconcileLiveUpdates()
+            }
+        },
+    )
+    AnimatedVisibility(
+        visible = settings.hideStatusBarLiveUpdates,
+        enter = LarpMotion.reveal,
+        exit = LarpMotion.conceal,
     ) {
-        Text(text = title, style = MaterialTheme.typography.titleSmall)
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        LarpConnectedButtons(
-            options = AutoAlertMode.entries.map { option ->
-                LarpButtonOption(
-                    label = option.label,
-                    checked = mode == option,
-                    enabled = enabled,
-                    onCheckedChange = { if (enabled) onModeChange(option) },
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LarpSwitchRow(
+                title = "Silence Notification",
+                subtitle = "Set the notification channel to silent until the live update ends so its status bar icon stays hidden without collapsing it",
+                icon = LarpIcons.VolumeOff,
+                checked = settings.minimizeStatusBarLiveUpdates,
+                onCheckedChange = { minimize ->
+                    onUpdateSettings { copy(minimizeStatusBarLiveUpdates = minimize) }
+                    if (!minimize) {
+                        ShizukuLiveUpdateSuppressor.restoreMinimizedChannels(context)
+                    } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
+                        NotificationAccessService.reconcileLiveUpdates()
+                    }
+                },
+            )
+            AnimatedVisibility(
+                visible = settings.minimizeStatusBarLiveUpdates,
+                enter = LarpMotion.reveal,
+                exit = LarpMotion.conceal,
+            ) {
+                LarpSwitchRow(
+                    title = "Only When Unlocked",
+                    subtitle = "Restore while locked so it still shows on the lock screen while hiding the status bar icon",
+                    icon = LarpIcons.Lock,
+                    checked = settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
+                    onCheckedChange = { onlyWhenUnlocked ->
+                        onUpdateSettings { copy(minimizeStatusBarLiveUpdatesOnlyWhenUnlocked = onlyWhenUnlocked) }
+                        if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
+                            NotificationAccessService.reconcileLiveUpdates()
+                        }
+                    },
                 )
-            },
-        )
+            }
+        }
+    }
+    if (needsShizuku) {
+        ShizukuLiveUpdateActionButton(status = shizukuLiveUpdateStatus)
     }
 }
 

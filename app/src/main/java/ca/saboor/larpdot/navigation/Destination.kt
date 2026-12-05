@@ -16,20 +16,8 @@ enum class Destination(
         label = "Appearance",
         icon = LarpIcons.Palette,
     ),
-    Music(
-        label = "Music",
-        icon = LarpIcons.MusicNote,
-    ),
-    LiveActivities(
-        label = "Activities",
-        icon = LarpIcons.NotificationsActive,
-    ),
-    Flashlight(
-        label = "Flashlight",
-        icon = LarpIcons.FlashlightOn,
-    ),
-    Custom(
-        label = "Custom",
+    Islands(
+        label = "Islands",
         icon = LarpIcons.Apps,
     ),
 }

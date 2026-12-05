@@ -7,20 +7,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,25 +33,28 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
 import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.media.AdjacentMediaSession
 import ca.saboor.larpdot.media.DominantColorExtractor
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.ui.overlay.rememberActiveBackdropBlur
+import ca.saboor.larpdot.ui.overlay.AdjacentSessionPeekIsland
+import ca.saboor.larpdot.ui.overlay.SESSION_PEEK_GAP_DP
+import ca.saboor.larpdot.ui.overlay.SESSION_PEEK_WIDTH_DP
+import ca.saboor.larpdot.ui.overlay.computeSessionPeekHeightDp
+import ca.saboor.larpdot.ui.overlay.computeSessionPeekLayout
 import ca.saboor.larpdot.ui.overlay.rememberMinimizedArtworkStyle
-import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
-import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.CompactIslandContent
 import ca.saboor.larpdot.ui.overlay.ExpandedIslandContent
 import ca.saboor.larpdot.ui.overlay.compactMediaBaseExtraDp
@@ -56,18 +62,13 @@ import ca.saboor.larpdot.ui.overlay.compactVisualizerWidthDp
 import ca.saboor.larpdot.ui.overlay.configuredCompactMediaWings
 import ca.saboor.larpdot.ui.overlay.expandedMediaCardMaxHeight
 import ca.saboor.larpdot.ui.overlay.expandedMediaCardWidth
-import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
+import ca.saboor.larpdot.ui.overlay.fitCompactMediaWings
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberLiveMediaPositionMs
+import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
-
-enum class IslandPreviewMode {
-    MINIMIZED,
-    EXPANDED,
-    BOTH,
-}
 
 enum class MusicPreviewElement {
     MINIMIZED_ALBUM_ART,
@@ -82,6 +83,9 @@ enum class MusicPreviewElement {
     PLAYBACK_CONTROLS,
     BPM_CHIP,
     APP_ACTIONS,
+    PLAYBACK_SPEED,
+    SESSION_SWITCHER,
+    UP_NEXT,
 }
 
 /**
@@ -93,32 +97,21 @@ enum class MusicPreviewElement {
 fun ExpandedIslandPreview(
     cutoutInfo: CutoutInfo,
     modifier: Modifier = Modifier,
-    previewMode: IslandPreviewMode = IslandPreviewMode.BOTH,
-    showControls: Boolean = true,
-    titleBar: Boolean = false,
     selectedElement: MusicPreviewElement? = null,
     onElementClick: ((MusicPreviewElement) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
-    var showMinimizedPreview by remember { mutableStateOf(previewMode != IslandPreviewMode.EXPANDED) }
-    var showExpandedPreview by remember { mutableStateOf(previewMode != IslandPreviewMode.MINIMIZED) }
-
-    LaunchedEffect(previewMode) {
-        showMinimizedPreview = previewMode != IslandPreviewMode.EXPANDED
-        showExpandedPreview = previewMode != IslandPreviewMode.MINIMIZED
-    }
+    val screenWidthDp = configuration.screenWidthDp.dp
+    var measuredPreviewWidth by remember { mutableStateOf<Dp?>(null) }
+    val availablePreviewWidth = measuredPreviewWidth ?: (screenWidthDp - 32.dp).coerceAtLeast(1.dp)
+    var showMinimizedPreview by remember { mutableStateOf(true) }
+    var showExpandedPreview by remember { mutableStateOf(true) }
 
     val nowPlaying by MediaPlaybackState.currentTrack.collectAsState()
     val showMinimizedProgressOutline by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
     val showExpandedProgressOutline by OverlayPreferences.showExpandedProgressOutlineFlow.collectAsState()
-    val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val cutoutMode = islandCutoutMode(cutoutInfo)
-    val showIslandOutline = !cutoutMode.attachesToEdge && ca.saboor.larpdot.service.resolveIslandOutlineVisible(
-        islandOutlineMode,
-        ca.saboor.larpdot.service.isPitchBlackPixel(MaterialTheme.colorScheme.background.toArgb()),
-    )
     val leftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
     val rightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()
     val hasMinimizedTitle = leftSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE ||
@@ -132,21 +125,30 @@ fun ExpandedIslandPreview(
     val isSongAnnouncement by MediaPlaybackState.isSongAnnouncementActive.collectAsState()
     val showSongAnnouncement by OverlayPreferences.showSongAnnouncementFlow.collectAsState()
     val isAnnouncing = isSongAnnouncement && showSongAnnouncement
-    val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
-    val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
-    val blurEnabled = rememberActiveBackdropBlur()
-    val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
 
     val hasNotificationAccess = remember(context) { hasNotificationAccess(context) }
 
     val emptyPlayer = remember { MediaTrackInfo(albumArt = DominantColorExtractor.createArtworkPlaceholder()) }
     val previewTrack = if (nowPlaying.hasMedia) nowPlaying else emptyPlayer
+    val chrome = rememberIslandPreviewChromeState(
+        cutoutInfo = cutoutInfo,
+        outlineAccent = if (nowPlaying.albumArt != null) nowPlaying.dominantColor else MaterialTheme.colorScheme.primary,
+    )
+    val cutoutMode = chrome.cutoutMode
+    val cutoutDiameterDp = chrome.cutoutDiameterDp
+    val cutoutSpan = chrome.cutoutSpan
     val backgroundColor = rememberExpandedIslandColor(IslandType.MEDIA, media = previewTrack)
     val livePositionMsState = rememberLiveMediaPositionMs(previewTrack, useLiveStream = nowPlaying.hasMedia)
-    val previewProgressProvider: () -> Float = {
-        if (previewTrack.durationMs > 0L) {
-            (livePositionMsState.value.toFloat() / previewTrack.durationMs).coerceIn(0f, 1f)
-        } else 0f
+    val previewProgressProvider = remember(previewTrack.durationMs, livePositionMsState) {
+        {
+            if (previewTrack.durationMs > 0L) {
+                (livePositionMsState.value.toFloat() / previewTrack.durationMs).coerceIn(0f, 1f)
+            } else 0f
+        }
+    }
+    val clickHandlers = remember(onElementClick) {
+        if (onElementClick == null) emptyMap()
+        else MusicPreviewElement.entries.associateWith { element -> { onElementClick(element) } }
     }
     val pulseEntireIsland by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
     val pulseAmount by OverlayPreferences.pulseAmountFlow.collectAsState()
@@ -159,14 +161,9 @@ fun ExpandedIslandPreview(
         enabled = pulseEntireIsland,
     )
 
-    val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
-    val cutoutDiameterDp = cameraGeometry.diameter.dp
-    val cutoutSpan = previewCutoutSpan(cutoutInfo, cutoutMode, cutoutDiameterDp, density)
-    val compactPillThickness = cameraGeometry.thickness.dp
-    val compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
     val compactExtraDp = compactMediaBaseExtraDp(
         artStyle = minimizedStyle,
-        thickness = compactPillThickness,
+        thickness = chrome.compactThickness,
         showOutline = showMinimizedProgressOutline,
     )
     val visualizerWidthDp = compactVisualizerWidthDp(
@@ -175,7 +172,7 @@ fun ExpandedIslandPreview(
         barWidth = waveformBarWidth,
         barSpacing = waveformBarSpacing,
     )
-    val mediaWings = configuredCompactMediaWings(
+    val requestedMediaWings = configuredCompactMediaWings(
         mediaInfo = previewTrack,
         extraWidthDp = compactExtraDp.value,
         showTitle = hasMinimizedTitle,
@@ -185,36 +182,77 @@ fun ExpandedIslandPreview(
         cameraCenterXPx = cutoutInfo.centerX,
         landscape = false,
     )
-    val targetCompactWidth = cutoutSpan + mediaWings.widthDp.dp
+    val compactWidthLimit = (availablePreviewWidth - if (cutoutMode.attachesToEdge) 24.dp else 0.dp).coerceAtLeast(1.dp)
+    val mediaWings = fitCompactMediaWings(
+        requestedMediaWings, cutoutSpan.value, compactWidthLimit.value, compactWidthLimit.value / 2f,
+        maxWidthPercent = 100f,
+    )
+    val targetCompactWidth = (cutoutSpan + mediaWings.widthDp.dp).coerceAtMost(compactWidthLimit)
     val animatedCompactWidth by animateDpAsState(
         targetValue = targetCompactWidth,
         animationSpec = LarpMotion.resize(),
         label = "preview_compact_width",
     )
 
-    val expandedPlayerLayout by OverlayPreferences.expandedPlayerLayoutFlow.collectAsState()
+    val expandedPlayerWidth by OverlayPreferences.expandedPlayerWidthFlow.collectAsState()
+    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+    val isEditingPreview = onElementClick != null
+    val placeholderSecondaryColor = MaterialTheme.colorScheme.secondary
+    val placeholderSecondSession = remember(placeholderSecondaryColor) {
+        AdjacentMediaSession(
+            sessionIndex = 1,
+            title = "Second Player",
+            dominantColor = placeholderSecondaryColor,
+        )
+    }
+    val previewLeftSession = when {
+        isEditingPreview -> previewTrack.previousSession
+        expandedElementVisibility.sessionSwitcher -> previewTrack.previousSession
+        else -> null
+    }
+    val previewRightSession = when {
+        isEditingPreview -> previewTrack.nextSession
+            ?: if (previewTrack.previousSession == null) placeholderSecondSession else null
+        expandedElementVisibility.sessionSwitcher -> previewTrack.nextSession
+        else -> null
+    }
 
-    val screenWidthDp = configuration.screenWidthDp.dp
     val screenHeightDp = configuration.screenHeightDp.dp
-    val previewCardWidth = expandedMediaCardWidth(
-        playerLayout = expandedPlayerLayout,
+    val previewTotalWidth = expandedMediaCardWidth(
+        width = expandedPlayerWidth,
         screenWidthDp = screenWidthDp,
         horizontalMarginDp = 16.dp,
+    ).coerceAtMost(availablePreviewWidth)
+    val previewPeekLayout = computeSessionPeekLayout(
+        totalWidthDp = previewTotalWidth.value,
+        hasLeftPeek = previewLeftSession != null,
+        hasRightPeek = previewRightSession != null,
     )
+    val previewCardWidth = previewPeekLayout.mainWidthDp.dp
     var previewHeight by remember { mutableStateOf(52.dp) }
-    val previewHorizontalMarginDp = (screenWidthDp - previewCardWidth) / 2f
+    val previewLeftShiftDp = if (previewPeekLayout.hasLeftPeek) SESSION_PEEK_WIDTH_DP + SESSION_PEEK_GAP_DP else 0.dp
+    val previewHorizontalMarginDp = (screenWidthDp - previewTotalWidth) / 2f + previewLeftShiftDp
 
-    val expandedCornerRadiusDp = expandedIslandCornerRadius(
-        preferredRadius = cornerRadius,
-        displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-    ).dp.coerceAtMost(minOf(previewCardWidth, previewHeight) / 2f)
-    val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled, cutoutMode, cutoutDiameterDp)
+    val expandedCornerRadiusDp = chrome.expandedCornerRadiusDp(cutoutInfo, density, previewCardWidth, previewHeight)
+    val containerShape = previewCardShape(
+        expandedCornerRadiusDp,
+        chrome.squircleEnabled,
+        chrome.blurEnabled,
+        cutoutMode,
+        cutoutDiameterDp,
+        chrome.compactCornerRadius,
+    )
+    val peekCornerRadiusDp = minOf(expandedCornerRadiusDp, SESSION_PEEK_WIDTH_DP / 2f)
+    val peekHeightDp = computeSessionPeekHeightDp(previewHeight.value, expandedCornerRadiusDp.value).dp
+    val peekShape = RoundedCornerShape(peekCornerRadiusDp)
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().onSizeChanged { size ->
+            measuredPreviewWidth = with(density) { size.width.toDp() }.coerceAtLeast(1.dp)
+        },
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (showControls && !hasNotificationAccess) Row(
+        if (!hasNotificationAccess) Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -224,6 +262,8 @@ fun ExpandedIslandPreview(
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                 ) {
+                    Icon(LarpIcons.PhotoSizeSelectSmall, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("Minimized")
                 }
             } else {
@@ -232,6 +272,8 @@ fun ExpandedIslandPreview(
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                 ) {
+                    Icon(LarpIcons.PhotoSizeSelectSmall, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("Minimized")
                 }
             }
@@ -242,6 +284,8 @@ fun ExpandedIslandPreview(
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                 ) {
+                    Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("Expanded")
                 }
             } else {
@@ -250,6 +294,8 @@ fun ExpandedIslandPreview(
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                 ) {
+                    Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("Expanded")
                 }
             }
@@ -268,9 +314,9 @@ fun ExpandedIslandPreview(
                     cutoutInfo = cutoutInfo,
                     cutoutMode = cutoutMode,
                     width = animatedCompactWidth,
-                    height = compactPillThickness,
-                    cornerRadius = compactCornerRadius,
-                    outlineColor = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent,
+                    height = chrome.compactThickness,
+                    cornerRadius = chrome.compactCornerRadius,
+                    outlineColor = chrome.outline,
                     selected = selectedElement == MusicPreviewElement.MINIMIZED_BACKGROUND,
                     modifier = Modifier.appTourTarget(AppTourStep.MUSIC_WING_PREVIEW).graphicsLayer {
                         val pulse = bpmPulseState.value * pulseAmount
@@ -291,22 +337,15 @@ fun ExpandedIslandPreview(
                             cutoutDiameterDp = cutoutDiameterDp,
                             cutoutSpan = cutoutSpan,
                             albumArtStyle = minimizedStyle,
-                            showVisualizer = hasMinimizedVisualizer,
                             waveformBandCount = waveformBandCount,
                             isSongAnnouncement = isAnnouncing,
                             trailingWingFraction = mediaWings.trailingFraction,
                             pulseAmount = pulseAmount,
                             showProgressRing = showMinimizedProgressOutline,
                             progressProvider = previewProgressProvider,
-                            onAlbumArtClick = onElementClick?.let { callback ->
-                                { callback(MusicPreviewElement.MINIMIZED_ALBUM_ART) }
-                            },
-                            onRightWingClick = onElementClick?.let { callback ->
-                                { callback(MusicPreviewElement.MINIMIZED_RIGHT_SIDE) }
-                            },
-                            onBackgroundClick = onElementClick?.let { callback ->
-                                { callback(MusicPreviewElement.MINIMIZED_BACKGROUND) }
-                            },
+                            onAlbumArtClick = clickHandlers[MusicPreviewElement.MINIMIZED_ALBUM_ART],
+                            onRightWingClick = clickHandlers[MusicPreviewElement.MINIMIZED_RIGHT_SIDE],
+                            onBackgroundClick = clickHandlers[MusicPreviewElement.MINIMIZED_BACKGROUND],
                             highlightAlbumArt = selectedElement == MusicPreviewElement.MINIMIZED_ALBUM_ART,
                             highlightRightWing = selectedElement == MusicPreviewElement.MINIMIZED_RIGHT_SIDE,
                         )
@@ -330,101 +369,144 @@ fun ExpandedIslandPreview(
             enter = LarpMotion.reveal,
             exit = LarpMotion.conceal,
         ) {
-            ExpandedIslandPreviewSurface(
-                modifier = Modifier
-                    .width(previewCardWidth)
-                    .onSizeChanged { size -> previewHeight = with(density) { size.height.toDp() } }
-                    .then(
-                        Modifier.islandFluidProgressBorder(
-                            progressFraction = 0f,
-                            cornerRadius = expandedCornerRadiusDp,
-                            shape = containerShape,
-                            strokeWidth = if (selectedElement == MusicPreviewElement.EXPANDED_BACKGROUND) 1.5.dp else 0.75.dp,
-                            trackColor = when {
-                                selectedElement == MusicPreviewElement.EXPANDED_BACKGROUND -> MaterialTheme.colorScheme.primary
-                                showIslandOutline -> Color(0x30FFFFFF)
-                                else -> Color.Transparent
-                            },
-                            progressColor = Color.Transparent,
-                        )
-                    )
-                    .animateContentSize(LarpMotion.resize())
-                    .then(if (titleBar) Modifier.height(52.dp) else Modifier.heightIn(max = expandedMediaCardMaxHeight(screenHeightDp))),
-                shape = containerShape,
-                color = backgroundColor.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
-                attachedToEdge = cutoutMode.attachesToEdge,
+            Row(
+                modifier = Modifier.width(previewTotalWidth),
+                horizontalArrangement = Arrangement.spacedBy(SESSION_PEEK_GAP_DP, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.TopStart,
-                ) {
-                    val punchHoleCenterXDp = (with(density) { cutoutInfo.centerX.toDp() } - previewHorizontalMarginDp)
-                        .coerceIn(cutoutDiameterDp / 2f, previewCardWidth - (cutoutDiameterDp / 2f))
-                    val punchHoleCenterYDp = 18.dp
-                    ExpandedIslandContent(
-                        mediaInfo = previewTrack,
-                        cutoutDiameterDp = cutoutDiameterDp,
-                        isExpanded = true,
-                        onCollapse = { onElementClick?.invoke(MusicPreviewElement.EXPANDED_BACKGROUND) },
-                        cardWidth = previewCardWidth,
-                        cutoutCenterX = punchHoleCenterXDp,
-                        cutoutCenterY = punchHoleCenterYDp,
-                        topContentInset = punchHoleCenterYDp + cutoutDiameterDp / 2f,
-                        backgroundShape = containerShape,
-                        waveformBandCount = waveformBandCount,
-                        pulseAmount = pulseAmount,
-                        showExpandedProgressRing = showExpandedProgressOutline,
-                        progressProvider = previewProgressProvider,
-                        onAlbumArtClick = onElementClick?.let { callback ->
-                            { callback(MusicPreviewElement.EXPANDED_ALBUM_ART) }
+                if (previewPeekLayout.hasLeftPeek && previewLeftSession != null) {
+                    AdjacentSessionPeekIsland(
+                        session = previewLeftSession,
+                        shape = peekShape,
+                        backgroundColor = backgroundColor,
+                        backgroundAlpha = chrome.backgroundOpacity,
+                        onClick = {
+                            clickHandlers[MusicPreviewElement.SESSION_SWITCHER]?.invoke()
+                                ?: MediaPlaybackState.switchToSession(previewLeftSession.sessionIndex)
                         },
-                        onTrackInfoClick = onElementClick?.let { callback ->
-                            { callback(MusicPreviewElement.TRACK_INFO) }
-                        },
-                        onAudioOutputClick = onElementClick?.let { callback ->
-                            { callback(MusicPreviewElement.AUDIO_OUTPUT) }
-                        },
-                        onVisualizerClick = onElementClick?.let { callback ->
-                            { callback(MusicPreviewElement.VISUALIZER) }
-                        },
-                        onProgressBarClick = onElementClick?.let { callback ->
-                            { callback(MusicPreviewElement.PROGRESS_BAR) }
-                        },
-                        onPlaybackControlsClick = onElementClick?.let { callback ->
-                            { callback(MusicPreviewElement.PLAYBACK_CONTROLS) }
-                        },
-                        onBpmChipClick = onElementClick?.let { callback ->
-                            { callback(MusicPreviewElement.BPM_CHIP) }
-                        },
-                        onAppActionsClick = onElementClick?.let { callback ->
-                            { callback(MusicPreviewElement.APP_ACTIONS) }
-                        },
-                        highlightAlbumArt = selectedElement == MusicPreviewElement.EXPANDED_ALBUM_ART,
-                        highlightTrackInfo = selectedElement == MusicPreviewElement.TRACK_INFO,
-                        highlightAudioOutput = selectedElement == MusicPreviewElement.AUDIO_OUTPUT,
-                        highlightVisualizer = selectedElement == MusicPreviewElement.VISUALIZER,
-                        highlightProgressBar = selectedElement == MusicPreviewElement.PROGRESS_BAR,
-                        highlightPlaybackControls = selectedElement == MusicPreviewElement.PLAYBACK_CONTROLS,
-                        highlightBpmChip = selectedElement == MusicPreviewElement.BPM_CHIP,
-                        highlightAppActions = selectedElement == MusicPreviewElement.APP_ACTIONS,
-                        showHiddenElements = onElementClick != null,
-                    )
-
-                    Box(Modifier.matchParentSize()) {
-                        val markerWidth = cutoutSpan.coerceAtMost(previewCardWidth)
-                        PreviewCameraCutout(
-                            diameter = cutoutDiameterDp,
-                            mode = cutoutMode,
-                            span = cutoutSpan,
-                            modifier = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(
-                                x = (punchHoleCenterXDp - markerWidth / 2f).coerceIn(0.dp, previewCardWidth - markerWidth),
-                                y = if (cutoutMode.attachesToEdge) 0.dp else punchHoleCenterYDp - cutoutDiameterDp / 2f,
+                        highlighted = selectedElement == MusicPreviewElement.SESSION_SWITCHER,
+                        hidden = !expandedElementVisibility.sessionSwitcher,
+                        modifier = Modifier
+                            .width(SESSION_PEEK_WIDTH_DP)
+                            .height(peekHeightDp)
+                            .islandFluidProgressBorder(
+                                progressFraction = 0f,
+                                cornerRadius = peekCornerRadiusDp,
+                                shape = peekShape,
+                                strokeWidth = 0.75.dp,
+                                trackColor = chrome.outline,
+                                progressColor = Color.Transparent,
                             ),
+                    )
+                }
+                ExpandedIslandPreviewSurface(
+                    modifier = Modifier
+                        .width(previewCardWidth)
+                        .onSizeChanged { size -> previewHeight = with(density) { size.height.toDp() } }
+                        .then(
+                            Modifier.islandFluidProgressBorder(
+                                progressFraction = 0f,
+                                cornerRadius = expandedCornerRadiusDp,
+                                shape = containerShape,
+                                strokeWidth = if (selectedElement == MusicPreviewElement.EXPANDED_BACKGROUND) 1.5.dp else 0.75.dp,
+                                trackColor = when {
+                                    selectedElement == MusicPreviewElement.EXPANDED_BACKGROUND -> MaterialTheme.colorScheme.primary
+                                    else -> chrome.outline
+                                },
+                                progressColor = Color.Transparent,
+                            )
                         )
+                        .animateContentSize(LarpMotion.resize())
+                        .heightIn(max = expandedMediaCardMaxHeight(screenHeightDp)),
+                    shape = containerShape,
+                    color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
+                    attachedToEdge = cutoutMode.attachesToEdge,
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.TopStart,
+                    ) {
+                        val punchHoleCenterXDp = (with(density) { cutoutInfo.centerX.toDp() } - previewHorizontalMarginDp)
+                            .coerceIn(cutoutDiameterDp / 2f, previewCardWidth - (cutoutDiameterDp / 2f))
+                        val punchHoleCenterYDp = 18.dp
+                        ExpandedIslandContent(
+                            mediaInfo = previewTrack,
+                            cutoutDiameterDp = cutoutDiameterDp,
+                            isExpanded = true,
+                            onCollapse = clickHandlers[MusicPreviewElement.EXPANDED_BACKGROUND] ?: {},
+                            cardWidth = previewCardWidth,
+                            cutoutCenterX = punchHoleCenterXDp,
+                            cutoutCenterY = punchHoleCenterYDp,
+                            topContentInset = punchHoleCenterYDp + cutoutDiameterDp / 2f,
+                            backgroundShape = containerShape,
+                            waveformBandCount = waveformBandCount,
+                            pulseAmount = pulseAmount,
+                            showExpandedProgressRing = showExpandedProgressOutline,
+                            progressProvider = previewProgressProvider,
+                            onAlbumArtClick = clickHandlers[MusicPreviewElement.EXPANDED_ALBUM_ART],
+                            onTrackInfoClick = clickHandlers[MusicPreviewElement.TRACK_INFO],
+                            onAudioOutputClick = clickHandlers[MusicPreviewElement.AUDIO_OUTPUT],
+                            onVisualizerClick = clickHandlers[MusicPreviewElement.VISUALIZER],
+                            onProgressBarClick = clickHandlers[MusicPreviewElement.PROGRESS_BAR],
+                            onPlaybackControlsClick = clickHandlers[MusicPreviewElement.PLAYBACK_CONTROLS],
+                            onBpmChipClick = clickHandlers[MusicPreviewElement.BPM_CHIP],
+                            onAppActionsClick = clickHandlers[MusicPreviewElement.APP_ACTIONS],
+                            onPlaybackSpeedClick = clickHandlers[MusicPreviewElement.PLAYBACK_SPEED],
+                            onUpNextClick = clickHandlers[MusicPreviewElement.UP_NEXT],
+                            highlightAlbumArt = selectedElement == MusicPreviewElement.EXPANDED_ALBUM_ART,
+                            highlightTrackInfo = selectedElement == MusicPreviewElement.TRACK_INFO,
+                            highlightAudioOutput = selectedElement == MusicPreviewElement.AUDIO_OUTPUT,
+                            highlightVisualizer = selectedElement == MusicPreviewElement.VISUALIZER,
+                            highlightProgressBar = selectedElement == MusicPreviewElement.PROGRESS_BAR,
+                            highlightPlaybackControls = selectedElement == MusicPreviewElement.PLAYBACK_CONTROLS,
+                            highlightBpmChip = selectedElement == MusicPreviewElement.BPM_CHIP,
+                            highlightAppActions = selectedElement == MusicPreviewElement.APP_ACTIONS,
+                            highlightPlaybackSpeed = selectedElement == MusicPreviewElement.PLAYBACK_SPEED,
+                            highlightUpNext = selectedElement == MusicPreviewElement.UP_NEXT,
+                            showHiddenElements = onElementClick != null,
+                        )
+
+                        Box(Modifier.matchParentSize()) {
+                            val markerWidth = cutoutSpan.coerceAtMost(previewCardWidth)
+                            PreviewCameraCutout(
+                                diameter = cutoutDiameterDp,
+                                mode = cutoutMode,
+                                span = cutoutSpan,
+                                modifier = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(
+                                    x = (punchHoleCenterXDp - markerWidth / 2f).coerceIn(0.dp, previewCardWidth - markerWidth),
+                                    y = if (cutoutMode.attachesToEdge) 0.dp else punchHoleCenterYDp - cutoutDiameterDp / 2f,
+                                ),
+                            )
+                        }
                     }
                 }
+                if (previewPeekLayout.hasRightPeek && previewRightSession != null) {
+                    AdjacentSessionPeekIsland(
+                        session = previewRightSession,
+                        shape = peekShape,
+                        backgroundColor = backgroundColor,
+                        backgroundAlpha = chrome.backgroundOpacity,
+                        onClick = {
+                            clickHandlers[MusicPreviewElement.SESSION_SWITCHER]?.invoke()
+                                ?: MediaPlaybackState.switchToSession(previewRightSession.sessionIndex)
+                        },
+                        highlighted = selectedElement == MusicPreviewElement.SESSION_SWITCHER,
+                        hidden = !expandedElementVisibility.sessionSwitcher,
+                        modifier = Modifier
+                            .width(SESSION_PEEK_WIDTH_DP)
+                            .height(peekHeightDp)
+                            .islandFluidProgressBorder(
+                                progressFraction = 0f,
+                                cornerRadius = peekCornerRadiusDp,
+                                shape = peekShape,
+                                strokeWidth = 0.75.dp,
+                                trackColor = chrome.outline,
+                                progressColor = Color.Transparent,
+                            ),
+                    )
+                }
             }
-            }
+        }
             if (onElementClick != null) {
                 Text(
                     text = "Tap any element (including grayed-out hidden ones) or empty space to customize",

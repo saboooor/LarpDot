@@ -7,12 +7,16 @@ import android.graphics.LinearGradient
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
 import android.graphics.Shader
+import android.os.Build
 import ca.saboor.larpdot.service.OverlayPreferences
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.VerticalSlider
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +24,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -50,6 +56,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -57,7 +64,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -71,12 +81,36 @@ import kotlin.math.roundToInt
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
 val FlashlightWhite = Color.White
-val FlashlightWhiteLight = Color.White
-val FlashlightWhiteDim = Color(0xB3FFFFFF)
 
-val FlashlightAmber = Color(0xFFFFB300)
-val FlashlightAmberLight = Color(0xFFFFD54F)
-val FlashlightAmberDark = Color(0xFFFF8F00)
+internal data class FlashlightGlowSpec(
+    val alpha: Float,
+    val isBoosted: Boolean,
+)
+
+internal fun computeFlashlightGlowSpec(
+    isOn: Boolean,
+    torchStrength: Int,
+    standardMaxStrength: Int,
+    maxStrength: Int,
+): FlashlightGlowSpec {
+    if (!isOn) return FlashlightGlowSpec(alpha = 0f, isBoosted = false)
+    val safeMax = maxStrength.coerceAtLeast(1)
+    val safeStandard = standardMaxStrength.coerceIn(1, safeMax)
+    val level = torchStrength.coerceIn(1, safeMax)
+    val isBoosted = level > safeStandard
+    val fraction = if (safeMax > 1) level.toFloat() / safeMax else 1f
+    val baseAlpha = 0.08f + fraction * 0.18f + (if (isBoosted) 0.06f else 0f)
+    return FlashlightGlowSpec(
+        alpha = baseAlpha.coerceIn(0f, 0.32f),
+        isBoosted = isBoosted,
+    )
+}
+
+internal fun computeFlashlightSliderSteps(maxStrength: Int): Int = when {
+    maxStrength <= 2 -> 0
+    maxStrength <= 10 -> maxStrength - 2
+    else -> 7
+}
 
 /** Percentages use the standard torch maximum as 100%; boosted levels may exceed it. */
 fun getFlashlightPercentValue(torchStrength: Int, maxStrength: Int, standardMaxStrength: Int = maxStrength): Int {
@@ -160,8 +194,6 @@ internal fun rememberFlashlightCornerWings(
 internal fun CompactFlashlightContent(
     cutoutDiameterDp: Dp,
     modifier: Modifier = Modifier,
-    onExpand: () -> Unit = {},
-    onFlashlightToggle: () -> Unit = {},
     isLandscape: Boolean = false,
     trailingWingFraction: Float = 0.5f,
     status: String = rememberCompactFlashlightStatus(),
@@ -351,54 +383,258 @@ internal fun CompactFlashlightContent(
     }
 }
 
-/**
- * Taller and narrower Pixel-inspired Dynamic Island Flashlight Card:
- * - Background provided by the island surface.
- * - Standard Material Flashlight icon.
- * - Upward-projecting light beam cone originating from the Material Flashlight icon.
- * - Horizontal pill slider bar at the top of the beam with continuous vertical drag control.
- * - Tapping on the expanded island toggles / turns off the flashlight.
- */
+private val BeamHighlightShape = RoundedCornerShape(14.dp)
+
 @Composable
-internal fun ExpandedFlashlightContent(
+internal fun ExpandedFlashlightAmbientGlow(
+    isHorizontal: Boolean,
     modifier: Modifier = Modifier,
-    topContentInset: Dp = 0.dp,
-    onBeamClick: (() -> Unit)? = null,
-    iconAnchor: IslandElementAnchor? = null,
-    progressAnchor: IslandElementAnchor? = null,
 ) {
     val isFlashlightOn by FlashlightController.isFlashlightOn.collectAsState()
     val torchStrength by FlashlightController.torchStrength.collectAsState()
     val maxStrength by FlashlightController.maxStrength.collectAsState()
-    val accentColor = FlashlightWhite
-    val showExpandedRadial by OverlayPreferences.showExpandedFlashlightOutlineFlow.collectAsState()
-    val expandedStyle by OverlayPreferences.flashlightExpandedStyleFlow.collectAsState()
+    val standardMaxStrength by FlashlightController.standardMaxStrength.collectAsState()
+    val glowSpec = computeFlashlightGlowSpec(
+        isOn = isFlashlightOn,
+        torchStrength = torchStrength,
+        standardMaxStrength = standardMaxStrength,
+        maxStrength = maxStrength,
+    )
+    val animatedGlowAlphaState = animateFloatAsState(
+        targetValue = glowSpec.alpha,
+        animationSpec = LarpMotion.fade(220),
+        label = "flashlight_ambient_glow",
+    )
+    Box(
+        modifier = modifier.drawWithCache {
+            val glowColor = if (glowSpec.isBoosted) Color(0xFFFFDF9E) else FlashlightWhite
+            val origin = if (isHorizontal) {
+                Offset(size.width * 0.14f, size.height * 0.5f)
+            } else {
+                Offset(size.width * 0.5f, size.height * 0.78f)
+            }
+            val radius = maxOf(size.width, size.height) * 0.95f
+            val brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.00f to glowColor,
+                    0.55f to glowColor.copy(alpha = 0.35f),
+                    1.00f to Color.Transparent,
+                ),
+                center = origin,
+                radius = radius.coerceAtLeast(1f),
+            )
+            onDrawBehind {
+                val alpha = animatedGlowAlphaState.value
+                if (alpha > 0.005f) {
+                    drawRect(brush = brush, alpha = alpha)
+                }
+            }
+        },
+    )
+}
 
-    if (expandedStyle == OverlayPreferences.FlashlightExpandedStyle.SLIDER) {
-        ExpandedFlashlightSliderLayout(
-            isFlashlightOn = isFlashlightOn,
-            torchStrength = torchStrength,
-            maxStrength = maxStrength,
-            accentColor = accentColor,
-            showExpandedRadial = showExpandedRadial,
-            topContentInset = topContentInset,
-            iconAnchor = iconAnchor,
-            progressAnchor = progressAnchor,
-            modifier = modifier,
-        )
-    } else {
-        ExpandedFlashlightBeamLayout(
-            isFlashlightOn = isFlashlightOn,
-            torchStrength = torchStrength,
-            maxStrength = maxStrength,
-            accentColor = accentColor,
-            showExpandedRadial = showExpandedRadial,
-            topContentInset = topContentInset,
-            onBeamClick = onBeamClick,
-            iconAnchor = iconAnchor,
-            progressAnchor = progressAnchor,
-            modifier = modifier,
-        )
+/**
+ * Unified Dynamic Island Flashlight Card supporting all combinations of:
+ * - Beam style: Blurred, Regular, Slider
+ * - Orientation: Vertical, Horizontal
+ * - Optional radial progress ring around the flashlight toggle button
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpandedFlashlightContent(
+    modifier: Modifier = Modifier,
+    topContentInset: Dp = 0.dp,
+    onBackgroundClick: (() -> Unit)? = null,
+    onBeamClick: (() -> Unit)? = null,
+    onButtonClick: (() -> Unit)? = null,
+    highlightBeam: Boolean = false,
+    highlightButton: Boolean = false,
+    iconAnchor: IslandElementAnchor? = null,
+    progressAnchor: IslandElementAnchor? = null,
+    backgroundShape: Shape = RectangleShape,
+    drawAmbientGlow: Boolean = true,
+) {
+    val hapticFeedback = LocalHapticFeedback.current
+    val isFlashlightOn by FlashlightController.isFlashlightOn.collectAsState()
+    val torchStrength by FlashlightController.torchStrength.collectAsState()
+    val maxStrength by FlashlightController.maxStrength.collectAsState()
+    val accentColor = FlashlightWhite
+    val highlightColor = MaterialTheme.colorScheme.primary
+    val showExpandedRadial by OverlayPreferences.showExpandedFlashlightOutlineFlow.collectAsState()
+    val showStepDots by OverlayPreferences.showFlashlightStepDotsFlow.collectAsState()
+    val beamStyle by OverlayPreferences.flashlightBeamStyleFlow.collectAsState()
+    val orientation by OverlayPreferences.flashlightOrientationFlow.collectAsState()
+    val isHorizontal = orientation == OverlayPreferences.FlashlightOrientation.HORIZONTAL
+    val isSlider = beamStyle == OverlayPreferences.FlashlightBeamStyle.SLIDER
+    val useBlurredBeam = beamStyle == OverlayPreferences.FlashlightBeamStyle.BLURRED &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
+    val strengthFraction = if (isFlashlightOn) getFlashlightStrengthFraction(torchStrength, maxStrength) else 0f
+    var liveBeamFraction by remember {
+        val initial = if (maxStrength > 1) {
+            (torchStrength.toFloat() / maxStrength).coerceIn(0.05f, 1.0f)
+        } else {
+            1.0f
+        }
+        mutableFloatStateOf(initial)
+    }
+    var isBeamDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(torchStrength, maxStrength) {
+        if (!isBeamDragging && maxStrength > 1) {
+            liveBeamFraction = (torchStrength.toFloat() / maxStrength).coerceIn(0.05f, 1.0f)
+        }
+    }
+    val radialProgress = if (!isFlashlightOn) 0f else if (isSlider) strengthFraction else liveBeamFraction
+
+    val backgroundTapModifier = when {
+        onBackgroundClick != null -> Modifier.pointerInput(onBackgroundClick) {
+            detectTapGestures(onTap = { onBackgroundClick() })
+        }
+        !isSlider -> Modifier.pointerInput(Unit) {
+            detectTapGestures(
+                onTap = {
+                    hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
+                    FlashlightController.toggleFlashlight()
+                },
+            )
+        }
+        else -> Modifier
+    }
+
+    val handleButtonClick: () -> Unit = {
+        hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
+        FlashlightController.toggleFlashlight()
+        onButtonClick?.invoke()
+    }
+
+    Box(modifier = modifier.fillMaxSize().then(backgroundTapModifier)) {
+        if (drawAmbientGlow) {
+            ExpandedFlashlightAmbientGlow(
+                isHorizontal = isHorizontal,
+                modifier = Modifier.matchParentSize().clip(backgroundShape),
+            )
+        }
+        if (isHorizontal) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (topContentInset > 0.dp) topContentInset else 8.dp,
+                        bottom = 8.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (isSlider) 8.dp else 4.dp),
+            ) {
+                FlashlightTorchToggleButton(
+                    isFlashlightOn = isFlashlightOn,
+                    accentColor = accentColor,
+                    inactiveTint = if (isSlider) Color.Gray else Color.White.copy(alpha = 0.40f),
+                    showExpandedRadial = showExpandedRadial,
+                    progress = radialProgress,
+                    buttonSize = 48.dp,
+                    iconSize = 28.dp,
+                    ringSize = 44.dp,
+                    iconRotationDegrees = if (isSlider) 0f else 90f,
+                    highlight = highlightButton,
+                    highlightColor = highlightColor,
+                    contentDescription = if (isFlashlightOn) "Turn off flashlight" else "Turn on flashlight",
+                    onClick = handleButtonClick,
+                    iconAnchor = iconAnchor,
+                    progressAnchor = progressAnchor,
+                )
+                if (isSlider) {
+                    FlashlightSliderControl(
+                        horizontal = true,
+                        isFlashlightOn = isFlashlightOn,
+                        torchStrength = torchStrength,
+                        maxStrength = maxStrength,
+                        showStepDots = showStepDots,
+                        accentColor = accentColor,
+                        highlight = highlightBeam,
+                        highlightColor = highlightColor,
+                        onControlClick = onBeamClick,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    FlashlightBeamControl(
+                        horizontal = true,
+                        blurred = useBlurredBeam,
+                        isFlashlightOn = isFlashlightOn,
+                        maxStrength = maxStrength,
+                        showStepDots = showStepDots,
+                        accentColor = accentColor,
+                        intensityFraction = liveBeamFraction,
+                        onFractionChange = { liveBeamFraction = it },
+                        onDraggingChange = { isBeamDragging = it },
+                        highlight = highlightBeam,
+                        highlightColor = highlightColor,
+                        onBeamClick = onBeamClick,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        top = if (topContentInset > 0.dp) topContentInset else 16.dp,
+                        bottom = 14.dp,
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (isSlider) 8.dp else 0.dp),
+            ) {
+                if (isSlider) {
+                    FlashlightSliderControl(
+                        horizontal = false,
+                        isFlashlightOn = isFlashlightOn,
+                        torchStrength = torchStrength,
+                        maxStrength = maxStrength,
+                        showStepDots = showStepDots,
+                        accentColor = accentColor,
+                        highlight = highlightBeam,
+                        highlightColor = highlightColor,
+                        onControlClick = onBeamClick,
+                        modifier = Modifier.weight(1f).width(76.dp),
+                    )
+                } else {
+                    FlashlightBeamControl(
+                        horizontal = false,
+                        blurred = useBlurredBeam,
+                        isFlashlightOn = isFlashlightOn,
+                        maxStrength = maxStrength,
+                        showStepDots = showStepDots,
+                        accentColor = accentColor,
+                        intensityFraction = liveBeamFraction,
+                        onFractionChange = { liveBeamFraction = it },
+                        onDraggingChange = { isBeamDragging = it },
+                        highlight = highlightBeam,
+                        highlightColor = highlightColor,
+                        onBeamClick = onBeamClick,
+                        modifier = Modifier.weight(1f).width(140.dp),
+                    )
+                }
+                FlashlightTorchToggleButton(
+                    isFlashlightOn = isFlashlightOn,
+                    accentColor = accentColor,
+                    inactiveTint = Color.White.copy(alpha = 0.40f),
+                    showExpandedRadial = showExpandedRadial,
+                    progress = radialProgress,
+                    buttonSize = 44.dp,
+                    iconSize = 32.dp,
+                    ringSize = 42.dp,
+                    iconRotationDegrees = 0f,
+                    highlight = highlightButton,
+                    highlightColor = highlightColor,
+                    contentDescription = if (isFlashlightOn) "Turn Off" else "Turn On",
+                    onClick = handleButtonClick,
+                    iconAnchor = iconAnchor,
+                    progressAnchor = progressAnchor,
+                )
+            }
+        }
     }
 }
 
@@ -412,19 +648,30 @@ private fun FlashlightTorchToggleButton(
     buttonSize: Dp,
     iconSize: Dp,
     ringSize: Dp,
+    iconRotationDegrees: Float,
+    highlight: Boolean,
+    highlightColor: Color,
     contentDescription: String,
     onClick: () -> Unit,
     iconAnchor: IslandElementAnchor?,
     progressAnchor: IslandElementAnchor?,
     modifier: Modifier = Modifier,
 ) {
-    IconButton(onClick = onClick, modifier = modifier.size(buttonSize)) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+            .size(buttonSize)
+            .then(if (highlight) Modifier.border(1.5.dp, highlightColor, CircleShape) else Modifier),
+    ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = if (isFlashlightOn) LarpIcons.FlashlightOn else LarpIcons.FlashlightOff,
                 contentDescription = contentDescription,
                 tint = if (isFlashlightOn) accentColor else inactiveTint,
-                modifier = Modifier.size(if (showExpandedRadial) 22.dp else iconSize).morphingElement(iconAnchor),
+                modifier = Modifier
+                    .size(if (showExpandedRadial) 22.dp else iconSize)
+                    .graphicsLayer { rotationZ = iconRotationDegrees }
+                    .morphingElement(iconAnchor),
             )
             if (showExpandedRadial) {
                 RadialProgressRing(
@@ -438,105 +685,134 @@ private fun FlashlightTorchToggleButton(
     }
 }
 
+private fun Modifier.previewTapDetector(onTap: (() -> Unit)?): Modifier =
+    if (onTap == null) this
+    else pointerInput(onTap) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val startPos = down.position
+            var moved = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if ((change.position - startPos).getDistance() > viewConfiguration.touchSlop) {
+                    moved = true
+                }
+                if (!change.pressed) {
+                    if (!moved) onTap()
+                    break
+                }
+            }
+        }
+    }
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ExpandedFlashlightSliderLayout(
+private fun FlashlightSliderControl(
+    horizontal: Boolean,
     isFlashlightOn: Boolean,
     torchStrength: Int,
     maxStrength: Int,
+    showStepDots: Boolean,
     accentColor: Color,
-    showExpandedRadial: Boolean,
-    topContentInset: Dp,
-    iconAnchor: IslandElementAnchor?,
-    progressAnchor: IslandElementAnchor?,
+    highlight: Boolean,
+    highlightColor: Color,
+    onControlClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val strengthFraction = if (isFlashlightOn) getFlashlightStrengthFraction(torchStrength, maxStrength) else 0f
-    Row(
-        modifier = modifier.fillMaxSize().padding(
-            start = 16.dp, end = 16.dp,
-            top = if (topContentInset > 0.dp) topContentInset else 8.dp, bottom = 8.dp,
-        ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FlashlightTorchToggleButton(
-            isFlashlightOn = isFlashlightOn,
-            accentColor = accentColor,
-            inactiveTint = Color.Gray,
-            showExpandedRadial = showExpandedRadial,
-            progress = strengthFraction,
-            buttonSize = 48.dp,
-            iconSize = 28.dp,
-            ringSize = 44.dp,
-            contentDescription = if (isFlashlightOn) "Turn off flashlight" else "Turn on flashlight",
-            onClick = { FlashlightController.toggleFlashlight() },
-            iconAnchor = iconAnchor,
-            progressAnchor = progressAnchor,
-        )
-        val sliderMax = maxStrength.coerceAtLeast(2).toFloat()
-        val sliderValue = torchStrength.toFloat().coerceIn(1f, sliderMax)
-        val sliderState = remember(sliderMax) {
-            SliderState(value = sliderValue, trackRange = 1f..sliderMax)
+    val hapticFeedback = LocalHapticFeedback.current
+    val sliderMax = maxStrength.coerceAtLeast(2).toFloat()
+    val sliderValue = torchStrength.toFloat().coerceIn(1f, sliderMax)
+    val sliderSteps = if (showStepDots) computeFlashlightSliderSteps(maxStrength) else 0
+    val sliderState = remember(sliderMax, sliderSteps) {
+        SliderState(value = sliderValue, steps = sliderSteps, trackRange = 1f..sliderMax)
+    }
+    LaunchedEffect(sliderValue, sliderState) {
+        if (!sliderState.isDragging) {
+            sliderState.value = sliderValue
         }
-        sliderState.value = sliderValue
-        Slider(
-            state = sliderState,
-            modifier = Modifier.weight(1f),
-            onValueChange = { FlashlightController.setStrength(it.roundToInt().coerceIn(1, maxStrength.coerceAtLeast(1))) },
-            onValueChangeFinished = { FlashlightController.flushStrength(FlashlightController.torchStrength.value) },
-            enabled = isFlashlightOn && maxStrength > 1,
-            colors = SliderDefaults.colors(
-                thumbColor = accentColor,
-                activeTrackColor = accentColor,
-                inactiveTrackColor = accentColor.copy(alpha = 0.25f),
-            ),
-        )
+    }
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = accentColor,
+        activeTrackColor = accentColor,
+        inactiveTrackColor = accentColor.copy(alpha = 0.25f),
+        activeTickColor = Color.Black.copy(alpha = 0.45f),
+        inactiveTickColor = accentColor.copy(alpha = 0.45f),
+    )
+    var lastSliderLevel by remember { mutableIntStateOf(torchStrength) }
+    val onValueChange: (Float) -> Unit = { newValue ->
+        sliderState.value = newValue
+        val nextLevel = newValue.roundToInt().coerceIn(1, maxStrength.coerceAtLeast(1))
+        if (nextLevel != lastSliderLevel) {
+            lastSliderLevel = nextLevel
+            hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+        }
+        FlashlightController.setStrength(nextLevel)
+    }
+    val onValueChangeFinished: () -> Unit = {
+        val level = FlashlightController.torchStrength.value
+        FlashlightController.flushStrength(level)
+        sliderState.value = level.toFloat().coerceIn(1f, sliderMax)
+    }
+    val enabled = isFlashlightOn && maxStrength > 1
+
+    Box(
+        modifier = modifier
+            .then(if (highlight) Modifier.border(1.5.dp, highlightColor, BeamHighlightShape) else Modifier)
+            .previewTapDetector(onControlClick)
+            .padding(horizontal = if (horizontal) 4.dp else 0.dp, vertical = if (horizontal) 0.dp else 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (horizontal) {
+            Slider(
+                state = sliderState,
+                modifier = Modifier.fillMaxWidth(),
+                onValueChange = onValueChange,
+                onValueChangeFinished = onValueChangeFinished,
+                enabled = enabled,
+                colors = sliderColors,
+            )
+        } else {
+            VerticalSlider(
+                state = sliderState,
+                modifier = Modifier.fillMaxHeight(),
+                enabled = enabled,
+                onValueChange = onValueChange,
+                onValueChangeFinished = onValueChangeFinished,
+                topToBottom = false,
+                colors = sliderColors,
+            )
+        }
     }
 }
 
 @Composable
-private fun ExpandedFlashlightBeamLayout(
+private fun FlashlightBeamControl(
+    horizontal: Boolean,
+    blurred: Boolean,
     isFlashlightOn: Boolean,
-    torchStrength: Int,
     maxStrength: Int,
+    showStepDots: Boolean,
     accentColor: Color,
-    showExpandedRadial: Boolean,
-    topContentInset: Dp,
+    intensityFraction: Float,
+    onFractionChange: (Float) -> Unit,
+    onDraggingChange: (Boolean) -> Unit,
+    highlight: Boolean,
+    highlightColor: Color,
     onBeamClick: (() -> Unit)?,
-    iconAnchor: IslandElementAnchor?,
-    progressAnchor: IslandElementAnchor?,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val hapticFeedback = LocalHapticFeedback.current
     val currentMaxStrength by rememberUpdatedState(maxStrength)
     val currentIsFlashlightOn by rememberUpdatedState(isFlashlightOn)
-    val beamBlur = supportsRenderBlur() && OverlayPreferences.flashlightBeamBlurFlow.collectAsState().value
+    val currentFraction by rememberUpdatedState(intensityFraction)
+    val currentOnFractionChange by rememberUpdatedState(onFractionChange)
+    val currentOnDraggingChange by rememberUpdatedState(onDraggingChange)
     val beamColor = accentColor
 
-    // Whether user is actively dragging the slider
-    var isDragging by remember { mutableStateOf(false) }
-
-    // Normalized intensity fraction (0.05f to 1.0f)
-    var intensityFraction by remember {
-        val initial = if (maxStrength > 1) {
-            (torchStrength.toFloat() / maxStrength).coerceIn(0.05f, 1.0f)
-        } else {
-            1.0f
-        }
-        mutableFloatStateOf(initial)
-    }
-
-    // Only sync from external torchStrength when user is NOT actively dragging
-    LaunchedEffect(torchStrength, maxStrength) {
-        if (!isDragging && maxStrength > 1) {
-            intensityFraction = (torchStrength.toFloat() / maxStrength).coerceIn(0.05f, 1.0f)
-        }
-    }
-
-    // Smooth transition for on/off toggle (cone fades in/out)
-    val onOffProgress by animateFloatAsState(
+    // Smooth transition for on/off toggle (cone fades in/out); read strictly inside Canvas draw phase
+    val onOffProgressState = animateFloatAsState(
         targetValue = if (isFlashlightOn) 1f else 0f,
         animationSpec = LarpMotion.fade(if (isFlashlightOn) 260 else 200),
         label = "anim_on_off",
@@ -544,9 +820,32 @@ private fun ExpandedFlashlightBeamLayout(
 
     var lastHapticStep by remember { mutableIntStateOf((intensityFraction * 4).toInt()) }
 
+    val outerBlurPaint = remember {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            style = AndroidPaint.Style.FILL
+        }
+    }
+    val coreBlurPaint = remember {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            style = AndroidPaint.Style.FILL
+        }
+    }
+    val composeBeamPath = remember { Path() }
+    val nativeBeamPath = remember { AndroidPath() }
+    val nativeCorePath = remember { AndroidPath() }
+    val outerBlurFilter = remember(density) {
+        BlurMaskFilter(with(density) { 14.dp.toPx() }, BlurMaskFilter.Blur.NORMAL)
+    }
+    val coreBlurFilter = remember(density) {
+        BlurMaskFilter(with(density) { 4.dp.toPx() }, BlurMaskFilter.Blur.NORMAL)
+    }
+    // Cache blur LinearGradient shaders and fallback Brush across identical draw passes
+    val shaderCacheKey = remember { FloatArray(5) { Float.NaN } }
+    val fallbackBrushHolder = remember { arrayOfNulls<Brush>(1) }
+
     Box(
         modifier = modifier
-            .fillMaxSize()
+            .then(if (highlight) Modifier.border(1.5.dp, highlightColor, BeamHighlightShape) else Modifier)
             .pointerInput(onBeamClick) {
                 detectTapGestures(
                     onTap = {
@@ -556,205 +855,213 @@ private fun ExpandedFlashlightBeamLayout(
                             hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
                             FlashlightController.toggleFlashlight()
                         }
-                    }
+                    },
+                )
+            }
+            .pointerInput(horizontal) {
+                detectDragGestures(
+                    onDragStart = {
+                        currentOnDraggingChange(true)
+                        if (!currentIsFlashlightOn) {
+                            FlashlightController.turnOn()
+                        }
+                    },
+                    onDragEnd = {
+                        currentOnDraggingChange(false)
+                        val finalStrength = (currentFraction * currentMaxStrength).roundToInt().coerceIn(1, currentMaxStrength)
+                        FlashlightController.flushStrength(finalStrength)
+                    },
+                    onDragCancel = {
+                        currentOnDraggingChange(false)
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val deltaFraction = if (horizontal) {
+                            dragAmount.x / 180f
+                        } else {
+                            -dragAmount.y / 150f
+                        }
+                        val newFraction = (currentFraction + deltaFraction).coerceIn(0.05f, 1.0f)
+                        if (abs(newFraction - currentFraction) > 0.005f) {
+                            val currentStep = (newFraction * 4).toInt()
+                            if (currentStep != lastHapticStep || newFraction >= 0.99f || newFraction <= 0.06f) {
+                                lastHapticStep = currentStep
+                                hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                            }
+                            currentOnFractionChange(newFraction)
+                            val newLevel = (newFraction * currentMaxStrength).roundToInt().coerceIn(1, currentMaxStrength)
+                            FlashlightController.setStrength(newLevel)
+                        }
+                    },
                 )
             },
     ) {
-        // Interactive Light Cone, Slider Bar & Material Flashlight Icon Area
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    top = if (topContentInset > 0.dp) topContentInset else 16.dp,
-                    bottom = 16.dp,
-                )
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            if (!currentIsFlashlightOn) {
-                                FlashlightController.turnOn()
-                            }
-                        },
-                        onDragEnd = {
-                            isDragging = false
-                            val finalStrength = (intensityFraction * currentMaxStrength).roundToInt().coerceIn(1, currentMaxStrength)
-                            FlashlightController.flushStrength(finalStrength)
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val onOffProgress = onOffProgressState.value
+            val fraction = intensityFraction.coerceIn(0.05f, 1.0f)
+            val barThickness = 6.dp.toPx()
+            val beamBaseSpan = 16.dp.toPx()
+            val beamArgb = beamColor.toArgb().toFloat()
+            val orientationFlag = if (horizontal) 1f else 0f
 
-                            // Vertical drag: Dragging UP decreases Y -> increases brightness
-                            val deltaFraction = -dragAmount.y / 150f
-                            val newFraction = (intensityFraction + deltaFraction).coerceIn(0.05f, 1.0f)
-                            if (abs(newFraction - intensityFraction) > 0.005f) {
-                                val currentStep = (newFraction * 4).toInt()
-                                if (currentStep != lastHapticStep || newFraction >= 0.99f || newFraction <= 0.06f) {
-                                    lastHapticStep = currentStep
-                                    hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
-                                }
-                                intensityFraction = newFraction
-                                val newLevel = (newFraction * currentMaxStrength).roundToInt().coerceIn(1, currentMaxStrength)
-                                FlashlightController.setStrength(newLevel)
-                            }
-                        }
+            val axisCenter: Float
+            val beamOrigin: Float
+            val minTravel: Float
+            val maxTravel: Float
+            val currentSlider: Float
+            val endBeamSpan: Float
+            if (horizontal) {
+                axisCenter = size.height / 2f
+                beamOrigin = 4.dp.toPx()
+                minTravel = beamOrigin + 18.dp.toPx()
+                maxTravel = (size.width - 12.dp.toPx()).coerceAtLeast(minTravel + 1f)
+                currentSlider = minTravel + (maxTravel - minTravel) * fraction
+                val travelProgress = ((currentSlider - minTravel) / (maxTravel - minTravel)).coerceIn(0f, 1f)
+                val maxEndSpan = (size.height - 16.dp.toPx()).coerceAtLeast(24.dp.toPx()).coerceAtMost(72.dp.toPx())
+                val minEndSpan = minOf(28.dp.toPx(), maxEndSpan)
+                endBeamSpan = minEndSpan + (maxEndSpan - minEndSpan) * travelProgress
+            } else {
+                axisCenter = size.width / 2f
+                beamOrigin = size.height - 4.dp.toPx()
+                maxTravel = 10.dp.toPx()
+                minTravel = (beamOrigin - 16.dp.toPx()).coerceAtLeast(maxTravel + 1f)
+                currentSlider = minTravel - ((minTravel - maxTravel) * fraction)
+                val travelProgress = ((minTravel - currentSlider) / (minTravel - maxTravel)).coerceIn(0f, 1f)
+                val maxTopWidth = (size.width - 18.dp.toPx()).coerceAtLeast(42.dp.toPx())
+                endBeamSpan = (42.dp.toPx() + 68.dp.toPx() * travelProgress).coerceAtMost(maxTopWidth)
+            }
+
+            fun populateNativeTrapezoid(path: AndroidPath, baseHalf: Float, endHalf: Float) {
+                path.rewind()
+                if (horizontal) {
+                    path.moveTo(beamOrigin, axisCenter - baseHalf)
+                    path.lineTo(currentSlider, axisCenter - endHalf)
+                    path.lineTo(currentSlider, axisCenter + endHalf)
+                    path.lineTo(beamOrigin, axisCenter + baseHalf)
+                } else {
+                    path.moveTo(axisCenter - baseHalf, beamOrigin)
+                    path.lineTo(axisCenter - endHalf, currentSlider)
+                    path.lineTo(axisCenter + endHalf, currentSlider)
+                    path.lineTo(axisCenter + baseHalf, beamOrigin)
+                }
+                path.close()
+            }
+
+            val shaderDirty = shaderCacheKey[0] != currentSlider ||
+                shaderCacheKey[1] != beamOrigin ||
+                shaderCacheKey[2] != onOffProgress ||
+                shaderCacheKey[3] != beamArgb ||
+                shaderCacheKey[4] != orientationFlag
+
+            fun updateShaderCacheKey() {
+                shaderCacheKey[0] = currentSlider
+                shaderCacheKey[1] = beamOrigin
+                shaderCacheKey[2] = onOffProgress
+                shaderCacheKey[3] = beamArgb
+                shaderCacheKey[4] = orientationFlag
+            }
+
+            if (onOffProgress > 0.002f && blurred) {
+                populateNativeTrapezoid(nativeBeamPath, beamBaseSpan / 2f, endBeamSpan / 2f)
+                populateNativeTrapezoid(nativeCorePath, beamBaseSpan * 0.45f, (endBeamSpan * 0.62f) / 2f)
+                if (shaderDirty) {
+                    updateShaderCacheKey()
+                    val x0 = if (horizontal) currentSlider else 0f
+                    val y0 = if (horizontal) 0f else currentSlider
+                    val x1 = if (horizontal) beamOrigin else 0f
+                    val y1 = if (horizontal) 0f else beamOrigin
+                    outerBlurPaint.maskFilter = outerBlurFilter
+                    outerBlurPaint.shader = LinearGradient(
+                        x0, y0, x1, y1,
+                        beamColor.copy(alpha = 0.72f * onOffProgress).toArgb(),
+                        beamColor.copy(alpha = 0.10f * onOffProgress).toArgb(),
+                        Shader.TileMode.CLAMP,
                     )
-                },
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            val outerBlurPaint = remember {
-                AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    style = AndroidPaint.Style.FILL
+                    coreBlurPaint.maskFilter = coreBlurFilter
+                    coreBlurPaint.shader = LinearGradient(
+                        x0, y0, x1, y1,
+                        beamColor.copy(alpha = 0.34f * onOffProgress).toArgb(),
+                        beamColor.copy(alpha = 0.22f * onOffProgress).toArgb(),
+                        Shader.TileMode.CLAMP,
+                    )
                 }
-            }
-            val coreBlurPaint = remember {
-                AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    style = AndroidPaint.Style.FILL
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawPath(nativeBeamPath, outerBlurPaint)
+                    canvas.nativeCanvas.drawPath(nativeCorePath, coreBlurPaint)
                 }
-            }
-            val composeBeamPath = remember { Path() }
-            val nativeBeamPath = remember { AndroidPath() }
-            val nativeCorePath = remember { AndroidPath() }
-            val outerBlurFilter = remember(density) {
-                BlurMaskFilter(with(density) { 14.dp.toPx() }, BlurMaskFilter.Blur.NORMAL)
-            }
-            val coreBlurFilter = remember(density) {
-                BlurMaskFilter(with(density) { 4.dp.toPx() }, BlurMaskFilter.Blur.NORMAL)
-            }
-            // Cache blur LinearGradient shaders across identical draw passes
-            val shaderCacheKey = remember { FloatArray(4) { Float.NaN } }
-
-            // Light Cone Canvas and Horizontal Slider Bar
-            Canvas(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                val centerX = size.width / 2f
-                val canvasHeight = size.height
-
-                // Material Flashlight icon height at bottom (~36dp + 4dp padding)
-                val iconAreaHeight = 44.dp.toPx()
-                val beamOriginY = canvasHeight - iconAreaHeight
-                val beamBaseWidth = 16.dp.toPx()
-
-                // Vertical Travel Range for the horizontal slider bar
-                val maxTravelY = 6.dp.toPx() // Topmost position
-                val minTravelY = beamOriginY - 16.dp.toPx() // Lowest position
-
-                val currentSliderY = minTravelY - ((minTravelY - maxTravelY) * intensityFraction.coerceIn(0.05f, 1.0f))
-
-                // Width of top horizontal slider bar & beam based on height
-                val travelProgress = ((minTravelY - currentSliderY) / (minTravelY - maxTravelY)).coerceIn(0f, 1f)
-                val topBeamWidth = (42.dp.toPx()) + (68.dp.toPx() * travelProgress)
-                val barHeight = 6.dp.toPx()
-
-                // 1. Upward Projecting Light Cone
+            } else {
                 composeBeamPath.rewind()
-                composeBeamPath.moveTo(centerX - beamBaseWidth / 2f, beamOriginY)
-                composeBeamPath.lineTo(centerX - topBeamWidth / 2f, currentSliderY)
-                composeBeamPath.lineTo(centerX + topBeamWidth / 2f, currentSliderY)
-                composeBeamPath.lineTo(centerX + beamBaseWidth / 2f, beamOriginY)
+                if (horizontal) {
+                    composeBeamPath.moveTo(beamOrigin, axisCenter - beamBaseSpan / 2f)
+                    composeBeamPath.lineTo(currentSlider, axisCenter - endBeamSpan / 2f)
+                    composeBeamPath.lineTo(currentSlider, axisCenter + endBeamSpan / 2f)
+                    composeBeamPath.lineTo(beamOrigin, axisCenter + beamBaseSpan / 2f)
+                } else {
+                    composeBeamPath.moveTo(axisCenter - beamBaseSpan / 2f, beamOrigin)
+                    composeBeamPath.lineTo(axisCenter - endBeamSpan / 2f, currentSlider)
+                    composeBeamPath.lineTo(axisCenter + endBeamSpan / 2f, currentSlider)
+                    composeBeamPath.lineTo(axisCenter + beamBaseSpan / 2f, beamOrigin)
+                }
                 composeBeamPath.close()
 
                 if (onOffProgress > 0.002f) {
-                    if (beamBlur) {
-                        nativeBeamPath.rewind()
-                        nativeBeamPath.moveTo(centerX - beamBaseWidth / 2f, beamOriginY)
-                        nativeBeamPath.lineTo(centerX - topBeamWidth / 2f, currentSliderY)
-                        nativeBeamPath.lineTo(centerX + topBeamWidth / 2f, currentSliderY)
-                        nativeBeamPath.lineTo(centerX + beamBaseWidth / 2f, beamOriginY)
-                        nativeBeamPath.close()
-
-                        val coreTopWidth = topBeamWidth * 0.62f
-                        nativeCorePath.rewind()
-                        nativeCorePath.moveTo(centerX - beamBaseWidth * 0.45f, beamOriginY)
-                        nativeCorePath.lineTo(centerX - coreTopWidth / 2f, currentSliderY)
-                        nativeCorePath.lineTo(centerX + coreTopWidth / 2f, currentSliderY)
-                        nativeCorePath.lineTo(centerX + beamBaseWidth * 0.45f, beamOriginY)
-                        nativeCorePath.close()
-
-                        val beamArgb = beamColor.toArgb().toFloat()
-                        if (shaderCacheKey[0] != currentSliderY ||
-                            shaderCacheKey[1] != beamOriginY ||
-                            shaderCacheKey[2] != onOffProgress ||
-                            shaderCacheKey[3] != beamArgb
-                        ) {
-                            shaderCacheKey[0] = currentSliderY
-                            shaderCacheKey[1] = beamOriginY
-                            shaderCacheKey[2] = onOffProgress
-                            shaderCacheKey[3] = beamArgb
-                            outerBlurPaint.maskFilter = outerBlurFilter
-                            outerBlurPaint.shader = LinearGradient(
-                                0f, currentSliderY, 0f, beamOriginY,
-                                beamColor.copy(alpha = 0.72f * onOffProgress).toArgb(),
-                                beamColor.copy(alpha = 0.10f * onOffProgress).toArgb(),
-                                Shader.TileMode.CLAMP,
+                    if (fallbackBrushHolder[0] == null || shaderDirty) {
+                        updateShaderCacheKey()
+                        fallbackBrushHolder[0] = if (horizontal) {
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    beamColor.copy(alpha = 0.12f * onOffProgress),
+                                    beamColor.copy(alpha = 0.45f * onOffProgress),
+                                    beamColor.copy(alpha = 0.85f * onOffProgress),
+                                ),
+                                startX = beamOrigin,
+                                endX = currentSlider,
                             )
-                            coreBlurPaint.maskFilter = coreBlurFilter
-                            coreBlurPaint.shader = LinearGradient(
-                                0f, currentSliderY, 0f, beamOriginY,
-                                beamColor.copy(alpha = 0.34f * onOffProgress).toArgb(),
-                                beamColor.copy(alpha = 0.22f * onOffProgress).toArgb(),
-                                Shader.TileMode.CLAMP,
-                            )
-                        }
-
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.drawPath(nativeBeamPath, outerBlurPaint)
-                            canvas.nativeCanvas.drawPath(nativeCorePath, coreBlurPaint)
-                        }
-                    } else {
-                        drawPath(
-                            path = composeBeamPath,
-                            brush = Brush.verticalGradient(
+                        } else {
+                            Brush.verticalGradient(
                                 colors = listOf(
                                     beamColor.copy(alpha = 0.85f * onOffProgress),
                                     beamColor.copy(alpha = 0.45f * onOffProgress),
                                     beamColor.copy(alpha = 0.12f * onOffProgress),
                                 ),
-                                startY = currentSliderY,
-                                endY = beamOriginY,
-                            ),
-                        )
+                                startY = currentSlider,
+                                endY = beamOrigin,
+                            )
+                        }
                     }
+                    drawPath(path = composeBeamPath, brush = fallbackBrushHolder[0]!!)
                 } else {
-                    // Subtle translucent guide when unlit
-                    drawPath(
-                        path = composeBeamPath,
-                        color = Color.White.copy(alpha = 0.04f),
-                    )
+                    drawPath(path = composeBeamPath, color = Color.White.copy(alpha = 0.04f))
                 }
-
-                // 2. Horizontal Slider Bar (Pill Handle at top of beam)
-                val sliderColor = if (isFlashlightOn) beamColor else Color.White.copy(alpha = 0.35f)
-                drawRoundRect(
-                    color = sliderColor,
-                    topLeft = Offset(centerX - topBeamWidth / 2f, currentSliderY - barHeight / 2f),
-                    size = Size(topBeamWidth, barHeight),
-                    cornerRadius = CornerRadius(barHeight / 2f, barHeight / 2f),
-                )
             }
 
-            // Regular Material Flashlight Icon at bottom of beam
-            FlashlightTorchToggleButton(
-                isFlashlightOn = isFlashlightOn,
-                accentColor = accentColor,
-                inactiveTint = Color.White.copy(alpha = 0.40f),
-                showExpandedRadial = showExpandedRadial,
-                progress = if (isFlashlightOn) intensityFraction else 0f,
-                buttonSize = 44.dp,
-                iconSize = 32.dp,
-                ringSize = 42.dp,
-                contentDescription = if (isFlashlightOn) "Turn Off" else "Turn On",
-                onClick = {
-                    hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-                    FlashlightController.toggleFlashlight()
+            // Discrete brightness notch ticks along the travel range
+            val tickCount = if (showStepDots) computeFlashlightSliderSteps(maxStrength) else 0
+            if (tickCount > 0) {
+                val tickRadius = 1.6.dp.toPx()
+                for (i in 1..tickCount) {
+                    val t = i.toFloat() / (tickCount + 1)
+                    val tickPos = minTravel + (maxTravel - minTravel) * t
+                    val lit = isFlashlightOn && if (horizontal) tickPos <= currentSlider else tickPos >= currentSlider
+                    drawCircle(
+                        color = if (lit) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.22f),
+                        radius = tickRadius,
+                        center = if (horizontal) Offset(tickPos, axisCenter) else Offset(axisCenter, tickPos),
+                    )
+                }
+            }
+
+            // Pill handle at the end of the beam
+            val sliderColor = if (isFlashlightOn) beamColor else Color.White.copy(alpha = 0.35f)
+            drawRoundRect(
+                color = sliderColor,
+                topLeft = if (horizontal) {
+                    Offset(currentSlider - barThickness / 2f, axisCenter - endBeamSpan / 2f)
+                } else {
+                    Offset(axisCenter - endBeamSpan / 2f, currentSlider - barThickness / 2f)
                 },
-                modifier = Modifier.padding(bottom = 2.dp),
-                iconAnchor = iconAnchor,
-                progressAnchor = progressAnchor,
+                size = if (horizontal) Size(barThickness, endBeamSpan) else Size(endBeamSpan, barThickness),
+                cornerRadius = CornerRadius(barThickness / 2f, barThickness / 2f),
             )
         }
     }

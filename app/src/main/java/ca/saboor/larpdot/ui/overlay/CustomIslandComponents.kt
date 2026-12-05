@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
@@ -28,8 +29,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -53,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomComponentKind
 import ca.saboor.larpdot.service.CustomIslandComponent
@@ -65,12 +72,21 @@ import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomNotification
+import ca.saboor.larpdot.service.CustomNotificationField
 import ca.saboor.larpdot.service.IslandAnnouncement
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.SystemEventManager
+import ca.saboor.larpdot.service.formatConversationHistory
+import ca.saboor.larpdot.service.latestConversationSender
 import ca.saboor.larpdot.service.performCurrentNotificationAction
+import ca.saboor.larpdot.service.sendCurrentQuickReply
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.ui.components.WidgetProviderPreview
 import ca.saboor.larpdot.ui.components.resolveCustomIslandColor
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val componentSpacing = 6.dp
@@ -84,13 +100,57 @@ private fun customButtonSpacing(style: OverlayPreferences.PlaybackControlsStyle)
     if (style.material3ButtonGroup) 3.dp else 6.dp
 
 private val placeholder = Regex("""\{([a-zA-Z0-9_]+)\}""")
+private val STANDARD_NOTIFICATION_PLACEHOLDERS = setOf("title", "description", "app", "sender", "conversation")
+
+internal val CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS = listOf(
+    "battery",
+    "watts",
+    "bt_device",
+    "audio_output",
+    "dnd_mode",
+    "time",
+    "date",
+)
+
+internal data class SystemPlaceholderSnapshot(
+    val batteryPercent: Int? = null,
+    val chargingWatts: Int? = null,
+    val bluetoothDevice: String? = null,
+    val audioOutput: String? = null,
+    val dndMode: String? = null,
+    val timeText: String = "",
+    val dateText: String = "",
+)
+
+internal fun resolveSystemPlaceholderValues(
+    snapshot: SystemPlaceholderSnapshot,
+    preview: Boolean,
+): Map<String, String> = mapOf(
+    "battery" to (snapshot.batteryPercent?.let { "$it%" } ?: if (preview) "{battery}" else ""),
+    "watts" to (snapshot.chargingWatts?.takeIf { it > 0 }?.let { "${it}W" } ?: if (preview) "{watts}" else ""),
+    "bt_device" to (snapshot.bluetoothDevice?.takeIf(String::isNotBlank) ?: if (preview) "{bt_device}" else ""),
+    "audio_output" to (snapshot.audioOutput?.takeIf(String::isNotBlank) ?: if (preview) "{audio_output}" else ""),
+    "dnd_mode" to (snapshot.dndMode?.takeIf(String::isNotBlank) ?: if (preview) "{dnd_mode}" else ""),
+    "time" to (snapshot.timeText.takeIf(String::isNotBlank) ?: if (preview) "{time}" else ""),
+    "date" to (snapshot.dateText.takeIf(String::isNotBlank) ?: if (preview) "{date}" else ""),
+)
+
+private fun CustomIsland.usesClockPlaceholder(): Boolean {
+    val candidates = sequenceOf(
+        left.text,
+        right.text,
+        expandedLeft.text,
+        expandedRight.text,
+    ) + expandedComponents.asSequence().map { it.text }
+    return candidates.any { text -> text != null && ("{time}" in text || "{date}" in text) }
+}
 
 internal fun customIslandPlaceholders(island: CustomIsland): List<String> {
     if (island.visibility != CustomIslandVisibility.CONDITIONAL) return emptyList()
     return when (island.condition) {
         CustomIslandCondition.MUSIC -> listOf("song_title", "artist", "album", "app")
         CustomIslandCondition.NOTIFICATION -> buildList {
-            addAll(listOf("title", "description", "app"))
+            addAll(listOf("title", "description", "app", "sender", "conversation"))
             island.notificationRule.declaredCapturePlaceholders().forEach { name ->
                 if (name !in this) add(name)
             }
@@ -114,14 +174,47 @@ internal fun customIslandAnnouncementText(
     island: CustomIsland,
     notification: CustomNotification,
 ): CompactAnnouncementText {
-    val rightPlaceholders = placeholder.findAll(island.right.text.orEmpty()).map { it.groupValues[1] }.toSet()
-    val titleOnRight = island.right.widgetId == null && when {
-        "title" in rightPlaceholders -> true
-        rightPlaceholders.isEmpty() -> false
-        else -> island.notificationRule.titleCapturePlaceholders(notification)
-            .any { it != "description" && it != "app" && it in rightPlaceholders }
+    fun wingPlaceholders(slot: CustomIslandSlot): Set<String> =
+        if (slot.widgetId != null) emptySet()
+        else placeholder.findAll(slot.text.orEmpty()).map { it.groupValues[1] }.toSet()
+
+    val leftPlaceholders = wingPlaceholders(island.left)
+    val rightPlaceholders = wingPlaceholders(island.right)
+    val captures = island.notificationRule.extractCaptureValues(notification)
+    val titleOnRight = when {
+        announcement.title.isNotBlank() && announcement.subtitle.isBlank() -> true
+        announcement.title.isBlank() && announcement.subtitle.isNotBlank() -> false
+        else -> "title" in rightPlaceholders || rightPlaceholders.any {
+            it != "description" && it != "app" && captures[it]?.field == CustomNotificationField.TITLE
+        }
     }
-    return CompactAnnouncementText(announcement.title, announcement.subtitle, titleOnRight)
+    fun revealRange(text: String, field: CustomNotificationField, names: Set<String>): IntRange? {
+        val source = if (field == CustomNotificationField.TITLE) notification.title else notification.text
+        if (text.isEmpty() || source.trim() != text) return null
+        val start = source.indexOfFirst { !it.isWhitespace() }
+        val ranges = names.mapNotNull { name ->
+            if (name in STANDARD_NOTIFICATION_PLACEHOLDERS) return@mapNotNull null
+            captures[name]?.takeIf { it.field == field }?.range?.takeUnless { it.isEmpty() }
+        }
+        if (ranges.isEmpty()) return null
+        val first = (ranges.minOf { it.first } - start).coerceAtLeast(0)
+        val last = (ranges.maxOf { it.last } - start).coerceAtMost(text.lastIndex)
+        return (first..last).takeIf { !it.isEmpty() && (first > 0 || last < text.lastIndex) }
+    }
+
+    val titleField = if (notification.title.isBlank()) CustomNotificationField.TEXT else CustomNotificationField.TITLE
+    val titlePlaceholders = if (titleOnRight) rightPlaceholders else leftPlaceholders
+    val subtitlePlaceholders = if (titleOnRight) leftPlaceholders else rightPlaceholders
+    val allPlaceholders = leftPlaceholders + rightPlaceholders
+    return CompactAnnouncementText(
+        announcement.title,
+        announcement.subtitle,
+        titleOnRight,
+        titleRange = revealRange(announcement.title, titleField, titlePlaceholders)
+            ?: revealRange(announcement.title, titleField, allPlaceholders),
+        subtitleRange = revealRange(announcement.subtitle, CustomNotificationField.TEXT, subtitlePlaceholders)
+            ?: revealRange(announcement.subtitle, CustomNotificationField.TEXT, allPlaceholders),
+    )
 }
 
 @Composable
@@ -134,10 +227,40 @@ internal fun rememberCustomIslandPlaceholderValues(
     val source = island.condition.takeIf { island.visibility == CustomIslandVisibility.CONDITIONAL }
     val activity = sources.activity
     val notification = sources.notification
-    val packages = LocalContext.current.packageManager
-    val notificationApp = remember(notification?.packageName, packages) {
+    val context = LocalContext.current
+    val systemData by SystemEventManager.placeholderData.collectAsState()
+    val audioOutput by AudioOutputTracker.activeOutput.collectAsState()
+    val usesClock = remember(island) { island.usesClockPlaceholder() }
+    val clockTexts by produceState(initialValue = "" to "", key1 = usesClock, key2 = preview) {
+        if (!usesClock) {
+            value = "" to ""
+            return@produceState
+        }
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
+        val dateFmt = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
+        while (true) {
+            val now = System.currentTimeMillis()
+            val d = Date(now)
+            value = timeFmt.format(d) to dateFmt.format(d)
+            val delayMs = (60_000L - (now % 60_000L)).coerceIn(1_000L, 60_000L)
+            delay(delayMs)
+        }
+    }
+    val systemValues = resolveSystemPlaceholderValues(
+        snapshot = SystemPlaceholderSnapshot(
+            batteryPercent = systemData.batteryPercent,
+            chargingWatts = systemData.chargingWatts,
+            bluetoothDevice = systemData.bluetoothDevice,
+            audioOutput = audioOutput.name,
+            dndMode = systemData.dndMode,
+            timeText = clockTexts.first,
+            dateText = clockTexts.second,
+        ),
+        preview = preview,
+    )
+    val notificationApp = remember(notification?.packageName, context) {
         notification?.packageName?.let { name ->
-            runCatching { packages.getApplicationLabel(packages.getApplicationInfo(name, 0)).toString() }.getOrDefault(name)
+            ca.saboor.larpdot.notification.NotificationActivityState.getOrLoadAppLabel(context, name)
         }
     }
     val notificationCaptures = remember(island.notificationRule, notification, source) {
@@ -154,6 +277,8 @@ internal fun rememberCustomIslandPlaceholderValues(
             "album" -> media.album
             "title" -> notification?.title ?: activity?.title.orEmpty()
             "description" -> notification?.text ?: activity?.text.orEmpty()
+            "sender" -> latestConversationSender(sources.notificationMessages)
+            "conversation" -> formatConversationHistory(sources.notificationMessages)
             "app" -> notificationApp ?: activity?.appName
                 ?: if (source == CustomIslandCondition.MUSIC) media.appName.orEmpty() else ""
             "progress" -> activity?.progressFraction?.let { "${(it * 100).roundToInt()}%" }.orEmpty()
@@ -164,16 +289,18 @@ internal fun rememberCustomIslandPlaceholderValues(
             else -> notificationCaptures[name].orEmpty()
         }.ifBlank { if (preview) "{$name}" else "" }
     }
-    if (source != CustomIslandCondition.NOTIFICATION) return baseValues
     return buildMap {
+        putAll(systemValues)
         putAll(baseValues)
-        // Also populate groupN aliases (e.g. {group1}) in addition to {1} and named groups.
-        val declared = island.notificationRule.declaredCapturePlaceholders()
-        declared.forEach { name ->
-            val index = name.toIntOrNull()
-            if (index != null) {
-                val alias = "group$index"
-                put(alias, notificationCaptures[alias].orEmpty().ifBlank { if (preview) "{$alias}" else "" })
+        if (source == CustomIslandCondition.NOTIFICATION) {
+            // Also populate groupN aliases (e.g. {group1}) in addition to {1} and named groups.
+            val declared = island.notificationRule.declaredCapturePlaceholders()
+            declared.forEach { name ->
+                val index = name.toIntOrNull()
+                if (index != null) {
+                    val alias = "group$index"
+                    put(alias, notificationCaptures[alias].orEmpty().ifBlank { if (preview) "{$alias}" else "" })
+                }
             }
         }
     }
@@ -374,9 +501,16 @@ internal fun CustomExpandedComponents(
                         CustomComponentKind.NOTIFICATION_ICON -> {
                             val image = requireNotNull(component.kind.image)
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                val imageModifier = if (component.kind == CustomComponentKind.NOTIFICATION_IMAGE) {
-                                    Modifier.fillMaxWidth().height(component.height.dp)
-                                } else Modifier.size(component.height.dp)
+                                val isNotificationIcon = component.kind == CustomComponentKind.NOTIFICATION_ICON
+                                val imageModifier = when (component.kind) {
+                                    CustomComponentKind.NOTIFICATION_IMAGE -> Modifier.fillMaxWidth().height(component.height.dp)
+                                    CustomComponentKind.NOTIFICATION_ICON -> if (sources.notificationIcon != null) {
+                                        Modifier.heightIn(max = component.height.dp)
+                                    } else {
+                                        Modifier.size(component.height.dp)
+                                    }
+                                    else -> Modifier.size(component.height.dp)
+                                }
                                 val resolvedApp = if (island.visibility == CustomIslandVisibility.CONDITIONAL && sources.appPackage != null) {
                                     sources.appPackage
                                 } else appOverride ?: sources.appPackage
@@ -387,9 +521,10 @@ internal fun CustomExpandedComponents(
                                     compact = false,
                                     preview = preview,
                                     appOverride = resolvedApp,
-                                    tint = if (component.kind == CustomComponentKind.NOTIFICATION_ICON) {
+                                    tint = if (isNotificationIcon) {
                                         dominantColor ?: MaterialTheme.colorScheme.primary
                                     } else null,
+                                    preserveAspectRatio = isNotificationIcon && sources.notificationIcon != null,
                                 )
                             }
                         }
@@ -428,6 +563,7 @@ internal fun CustomExpandedComponents(
                                     )
                                 }
                             } else {
+                                val context = LocalContext.current
                                 val materialPrimary = MaterialTheme.colorScheme.primary
                                 val appColor = rememberCustomIslandDominantColor(island, sources).first ?: materialPrimary
                                 val actionVisuals = resolveActionButtonVisuals(
@@ -436,42 +572,79 @@ internal fun CustomExpandedComponents(
                                     appColor = appColor,
                                     defaultSpacing = 6.dp,
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), enabled = interactive),
-                                    horizontalArrangement = Arrangement.spacedBy(actionVisuals.spacing),
+                                val quickReplies = sources.notificationQuickReplies
+                                var sentReply by remember(sources.notificationKey) { mutableStateOf<String?>(null) }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    if (actions.isNotEmpty()) {
-                                        actions.forEachIndexed { index, action ->
-                                            Surface(
-                                                enabled = interactive,
-                                                shape = actionVisuals.shapeFor(index, actions.size),
-                                                color = actionVisuals.containerColor,
-                                                onClick = {
-                                                    island.performCurrentNotificationAction(sources.notificationKey, action)
-                                                },
-                                            ) {
-                                                Text(
-                                                    action.title,
-                                                    modifier = Modifier.padding(horizontal = customActionPadding, vertical = 10.dp),
-                                                    color = actionVisuals.contentColor,
-                                                    maxLines = 1,
-                                                )
+                                    if (quickReplies.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), enabled = interactive),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            quickReplies.forEach { replyText ->
+                                                val wasSent = sentReply == replyText
+                                                Surface(
+                                                    enabled = interactive && sentReply == null,
+                                                    shape = RoundedCornerShape(50),
+                                                    color = if (wasSent) appColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
+                                                    onClick = {
+                                                        if (island.sendCurrentQuickReply(context, sources.notificationKey, replyText)) {
+                                                            sentReply = replyText
+                                                        }
+                                                    },
+                                                ) {
+                                                    Text(
+                                                        text = if (wasSent) "Sent: $replyText" else replyText,
+                                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                                        color = Color.White,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                    )
+                                                }
                                             }
                                         }
-                                    } else if (preview) {
-                                        previewActionLabels.forEachIndexed { index, label ->
-                                            Surface(
-                                                enabled = false,
-                                                shape = actionVisuals.shapeFor(index, previewActionLabels.size),
-                                                color = actionVisuals.containerColor,
-                                                onClick = {},
-                                            ) {
-                                                Text(
-                                                    label,
-                                                    modifier = Modifier.padding(horizontal = customActionPadding, vertical = 10.dp),
-                                                    color = actionVisuals.contentColor,
-                                                    maxLines = 1,
-                                                )
+                                    }
+                                    if (actions.isNotEmpty() || (preview && quickReplies.isEmpty())) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), enabled = interactive),
+                                            horizontalArrangement = Arrangement.spacedBy(actionVisuals.spacing),
+                                        ) {
+                                            if (actions.isNotEmpty()) {
+                                                actions.forEachIndexed { index, action ->
+                                                    Surface(
+                                                        enabled = interactive,
+                                                        shape = actionVisuals.shapeFor(index, actions.size),
+                                                        color = actionVisuals.containerColor,
+                                                        onClick = {
+                                                            island.performCurrentNotificationAction(sources.notificationKey, action)
+                                                        },
+                                                    ) {
+                                                        Text(
+                                                            action.title,
+                                                            modifier = Modifier.padding(horizontal = customActionPadding, vertical = 10.dp),
+                                                            color = actionVisuals.contentColor,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                            } else if (preview) {
+                                                previewActionLabels.forEachIndexed { index, label ->
+                                                    Surface(
+                                                        enabled = false,
+                                                        shape = actionVisuals.shapeFor(index, previewActionLabels.size),
+                                                        color = actionVisuals.containerColor,
+                                                        onClick = {},
+                                                    ) {
+                                                        Text(
+                                                            label,
+                                                            modifier = Modifier.padding(horizontal = customActionPadding, vertical = 10.dp),
+                                                            color = actionVisuals.contentColor,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -500,7 +673,7 @@ internal fun CustomExpandedComponents(
 }
 
 @Composable
-private fun CustomNotificationContentView(
+internal fun CustomNotificationContentView(
     remoteViews: RemoteViews?,
     interactive: Boolean,
     preview: Boolean,
@@ -549,7 +722,7 @@ private fun CustomNotificationContentView(
     )
 }
 
-private fun darkNotificationViewContext(base: Context): Context {
+internal fun darkNotificationViewContext(base: Context): Context {
     val config = Configuration(base.resources.configuration).apply {
         uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
     }

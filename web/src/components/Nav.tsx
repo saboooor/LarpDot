@@ -11,17 +11,37 @@ export const GITHUB_REPO_URL = 'https://github.com/saboooor/LarpDot';
 export const GITHUB_RELEASES_URL =
   'https://github.com/saboooor/LarpDot/releases';
 
+type NavItemId = 'home' | 'presets' | 'submit';
+
+const NAV_ITEMS: ReadonlyArray<{
+  id: NavItemId;
+  href: string;
+  label: string;
+}> = [
+  { id: 'home', href: '/', label: 'Overview' },
+  { id: 'presets', href: '/presets', label: 'Preset Catalog' },
+  { id: 'submit', href: '/presets/submit', label: 'Submit Preset' },
+];
+
+const NavItemIcon = component$<{ id: NavItemId }>(({ id }) => {
+  if (id === 'presets') return <Layers size={16} />;
+  if (id === 'submit') return <Upload size={16} />;
+  return null;
+});
+
 export const Nav = component$(() => {
   const loc = useLocation();
   const mobileOpen = useSignal(false);
 
-  const isHome = loc.url.pathname === '/';
-  const isPresets =
-    loc.url.pathname === '/presets/' ||
-    loc.url.pathname === '/presets' ||
-    (loc.url.pathname.startsWith('/presets/') &&
-      !loc.url.pathname.startsWith('/presets/submit'));
-  const isSubmit = loc.url.pathname.startsWith('/presets/submit');
+  const activeId: NavItemId | null =
+    loc.url.pathname === '/'
+      ? 'home'
+      : loc.url.pathname.startsWith('/presets/submit')
+        ? 'submit'
+        : loc.url.pathname === '/presets' ||
+            loc.url.pathname.startsWith('/presets/')
+          ? 'presets'
+          : null;
 
   return (
     <header class="sticky top-0 z-50 bg-lum-card-bg">
@@ -37,41 +57,24 @@ export const Nav = component$(() => {
         </Link>
 
         <nav class="hidden items-center gap-1.5 sm:flex">
-          <Link
-            href="/"
-            class={{
-              'lum-btn text-sm': true,
-              'lum-bg-lum-accent text-white': isHome,
-              'lum-bg-transparent text-lum-text-secondary hover:text-lum-text':
-                !isHome,
-            }}
-          >
-            Overview
-          </Link>
-          <Link
-            href="/presets"
-            class={{
-              'lum-btn text-sm': true,
-              'lum-bg-lum-accent text-white': isPresets,
-              'lum-bg-transparent text-lum-text-secondary hover:text-lum-text':
-                !isPresets,
-            }}
-          >
-            <Layers size={16} />
-            Preset Catalog
-          </Link>
-          <Link
-            href="/presets/submit"
-            class={{
-              'lum-btn text-sm': true,
-              'lum-bg-lum-accent text-white': isSubmit,
-              'lum-bg-transparent text-lum-text-secondary hover:text-lum-text':
-                !isSubmit,
-            }}
-          >
-            <Upload size={16} />
-            Submit Preset
-          </Link>
+          {NAV_ITEMS.map((item) => {
+            const active = activeId === item.id;
+            return (
+              <Link
+                key={item.id}
+                href={item.href}
+                class={{
+                  'lum-btn text-sm': true,
+                  'lum-bg-lum-accent text-white': active,
+                  'lum-bg-transparent text-lum-text-secondary hover:text-lum-text':
+                    !active,
+                }}
+              >
+                <NavItemIcon id={item.id} />
+                {item.label}
+              </Link>
+            );
+          })}
           <a
             href={GITHUB_REPO_URL}
             target="_blank"
@@ -100,35 +103,19 @@ export const Nav = component$(() => {
       {mobileOpen.value && (
         <nav class="bg-lum-card-bg px-4 py-3 sm:hidden">
           <div class="flex flex-col gap-1.5">
-            <Link
-              href="/"
-              class="lum-btn lum-bg-transparent justify-start text-sm"
-              onClick$={() => {
-                mobileOpen.value = false;
-              }}
-            >
-              Overview
-            </Link>
-            <Link
-              href="/presets"
-              class="lum-btn lum-bg-transparent justify-start text-sm"
-              onClick$={() => {
-                mobileOpen.value = false;
-              }}
-            >
-              <Layers size={16} />
-              Preset Catalog
-            </Link>
-            <Link
-              href="/presets/submit"
-              class="lum-btn lum-bg-transparent justify-start text-sm"
-              onClick$={() => {
-                mobileOpen.value = false;
-              }}
-            >
-              <Upload size={16} />
-              Submit Preset
-            </Link>
+            {NAV_ITEMS.map((item) => (
+              <Link
+                key={item.id}
+                href={item.href}
+                class="lum-btn lum-bg-transparent justify-start text-sm"
+                onClick$={() => {
+                  mobileOpen.value = false;
+                }}
+              >
+                <NavItemIcon id={item.id} />
+                {item.label}
+              </Link>
+            ))}
             <a
               href={GITHUB_REPO_URL}
               target="_blank"

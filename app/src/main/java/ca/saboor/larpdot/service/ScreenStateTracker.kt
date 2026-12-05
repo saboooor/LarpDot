@@ -36,6 +36,7 @@ object ScreenStateTracker {
 
     private var isInitialized = false
     private var appContext: Context? = null
+    private var keyguardManager: KeyguardManager? = null
 
     private val lockScreenSettingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -55,7 +56,7 @@ object ScreenStateTracker {
                 }
                 Intent.ACTION_SCREEN_OFF -> {
                     _isScreenOn.value = false
-                    val km = context?.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                    val km = keyguardManager ?: context?.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                     _isDeviceLocked.value = km?.let { it.isKeyguardLocked || it.isKeyguardSecure } ?: true
                     context?.let(::updateLockScreenNotificationPolicy)
                 }
@@ -73,6 +74,7 @@ object ScreenStateTracker {
 
         val ctx = context.applicationContext
         appContext = ctx
+        keyguardManager = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val powerManager = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         _isScreenOn.value = powerManager?.isInteractive ?: true
         updateLockState(ctx)
@@ -104,12 +106,12 @@ object ScreenStateTracker {
     }
 
     private fun updateLockState(context: Context) {
-        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val km = keyguardManager ?: context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         _isDeviceLocked.value = km?.isKeyguardLocked ?: false
     }
 
     private fun updateLockScreenNotificationPolicy(context: Context) {
-        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val km = keyguardManager ?: context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isSecure = km?.isKeyguardSecure ?: true
         val showNotifications = runCatching {
             Settings.Secure.getInt(context.contentResolver, SETTING_LOCK_SCREEN_SHOW_NOTIFICATIONS, 0) != 0

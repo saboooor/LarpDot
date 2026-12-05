@@ -9,6 +9,8 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
@@ -61,6 +63,10 @@ internal class CameraBoostSession(
     }
 
     private fun configure(device: CameraDevice, token: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            fail(token, "Flashlight boost requires Android 10 or newer.")
+            return
+        }
         try {
             val output = ImageReader.newInstance(outputSize.width, outputSize.height, ImageFormat.YUV_420_888, 2)
             reader = output
@@ -68,8 +74,7 @@ internal class CameraBoostSession(
             output.setOnImageAvailableListener({ source ->
                 runCatching { source.acquireLatestImage()?.close() }
             }, handler)
-            @Suppress("DEPRECATION")
-            device.createCaptureSession(listOf(output.surface), object : CameraCaptureSession.StateCallback() {
+            val stateCallback = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(configured: CameraCaptureSession) {
                     if (!policy.accepts(token)) { configured.close(); return }
                     session = configured
@@ -79,7 +84,14 @@ internal class CameraBoostSession(
                     failed.close()
                     fail(token, "This camera could not configure flashlight boost.")
                 }
-            }, handler)
+            }
+            val sessionConfig = SessionConfiguration(
+                SessionConfiguration.SESSION_REGULAR,
+                listOf(OutputConfiguration(output.surface)),
+                handler::post,
+                stateCallback,
+            )
+            device.createCaptureSession(sessionConfig)
         } catch (error: Exception) {
             fail(token, "Unable to configure camera boost: ${error.message}")
         }
@@ -104,8 +116,8 @@ internal class CameraBoostSession(
             val request = device.createCaptureRequest(CameraDevice.TEMPLATE_MANUAL).apply {
                 addTarget(surface)
                 set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
-                set(CaptureRequest.Key<Boolean>(ENABLED_KEY, java.lang.Boolean.TYPE), true)
-                set(CaptureRequest.Key<Int>(BRIGHTNESS_KEY, Integer.TYPE), level)
+                set(ENABLED_REQUEST_KEY, true)
+                set(BRIGHTNESS_REQUEST_KEY, level)
             }.build()
             configured.capture(request, object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
@@ -146,5 +158,24 @@ internal class CameraBoostSession(
         const val MAXIMUM_KEY = "com.google.pixel.experimental2020.flashlightBrightnessLevelMax"
         const val ENABLED_KEY = "com.google.pixel.experimental2020.flashlightBrightnessEnabled"
         const val BRIGHTNESS_KEY = "com.google.pixel.experimental2020.flashlightBrightness"
+
+        internal val MAXIMUM_CHARACTERISTICS_KEY: android.hardware.camera2.CameraCharacteristics.Key<Int> by lazy {
+            android.hardware.camera2.CameraCharacteristics.Key(MAXIMUM_KEY, Integer.TYPE)
+        }
+        private val MAXIMUM_CHARACTERISTICS_BOXED_KEY: android.hardware.camera2.CameraCharacteristics.Key<Int> by lazy {
+            android.hardware.camera2.CameraCharacteristics.Key(MAXIMUM_KEY, Int::class.javaObjectType)
+        }
+        private val ENABLED_REQUEST_KEY: CaptureRequest.Key<Boolean> by lazy {
+            CaptureRequest.Key(ENABLED_KEY, java.lang.Boolean.TYPE)
+        }
+        private val BRIGHTNESS_REQUEST_KEY: CaptureRequest.Key<Int> by lazy {
+            CaptureRequest.Key(BRIGHTNESS_KEY, Integer.TYPE)
+        }
+
+        internal fun readVendorBoostMax(characteristics: android.hardware.camera2.CameraCharacteristics): Int? =
+            runCatching { characteristics.get(MAXIMUM_CHARACTERISTICS_KEY) }
+                .getOrElse {
+                    runCatching { characteristics.get(MAXIMUM_CHARACTERISTICS_BOXED_KEY) }.getOrNull()
+                }
     }
 }

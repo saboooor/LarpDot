@@ -15,37 +15,36 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Maximum RGB channel value considered "pitch black" (catches OLED black #000000-#0E0E0E while excluding dark-mode grays). */
-internal const val PITCH_BLACK_MAX_CHANNEL = 14
+/** The outline fades out completely by this sRGB channel value. */
+private const val OUTLINE_FADE_END = 18f
 
-/** Minimum fraction of perimeter pixels that must be pitch black (tolerates status bar icons near the island). */
-internal const val PITCH_BLACK_MIN_FRACTION = 0.72f
-
-internal fun isPitchBlackPixel(argb: Int): Boolean {
-    val r = (argb ushr 16) and 0xFF
-    val g = (argb ushr 8) and 0xFF
-    val b = argb and 0xFF
-    return r <= PITCH_BLACK_MAX_CHANNEL &&
-        g <= PITCH_BLACK_MAX_CHANNEL &&
-        b <= PITCH_BLACK_MAX_CHANNEL
-}
-
-internal fun isBackgroundPitchBlackFromSamples(pixelArgbs: List<Int>): Boolean {
-    if (pixelArgbs.isEmpty()) return false
-    var pitchBlackCount = 0
-    for (argb in pixelArgbs) {
-        if (isPitchBlackPixel(argb)) pitchBlackCount++
+internal fun dynamicIslandOutlineStrength(pixelArgbs: IntArray): Float {
+    if (pixelArgbs.isEmpty()) return 0f
+    val brightness = IntArray(pixelArgbs.size) { i ->
+        val argb = pixelArgbs[i]
+        maxOf((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF)
     }
-    return pitchBlackCount.toFloat() / pixelArgbs.size >= PITCH_BLACK_MIN_FRACTION
+    brightness.sort()
+    // Ignore bright status icons without letting a few dark pixels dominate a bright background.
+    val sampleCount = brightness.size - brightness.size / 4
+    var sum = 0
+    for (i in 0 until sampleCount) sum += brightness[i]
+    val average = sum.toFloat() / sampleCount
+    return (1f - average / OUTLINE_FADE_END).coerceIn(0f, 1f)
 }
 
-internal fun resolveIslandOutlineVisible(
+internal fun dynamicIslandOutlineStrength(pixelArgbs: List<Int>): Float {
+    if (pixelArgbs.isEmpty()) return 0f
+    return dynamicIslandOutlineStrength(IntArray(pixelArgbs.size) { pixelArgbs[it] })
+}
+
+internal fun resolveIslandOutlineStrength(
     mode: OverlayPreferences.IslandOutlineMode,
-    isBackgroundPitchBlack: Boolean,
-): Boolean = when (mode) {
-    OverlayPreferences.IslandOutlineMode.OFF -> false
-    OverlayPreferences.IslandOutlineMode.ON -> true
-    OverlayPreferences.IslandOutlineMode.DYNAMIC -> isBackgroundPitchBlack
+    dynamicStrength: Float,
+): Float = when (mode) {
+    OverlayPreferences.IslandOutlineMode.OFF -> 0f
+    OverlayPreferences.IslandOutlineMode.ON -> 1f
+    OverlayPreferences.IslandOutlineMode.DYNAMIC -> dynamicStrength
 }
 
 /**
@@ -125,15 +124,15 @@ internal fun computePerimeterSamplePoints(
 
 /**
  * Samples pixels immediately outside the Dynamic Island via AccessibilityService.takeScreenshot
- * (Android 11+) to detect pitch-black backgrounds for the Dynamic outline mode.
+ * (Android 11+) to adjust outline opacity based on how dark the background is.
  */
 object IslandBackdropLuminanceTracker {
     private const val MIN_SAMPLE_INTERVAL_MS = 1_100L
     private const val SETTLE_DELAY_MS = 180L
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
-    private val _isBackgroundPitchBlack = MutableStateFlow(false)
-    val isBackgroundPitchBlack: StateFlow<Boolean> = _isBackgroundPitchBlack.asStateFlow()
+    private val _outlineStrength = MutableStateFlow(0f)
+    val outlineStrength: StateFlow<Float> = _outlineStrength.asStateFlow()
 
     @Volatile
     private var primaryBounds: Rect? = null
@@ -192,7 +191,7 @@ object IslandBackdropLuminanceTracker {
         primaryBounds = null
         excludedBounds = emptyList()
         captureInFlight = false
-        _isBackgroundPitchBlack.value = false
+        _outlineStrength.value = 0f
     }
 
     private fun performSampleNow() {
@@ -211,7 +210,7 @@ object IslandBackdropLuminanceTracker {
                 return@takeScreenshotBitmap
             }
             scope.launch(Dispatchers.Default) {
-                val pitchBlack = try {
+                val strength = try {
                     val points = computePerimeterSamplePoints(
                         islandBounds = bounds,
                         excludeBounds = excludes,
@@ -221,8 +220,11 @@ object IslandBackdropLuminanceTracker {
                     if (points.isEmpty()) {
                         null
                     } else {
-                        val samples = points.map { (x, y) -> bitmap.getPixel(x, y) }
-                        isBackgroundPitchBlackFromSamples(samples)
+                        val samples = IntArray(points.size) { idx ->
+                            val (x, y) = points[idx]
+                            bitmap.getPixel(x, y)
+                        }
+                        dynamicIslandOutlineStrength(samples)
                     }
                 } catch (_: Throwable) {
                     null
@@ -231,10 +233,10 @@ object IslandBackdropLuminanceTracker {
                 }
                 scope.launch(Dispatchers.Main.immediate) {
                     captureInFlight = false
-                    if (pitchBlack != null &&
+                    if (strength != null &&
                         OverlayPreferences.islandOutlineModeFlow.value == OverlayPreferences.IslandOutlineMode.DYNAMIC
                     ) {
-                        _isBackgroundPitchBlack.value = pitchBlack
+                        _outlineStrength.value = strength
                     }
                 }
             }

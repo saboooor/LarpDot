@@ -15,15 +15,27 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.notification.NotificationActivityState
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
@@ -46,13 +59,51 @@ object SystemEventManager {
     // Android publishes these events even though their constants are not in the public SDK.
     private const val BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
     private const val EXTRA_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL"
+    private const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
+    private const val EXTRA_WIFI_AP_STATE = "wifi_state"
+    private const val ACTION_USB_STATE = "android.hardware.usb.action.USB_STATE"
+    internal const val SYSTEM_STATUS_VPN_KEY = "system_status_vpn"
+    internal const val SYSTEM_STATUS_AIRPLANE_KEY = "system_status_airplane"
+    internal const val SYSTEM_STATUS_HOTSPOT_KEY = "system_status_hotspot"
+    internal const val SYSTEM_STATUS_DISPLAY_KEY = "system_status_display"
+    internal const val SYSTEM_STATUS_USB_KEY = "system_status_usb"
+    internal const val SYSTEM_STATUS_THERMAL_KEY = "system_status_thermal"
+    private val SYSTEM_STATUS_ALL_KEYS = listOf(
+        SYSTEM_STATUS_VPN_KEY,
+        SYSTEM_STATUS_AIRPLANE_KEY,
+        SYSTEM_STATUS_HOTSPOT_KEY,
+        SYSTEM_STATUS_DISPLAY_KEY,
+        SYSTEM_STATUS_USB_KEY,
+        SYSTEM_STATUS_THERMAL_KEY,
+    )
     private const val EAR_BATTERY_REFRESH_MS = 60_000L
     private const val DEDUPE_WINDOW_MS = 1_800L
+    internal const val AUDIO_OUTPUT_BT_COALESCE_MS = 300L
+    private const val CHARGING_PD_REFRESH_DELAY_MS = 1_250L
+    internal const val SOUND_MODE_DND_COALESCE_MS = 260L
+    internal const val DND_SOUND_MODE_SUPPRESS_WINDOW_MS = 1_200L
+    private val BATTERY_CHANGED_FILTER = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    private val EARBUD_CANDIDATE_TYPES = setOf("Earbuds", "Headphones", "Headset", "Audio", "Bluetooth")
+
+    private val btIsConnectedMethod by lazy {
+        runCatching { BluetoothDevice::class.java.getMethod("isConnected") }.getOrElse {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) null
+            else runCatching { HiddenApiBypass.getDeclaredMethod(BluetoothDevice::class.java, "isConnected") }.getOrNull()
+        }
+    }
+    private val btGetBatteryLevelMethod by lazy {
+        runCatching { BluetoothDevice::class.java.getMethod("getBatteryLevel") }.getOrNull()
+    }
+    private val btGetAliasNameMethod by lazy {
+        runCatching { BluetoothDevice::class.java.getMethod("getAliasName") }.getOrNull()
+    }
 
     private val bluetoothBatteryLevels = mutableMapOf<String, Int>()
+    private val bluetoothCodecs = mutableMapOf<String, String>()
     private val earbudBatteryLevels = mutableMapOf<String, EarbudBatteryLevels>()
     private val connectedEarbudCandidates = mutableMapOf<String, BluetoothDevice>()
     private val earbudBatteryJobs = mutableMapOf<String, Job>()
+    private val bluetoothCodecJobs = mutableMapOf<String, Job>()
     private val earbudProbeStartedAt = mutableMapOf<String, Long>()
     private val auxiliaryLeConnections = mutableSetOf<String>()
     private val recentBluetoothEvents = mutableMapOf<String, Pair<Boolean, Long>>()
@@ -61,16 +112,49 @@ object SystemEventManager {
     private var isRegistered = false
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val dismissJobs = mutableMapOf<String, Job>()
+    private var pendingSoundModeJob: Job? = null
+    private var pendingAudioOutputJob: Job? = null
+    private var chargingPdRefreshJob: Job? = null
+    private var dndModeResolveJob: Job? = null
+    private var lastDndTransitionElapsedMs: Long = -1L
+    private var lastSoundModePostedElapsedMs: Long = -1L
+    private var lastAudioOutputPostedElapsedMs: Long = -1L
+    private var lastAudioOutputWasPermanent = false
+    private var lastActiveDndModeName: String? = null
     private var lastRingerMode: Int? = null
     private var lastInterruptionFilter: Int? = null
+    data class LiveSystemPlaceholderData(
+        val batteryPercent: Int? = null,
+        val chargingWatts: Int? = null,
+        val bluetoothDevice: String? = null,
+        val dndMode: String? = null,
+    )
+
     private val _isDoNotDisturbActive = MutableStateFlow(false)
     val isDoNotDisturbActive: StateFlow<Boolean> = _isDoNotDisturbActive.asStateFlow()
+    private val _placeholderData = MutableStateFlow(LiveSystemPlaceholderData())
+    val placeholderData: StateFlow<LiveSystemPlaceholderData> = _placeholderData.asStateFlow()
     private var isChargingActive = false
     private var chargeLimitNotifiedForSession = false
+    private var chargeLimitAlertActive = false
     private var lowBatteryNotifiedForSession = false
     private var lastLowBatteryPercent = -1
     private var lastChargingPercent = -1
     private var lastChargingWarmState = false
+    private var lastChargingState: BatteryStatusFormatter.ChargingState? = null
+    private var lastChargingSource: BatteryStatusFormatter.ChargingSource? = null
+    @Volatile
+    private var isVpnActive = false
+    @Volatile
+    private var vpnStateInitialized = false
+    private var isAirplaneModeActive: Boolean? = null
+    private var isHotspotActive: Boolean? = null
+    private var lastUsbTransferTitle: String? = null
+    private var activeExternalDisplayName: String? = null
+    private var lastThermalStatus: Int = 0
+    private var vpnNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private var thermalListener: Any? = null
 
     fun hasBluetoothPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
@@ -87,6 +171,7 @@ object SystemEventManager {
                 Intent.ACTION_POWER_CONNECTED -> {
                     isChargingActive = true
                     chargeLimitNotifiedForSession = false
+                    chargeLimitAlertActive = false
                     if (settings.enabled && settings.batteryCharging) {
                         postChargingAlert(context, settings.permanentCharging)
                     }
@@ -94,11 +179,21 @@ object SystemEventManager {
                 Intent.ACTION_POWER_DISCONNECTED -> {
                     isChargingActive = false
                     chargeLimitNotifiedForSession = false
+                    chargeLimitAlertActive = false
                     lastChargingPercent = -1
+                    lastChargingState = null
+                    lastChargingSource = null
+                    chargingPdRefreshJob?.cancel()
+                    chargingPdRefreshJob = null
+                    _placeholderData.update { it.copy(chargingWatts = null) }
                     dismissAlert("system_battery_charging")
                     dismissAlert("system_battery_charge_limit")
                 }
                 Intent.ACTION_BATTERY_CHANGED -> {
+                    val pct = extractBatteryPercent(intent)
+                    if (pct > 0 && _placeholderData.value.batteryPercent != pct) {
+                        _placeholderData.update { it.copy(batteryPercent = pct) }
+                    }
                     if (settings.enabled) handleBatteryChanged(context, intent, settings)
                 }
                 Intent.ACTION_BATTERY_LOW -> {
@@ -106,13 +201,19 @@ object SystemEventManager {
                         val pct = getBatteryPercentage(context)
                         lowBatteryNotifiedForSession = true
                         lastLowBatteryPercent = pct
-                        postLowBatteryAlert(pct, settings.permanentLowBattery)
+                        postLowBatteryAlert(context, pct, settings.permanentLowBattery)
                     }
                 }
                 Intent.ACTION_BATTERY_OKAY -> {
                     lowBatteryNotifiedForSession = false
                     lastLowBatteryPercent = -1
                     dismissAlert("system_battery_low")
+                }
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                    if (lowBatteryNotifiedForSession && settings.enabled && settings.batteryLow && settings.permanentLowBattery) {
+                        val pct = lastLowBatteryPercent.takeIf { it > 0 } ?: getBatteryPercentage(context)
+                        postLowBatteryAlert(context, pct, permanent = true)
+                    }
                 }
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> {
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -124,8 +225,38 @@ object SystemEventManager {
                     if (lastRingerMode == currentMode) return
                     lastRingerMode = currentMode
 
-                    if (settings.enabled && settings.soundMode) {
+                    if (!settings.enabled || !settings.soundMode) return
+                    val now = SystemClock.elapsedRealtime()
+                    if (shouldSuppressSoundModeForDnd(settings.dnd, now, lastDndTransitionElapsedMs)) {
+                        pendingSoundModeJob?.cancel()
+                        pendingSoundModeJob = null
+                        return
+                    }
+                    if (settings.dnd) {
+                        // Coalesce briefly so an accompanying DND/Mode transition broadcast can suppress
+                        // the redundant Silent/Ring alert triggered by Do Not Disturb.
+                        pendingSoundModeJob?.cancel()
+                        pendingSoundModeJob = scope.launch {
+                            delay(SOUND_MODE_DND_COALESCE_MS)
+                            val latest = OverlayPreferences.notificationActivitySettingsFlow.value
+                            if (!latest.enabled || !latest.soundMode) return@launch
+                            val checkNow = SystemClock.elapsedRealtime()
+                            if (shouldSuppressSoundModeForDnd(latest.dnd, checkNow, lastDndTransitionElapsedMs)) {
+                                return@launch
+                            }
+                            val (title, text) = classifySoundMode(currentMode)
+                            lastSoundModePostedElapsedMs = checkNow
+                            postAlert(
+                                key = "system_sound_mode",
+                                title = title,
+                                text = text,
+                                kind = NotificationActivityKind.SOUND_MODE,
+                                permanent = latest.permanentSoundMode,
+                            )
+                        }
+                    } else {
                         val (title, text) = classifySoundMode(currentMode)
+                        lastSoundModePostedElapsedMs = now
                         postAlert(
                             key = "system_sound_mode",
                             title = title,
@@ -137,6 +268,9 @@ object SystemEventManager {
                 }
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
                     handleInterruptionFilterChanged(context, settings)
+                }
+                NotificationManager.ACTION_CONSOLIDATED_NOTIFICATION_POLICY_CHANGED -> {
+                    refreshActiveDoNotDisturbMode(context)
                 }
                 BluetoothDevice.ACTION_ACL_CONNECTED,
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
@@ -185,6 +319,24 @@ object SystemEventManager {
                     NotificationActivityState.updateBluetoothTitle("system_bluetooth_$id", getDeviceName(device))
                     AudioOutputTracker.refresh(notify = false)
                 }
+                Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
+                    val enabled = intent.getBooleanExtra("state", false)
+                    handleAirplaneModeChanged(enabled, settings)
+                }
+                ACTION_WIFI_AP_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(EXTRA_WIFI_AP_STATE, -1)
+                    val enabled = classifyHotspotState(state) ?: return
+                    handleHotspotStateChanged(enabled, settings)
+                }
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    handleUsbOtgEvent(intent, attached = true, settings = settings)
+                }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    handleUsbOtgEvent(intent, attached = false, settings = settings)
+                }
+                ACTION_USB_STATE -> {
+                    handleUsbTransferStateChanged(intent, settings)
+                }
             }
         }
     }
@@ -204,8 +356,12 @@ object SystemEventManager {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_BATTERY_LOW)
             addAction(Intent.ACTION_BATTERY_OKAY)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                addAction(NotificationManager.ACTION_CONSOLIDATED_NOTIFICATION_POLICY_CHANGED)
+            }
             addAction(BATTERY_LEVEL_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
@@ -217,14 +373,25 @@ object SystemEventManager {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 addAction(BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED)
             }
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+            addAction(ACTION_WIFI_AP_STATE_CHANGED)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(ACTION_USB_STATE)
         }
         val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         lastRingerMode = am?.ringerMode
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         lastInterruptionFilter = nm?.currentInterruptionFilter
         _isDoNotDisturbActive.value = lastInterruptionFilter?.let { classifyDndFilter(it)?.isActive } == true
+        isAirplaneModeActive = Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
+        val initialBattery = getBatteryPercentage(app).takeIf { it > 0 }
+        if (initialBattery != null) {
+            _placeholderData.update { it.copy(batteryPercent = initialBattery) }
+        }
         ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         isRegistered = true
+        registerSystemStatusCallbacks(app)
         ShizukuEarbudBattery.initialize()
         scope.launch {
             var wasReady = false
@@ -242,7 +409,305 @@ object SystemEventManager {
             }
         }
         syncDoNotDisturbState(app)
+        syncSystemStatusStates(app)
         syncConnectedBluetoothDevices(app)
+    }
+
+    private fun registerSystemStatusCallbacks(context: Context) {
+        val mainHandler = Handler(Looper.getMainLooper())
+
+        // 1. VPN active/inactive via ConnectivityManager.registerDefaultNetworkCallback
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm != null && vpnNetworkCallback == null) {
+            val initialCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+            isVpnActive = initialCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            vpnStateInitialized = true
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                    val hasVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                    mainHandler.post { handleVpnStateChanged(hasVpn) }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val hasVpn = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    if (vpnStateInitialized && hasVpn == isVpnActive) return
+                    mainHandler.post { handleVpnStateChanged(hasVpn) }
+                }
+
+                override fun onLost(network: Network) {
+                    val activeCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+                    val hasVpn = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                    if (vpnStateInitialized && hasVpn == isVpnActive) return
+                    mainHandler.post { handleVpnStateChanged(hasVpn) }
+                }
+            }
+            if (runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess) {
+                vpnNetworkCallback = callback
+            }
+        }
+
+        // 2. External display / screen mirroring via DisplayManager
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        if (dm != null && displayListener == null) {
+            activeExternalDisplayName = findActiveExternalDisplayName(dm)
+            val listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) = refreshExternalDisplayState(dm)
+                override fun onDisplayRemoved(displayId: Int) = refreshExternalDisplayState(dm)
+                override fun onDisplayChanged(displayId: Int) {
+                    if (displayId == Display.DEFAULT_DISPLAY) return
+                    refreshExternalDisplayState(dm)
+                }
+            }
+            if (runCatching { dm.registerDisplayListener(listener, mainHandler) }.isSuccess) {
+                displayListener = listener
+            }
+        }
+
+        // 3. System thermal throttling status (API 29+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermalListener == null) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null) {
+                lastThermalStatus = runCatching { pm.currentThermalStatus }.getOrDefault(0)
+                val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                    mainHandler.post { handleThermalStatusChanged(status) }
+                }
+                if (runCatching { pm.addThermalStatusListener(context.mainExecutor, listener) }.isSuccess) {
+                    thermalListener = listener
+                }
+            }
+        }
+    }
+
+    private fun findActiveExternalDisplayName(dm: DisplayManager): String? {
+        val displays = runCatching { dm.displays }.getOrNull().orEmpty()
+        val match = displays.firstOrNull { display ->
+            isExternalOrMirrorDisplay(display.displayId, display.flags, display.state)
+        } ?: return null
+        return match.name?.trim()?.takeIf { it.isNotEmpty() && !it.equals("Built-in Screen", ignoreCase = true) }
+            ?: "External Display"
+    }
+
+    private fun postOrDismissSystemStatus(
+        key: String,
+        active: Boolean,
+        notifyInactive: Boolean,
+        settings: NotificationActivitySettings,
+        activeTitle: String,
+        activeText: String,
+        inactiveTitle: String,
+        inactiveText: String,
+    ) {
+        if (!settings.enabled || !settings.systemStatus) {
+            if (!active) dismissAlert(key)
+            return
+        }
+        if (active) {
+            postAlert(
+                key = key,
+                title = activeTitle,
+                text = activeText,
+                kind = NotificationActivityKind.SYSTEM_STATUS,
+                permanent = settings.permanentSystemStatus,
+            )
+        } else if (notifyInactive) {
+            if (settings.permanentSystemStatus) {
+                dismissAlert(key)
+            } else {
+                postAlert(
+                    key = key,
+                    title = inactiveTitle,
+                    text = inactiveText,
+                    kind = NotificationActivityKind.SYSTEM_STATUS,
+                    permanent = false,
+                )
+            }
+        }
+    }
+
+    private fun handleVpnStateChanged(active: Boolean) {
+        if (vpnStateInitialized && active == isVpnActive) return
+        val wasActive = isVpnActive
+        isVpnActive = active
+        vpnStateInitialized = true
+        postOrDismissSystemStatus(
+            key = SYSTEM_STATUS_VPN_KEY,
+            active = active,
+            notifyInactive = wasActive,
+            settings = OverlayPreferences.notificationActivitySettingsFlow.value,
+            activeTitle = "VPN Connected",
+            activeText = "Traffic routed through VPN",
+            inactiveTitle = "VPN Disconnected",
+            inactiveText = "Direct connection active",
+        )
+    }
+
+    private fun handleAirplaneModeChanged(enabled: Boolean, settings: NotificationActivitySettings) {
+        if (isAirplaneModeActive == enabled) return
+        isAirplaneModeActive = enabled
+        postOrDismissSystemStatus(
+            key = SYSTEM_STATUS_AIRPLANE_KEY,
+            active = enabled,
+            notifyInactive = true,
+            settings = settings,
+            activeTitle = "Airplane Mode",
+            activeText = "Wireless radios paused",
+            inactiveTitle = "Airplane Mode Off",
+            inactiveText = "Wireless radios restored",
+        )
+    }
+
+    private fun handleHotspotStateChanged(enabled: Boolean, settings: NotificationActivitySettings) {
+        if (isHotspotActive == enabled) return
+        isHotspotActive = enabled
+        postOrDismissSystemStatus(
+            key = SYSTEM_STATUS_HOTSPOT_KEY,
+            active = enabled,
+            notifyInactive = true,
+            settings = settings,
+            activeTitle = "Hotspot Active",
+            activeText = "Sharing mobile connection",
+            inactiveTitle = "Hotspot Off",
+            inactiveText = "Tethering stopped",
+        )
+    }
+
+    private fun refreshExternalDisplayState(dm: DisplayManager) {
+        val nextName = findActiveExternalDisplayName(dm)
+        if (nextName == activeExternalDisplayName) return
+        val previous = activeExternalDisplayName
+        activeExternalDisplayName = nextName
+        postOrDismissSystemStatus(
+            key = SYSTEM_STATUS_DISPLAY_KEY,
+            active = nextName != null,
+            notifyInactive = previous != null,
+            settings = OverlayPreferences.notificationActivitySettingsFlow.value,
+            activeTitle = nextName.orEmpty(),
+            activeText = "Screen mirroring / display active",
+            inactiveTitle = "Display Disconnected",
+            inactiveText = "${previous.orEmpty()} removed",
+        )
+    }
+
+    private fun handleUsbOtgEvent(intent: Intent, attached: Boolean, settings: NotificationActivitySettings) {
+        if (!settings.enabled || !settings.systemStatus) return
+        val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+        val label = device?.productName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: device?.manufacturerName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "USB Device"
+        postAlert(
+            key = SYSTEM_STATUS_USB_KEY,
+            title = if (attached) label else "$label Removed",
+            text = if (attached) "USB accessory connected" else "USB device disconnected",
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            permanent = false,
+        )
+    }
+
+    private fun handleUsbTransferStateChanged(intent: Intent, settings: NotificationActivitySettings) {
+        val connected = intent.getBooleanExtra("connected", false)
+        val mode = classifyUsbTransferMode(
+            connected = connected,
+            mtp = intent.getBooleanExtra("mtp", false),
+            ptp = intent.getBooleanExtra("ptp", false),
+            rndis = intent.getBooleanExtra("rndis", false),
+            midi = intent.getBooleanExtra("midi", false),
+            accessory = intent.getBooleanExtra("accessory", false),
+        )
+        if (mode == null) {
+            if (lastUsbTransferTitle != null) {
+                lastUsbTransferTitle = null
+                dismissAlert(SYSTEM_STATUS_USB_KEY)
+            }
+            return
+        }
+        if (mode.first == lastUsbTransferTitle) return
+        lastUsbTransferTitle = mode.first
+        if (!settings.enabled || !settings.systemStatus) return
+        postAlert(
+            key = SYSTEM_STATUS_USB_KEY,
+            title = mode.first,
+            text = mode.second,
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            permanent = settings.permanentSystemStatus,
+        )
+    }
+
+    private fun handleThermalStatusChanged(status: Int) {
+        if (status == lastThermalStatus) return
+        lastThermalStatus = status
+        val settings = OverlayPreferences.notificationActivitySettingsFlow.value
+        val warning = classifyThermalWarning(status)
+        if (warning == null || !settings.enabled || !settings.systemStatus) {
+            dismissAlert(SYSTEM_STATUS_THERMAL_KEY)
+            return
+        }
+        postAlert(
+            key = SYSTEM_STATUS_THERMAL_KEY,
+            title = warning.first,
+            text = warning.second,
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+            permanent = true,
+        )
+    }
+
+    /** Keeps pinned System & Hardware alerts synchronized with user settings. */
+    fun syncSystemStatusStates(context: Context) {
+        val settings = OverlayPreferences.getNotificationActivitySettings(context)
+        if (!settings.enabled || !settings.systemStatus) {
+            SYSTEM_STATUS_ALL_KEYS.forEach(::dismissAlert)
+            return
+        }
+        if (settings.permanentSystemStatus) {
+            if (isVpnActive) {
+                postAlert(SYSTEM_STATUS_VPN_KEY, "VPN Connected", "Traffic routed through VPN", NotificationActivityKind.SYSTEM_STATUS, permanent = true)
+            } else {
+                dismissAlert(SYSTEM_STATUS_VPN_KEY)
+            }
+            if (isAirplaneModeActive == true) {
+                postAlert(SYSTEM_STATUS_AIRPLANE_KEY, "Airplane Mode", "Wireless radios paused", NotificationActivityKind.SYSTEM_STATUS, permanent = true)
+            } else {
+                dismissAlert(SYSTEM_STATUS_AIRPLANE_KEY)
+            }
+            if (isHotspotActive == true) {
+                postAlert(SYSTEM_STATUS_HOTSPOT_KEY, "Hotspot Active", "Sharing mobile connection", NotificationActivityKind.SYSTEM_STATUS, permanent = true)
+            } else {
+                dismissAlert(SYSTEM_STATUS_HOTSPOT_KEY)
+            }
+            val displayName = activeExternalDisplayName
+            if (displayName != null) {
+                postAlert(SYSTEM_STATUS_DISPLAY_KEY, displayName, "Screen mirroring / display active", NotificationActivityKind.SYSTEM_STATUS, permanent = true)
+            } else {
+                dismissAlert(SYSTEM_STATUS_DISPLAY_KEY)
+            }
+        } else {
+            dismissAlert(SYSTEM_STATUS_VPN_KEY)
+            dismissAlert(SYSTEM_STATUS_AIRPLANE_KEY)
+            dismissAlert(SYSTEM_STATUS_HOTSPOT_KEY)
+            dismissAlert(SYSTEM_STATUS_DISPLAY_KEY)
+        }
+        val thermalWarning = classifyThermalWarning(lastThermalStatus)
+        if (thermalWarning != null) {
+            postAlert(SYSTEM_STATUS_THERMAL_KEY, thermalWarning.first, thermalWarning.second, NotificationActivityKind.SYSTEM_STATUS, permanent = true)
+        } else {
+            dismissAlert(SYSTEM_STATUS_THERMAL_KEY)
+        }
+    }
+
+    fun openSystemStatusSettings(context: Context, key: String) {
+        val primaryAction = when (key) {
+            SYSTEM_STATUS_VPN_KEY -> Settings.ACTION_VPN_SETTINGS
+            SYSTEM_STATUS_AIRPLANE_KEY -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            SYSTEM_STATUS_HOTSPOT_KEY -> Settings.ACTION_WIRELESS_SETTINGS
+            SYSTEM_STATUS_DISPLAY_KEY -> Settings.ACTION_CAST_SETTINGS
+            SYSTEM_STATUS_USB_KEY -> Settings.ACTION_DEVICE_INFO_SETTINGS
+            SYSTEM_STATUS_THERMAL_KEY -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        val primary = Intent(primaryAction).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        val fallback = Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        runCatching { context.startActivity(primary) }
+            .onFailure { runCatching { context.startActivity(fallback) } }
     }
 
     /** Keeps pinned Do Not Disturb status aligned with the current system interruption filter. */
@@ -252,23 +717,66 @@ object SystemEventManager {
         val filter = nm.currentInterruptionFilter
         lastInterruptionFilter = filter
         val status = classifyDndFilter(filter)
-        _isDoNotDisturbActive.value = status?.isActive == true
-        if (settings.enabled && settings.dnd && settings.permanentDnd && status != null && status.isActive) {
-            postAlert(
-                key = "system_dnd",
-                title = status.title,
-                text = status.subtitle,
-                kind = NotificationActivityKind.DND,
-                permanent = true,
-            )
+        val active = status?.isActive == true
+        _isDoNotDisturbActive.value = active
+        if (!active) {
+            lastActiveDndModeName = null
+            _placeholderData.update { it.copy(dndMode = null) }
+            dndModeResolveJob?.cancel()
+            dndModeResolveJob = null
+            dismissAlert("system_dnd")
+            return
+        }
+        if (settings.enabled && settings.dnd && settings.permanentDnd) {
+            dndModeResolveJob?.cancel()
+            dndModeResolveJob = scope.launch {
+                val activeMode = DndModeResolver.resolveActiveMode()
+                lastActiveDndModeName = activeMode?.name?.takeIf { it.isNotBlank() }
+                val resolved = resolveDndStatus(filter, activeMode) ?: return@launch
+                _placeholderData.update { it.copy(dndMode = resolved.title) }
+                postAlert(
+                    key = "system_dnd",
+                    title = resolved.title,
+                    text = resolved.subtitle,
+                    kind = NotificationActivityKind.DND,
+                    permanent = true,
+                )
+            }
         } else {
             dismissAlert("system_dnd")
         }
     }
 
+    /** Refreshes the active DND mode label when modes switch or a mode notification arrives while DND is active. */
+    internal fun refreshActiveDoNotDisturbMode(context: Context) {
+        val settings = OverlayPreferences.notificationActivitySettingsFlow.value
+        if (!settings.enabled || !settings.dnd) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val filter = nm.currentInterruptionFilter
+        val baseStatus = classifyDndFilter(filter) ?: return
+        if (!baseStatus.isActive) return
+
+        dndModeResolveJob?.cancel()
+        dndModeResolveJob = scope.launch {
+            val activeMode = DndModeResolver.resolveActiveMode()
+            val newName = activeMode?.name?.takeIf { it.isNotBlank() }
+            if (newName == lastActiveDndModeName) return@launch
+            lastActiveDndModeName = newName
+            val resolved = resolveDndStatus(filter, activeMode) ?: return@launch
+            _placeholderData.update { it.copy(dndMode = resolved.title) }
+            postAlert(
+                key = "system_dnd",
+                title = resolved.title,
+                text = resolved.subtitle,
+                kind = NotificationActivityKind.DND,
+                permanent = settings.permanentDnd,
+            )
+        }
+    }
+
     private fun handleInterruptionFilterChanged(
         context: Context,
-        settings: ca.saboor.larpdot.notification.NotificationActivitySettings,
+        settings: NotificationActivitySettings,
     ) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val filter = nm.currentInterruptionFilter
@@ -278,30 +786,119 @@ object SystemEventManager {
         }
         if (lastInterruptionFilter == filter) return
         lastInterruptionFilter = filter
-        val status = classifyDndFilter(filter) ?: return
-        _isDoNotDisturbActive.value = status.isActive
-        if (!settings.enabled || !settings.dnd) return
-
-        if (status.isActive) {
-            postAlert(
-                key = "system_dnd",
-                title = status.title,
-                text = status.subtitle,
-                kind = NotificationActivityKind.DND,
-                permanent = settings.permanentDnd,
-            )
-        } else if (settings.permanentDnd) {
-            dismissAlert("system_dnd")
-        } else {
-            postAlert(
-                key = "system_dnd",
-                title = status.title,
-                text = status.subtitle,
-                kind = NotificationActivityKind.DND,
-                permanent = false,
-                dismissMs = 2_500L,
-            )
+        val baseStatus = classifyDndFilter(filter) ?: return
+        _isDoNotDisturbActive.value = baseStatus.isActive
+        if (!baseStatus.isActive) {
+            _placeholderData.update { it.copy(dndMode = null) }
         }
+        if (!settings.enabled || !settings.dnd) {
+            if (!baseStatus.isActive) lastActiveDndModeName = null
+            else _placeholderData.update { it.copy(dndMode = baseStatus.title) }
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        lastDndTransitionElapsedMs = now
+        pendingSoundModeJob?.cancel()
+        pendingSoundModeJob = null
+        if (!settings.permanentSoundMode &&
+            lastSoundModePostedElapsedMs > 0L &&
+            now - lastSoundModePostedElapsedMs in 0..DND_SOUND_MODE_SUPPRESS_WINDOW_MS
+        ) {
+            dismissAlert("system_sound_mode")
+        }
+
+        dndModeResolveJob?.cancel()
+        if (baseStatus.isActive) {
+            dndModeResolveJob = scope.launch {
+                val activeMode = DndModeResolver.resolveActiveMode()
+                lastActiveDndModeName = activeMode?.name?.takeIf { it.isNotBlank() }
+                val resolved = resolveDndStatus(filter, activeMode) ?: return@launch
+                _placeholderData.update { it.copy(dndMode = resolved.title) }
+                postAlert(
+                    key = "system_dnd",
+                    title = resolved.title,
+                    text = resolved.subtitle,
+                    kind = NotificationActivityKind.DND,
+                    permanent = settings.permanentDnd,
+                    isDndActive = true,
+                )
+            }
+        } else {
+            val previousModeName = lastActiveDndModeName
+            lastActiveDndModeName = null
+            if (settings.permanentDnd) {
+                dismissAlert("system_dnd")
+            } else {
+                val resolved = resolveDndStatus(filter, activeMode = null, previousModeName = previousModeName) ?: return
+                postAlert(
+                    key = "system_dnd",
+                    title = resolved.title,
+                    text = resolved.subtitle,
+                    kind = NotificationActivityKind.DND,
+                    permanent = false,
+                    dismissMs = 2_500L,
+                    isDndActive = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Toggles Do Not Disturb directly from the expanded DND island when notification policy access is granted.
+     * Falls back to opening notification policy / DND settings when permission is missing.
+     */
+    fun setDoNotDisturbActive(context: Context, active: Boolean): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        if (!nm.isNotificationPolicyAccessGranted) {
+            val policyIntent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(policyIntent) }
+                .onFailure { openDoNotDisturbSettings(context) }
+            return false
+        }
+        val targetFilter = if (active) {
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        } else {
+            NotificationManager.INTERRUPTION_FILTER_ALL
+        }
+        return runCatching {
+            nm.setInterruptionFilter(targetFilter)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun toggleCallMute(context: Context): Boolean? {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return runCatching {
+            val next = !am.isMicrophoneMute
+            am.isMicrophoneMute = next
+            am.isMicrophoneMute
+        }.getOrNull()
+    }
+
+    fun toggleCallSpeaker(context: Context): Boolean? {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val currentType = am.communicationDevice?.type
+                if (currentType == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                    am.clearCommunicationDevice()
+                    false
+                } else {
+                    val speaker = am.availableCommunicationDevices
+                        .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    if (speaker != null && am.setCommunicationDevice(speaker)) true else false
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val next = !am.isSpeakerphoneOn
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = next
+                next
+            }
+        }.getOrNull()
     }
 
     fun openDoNotDisturbSettings(context: Context) {
@@ -343,6 +940,9 @@ object SystemEventManager {
         }
         if (!changed) return false
         lastRingerMode = ringerMode
+        pendingSoundModeJob?.cancel()
+        pendingSoundModeJob = null
+        lastSoundModePostedElapsedMs = SystemClock.elapsedRealtime()
         val settings = OverlayPreferences.notificationActivitySettingsFlow.value
         val (title, text) = classifySoundMode(ringerMode)
         postAlert(
@@ -366,11 +966,7 @@ object SystemEventManager {
         val bonded = try { adapter.bondedDevices.orEmpty() } catch (_: SecurityException) { emptySet() }
         for (device in bonded) {
             val connected = runCatching {
-                val method = runCatching { BluetoothDevice::class.java.getMethod("isConnected") }.getOrElse {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) throw it
-                    HiddenApiBypass.getDeclaredMethod(BluetoothDevice::class.java, "isConnected")
-                }
-                method.invoke(device) as? Boolean == true
+                btIsConnectedMethod?.invoke(device) as? Boolean == true
             }.getOrDefault(false)
             if (connected) {
                 val battery = readBluetoothBatteryReflection(device)
@@ -382,10 +978,11 @@ object SystemEventManager {
     private fun handleBatteryChanged(
         context: Context,
         intent: Intent,
-        settings: ca.saboor.larpdot.notification.NotificationActivitySettings,
+        settings: NotificationActivitySettings,
     ) {
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) > 0
+        val pluggedInt = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val plugged = pluggedInt > 0
         val charging = plugged || status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         val pct = extractBatteryPercent(intent)
 
@@ -393,7 +990,12 @@ object SystemEventManager {
             if (isChargingActive) {
                 isChargingActive = false
                 chargeLimitNotifiedForSession = false
+                chargeLimitAlertActive = false
                 lastChargingPercent = -1
+                lastChargingState = null
+                lastChargingSource = null
+                chargingPdRefreshJob?.cancel()
+                chargingPdRefreshJob = null
             }
             if (BatteryStatusFormatter.shouldResetLowBatteryAlert(false, pct, settings.lowBatteryThresholdPercent)) {
                 if (lowBatteryNotifiedForSession) {
@@ -411,10 +1013,10 @@ object SystemEventManager {
                 ) {
                     lowBatteryNotifiedForSession = true
                     lastLowBatteryPercent = pct
-                    postLowBatteryAlert(pct, settings.permanentLowBattery)
+                    postLowBatteryAlert(context, pct, settings.permanentLowBattery)
                 } else if (settings.permanentLowBattery && lowBatteryNotifiedForSession && pct != lastLowBatteryPercent && pct > 0) {
                     lastLowBatteryPercent = pct
-                    postLowBatteryAlert(pct, permanent = true)
+                    postLowBatteryAlert(context, pct, permanent = true)
                 }
             }
             return
@@ -435,6 +1037,13 @@ object SystemEventManager {
             )
         ) {
             chargeLimitNotifiedForSession = true
+            chargeLimitAlertActive = true
+            chargingPdRefreshJob?.cancel()
+            chargingPdRefreshJob = null
+            // Avoid showing two simultaneous battery islands when permanent charging is pinned.
+            if (settings.permanentCharging) {
+                dismissAlert("system_battery_charging")
+            }
             val isFull = settings.chargeLimitPercent >= 100
             postAlert(
                 key = "system_battery_charge_limit",
@@ -444,29 +1053,43 @@ object SystemEventManager {
                 permanent = false,
                 progress = pct,
                 progressMax = 100,
+                batteryChargeLimitPercent = settings.chargeLimitPercent,
                 dismissMs = 5_000L,
+                onDismiss = {
+                    chargeLimitAlertActive = false
+                    val latest = OverlayPreferences.notificationActivitySettingsFlow.value
+                    if (isChargingActive && latest.enabled && latest.batteryCharging && latest.permanentCharging) {
+                        postChargingAlert(context, permanent = true)
+                    }
+                },
             )
         }
 
-        // Keep pinned charging alert fresh with live percentage, wattage, temperature, and time-to-full.
+        // Keep pinned charging alert fresh with live percentage, wattage, source, state, temperature, and time-to-full.
         val tempC = BatteryStatusFormatter.tenthsCelsiusToCelsius(
             intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0),
         )
         val isWarm = BatteryStatusFormatter.isBatteryWarm(tempC)
-        if (settings.batteryCharging && settings.permanentCharging &&
-            (pct != lastChargingPercent || isWarm != lastChargingWarmState)
+        val chargingState = BatteryStatusFormatter.classifyChargingState(status, pluggedInt, pct)
+        val chargingSource = BatteryStatusFormatter.classifyChargingSource(pluggedInt)
+        if (settings.batteryCharging && settings.permanentCharging && !chargeLimitAlertActive &&
+            (pct != lastChargingPercent || isWarm != lastChargingWarmState ||
+                chargingState != lastChargingState || chargingSource != lastChargingSource)
         ) {
             lastChargingPercent = pct
             lastChargingWarmState = isWarm
+            lastChargingState = chargingState
+            lastChargingSource = chargingSource
             postChargingAlert(context, permanent = true, batteryIntent = intent)
         }
     }
 
-    private fun postLowBatteryAlert(percent: Int, permanent: Boolean) {
+    private fun postLowBatteryAlert(context: Context, percent: Int, permanent: Boolean) {
+        val isPowerSave = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
         postAlert(
             key = "system_battery_low",
             title = "Low Battery",
-            text = if (percent > 0) "$percent% remaining • Connect charger" else "Battery is running low",
+            text = BatteryStatusFormatter.buildLowBatterySubtitle(percent, isPowerSave),
             kind = NotificationActivityKind.BATTERY_LOW,
             permanent = permanent,
             progress = percent.takeIf { it > 0 },
@@ -474,43 +1097,124 @@ object SystemEventManager {
         )
     }
 
-    private fun postChargingAlert(
-        context: Context,
-        permanent: Boolean,
-        batteryIntent: Intent? = null,
-    ) {
-        val statusIntent = batteryIntent ?: context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    private fun readChargingSnapshot(context: Context, batteryIntent: Intent? = null): ChargingSnapshot {
+        val statusIntent = batteryIntent ?: context.registerReceiver(null, BATTERY_CHANGED_FILTER)
+        val status = statusIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val pluggedInt = statusIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val pct = extractBatteryPercent(statusIntent)
         val voltageMv = statusIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
         val tempC = BatteryStatusFormatter.tenthsCelsiusToCelsius(
             statusIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0,
         )
-
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val currentNow = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
         val watts = BatteryStatusFormatter.estimateChargingWatts(currentNow, voltageMv)
+        _placeholderData.update { it.copy(batteryPercent = pct.takeIf { p -> p > 0 } ?: it.batteryPercent, chargingWatts = watts?.roundToInt()) }
         val timeRemainingMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching { bm?.computeChargeTimeRemaining() ?: -1L }.getOrDefault(-1L)
         } else -1L
+        val source = BatteryStatusFormatter.classifyChargingSource(pluggedInt)
+        val state = BatteryStatusFormatter.classifyChargingState(status, pluggedInt, pct)
+        return ChargingSnapshot(
+            percent = pct,
+            title = BatteryStatusFormatter.classifyChargingTitle(watts, source, state),
+            subtitle = BatteryStatusFormatter.buildChargingSubtitle(pct, watts, timeRemainingMs, tempC, state),
+            isWarm = BatteryStatusFormatter.isBatteryWarm(tempC),
+            source = source,
+            state = state,
+            watts = watts,
+            tempC = tempC?.takeIf { it > 0f },
+            timeRemainingMs = timeRemainingMs.takeIf { it > 0L },
+        )
+    }
 
-        lastChargingPercent = pct
-        lastChargingWarmState = BatteryStatusFormatter.isBatteryWarm(tempC)
+    private data class ChargingSnapshot(
+        val percent: Int,
+        val title: String,
+        val subtitle: String,
+        val isWarm: Boolean,
+        val source: BatteryStatusFormatter.ChargingSource,
+        val state: BatteryStatusFormatter.ChargingState,
+        val watts: Float? = null,
+        val tempC: Float? = null,
+        val timeRemainingMs: Long? = null,
+    )
+
+    private fun postChargingAlert(
+        context: Context,
+        permanent: Boolean,
+        batteryIntent: Intent? = null,
+    ) {
+        val snap = readChargingSnapshot(context, batteryIntent)
+        val settings = OverlayPreferences.notificationActivitySettingsFlow.value
+        val limitPercent = settings.chargeLimitPercent.takeIf { settings.chargeLimitAlert && it in 50..100 }
+        lastChargingPercent = snap.percent
+        lastChargingWarmState = snap.isWarm
+        lastChargingState = snap.state
+        lastChargingSource = snap.source
         postAlert(
             key = "system_battery_charging",
-            title = BatteryStatusFormatter.classifyChargingTitle(watts),
-            text = BatteryStatusFormatter.buildChargingSubtitle(pct, watts, timeRemainingMs, tempC),
+            title = snap.title,
+            text = snap.subtitle,
             kind = NotificationActivityKind.BATTERY_CHARGING,
             permanent = permanent,
-            progress = pct.takeIf { it > 0 },
+            progress = snap.percent.takeIf { it > 0 },
             progressMax = 100,
+            batteryWatts = snap.watts,
+            batteryTempC = snap.tempC,
+            batteryTimeRemainingMs = snap.timeRemainingMs,
+            batteryChargeLimitPercent = limitPercent,
         )
+        chargingPdRefreshJob?.cancel()
+        chargingPdRefreshJob = null
+        // USB-PD and fast wireless pads often finish power negotiation ~1s after plug-in.
+        // Re-sample once while the transient popup is still visible so wattage/title updates live.
+        if (!permanent && snap.state == BatteryStatusFormatter.ChargingState.CHARGING) {
+            chargingPdRefreshJob = scope.launch {
+                delay(CHARGING_PD_REFRESH_DELAY_MS)
+                if (!isChargingActive || chargeLimitAlertActive || "system_battery_charging" !in dismissJobs) {
+                    return@launch
+                }
+                val refreshed = readChargingSnapshot(context)
+                if (refreshed.title != snap.title || refreshed.subtitle != snap.subtitle) {
+                    lastChargingPercent = refreshed.percent
+                    lastChargingWarmState = refreshed.isWarm
+                    lastChargingState = refreshed.state
+                    lastChargingSource = refreshed.source
+                    NotificationActivityState.postSystemActivity(
+                        NotificationActivityInfo(
+                            key = "system_battery_charging",
+                            packageName = "android",
+                            appName = "System",
+                            title = refreshed.title,
+                            text = refreshed.subtitle,
+                            kind = NotificationActivityKind.BATTERY_CHARGING,
+                            progress = refreshed.percent.takeIf { it > 0 },
+                            progressMax = 100,
+                            progressIndeterminate = false,
+                            chronometerBaseElapsedRealtime = null,
+                            chronometerCountsDown = false,
+                            postedAtMillis = System.currentTimeMillis(),
+                            contentIntent = null,
+                            actions = emptyList(),
+                            appIcon = null,
+                            isPinnedShortTerm = false,
+                            batteryWatts = refreshed.watts,
+                            batteryTempC = refreshed.tempC,
+                            batteryTimeRemainingMs = refreshed.timeRemainingMs,
+                            batteryChargeLimitPercent = limitPercent,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     private fun handleBluetoothConnection(
         device: BluetoothDevice?,
         connected: Boolean,
         battery: Int?,
-        settings: ca.saboor.larpdot.notification.NotificationActivitySettings,
+        settings: NotificationActivitySettings,
         isProfileAudioEvent: Boolean = false,
     ) {
         if (device == null) return
@@ -519,6 +1223,8 @@ object SystemEventManager {
         if (!connected) {
             connectedEarbudCandidates.remove(id)
             earbudBatteryJobs.remove(id)?.cancel()
+            bluetoothCodecJobs.remove(id)?.cancel()
+            bluetoothCodecs.remove(id)
             earbudBatteryLevels.remove(id)
             earbudProbeStartedAt.remove(id)
         }
@@ -543,11 +1249,25 @@ object SystemEventManager {
 
         if (!connected) {
             bluetoothBatteryLevels.remove(id)
+            _placeholderData.update { data ->
+                if (data.bluetoothDevice == name) data.copy(bluetoothDevice = null) else data
+            }
         } else {
             val resolvedBattery = battery ?: readBluetoothBatteryReflection(device)
             if (resolvedBattery != null) bluetoothBatteryLevels[id] = resolvedBattery
+            _placeholderData.update { it.copy(bluetoothDevice = name) }
         }
         if (!settings.bluetooth) return
+
+        // Suppress any paired Audio Output connect/disconnect popup triggered by this Bluetooth event.
+        pendingAudioOutputJob?.cancel()
+        pendingAudioOutputJob = null
+        if (!lastAudioOutputWasPermanent &&
+            lastAudioOutputPostedElapsedMs > 0L &&
+            now - lastAudioOutputPostedElapsedMs in 0..DEDUPE_WINDOW_MS
+        ) {
+            dismissAlert("system_audio_output")
+        }
 
         val type = bluetoothDeviceType(device)
         if (!connected && settings.permanentBluetooth) {
@@ -562,11 +1282,32 @@ object SystemEventManager {
             permanent = settings.permanentBluetooth && connected,
             bluetoothDeviceType = type,
             bluetoothBatteryPercent = if (connected) bluetoothBatteryLevels[id] else null,
+            bluetoothCodec = if (connected) bluetoothCodecs[id] else null,
             earbudBatteries = earbudBatteryLevels[id],
         )
-        if (connected && type in setOf("Earbuds", "Headphones", "Headset", "Audio", "Bluetooth")) {
+        if (connected && type in EARBUD_CANDIDATE_TYPES) {
             connectedEarbudCandidates[id] = device
             refreshEarbudBatteries(device, id)
+            refreshBluetoothCodec(device, id)
+        }
+    }
+
+    private fun refreshBluetoothCodec(device: BluetoothDevice, id: String) {
+        val context = appContext ?: return
+        if (!hasBluetoothPermission(context)) return
+        bluetoothCodecJobs.remove(id)?.cancel()
+        bluetoothCodecJobs[id] = scope.launch {
+            try {
+                // Give A2DP a brief moment to negotiate codec right after ACL connect.
+                delay(450L)
+                val codec = ShizukuEarbudBattery.readActiveAudioCodec(context, device)
+                if (codec != null) {
+                    bluetoothCodecs[id] = codec
+                    NotificationActivityState.updateBluetoothCodec("system_bluetooth_$id", codec)
+                }
+            } finally {
+                if (bluetoothCodecJobs[id] == coroutineContext[Job]) bluetoothCodecJobs.remove(id)
+            }
         }
     }
 
@@ -647,42 +1388,88 @@ object SystemEventManager {
         val settings = OverlayPreferences.notificationActivitySettingsFlow.value
         if (!settings.enabled) return
 
-        // If a Bluetooth audio device just connected and Bluetooth alerts already handled it, skip duplicate.
         val now = SystemClock.elapsedRealtime()
-        val recentlyHandledBt = current.kind == AudioOutputKind.BLUETOOTH_AUDIO &&
-            recentBluetoothEvents.values.any { (conn, ts) -> conn && now - ts < DEDUPE_WINDOW_MS }
+        val isBtConnect = current.kind == AudioOutputKind.BLUETOOTH_AUDIO || current.kind == AudioOutputKind.CAR_AUDIO
+        val isBtDisconnect = (previous.kind == AudioOutputKind.BLUETOOTH_AUDIO || previous.kind == AudioOutputKind.CAR_AUDIO) &&
+            current.kind == AudioOutputKind.PHONE_SPEAKER
+        val suppressedByBt = shouldSuppressAudioOutputForBluetooth(
+            bluetoothAlertsEnabled = settings.bluetooth,
+            previousKind = previous.kind,
+            currentKind = current.kind,
+            recentBluetoothEvents = recentBluetoothEvents.values,
+            nowElapsedMs = now,
+        )
 
-        if (current.kind == AudioOutputKind.BLUETOOTH_AUDIO && !recentlyHandledBt && settings.bluetooth && !hasBluetoothPermission(context)) {
+        if (isBtConnect && !suppressedByBt && settings.bluetooth && !hasBluetoothPermission(context)) {
             // Fallback for devices without BLUETOOTH_CONNECT: AudioDeviceCallback still gives real earbud name!
+            val label = if (current.kind == AudioOutputKind.CAR_AUDIO) "Car Audio" else "Bluetooth Audio"
             postAlert(
                 key = "system_audio_output",
                 title = current.name,
-                text = "Bluetooth Audio • Connected",
+                text = "$label • Connected",
                 kind = NotificationActivityKind.BLUETOOTH,
                 permanent = settings.permanentBluetooth,
-                bluetoothDeviceType = "Audio",
+                bluetoothDeviceType = if (current.kind == AudioOutputKind.CAR_AUDIO) "Car audio" else "Audio",
             )
             return
         }
 
-        if (!settings.audioOutput || recentlyHandledBt) return
-        val subtitle = when (current.kind) {
-            AudioOutputKind.PHONE_SPEAKER -> "Switched from ${previous.name}"
-            AudioOutputKind.WIRED_HEADSET -> "Wired Audio"
-            AudioOutputKind.USB_AUDIO -> "USB-C Audio"
-            AudioOutputKind.CAR_AUDIO -> "Car Audio"
-            AudioOutputKind.BLUETOOTH_AUDIO -> "Bluetooth Audio"
-            AudioOutputKind.HEARING_AID -> "Hearing Aid"
-            AudioOutputKind.EXTERNAL_DISPLAY -> "External Output"
+        if (!settings.audioOutput || suppressedByBt) {
+            pendingAudioOutputJob?.cancel()
+            pendingAudioOutputJob = null
+            return
         }
-        postAlert(
-            key = "system_audio_output",
-            title = current.name,
-            text = subtitle,
-            kind = NotificationActivityKind.AUDIO_OUTPUT,
-            permanent = settings.permanentAudioOutput && current.isExternal,
-            bluetoothDeviceType = subtitle,
-        )
+
+        fun postAudioOutputAlert(latestSettings: NotificationActivitySettings, timestampMs: Long) {
+            val subtitle = when (current.kind) {
+                AudioOutputKind.PHONE_SPEAKER -> "Switched from ${previous.name}"
+                AudioOutputKind.WIRED_HEADSET -> "Wired Audio"
+                AudioOutputKind.USB_AUDIO -> "USB-C Audio"
+                AudioOutputKind.CAR_AUDIO -> "Car Audio"
+                AudioOutputKind.BLUETOOTH_AUDIO -> "Bluetooth Audio"
+                AudioOutputKind.HEARING_AID -> "Hearing Aid"
+                AudioOutputKind.EXTERNAL_DISPLAY -> "External Output"
+                AudioOutputKind.REMOTE_CAST -> "Cast"
+            }
+            val permanent = latestSettings.permanentAudioOutput && current.isExternal
+            lastAudioOutputPostedElapsedMs = timestampMs
+            lastAudioOutputWasPermanent = permanent
+            postAlert(
+                key = "system_audio_output",
+                title = current.name,
+                text = subtitle,
+                kind = NotificationActivityKind.AUDIO_OUTPUT,
+                permanent = permanent,
+                bluetoothDeviceType = subtitle,
+            )
+        }
+
+        if ((isBtConnect || isBtDisconnect) && settings.bluetooth && hasBluetoothPermission(context)) {
+            // Coalesce briefly so an accompanying Bluetooth connect/disconnect broadcast can suppress
+            // the redundant Audio Output ("Switched from ...") popup when both fire together.
+            pendingAudioOutputJob?.cancel()
+            pendingAudioOutputJob = scope.launch {
+                delay(AUDIO_OUTPUT_BT_COALESCE_MS)
+                val latest = OverlayPreferences.notificationActivitySettingsFlow.value
+                if (!latest.enabled || !latest.audioOutput) return@launch
+                val checkNow = SystemClock.elapsedRealtime()
+                if (shouldSuppressAudioOutputForBluetooth(
+                        bluetoothAlertsEnabled = latest.bluetooth,
+                        previousKind = previous.kind,
+                        currentKind = current.kind,
+                        recentBluetoothEvents = recentBluetoothEvents.values,
+                        nowElapsedMs = checkNow,
+                    )
+                ) {
+                    return@launch
+                }
+                postAudioOutputAlert(latest, checkNow)
+            }
+        } else {
+            pendingAudioOutputJob?.cancel()
+            pendingAudioOutputJob = null
+            postAudioOutputAlert(settings, now)
+        }
     }
 
     private fun postAlert(
@@ -693,15 +1480,23 @@ object SystemEventManager {
         permanent: Boolean,
         bluetoothDeviceType: String? = null,
         bluetoothBatteryPercent: Int? = null,
+        bluetoothCodec: String? = null,
         earbudBatteries: EarbudBatteryLevels? = null,
         progress: Int? = null,
         progressMax: Int? = null,
+        batteryWatts: Float? = null,
+        batteryTempC: Float? = null,
+        batteryTimeRemainingMs: Long? = null,
+        batteryChargeLimitPercent: Int? = null,
+        isDndActive: Boolean = false,
         dismissMs: Long = 3_500L,
+        onDismiss: (() -> Unit)? = null,
     ) {
         val info = NotificationActivityInfo(
             key = key,
             bluetoothDeviceType = bluetoothDeviceType,
             bluetoothBatteryPercent = bluetoothBatteryPercent,
+            bluetoothCodec = bluetoothCodec,
             earbudBatteryLevels = earbudBatteries,
             packageName = "android",
             appName = "System",
@@ -718,6 +1513,11 @@ object SystemEventManager {
             actions = emptyList(),
             appIcon = null,
             isPinnedShortTerm = permanent,
+            batteryWatts = batteryWatts,
+            batteryTempC = batteryTempC,
+            batteryTimeRemainingMs = batteryTimeRemainingMs,
+            batteryChargeLimitPercent = batteryChargeLimitPercent,
+            isDndActive = isDndActive,
         )
         NotificationActivityState.postSystemActivity(info)
 
@@ -727,6 +1527,7 @@ object SystemEventManager {
                 delay(dismissMs)
                 NotificationActivityState.removeSystemActivity(key)
                 dismissJobs.remove(key)
+                onDismiss?.invoke()
             }
         }
     }
@@ -737,7 +1538,7 @@ object SystemEventManager {
     }
 
     private fun getBatteryPercentage(context: Context): Int =
-        extractBatteryPercent(context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+        extractBatteryPercent(context.registerReceiver(null, BATTERY_CHANGED_FILTER))
 
     private fun extractBatteryPercent(intent: Intent?): Int {
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -748,7 +1549,7 @@ object SystemEventManager {
     private fun readBluetoothBatteryReflection(device: BluetoothDevice?): Int? {
         if (device == null) return null
         return runCatching {
-            val level = BluetoothDevice::class.java.getMethod("getBatteryLevel").invoke(device) as? Int
+            val level = btGetBatteryLevelMethod?.invoke(device) as? Int
             level?.takeIf { it in 0..100 }
         }.getOrNull()
     }
@@ -756,14 +1557,8 @@ object SystemEventManager {
     private fun bluetoothId(device: BluetoothDevice?): String =
         runCatching { device?.address }.getOrNull()?.takeIf { it.isNotBlank() } ?: getDeviceName(device)
 
-    @Suppress("DEPRECATION")
-    private fun getBluetoothDevice(intent: Intent): BluetoothDevice? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-        } else {
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-        }
-    }
+    private fun getBluetoothDevice(intent: Intent): BluetoothDevice? =
+        IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
 
     @SuppressLint("MissingPermission")
     private fun bluetoothDeviceType(device: BluetoothDevice?): String {
@@ -802,7 +1597,7 @@ object SystemEventManager {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 device.alias
             } else {
-                BluetoothDevice::class.java.getMethod("getAliasName").invoke(device) as? String
+                btGetAliasNameMethod?.invoke(device) as? String
             }
         } catch (_: SecurityException) {
             null
@@ -814,19 +1609,31 @@ object SystemEventManager {
     }
 
     @SuppressLint("MissingPermission")
-    internal fun lookupFriendlyBluetoothNameByAddress(context: Context, address: String?): String? {
+    private fun findBluetoothDeviceByAddress(context: Context, address: String?): BluetoothDevice? {
         if (address.isNullOrBlank() || !hasBluetoothPermission(context)) return null
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return null
         val adapter = btManager.adapter ?: return null
-        val matched = try {
+        return try {
             adapter.bondedDevices?.firstOrNull { it.address.equals(address, ignoreCase = true) }
                 ?: adapter.getRemoteDevice(address)
         } catch (_: SecurityException) {
             null
         } catch (_: IllegalArgumentException) {
             null
-        } ?: return null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    internal fun lookupFriendlyBluetoothNameByAddress(context: Context, address: String?): String? {
+        val matched = findBluetoothDeviceByAddress(context, address) ?: return null
         return getFriendlyBluetoothName(matched).takeUnless { it == "Bluetooth Device" }
+    }
+
+    @SuppressLint("MissingPermission")
+    internal fun isCarAudioBluetoothAddress(context: Context, address: String?): Boolean {
+        val matched = findBluetoothDeviceByAddress(context, address) ?: return false
+        val deviceClass = try { matched.bluetoothClass?.deviceClass } catch (_: SecurityException) { null }
+        return deviceClass == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO
     }
 
     private fun getDeviceName(device: BluetoothDevice?): String = getFriendlyBluetoothName(device)
@@ -856,7 +1663,20 @@ internal fun mergeEarbudBatteryLevels(
 ): EarbudBatteryLevels? {
     val left = standard?.left ?: metadata?.left
     val right = standard?.right ?: metadata?.right
-    return if (left != null || right != null) EarbudBatteryLevels(left, right) else null
+    val case = standard?.case ?: metadata?.case
+    val leftCharging = (standard?.leftCharging == true) || (metadata?.leftCharging == true)
+    val rightCharging = (standard?.rightCharging == true) || (metadata?.rightCharging == true)
+    val caseCharging = (standard?.caseCharging == true) || (metadata?.caseCharging == true)
+    return if (left != null || right != null || case != null) {
+        EarbudBatteryLevels(
+            left = left,
+            right = right,
+            case = case,
+            leftCharging = leftCharging,
+            rightCharging = rightCharging,
+            caseCharging = caseCharging,
+        )
+    } else null
 }
 
 private val RAW_MAC_REGEX = Regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
@@ -979,8 +1799,146 @@ internal fun classifyDndFilter(filter: Int): DndStatus? = when (filter) {
     else -> null
 }
 
+internal fun shouldSuppressAudioOutputForBluetooth(
+    bluetoothAlertsEnabled: Boolean,
+    previousKind: AudioOutputKind,
+    currentKind: AudioOutputKind,
+    recentBluetoothEvents: Collection<Pair<Boolean, Long>>,
+    nowElapsedMs: Long,
+    dedupeWindowMs: Long = 1_800L,
+): Boolean {
+    if (!bluetoothAlertsEnabled) return false
+    val isBtConnect = currentKind == AudioOutputKind.BLUETOOTH_AUDIO || currentKind == AudioOutputKind.CAR_AUDIO
+    val isBtDisconnect = (previousKind == AudioOutputKind.BLUETOOTH_AUDIO || previousKind == AudioOutputKind.CAR_AUDIO) &&
+        currentKind == AudioOutputKind.PHONE_SPEAKER
+    return when {
+        isBtConnect -> recentBluetoothEvents.any { (conn, ts) -> conn && nowElapsedMs - ts in 0..dedupeWindowMs }
+        isBtDisconnect -> recentBluetoothEvents.any { (conn, ts) -> !conn && nowElapsedMs - ts in 0..dedupeWindowMs }
+        else -> false
+    }
+}
+
+internal fun shouldSuppressSoundModeForDnd(
+    dndAlertsEnabled: Boolean,
+    nowElapsedMs: Long,
+    lastDndTransitionElapsedMs: Long,
+    suppressWindowMs: Long = SystemEventManager.DND_SOUND_MODE_SUPPRESS_WINDOW_MS,
+): Boolean {
+    if (!dndAlertsEnabled) return false
+    if (lastDndTransitionElapsedMs < 0L) return false
+    val elapsed = nowElapsedMs - lastDndTransitionElapsedMs
+    return elapsed in 0..suppressWindowMs
+}
+
+internal fun isDndOffTitle(title: String): Boolean {
+    val trimmed = title.trim()
+    return trimmed.equals("Off", ignoreCase = true) || trimmed.endsWith(" Off", ignoreCase = true)
+}
+
+internal fun resolveDndStatus(
+    filter: Int,
+    activeMode: ActiveDndMode?,
+    previousModeName: String? = null,
+): DndStatus? {
+    val base = classifyDndFilter(filter) ?: return null
+    if (!base.isActive) {
+        val prev = previousModeName?.trim()?.takeIf { it.isNotEmpty() }
+        return if (prev != null) {
+            DndStatus(
+                isActive = false,
+                title = "$prev Off",
+                subtitle = base.subtitle,
+            )
+        } else {
+            base
+        }
+    }
+    if (activeMode == null) return base
+    val filterSummary = when (filter) {
+        NotificationManager.INTERRUPTION_FILTER_ALARMS -> "Alarms only"
+        NotificationManager.INTERRUPTION_FILTER_NONE -> "Total silence"
+        else -> "Priority only"
+    }
+    val modeName = activeMode.name.trim()
+    val triggerSummary = activeMode.triggerSummary?.trim()?.takeIf { it.isNotEmpty() }
+    if (modeName.isEmpty()) {
+        val subtitle = if (triggerSummary != null) "$triggerSummary • $filterSummary" else base.subtitle
+        return DndStatus(
+            isActive = true,
+            title = base.title,
+            subtitle = subtitle,
+        )
+    }
+    val subtitle = when {
+        activeMode.extraActiveModeCount > 0 && triggerSummary != null ->
+            "$triggerSummary • +${activeMode.extraActiveModeCount} more"
+        activeMode.extraActiveModeCount > 0 ->
+            "$filterSummary • +${activeMode.extraActiveModeCount} more"
+        triggerSummary != null ->
+            "$triggerSummary • $filterSummary"
+        else ->
+            "Do Not Disturb • $filterSummary"
+    }
+    return DndStatus(
+        isActive = true,
+        title = modeName,
+        subtitle = subtitle,
+    )
+}
+
 internal fun classifySoundMode(ringerMode: Int): Pair<String, String> = when (ringerMode) {
     AudioManager.RINGER_MODE_SILENT -> "Silent Mode" to "Calls and alerts muted"
     AudioManager.RINGER_MODE_VIBRATE -> "Vibrate Mode" to "Calls and alerts will vibrate"
     else -> "Ring Mode" to "Calls and alerts will ring"
+}
+
+internal fun isSystemStatusInactiveTitle(title: String): Boolean {
+    val trimmed = title.trim()
+    return trimmed.endsWith(" Off", ignoreCase = true) ||
+        trimmed.endsWith(" Disconnected", ignoreCase = true) ||
+        trimmed.endsWith(" Removed", ignoreCase = true)
+}
+
+internal fun classifyHotspotState(wifiApState: Int): Boolean? = when (wifiApState) {
+    13 -> true   // WifiManager.WIFI_AP_STATE_ENABLED
+    11 -> false  // WifiManager.WIFI_AP_STATE_DISABLED
+    else -> null
+}
+
+internal fun classifyUsbTransferMode(
+    connected: Boolean,
+    mtp: Boolean,
+    ptp: Boolean,
+    rndis: Boolean,
+    midi: Boolean,
+    accessory: Boolean,
+): Pair<String, String>? {
+    if (!connected) return null
+    return when {
+        rndis -> "USB Tethering" to "Sharing mobile data"
+        mtp -> "USB File Transfer" to "MTP connected"
+        ptp -> "USB Photo Transfer" to "PTP connected"
+        midi -> "USB MIDI" to "MIDI device active"
+        accessory -> "USB Accessory" to "Connected"
+        else -> null
+    }
+}
+
+internal fun classifyThermalWarning(thermalStatus: Int): Pair<String, String>? = when {
+    thermalStatus >= 5 -> "Thermal Emergency" to "Let device cool down"
+    thermalStatus == 4 -> "Device Overheating" to "Cooling down to protect hardware"
+    thermalStatus == 3 -> "Device Warm" to "Performance may be reduced"
+    else -> null
+}
+
+internal fun isExternalOrMirrorDisplay(
+    displayId: Int,
+    flags: Int,
+    state: Int,
+): Boolean {
+    if (displayId == Display.DEFAULT_DISPLAY) return false
+    if (state == Display.STATE_OFF) return false
+    val isPresentation = (flags and Display.FLAG_PRESENTATION) != 0
+    val isPrivate = (flags and Display.FLAG_PRIVATE) != 0
+    return isPresentation || !isPrivate
 }

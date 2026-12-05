@@ -1,7 +1,6 @@
 package ca.saboor.larpdot.service
 
 import ca.saboor.larpdot.notification.NotificationActivityInfo
-import ca.saboor.larpdot.notification.NotificationActivityKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,21 +18,8 @@ data class IslandAnnouncement(
     val subtitle: String,
 )
 
-internal fun liveUpdateAnnouncementSignature(info: NotificationActivityInfo): String =
-    "${info.title.trim()}|${info.text.orEmpty().trim()}|${info.shortCriticalText.orEmpty().trim()}"
-
 internal fun customNotificationAnnouncementSignature(item: CustomNotification): String =
     "${item.title.trim()}|${item.text.trim()}"
-
-internal fun shouldAnnounceUpdate(
-    previousSignature: String?,
-    newSignature: String,
-    allowAnnouncement: Boolean,
-): Boolean {
-    if (!allowAnnouncement) return false
-    if (newSignature.replace("|", "").isBlank()) return false
-    return previousSignature != newSignature
-}
 
 internal fun buildActivityAnnouncement(info: NotificationActivityInfo): IslandAnnouncement? {
     val title = info.title.trim().ifBlank { info.appName.trim() }
@@ -55,11 +41,6 @@ internal fun buildActivityAnnouncement(info: NotificationActivityInfo): IslandAn
     return IslandAnnouncement(key = info.key, title = title, subtitle = subtitle)
 }
 
-internal fun buildLiveUpdateAnnouncement(info: NotificationActivityInfo): IslandAnnouncement? {
-    if (info.kind != NotificationActivityKind.LIVE_UPDATE) return null
-    return buildActivityAnnouncement(info)
-}
-
 internal fun buildCustomNotificationAnnouncement(item: CustomNotification): IslandAnnouncement? {
     val title = item.title.trim()
     val rawText = item.text.trim()
@@ -78,26 +59,46 @@ internal object IslandAnnouncementState {
     const val DEFAULT_DURATION_MS = 3_600L
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private val lock = Any()
 
-    private val liveUpdateSignatures = mutableMapOf<String, String>()
-    private val customNotificationSignatures = mutableMapOf<String, String>()
+    private class AnnouncementChannel {
+        private val _state = MutableStateFlow<IslandAnnouncement?>(null)
+        val state: StateFlow<IslandAnnouncement?> = _state.asStateFlow()
+        private var timerJob: Job? = null
 
-    private val _liveUpdateAnnouncement = MutableStateFlow<IslandAnnouncement?>(null)
-    val liveUpdateAnnouncement: StateFlow<IslandAnnouncement?> = _liveUpdateAnnouncement.asStateFlow()
+        fun trigger(announcement: IslandAnnouncement, durationMs: Long) {
+            timerJob?.cancel()
+            _state.value = announcement
+            timerJob = scope.launch {
+                delay(durationMs)
+                if (_state.value == announcement) {
+                    _state.value = null
+                }
+            }
+        }
 
-    private val _customNotificationAnnouncement = MutableStateFlow<IslandAnnouncement?>(null)
-    val customNotificationAnnouncement: StateFlow<IslandAnnouncement?> = _customNotificationAnnouncement.asStateFlow()
+        fun removeKey(key: String) {
+            if (_state.value?.key == key) dismiss()
+        }
 
-    private var liveUpdateTimerJob: Job? = null
-    private var customTimerJob: Job? = null
+        fun dismiss() {
+            timerJob?.cancel()
+            timerJob = null
+            _state.value = null
+        }
+    }
+
+    private val liveUpdateChannel = AnnouncementChannel()
+    private val customChannel = AnnouncementChannel()
+
+    val liveUpdateAnnouncement: StateFlow<IslandAnnouncement?> = liveUpdateChannel.state
+    val customNotificationAnnouncement: StateFlow<IslandAnnouncement?> = customChannel.state
 
     fun announceActivity(
         info: NotificationActivityInfo,
         durationMs: Long = DEFAULT_DURATION_MS,
     ) {
         val announcement = buildActivityAnnouncement(info) ?: return
-        triggerLiveUpdateAnnouncement(announcement, durationMs)
+        liveUpdateChannel.trigger(announcement, durationMs)
     }
 
     fun announceCustomNotification(
@@ -105,103 +106,23 @@ internal object IslandAnnouncementState {
         durationMs: Long = DEFAULT_DURATION_MS,
     ) {
         val announcement = buildCustomNotificationAnnouncement(item) ?: return
-        triggerCustomAnnouncement(announcement, durationMs)
+        customChannel.trigger(announcement, durationMs)
     }
 
-    fun onLiveUpdatePosted(
-        info: NotificationActivityInfo,
-        allowAnnouncement: Boolean,
-        durationMs: Long = DEFAULT_DURATION_MS,
-    ) {
-        if (info.kind != NotificationActivityKind.LIVE_UPDATE) {
-            onLiveUpdateRemoved(info.key)
-            return
-        }
-        val signature = liveUpdateAnnouncementSignature(info)
-        val shouldAnnounce = synchronized(lock) {
-            val previous = liveUpdateSignatures.put(info.key, signature)
-            shouldAnnounceUpdate(previous, signature, allowAnnouncement)
-        }
-        if (!shouldAnnounce) return
-        val announcement = buildLiveUpdateAnnouncement(info) ?: return
-        triggerLiveUpdateAnnouncement(announcement, durationMs)
-    }
+    fun onLiveUpdateRemoved(key: String) = liveUpdateChannel.removeKey(key)
 
-    fun onLiveUpdateRemoved(key: String) {
-        synchronized(lock) { liveUpdateSignatures.remove(key) }
-        if (_liveUpdateAnnouncement.value?.key == key) {
-            dismissLiveUpdate()
-        }
-    }
+    fun clearLiveUpdates() = liveUpdateChannel.dismiss()
 
-    fun clearLiveUpdates() {
-        synchronized(lock) { liveUpdateSignatures.clear() }
-        dismissLiveUpdate()
-    }
+    fun onCustomNotificationRemoved(key: String) = customChannel.removeKey(key)
 
-    fun onCustomNotificationPosted(
-        item: CustomNotification,
-        allowAnnouncement: Boolean,
-        durationMs: Long = DEFAULT_DURATION_MS,
-    ) {
-        val signature = customNotificationAnnouncementSignature(item)
-        val shouldAnnounce = synchronized(lock) {
-            val previous = customNotificationSignatures.put(item.key, signature)
-            shouldAnnounceUpdate(previous, signature, allowAnnouncement)
-        }
-        if (!shouldAnnounce) return
-        val announcement = buildCustomNotificationAnnouncement(item) ?: return
-        triggerCustomAnnouncement(announcement, durationMs)
-    }
+    fun clearCustomNotifications() = customChannel.dismiss()
 
-    fun onCustomNotificationRemoved(key: String) {
-        synchronized(lock) { customNotificationSignatures.remove(key) }
-        if (_customNotificationAnnouncement.value?.key == key) {
-            dismissCustomNotification()
-        }
-    }
+    fun dismissLiveUpdate() = liveUpdateChannel.dismiss()
 
-    fun clearCustomNotifications() {
-        synchronized(lock) { customNotificationSignatures.clear() }
-        dismissCustomNotification()
-    }
-
-    private fun triggerLiveUpdateAnnouncement(announcement: IslandAnnouncement, durationMs: Long) {
-        liveUpdateTimerJob?.cancel()
-        _liveUpdateAnnouncement.value = announcement
-        liveUpdateTimerJob = scope.launch {
-            delay(durationMs)
-            if (_liveUpdateAnnouncement.value == announcement) {
-                _liveUpdateAnnouncement.value = null
-            }
-        }
-    }
-
-    private fun triggerCustomAnnouncement(announcement: IslandAnnouncement, durationMs: Long) {
-        customTimerJob?.cancel()
-        _customNotificationAnnouncement.value = announcement
-        customTimerJob = scope.launch {
-            delay(durationMs)
-            if (_customNotificationAnnouncement.value == announcement) {
-                _customNotificationAnnouncement.value = null
-            }
-        }
-    }
-
-    fun dismissLiveUpdate() {
-        liveUpdateTimerJob?.cancel()
-        liveUpdateTimerJob = null
-        _liveUpdateAnnouncement.value = null
-    }
-
-    fun dismissCustomNotification() {
-        customTimerJob?.cancel()
-        customTimerJob = null
-        _customNotificationAnnouncement.value = null
-    }
+    fun dismissCustomNotification() = customChannel.dismiss()
 
     fun dismissAll() {
-        dismissLiveUpdate()
-        dismissCustomNotification()
+        liveUpdateChannel.dismiss()
+        customChannel.dismiss()
     }
 }

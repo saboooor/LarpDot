@@ -1,0 +1,55 @@
+import type { Signal } from '@qwik.dev/core';
+import type { CatalogPreset } from './db';
+import { recordPresetCopy } from './presetActions';
+import { formatShareJson } from './presets';
+import { pushToast, type ToastItem } from './toast';
+
+export async function copyPresetShareCode(
+  preset: Pick<CatalogPreset, 'id' | 'shareCode'>,
+  options: {
+    toasts: Signal<ToastItem[]>;
+    copied: Signal<boolean>;
+    copyCount: Signal<number>;
+    successDescription: string;
+    errorTitle: string;
+    errorDescription: string;
+    resetDelayMs?: number;
+  }
+): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(preset.shareCode);
+    options.copied.value = true;
+    pushToast(options.toasts, {
+      title: 'Share code copied',
+      description: options.successDescription,
+      tone: 'success',
+    });
+    const updated = await recordPresetCopy(preset.id);
+    if (typeof updated === 'number') options.copyCount.value = updated;
+    window.setTimeout(() => {
+      options.copied.value = false;
+    }, options.resetDelayMs ?? 2000);
+  } catch {
+    pushToast(options.toasts, {
+      title: options.errorTitle,
+      description: options.errorDescription,
+      tone: 'error',
+    });
+  }
+}
+
+export async function downloadPresetJson(
+  preset: Pick<CatalogPreset, 'id' | 'slug' | 'payload'>,
+  copyCount: Signal<number>
+): Promise<void> {
+  const json = formatShareJson(preset.payload);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${preset.slug}.larpdot.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  const updated = await recordPresetCopy(preset.id);
+  if (typeof updated === 'number') copyCount.value = updated;
+}

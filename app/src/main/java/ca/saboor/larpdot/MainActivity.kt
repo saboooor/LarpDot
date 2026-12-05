@@ -7,11 +7,18 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.ui.theme.LarpDotTheme
 
 class MainActivity : ComponentActivity() {
-    @Deprecated("Handles app widget setup results from AppWidgetHost")
+    private val bindWidgetLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        CustomIslandWidgets.onBindResult(this, result.resultCode, result.data)
+    }
+
+    @Deprecated("Handles app widget configure results delivered by AppWidgetHost.startAppWidgetConfigureActivityForResult")
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (!CustomIslandWidgets.onActivityResult(this, requestCode, resultCode, data)) {
@@ -21,6 +28,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CustomIslandWidgets.registerBindLauncher(this, bindWidgetLauncher)
         enableEdgeToEdge()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -35,5 +43,10 @@ class MainActivity : ComponentActivity() {
                 LarpDotApp()
             }
         }
+    }
+
+    override fun onDestroy() {
+        CustomIslandWidgets.unregisterBindLauncher(this)
+        super.onDestroy()
     }
 }

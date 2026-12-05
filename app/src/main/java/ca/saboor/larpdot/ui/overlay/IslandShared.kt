@@ -1,12 +1,9 @@
 package ca.saboor.larpdot.ui.overlay
 
 import android.graphics.RenderEffect
-import android.graphics.Typeface
-import android.text.TextPaint
 import ca.saboor.larpdot.service.OverlayPreferences
 import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,10 +12,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -26,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -35,9 +31,76 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.intellij.lang.annotations.Language
+
+internal fun Outline.toPath(target: Path = Path()): Path = when (this) {
+    is Outline.Generic -> path
+    is Outline.Rounded -> target.apply {
+        rewind()
+        addRoundRect(roundRect)
+    }
+    is Outline.Rectangle -> target.apply {
+        rewind()
+        addRect(rect)
+    }
+}
+
+internal fun PathMeasure.extractWrappedSegment(
+    startDistance: Float,
+    segmentLength: Float,
+    clockwise: Boolean = true,
+    destination: Path,
+) {
+    val totalLength = length
+    destination.rewind()
+    if (totalLength <= 0f || segmentLength <= 0f) return
+    if (clockwise) {
+        val endDistance = startDistance + segmentLength
+        getSegment(
+            startDistance,
+            endDistance.coerceAtMost(totalLength),
+            destination,
+            startWithMoveTo = true,
+        )
+        if (endDistance > totalLength) {
+            getSegment(
+                0f,
+                endDistance - totalLength,
+                destination,
+                startWithMoveTo = false,
+            )
+        }
+    } else {
+        val rawStart = startDistance - segmentLength
+        if (rawStart >= 0f) {
+            getSegment(
+                rawStart,
+                startDistance,
+                destination,
+                startWithMoveTo = true,
+            )
+        } else {
+            getSegment(
+                totalLength + rawStart,
+                totalLength,
+                destination,
+                startWithMoveTo = true,
+            )
+            if (startDistance > 0f) {
+                getSegment(
+                    0f,
+                    startDistance,
+                    destination,
+                    startWithMoveTo = false,
+                )
+            }
+        }
+    }
+}
 
 internal fun HapticFeedback.performIslandHaptic(type: HapticFeedbackType) {
     if (OverlayPreferences.hapticsEnabledFlow.value) {
@@ -45,22 +108,42 @@ internal fun HapticFeedback.performIslandHaptic(type: HapticFeedbackType) {
     }
 }
 
-internal fun islandOutlineColor(visibility: Float, enabled: Boolean = true): Color =
-    if (!enabled) Color.Transparent else Color.White.copy(alpha = (48f / 255f) * visibility.coerceIn(0f, 1f))
+internal fun islandOutlineColor(visibility: Float, enabled: Boolean = true, color: Color = Color.White): Color =
+    if (!enabled) Color.Transparent else color.copy(alpha = (48f / 255f) * visibility.coerceIn(0f, 1f))
 
 internal fun Modifier.islandOutline(
     shape: Shape,
     cornerRadius: Dp,
     visibility: Float = 1f,
     enabled: Boolean = true,
+    color: Color = Color.White,
 ): Modifier = if (!enabled) {
     this
 } else {
     islandFluidProgressBorder(
-        progressFraction = 0f,
+        progressFraction = null,
         cornerRadius = cornerRadius,
         shape = shape,
-        trackColor = islandOutlineColor(visibility),
+        trackColor = { islandOutlineColor(visibility, color = color) },
+        progressColor = { Color.Transparent },
+    )
+}
+
+internal fun Modifier.islandOutline(
+    shape: Shape,
+    cornerRadius: Dp,
+    visibilityProvider: () -> Float,
+    enabled: Boolean = true,
+    color: Color = Color.White,
+): Modifier = if (!enabled) {
+    this
+} else {
+    islandFluidProgressBorder(
+        progressFraction = null,
+        cornerRadius = cornerRadius,
+        shape = shape,
+        trackColor = { islandOutlineColor(visibilityProvider(), color = color) },
+        progressColor = { Color.Transparent },
     )
 }
 
@@ -83,10 +166,47 @@ internal data class CompactAnnouncementText(
     val title: String,
     val subtitle: String,
     val titleOnRight: Boolean = false,
+    val titleRange: IntRange? = null,
+    val subtitleRange: IntRange? = null,
 ) {
-    val leadingText get() = if (titleOnRight) subtitle else title
-    val trailingText get() = if (titleOnRight) title else subtitle
+    val effectiveTitleOnRight: Boolean
+        get() = when {
+            title.isNotBlank() && subtitle.isBlank() -> true
+            title.isBlank() && subtitle.isNotBlank() -> false
+            else -> titleOnRight
+        }
+    val leadingText get() = if (effectiveTitleOnRight) subtitle else title
+    val trailingText get() = if (effectiveTitleOnRight) title else subtitle
+    val leadingRange: IntRange? get() = if (effectiveTitleOnRight) subtitleRange else titleRange
+    val trailingRange: IntRange? get() = if (effectiveTitleOnRight) titleRange else subtitleRange
+    fun leadingColor(accent: Color): Color = if (effectiveTitleOnRight) accent.copy(alpha = 0.95f) else Color.White
+    fun trailingColor(accent: Color): Color = if (effectiveTitleOnRight) Color.White else accent.copy(alpha = 0.95f)
     val label get() = listOf(leadingText, trailingText).filter(String::isNotBlank).joinToString(" · ")
+}
+
+internal fun AnnotatedString.Builder.appendAnnouncementSide(
+    announcement: CompactAnnouncementText,
+    leading: Boolean,
+    accent: Color,
+    reveal: Float,
+) {
+    val isTitle = leading != announcement.effectiveTitleOnRight
+    val text = if (isTitle) announcement.title else announcement.subtitle
+    if (text.isEmpty()) return
+    val color = if (isTitle) Color.White else accent.copy(alpha = 0.95f)
+    val start = length
+    append(text)
+    addStyle(SpanStyle(color = color), start, length)
+    val range = (if (isTitle) announcement.titleRange else announcement.subtitleRange) ?: return
+    val prefixLength = text.codePointCount(0, range.first)
+    val suffixStart = range.last + 1
+    val suffixLength = text.codePointCount(suffixStart, text.length)
+    val fraction = reveal.coerceIn(0f, 1f)
+    val visibleStart = text.offsetByCodePoints(range.first, -(prefixLength * fraction).toInt())
+    val visibleEnd = text.offsetByCodePoints(suffixStart, (suffixLength * fraction).toInt())
+    val hidden = SpanStyle(color = Color.Transparent)
+    if (visibleStart > 0) addStyle(hidden, start, start + visibleStart)
+    if (visibleEnd < text.length) addStyle(hidden, start + visibleEnd, length)
 }
 
 data class CompactMediaWings(val leadingDp: Float, val trailingDp: Float) {
@@ -211,14 +331,16 @@ internal fun rememberLiveMediaPositionMs(
     mediaInfo: MediaTrackInfo,
     useLiveStream: Boolean = true,
 ): State<Long> {
+    val live = useLiveStream && mediaInfo.hasMedia
     val position = remember { mutableLongStateOf(mediaInfo.positionMs) }
-    LaunchedEffect(mediaInfo.title, mediaInfo.artist, mediaInfo.playerPackageName, useLiveStream, mediaInfo.positionMs) {
-        if (useLiveStream && mediaInfo.hasMedia) {
+    LaunchedEffect(mediaInfo.title, mediaInfo.artist, mediaInfo.playerPackageName, live) {
+        if (live) {
             position.longValue = MediaPlaybackState.positionMs.value
             MediaPlaybackState.positionMs.collect { pos -> position.longValue = pos }
-        } else {
-            position.longValue = mediaInfo.positionMs
         }
+    }
+    LaunchedEffect(live, mediaInfo.positionMs) {
+        if (!live) position.longValue = mediaInfo.positionMs
     }
     return position
 }
@@ -249,7 +371,7 @@ fun Modifier.islandFluidProgressBorder(
  * strictly in the draw phase, avoiding per-frame path allocations and parent recompositions.
  */
 fun Modifier.islandFluidProgressBorder(
-    progressFraction: () -> Float,
+    progressFraction: (() -> Float)?,
     cornerRadius: Dp,
     shape: Shape,
     strokeWidth: Dp = 0.75.dp,
@@ -268,12 +390,13 @@ fun Modifier.islandFluidProgressBorder(
     val outline = if (validBounds) shape.createOutline(expandedSize, layoutDirection, this) else null
     val roundedTrackPath = (outline as? Outline.Rounded)?.let { Path().apply { addRoundRect(it.roundRect) } }
     val trackStroke = Stroke(width = strokePx)
-    val progressStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-    val progressSegment = Path()
-    val pathMeasure = PathMeasure()
+    val hasProgress = progressFraction != null
+    val progressStroke = if (hasProgress) Stroke(width = strokePx, cap = StrokeCap.Round) else null
+    val progressSegment = if (hasProgress) Path() else null
+    val pathMeasure = if (hasProgress) PathMeasure() else null
     var startDistance = 0f
 
-    if (validBounds && outline != null) {
+    if (hasProgress && validBounds && outline != null && pathMeasure != null) {
         if (outline is Outline.Generic) {
             pathMeasure.setPath(outline.path, forceClosed = false)
             val squircleRadius = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
@@ -323,10 +446,10 @@ fun Modifier.islandFluidProgressBorder(
         if (!validBounds || outline == null) return@onDrawWithContent
 
         val currentTrackColor = trackColor()
-        val currentProgressColor = progressColor()
-        val currentFraction = progressFraction().coerceIn(0f, 1f)
+        val currentProgressColor = if (hasProgress) progressColor() else Color.Transparent
+        val currentFraction = progressFraction?.invoke()?.coerceIn(0f, 1f) ?: 0f
         val drawTrack = currentTrackColor.alpha > 0.001f
-        val drawProgress = currentFraction > 0.002f && currentProgressColor.alpha > 0.001f
+        val drawProgress = hasProgress && currentFraction > 0.002f && currentProgressColor.alpha > 0.001f
         if (!drawTrack && !drawProgress) return@onDrawWithContent
 
         inset(-halfStroke) {
@@ -355,24 +478,13 @@ fun Modifier.islandFluidProgressBorder(
             }
 
             // 2. Sweeping active progress arc
-            if (drawProgress && pathMeasure.length > 0f) {
-                progressSegment.rewind()
-                val progressDistance = pathMeasure.length * currentFraction
-                val endDistance = startDistance + progressDistance
-                pathMeasure.getSegment(
-                    startDistance,
-                    endDistance.coerceAtMost(pathMeasure.length),
-                    progressSegment,
-                    startWithMoveTo = true,
+            if (drawProgress && pathMeasure != null && progressSegment != null && progressStroke != null && pathMeasure.length > 0f) {
+                pathMeasure.extractWrappedSegment(
+                    startDistance = startDistance,
+                    segmentLength = pathMeasure.length * currentFraction,
+                    clockwise = true,
+                    destination = progressSegment,
                 )
-                if (endDistance > pathMeasure.length) {
-                    pathMeasure.getSegment(
-                        0f,
-                        endDistance - pathMeasure.length,
-                        progressSegment,
-                        startWithMoveTo = false,
-                    )
-                }
                 drawPath(
                     path = progressSegment,
                     color = currentProgressColor,
@@ -536,6 +648,7 @@ internal const val ORGANIC_SCOOP_FADE_SHADER = """
     uniform float uScoopDepth;
     uniform float uFadeWidth;
     uniform float uHalfWidth;
+    uniform float uCurveExp;
 
     float scoopY(float x) {
         float dist = abs(x - uDotCenter.x);
@@ -564,11 +677,23 @@ internal const val ORGANIC_SCOOP_FADE_SHADER = """
             return half4(0.0, 0.0, 0.0, 0.0);
         }
         
-        float alpha = smoothstep(uFadeWidth, 0.0, diff);
+        float alpha = pow(max(smoothstep(uFadeWidth, 0.0, diff), 0.0), uCurveExp);
         return half4(0.0, 0.0, 0.0, alpha);
     }
 
 """
+
+private class ProgressiveBlurCache {
+    var width = Float.NaN
+    var height = Float.NaN
+    var direction = -1
+    var maxBlurPx = Float.NaN
+    var startFraction = Float.NaN
+    var topSeamPx = Float.NaN
+    var rightSeamPx = Float.NaN
+    var dotRadiusPx = Float.NaN
+    var effect: ComposeRenderEffect? = null
+}
 
 @Composable
 internal fun Modifier.progressiveBlur(
@@ -584,17 +709,38 @@ internal fun Modifier.progressiveBlur(
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val shader = remember { RuntimeShader(PROGRESSIVE_BLUR_SHADER) }
+        val cache = remember { ProgressiveBlurCache() }
         return this.graphicsLayer {
             if (size.width > 0f && size.height > 0f) {
-                shader.setFloatUniform("size", size.width, size.height)
-                shader.setFloatUniform("direction", direction.toFloat())
-                shader.setFloatUniform("maxBlur", maxBlurPx)
-                shader.setFloatUniform("startFraction", startFraction)
-                shader.setFloatUniform("uTopSeam", topSeamPx)
-                shader.setFloatUniform("uRightSeam", rightSeamPx)
-                shader.setFloatUniform("uDotRadius", dotRadiusPx)
-                renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "composable")
-                    .asComposeRenderEffect()
+                if (cache.effect == null ||
+                    cache.width != size.width ||
+                    cache.height != size.height ||
+                    cache.direction != direction ||
+                    cache.maxBlurPx != maxBlurPx ||
+                    cache.startFraction != startFraction ||
+                    cache.topSeamPx != topSeamPx ||
+                    cache.rightSeamPx != rightSeamPx ||
+                    cache.dotRadiusPx != dotRadiusPx
+                ) {
+                    shader.setFloatUniform("size", size.width, size.height)
+                    shader.setFloatUniform("direction", direction.toFloat())
+                    shader.setFloatUniform("maxBlur", maxBlurPx)
+                    shader.setFloatUniform("startFraction", startFraction)
+                    shader.setFloatUniform("uTopSeam", topSeamPx)
+                    shader.setFloatUniform("uRightSeam", rightSeamPx)
+                    shader.setFloatUniform("uDotRadius", dotRadiusPx)
+                    cache.width = size.width
+                    cache.height = size.height
+                    cache.direction = direction
+                    cache.maxBlurPx = maxBlurPx
+                    cache.startFraction = startFraction
+                    cache.topSeamPx = topSeamPx
+                    cache.rightSeamPx = rightSeamPx
+                    cache.dotRadiusPx = dotRadiusPx
+                    cache.effect = RenderEffect.createRuntimeShaderEffect(shader, "composable")
+                        .asComposeRenderEffect()
+                }
+                renderEffect = cache.effect
             }
         }
     } else {
@@ -602,68 +748,30 @@ internal fun Modifier.progressiveBlur(
     }
 }
 
-
-/**
- * Calculates the dynamic horizontal expansion (in dp) for a song announcement.
- * When both title and artist texts are short, the island expands only as much as needed
- * to display them comfortably without excessive empty black space. When texts are longer,
- * it smoothly expands up to the standard 210dp cap.
- */
-fun calculateAnnouncementExtraDp(
-    title: String,
-    artist: String,
-    cutoutDiameterDp: Float,
-    albumArtStyle: OverlayPreferences.AlbumArtStyle,
-    density: Float,
-    showVisualizer: Boolean = false,
-    visualizerWidthDp: Float = 28f,
-): Float {
-    val safeDensity = if (density > 0f) density else 1f
-    val effectiveTitle = title.ifBlank { "Playing Track" }
-    val effectiveArtist = artist.ifBlank { "Media Player" }
-
-    val (titleWidthDp, artistWidthDp) = try {
-        val titleTypeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            Typeface.create(Typeface.DEFAULT, 700, false)
-        } else {
-            Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val titlePaint = TextPaint().apply {
-            textSize = 14.5f * safeDensity
-            typeface = titleTypeface
-        }
-        val tW = titlePaint.measureText(effectiveTitle) / safeDensity
-
-        val artistPaint = TextPaint().apply {
-            textSize = 14.5f * safeDensity
-            typeface = titleTypeface
-        }
-        val aW = artistPaint.measureText(effectiveArtist) / safeDensity
-        Pair(tW, aW)
-    } catch (_: Throwable) {
-        // Robust fallback for JVM unit tests where android.jar methods are stubbed
-        Pair(effectiveTitle.length * 7.4f, effectiveArtist.length * 6.8f)
+@android.annotation.SuppressLint("RtlHardcoded")
+internal fun createOverlayWindowParams(
+    width: Int,
+    height: Int,
+    windowType: Int,
+    flags: Int,
+    x: Int = 0,
+    y: Int = 0,
+): android.view.WindowManager.LayoutParams = android.view.WindowManager.LayoutParams(
+    width,
+    height,
+    windowType,
+    flags,
+    android.graphics.PixelFormat.TRANSLUCENT,
+).apply {
+    gravity = android.view.Gravity.TOP or android.view.Gravity.LEFT
+    this.x = x
+    this.y = y
+    windowAnimations = 0
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        fitInsetsTypes = 0
+        fitInsetsSides = 0
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     }
-
-    val leftNonTextDp = if (albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED) {
-        val nestedArtSizeDp = (cutoutDiameterDp - 8f).coerceIn(18f, 26f)
-        // start 3dp (outer) + nested art + spacing 3dp + end 2dp (inner) = 8dp + art
-        nestedArtSizeDp + 8f
-    } else {
-        // start 6dp (outer) + end 2dp (inner) = 8dp
-        8f
-    }
-
-    // Right wing: start 2dp (inner) + end 6dp (outer) = 8dp (+ visualizer width if visible)
-    val rightNonTextDp = 8f + if (showVisualizer) (visualizerWidthDp + 4f) else 0f
-
-    val leftNeededDp = leftNonTextDp + titleWidthDp
-    val rightNeededDp = rightNonTextDp + artistWidthDp
-
-    // Symmetrical wings around the physical cutout
-    val wingWidthDp = maxOf(leftNeededDp, rightNeededDp)
-    val calculatedExtraDp = wingWidthDp * 2f
-
-    // Ultra-compact: as tight as possible around the text, capped at 210dp
-    return calculatedExtraDp.coerceIn(24f, 210f)
 }

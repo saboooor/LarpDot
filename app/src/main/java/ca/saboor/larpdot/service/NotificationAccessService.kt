@@ -71,7 +71,17 @@ class NotificationAccessService : NotificationListenerService() {
 
         runCatching { activeNotifications }.onSuccess { notifications ->
             val ranking = runCatching { currentRanking }.getOrNull()
-            notifications?.forEach { updateNotificationActivities(it, allowAnnouncement = false, rankingMap = ranking) }
+            notifications?.forEach { sbn ->
+                updateNotificationActivities(sbn, allowAnnouncement = false, rankingMap = ranking)
+                val notif = sbn.notification
+                if (notif != null && isMediaNotification(notif) && !MediaPlaybackState.isPackageBlacklisted(sbn.packageName)) {
+                    MediaPlaybackState.updateNotificationContentIntent(
+                        packageName = sbn.packageName,
+                        sessionToken = extractMediaSessionToken(notif.extras),
+                        contentIntent = notif.contentIntent,
+                    )
+                }
+            }
             ShizukuLiveUpdateSuppressor.reconcileActiveNotifications(this, notifications)
         }.onFailure { Log.w(TAG, "Could not read active notifications", it) }
     }
@@ -93,6 +103,9 @@ class NotificationAccessService : NotificationListenerService() {
             )
         }.onFailure { CustomIslandNotifications.remove(sbn.key) }
         runCatching { ShizukuLiveUpdateSuppressor.onNotificationPosted(this, sbn) }
+        if (sbn.isOngoing && sbn.packageName in DndModeResolver.MODE_NOTIFICATION_PACKAGES) {
+            SystemEventManager.refreshActiveDoNotDisturbMode(this)
+        }
     }
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
@@ -110,81 +123,79 @@ class NotificationAccessService : NotificationListenerService() {
             val notif = sbn.notification ?: return
             val extras = notif.extras ?: return
             if (isMediaNotification(notif) && !MediaPlaybackState.isPackageBlacklisted(sbn.packageName)) {
-                val sessionToken = BundleCompat.getParcelable(
-                    extras, Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java,
-                )
-                val controller = sessionToken?.let { runCatching { MediaController(this, it) }.getOrNull() }
-                if (controller == null) {
-                    refreshMediaSessions()
-                } else if (!MediaPlaybackState.attachDirectController(controller)) {
-                    return
-                }
-
-                val extraMediaActions = notif.actions.orEmpty().mapNotNull { action ->
-                    val label = action.title?.toString()?.takeIf { it.isNotBlank() }
-                        ?: return@mapNotNull null
-                    val isExtraControl = listOf(
-                        "favorite", "favourite", "like", "thumb", "shuffle", "repeat", "heart",
-                    ).any { label.contains(it, ignoreCase = true) }
-                    if (isExtraControl && action.actionIntent != null && action.remoteInputs.isNullOrEmpty()) {
-                        label to action.actionIntent
-                    } else {
-                        null
-                    }
-                }
-                val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-                val artist = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-
-                var artwork: Bitmap? = BundleCompat.getParcelable(
-                    extras,
-                    Notification.EXTRA_PICTURE,
-                    Bitmap::class.java,
-                ) ?: BundleCompat.getParcelable(
-                    extras,
-                    Notification.EXTRA_LARGE_ICON_BIG,
-                    Bitmap::class.java,
-                )
-
-                if (artwork == null) {
-                    val largeIcon = notif.getLargeIcon()
-                    if (largeIcon != null) {
-                        runCatching {
-                            val drawable = largeIcon.loadDrawable(this)
-                            if (drawable is BitmapDrawable) {
-                                artwork = drawable.bitmap
-                            } else if (drawable != null && drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
-                                val bm = createBitmap(
-                                    drawable.intrinsicWidth.coerceAtMost(256),
-                                    drawable.intrinsicHeight.coerceAtMost(256),
-                                    Bitmap.Config.ARGB_8888
-                                )
-                                val canvas = Canvas(bm)
-                                drawable.setBounds(0, 0, canvas.width, canvas.height)
-                                drawable.draw(canvas)
-                                artwork = bm
-                            }
-                        }
-                    }
-                }
-
-                if (artwork != null || title != null) {
-                    val boundedArtwork = artwork?.let { capArtworkBitmap(it) }
-                    val resolvedAppName = try {
-                        packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
-                    } catch (_: Exception) {
-                        null
-                    }
-                    MediaPlaybackState.updateNotificationMetadata(
-                        title = title,
-                        artist = artist,
-                        artwork = boundedArtwork,
-                        packageName = sbn.packageName,
-                        appName = resolvedAppName,
-                    )
-                }
-                MediaPlaybackState.updateNotificationActions(sbn.packageName, extraMediaActions)
+                handleMediaNotification(sbn, notif, extras)
             }
         } catch (_: Exception) {}
+    }
+
+    private fun extractMediaSessionToken(extras: android.os.Bundle?): MediaSession.Token? =
+        extras?.let { BundleCompat.getParcelable(it, Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java) }
+
+    private fun handleMediaNotification(
+        sbn: StatusBarNotification,
+        notif: Notification,
+        extras: android.os.Bundle,
+    ) {
+        val sessionToken = extractMediaSessionToken(extras)
+        MediaPlaybackState.updateNotificationContentIntent(
+            packageName = sbn.packageName,
+            sessionToken = sessionToken,
+            contentIntent = notif.contentIntent,
+        )
+        val controller = sessionToken?.let { runCatching { MediaController(this, it) }.getOrNull() }
+        if (controller == null) {
+            refreshMediaSessions()
+        } else if (!MediaPlaybackState.attachDirectController(controller)) {
+            return
+        }
+
+        val extraMediaActions = notif.actions.orEmpty().mapNotNull { action ->
+            val label = action.title?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val isExtraControl = EXTRA_MEDIA_ACTION_KEYWORDS.any { label.contains(it, ignoreCase = true) }
+            if (isExtraControl && action.actionIntent != null && action.remoteInputs.isNullOrEmpty()) {
+                label to action.actionIntent
+            } else null
+        }
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val artist = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val artwork = extractMediaArtwork(notif, extras)
+
+        if (artwork != null || title != null) {
+            val boundedArtwork = artwork?.let { capArtworkBitmap(it) }
+            val resolvedAppName = NotificationActivityState.getOrLoadAppLabel(this, sbn.packageName)
+                .takeUnless { it == sbn.packageName }
+            MediaPlaybackState.updateNotificationMetadata(
+                title = title,
+                artist = artist,
+                artwork = boundedArtwork,
+                packageName = sbn.packageName,
+                appName = resolvedAppName,
+            )
+        }
+        MediaPlaybackState.updateNotificationActions(sbn.packageName, extraMediaActions)
+    }
+
+    private fun extractMediaArtwork(notif: Notification, extras: android.os.Bundle): Bitmap? {
+        val direct = BundleCompat.getParcelable(extras, Notification.EXTRA_PICTURE, Bitmap::class.java)
+            ?: BundleCompat.getParcelable(extras, Notification.EXTRA_LARGE_ICON_BIG, Bitmap::class.java)
+        if (direct != null) return direct
+        val largeIcon = notif.getLargeIcon() ?: return null
+        return runCatching {
+            val drawable = largeIcon.loadDrawable(this) ?: return@runCatching null
+            if (drawable is BitmapDrawable) {
+                drawable.bitmap
+            } else if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                val bm = createBitmap(
+                    drawable.intrinsicWidth.coerceAtMost(256),
+                    drawable.intrinsicHeight.coerceAtMost(256),
+                    Bitmap.Config.ARGB_8888,
+                )
+                val canvas = Canvas(bm)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                bm
+            } else null
+        }.getOrNull()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -232,6 +243,9 @@ class NotificationAccessService : NotificationListenerService() {
 
     companion object {
         private const val TAG = "NotificationAccess"
+        private val EXTRA_MEDIA_ACTION_KEYWORDS = listOf(
+            "favorite", "favourite", "like", "thumb", "shuffle", "repeat", "heart",
+        )
         private val _isListenerConnected = MutableStateFlow(false)
         val isListenerConnected: StateFlow<Boolean> = _isListenerConnected.asStateFlow()
 
@@ -246,6 +260,12 @@ class NotificationAccessService : NotificationListenerService() {
             }.onFailure {
                 Log.w(TAG, "Could not read active notifications for Live Update reconcile", it)
             }
+        }
+
+        fun activeNotificationsSnapshot(): List<StatusBarNotification> {
+            val service = activeService ?: return emptyList()
+            if (!_isListenerConnected.value) return emptyList()
+            return runCatching { service.activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
         }
 
         fun resolveNotificationChannel(key: String): NotificationChannel? {

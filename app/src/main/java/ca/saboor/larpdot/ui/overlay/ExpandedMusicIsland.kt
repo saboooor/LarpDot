@@ -15,7 +15,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +39,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,11 +47,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.ColorFilter
@@ -92,11 +93,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ca.saboor.larpdot.media.ArtworkColors
+import ca.saboor.larpdot.media.DominantColorExtractor
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaSessionAction
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.OverlayPreferences.MusicColorMode
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.AudioOutputButton
@@ -107,7 +112,9 @@ import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.visualizer.BpmChip
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -133,9 +140,8 @@ internal fun ExpandedIslandContent(
     showAlbumArt: Boolean = OverlayPreferences.showExpandedAlbumArtFlow.collectAsState().value,
     artworkAnchor: ArtworkAnchor? = null,
     visualizerAnchor: IslandElementAnchor? = null,
-    playerLayout: OverlayPreferences.ExpandedPlayerLayout = OverlayPreferences.expandedPlayerLayoutFlow.collectAsState().value,
     showProgressSquiggles: Boolean = OverlayPreferences.showProgressSquigglesFlow.collectAsState().value,
-    progressBarAccentColor: Boolean = OverlayPreferences.progressBarAccentColorFlow.collectAsState().value,
+    progressBarColorMode: MusicColorMode = OverlayPreferences.progressBarColorModeFlow.collectAsState().value,
     timestampPlacement: OverlayPreferences.ProgressTimestampPlacement = OverlayPreferences.progressTimestampPlacementFlow.collectAsState().value,
     playbackControlsStyle: OverlayPreferences.PlaybackControlsStyle = OverlayPreferences.playbackControlsStyleFlow.collectAsState().value,
     trackInfoStyle: OverlayPreferences.TrackInfoStyle = OverlayPreferences.trackInfoStyleFlow.collectAsState().value,
@@ -161,6 +167,8 @@ internal fun ExpandedIslandContent(
     onAudioOutputClick: (() -> Unit)? = null,
     onBpmChipClick: (() -> Unit)? = null,
     onAppActionsClick: (() -> Unit)? = null,
+    onPlaybackSpeedClick: (() -> Unit)? = null,
+    onUpNextClick: (() -> Unit)? = null,
     highlightAlbumArt: Boolean = false,
     highlightVisualizer: Boolean = false,
     highlightProgressBar: Boolean = false,
@@ -169,9 +177,15 @@ internal fun ExpandedIslandContent(
     highlightAudioOutput: Boolean = false,
     highlightBpmChip: Boolean = false,
     highlightAppActions: Boolean = false,
+    highlightPlaybackSpeed: Boolean = false,
+    highlightUpNext: Boolean = false,
     showHiddenElements: Boolean = false,
+    drawBackground: Boolean = true,
+    drawCameraCover: Boolean = true,
 ) {
     val context = LocalContext.current
+    val artworkPosition by OverlayPreferences.expandedArtworkPositionFlow.collectAsState()
+    val artworkAbove = artworkPosition == OverlayPreferences.ExpandedArtworkPosition.ABOVE
     val artworkShape = nestedAlbumArtShape(nestedShape, nestedRotation)
     val artworkGlow = rememberAlbumArtGlow(
         media = mediaInfo,
@@ -180,10 +194,14 @@ internal fun ExpandedIslandContent(
     )
     val density = LocalDensity.current
     val hapticFeedback = LocalHapticFeedback.current
-    val accentColor = if (mediaInfo.albumArt == null) MaterialTheme.colorScheme.primary else mediaInfo.dominantColor
+    val musicColors = musicArtworkColors(mediaInfo)
+    val accentColor = musicColors.primary
 
     val currentBpm by BpmDetector.currentBpm.collectAsState()
     val audioOutputStyle by OverlayPreferences.audioOutputStyleFlow.collectAsState()
+    val audioOutputPosition by OverlayPreferences.expandedAudioOutputPositionFlow.collectAsState()
+    val audioOutputBackground by OverlayPreferences.audioOutputBackgroundFlow.collectAsState()
+    val bpmChipBackground by OverlayPreferences.bpmChipBackgroundFlow.collectAsState()
     val quickSeekSeconds by OverlayPreferences.musicQuickSeekSecondsFlow.collectAsState()
     LaunchedEffect(mediaInfo.title, mediaInfo.artist) {
         if (mediaInfo.title.isNotBlank()) {
@@ -198,12 +216,12 @@ internal fun ExpandedIslandContent(
         enabled = bpmPulseEnabled,
     )
 
-    val albumArtPlaybackScale by animateFloatAsState(
+    val albumArtPlaybackScaleState = animateFloatAsState(
         targetValue = if (mediaInfo.isPlaying) 1f else 0.86f,
         animationSpec = LarpMotion.fade(260),
         label = "album_art_playback_scale",
     )
-    val albumArtPlaybackAlpha by animateFloatAsState(
+    val albumArtPlaybackAlphaState = animateFloatAsState(
         targetValue = if (mediaInfo.isPlaying) 1f else 0.55f,
         animationSpec = LarpMotion.fade(260),
         label = "album_art_playback_alpha",
@@ -312,23 +330,27 @@ internal fun ExpandedIslandContent(
                 detectTapGestures(onTap = { onCollapse() })
             }
     ) {
-        ExpandedMusicBackground(
-            albumArt = mediaInfo.albumArt,
-            albumArtStyle = albumArtStyle,
-            playerLayout = playerLayout,
-            backgroundOpacity = backgroundOpacity,
-            modifier = Modifier.matchParentSize().clip(backgroundShape),
-        )
+        if (drawBackground) {
+            ExpandedImageBackground(
+                bitmap = mediaInfo.albumArt,
+                style = albumArtStyle,
+                isVertical = artworkAbove,
+                backgroundOpacity = backgroundOpacity,
+                modifier = Modifier.matchParentSize().clip(backgroundShape),
+            )
+        }
 
-        CameraCover(
-            style = cameraCoverStyle,
-            centerX = cutoutCenterX,
-            centerY = cutoutCenterY,
-            diameter = cutoutDiameterDp,
-            modifier = Modifier.matchParentSize().clip(backgroundShape),
-        )
+        if (drawCameraCover) {
+            CameraCover(
+                style = cameraCoverStyle,
+                centerX = cutoutCenterX,
+                centerY = cutoutCenterY,
+                diameter = cutoutDiameterDp,
+                modifier = Modifier.matchParentSize().clip(backgroundShape),
+            )
+        }
 
-        if (showDominantGlow && (glowSides.left || glowSides.right || glowSides.bottom || glowSides.top)) {
+        if (drawBackground && showDominantGlow && (glowSides.left || glowSides.right || glowSides.bottom || glowSides.top)) {
             ExpandedDominantGlowLayer(
                 accentColor = accentColor,
                 glowSides = glowSides,
@@ -355,23 +377,28 @@ internal fun ExpandedIslandContent(
             topContentInset = topContentInset,
             cardWidth = cardWidth,
             cutoutStart = cutoutFromStart - expandedCutoutSpan / 2f,
+            cutoutSpan = expandedCutoutSpan,
             showAlbumArt = showAlbumArt,
             artworkAnchor = artworkAnchor,
             visualizerAnchor = visualizerAnchor,
             artworkGlow = artworkGlow,
             artworkShape = artworkShape,
-            albumArtPlaybackScale = albumArtPlaybackScale,
-            albumArtPlaybackAlpha = albumArtPlaybackAlpha,
+            albumArtPlaybackScaleState = albumArtPlaybackScaleState,
+            albumArtPlaybackAlphaState = albumArtPlaybackAlphaState,
             expandedArtProgressProvider = expandedArtProgressProvider,
             accentColor = accentColor,
+            musicColors = musicColors,
             currentBpm = currentBpm,
             audioOutputStyle = audioOutputStyle,
+            audioOutputPosition = audioOutputPosition,
+            audioOutputBackground = audioOutputBackground,
+            bpmChipBackground = bpmChipBackground,
             quickSeekStepMs = quickSeekSeconds.coerceIn(5, 60) * 1000L,
             trackInfoStyle = trackInfoStyle,
             elementVisibility = elementVisibility,
             waveformBandCount = waveformBandCount,
             playbackControlsStyle = playbackControlsStyle,
-            progressBarAccentColor = progressBarAccentColor,
+            progressBarColorMode = progressBarColorMode,
             timestampPlacement = timestampPlacement,
             showProgressSquiggles = showProgressSquiggles,
             activeFractionProvider = activeFractionProvider,
@@ -386,6 +413,8 @@ internal fun ExpandedIslandContent(
             onPlaybackControlsClick = onPlaybackControlsClick,
             onBpmChipClick = onBpmChipClick,
             onAppActionsClick = onAppActionsClick,
+            onPlaybackSpeedClick = onPlaybackSpeedClick,
+            onUpNextClick = onUpNextClick,
             highlightAlbumArt = highlightAlbumArt,
             highlightTrackInfo = highlightTrackInfo,
             highlightAudioOutput = highlightAudioOutput,
@@ -394,14 +423,12 @@ internal fun ExpandedIslandContent(
             highlightPlaybackControls = highlightPlaybackControls,
             highlightBpmChip = highlightBpmChip,
             highlightAppActions = highlightAppActions,
+            highlightPlaybackSpeed = highlightPlaybackSpeed,
+            highlightUpNext = highlightUpNext,
             showHiddenElements = showHiddenElements,
         )
 
-        when (playerLayout) {
-            OverlayPreferences.ExpandedPlayerLayout.ANDROID_MEDIA_CONTROLS -> ExpandedAndroidMediaLayout(layoutParams)
-            OverlayPreferences.ExpandedPlayerLayout.MATERIAL_3_EXPRESSIVE -> ExpandedMaterialExpressiveLayout(layoutParams)
-            OverlayPreferences.ExpandedPlayerLayout.IPHONE -> ExpandedClassicMediaLayout(layoutParams)
-        }
+        ExpandedPlayerLayout(layoutParams, artworkAbove)
     }
 }
 
@@ -424,23 +451,28 @@ private class ExpandedLayoutParams(
     val topContentInset: Dp,
     val cardWidth: Dp,
     val cutoutStart: Dp,
+    val cutoutSpan: Dp,
     val showAlbumArt: Boolean,
     val artworkAnchor: ArtworkAnchor?,
     val visualizerAnchor: IslandElementAnchor?,
     val artworkGlow: AlbumArtGlowState,
     val artworkShape: Shape,
-    val albumArtPlaybackScale: Float,
-    val albumArtPlaybackAlpha: Float,
+    val albumArtPlaybackScaleState: State<Float>,
+    val albumArtPlaybackAlphaState: State<Float>,
     val expandedArtProgressProvider: (() -> Float)?,
     val accentColor: Color,
+    val musicColors: ArtworkColors,
     val currentBpm: Float?,
     val audioOutputStyle: OverlayPreferences.AudioOutputStyle,
+    val audioOutputPosition: OverlayPreferences.ExpandedAudioOutputPosition,
+    val audioOutputBackground: Boolean,
+    val bpmChipBackground: Boolean,
     val quickSeekStepMs: Long,
     val trackInfoStyle: OverlayPreferences.TrackInfoStyle,
     val elementVisibility: OverlayPreferences.ExpandedElementVisibility,
     val waveformBandCount: Int,
     val playbackControlsStyle: OverlayPreferences.PlaybackControlsStyle,
-    val progressBarAccentColor: Boolean,
+    val progressBarColorMode: MusicColorMode,
     val timestampPlacement: OverlayPreferences.ProgressTimestampPlacement,
     val showProgressSquiggles: Boolean,
     val activeFractionProvider: () -> Float,
@@ -455,6 +487,8 @@ private class ExpandedLayoutParams(
     val onPlaybackControlsClick: (() -> Unit)?,
     val onBpmChipClick: (() -> Unit)?,
     val onAppActionsClick: (() -> Unit)?,
+    val onPlaybackSpeedClick: (() -> Unit)?,
+    val onUpNextClick: (() -> Unit)?,
     val highlightAlbumArt: Boolean,
     val highlightTrackInfo: Boolean,
     val highlightAudioOutput: Boolean,
@@ -463,6 +497,8 @@ private class ExpandedLayoutParams(
     val highlightPlaybackControls: Boolean,
     val highlightBpmChip: Boolean,
     val highlightAppActions: Boolean,
+    val highlightPlaybackSpeed: Boolean,
+    val highlightUpNext: Boolean,
     val showHiddenElements: Boolean,
 ) {
     val isArtworkHidden get() = !showAlbumArt
@@ -483,17 +519,34 @@ private class ExpandedLayoutParams(
             (visibleTrackInfoStyle.showAlbum && mediaInfo.displayAlbum.isNotBlank()))
     val showsAudioOutputChip get() = audioOutputStyle == OverlayPreferences.AudioOutputStyle.CHIP
     val showsAudioOutputButton get() = audioOutputStyle == OverlayPreferences.AudioOutputStyle.BUTTON
+    val audioOutputInTrackInfo get() = audioOutputPosition == OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_ARTIST
     val displayBpm: Float? get() = currentBpm ?: if (showHiddenElements) 120f else null
     val isBpmHidden get() = !elementVisibility.bpm
     val showsBpm get() = (elementVisibility.bpm || showHiddenElements) && displayBpm != null
-    val showsInlineBpm get() = (elementVisibility.trackInfo || showHiddenElements) && showsBpm
-    val showsTrackInfoWithBpm get() = showsTrackText || showsAudioOutputChip || showsInlineBpm
+    val showsInlineBpm get() = showsBpm
     val isVisualizerHidden get() = !elementVisibility.visualizer
     val showsVisualizer get() = elementVisibility.visualizer || showHiddenElements
     val isProgressHidden get() = !elementVisibility.progress
     val showsProgress get() = elementVisibility.progress || showHiddenElements
     val isMainControlsHidden get() = !elementVisibility.mainControls
     val showsMainControls get() = elementVisibility.mainControls || showHiddenElements
+    val isPreviousHidden get() = !elementVisibility.mainControls || !elementVisibility.skipPrevious
+    val showsPrevious get() = (elementVisibility.mainControls && elementVisibility.skipPrevious) || showHiddenElements
+    val isPlayPauseHidden get() = !elementVisibility.mainControls || !elementVisibility.playPause
+    val showsPlayPause get() = (elementVisibility.mainControls && elementVisibility.playPause) || showHiddenElements
+    val isNextHidden get() = !elementVisibility.mainControls || !elementVisibility.skipNext
+    val showsNext get() = (elementVisibility.mainControls && elementVisibility.skipNext) || showHiddenElements
+    val isPlaybackSpeedHidden get() = !elementVisibility.playbackSpeed
+    val showsPlaybackSpeed get() = if (showHiddenElements) true else (mediaInfo.canSetPlaybackSpeed && elementVisibility.playbackSpeed)
+    val displayUpNext: ca.saboor.larpdot.media.UpNextTrackInfo?
+        get() = mediaInfo.upNext ?: if (showHiddenElements) {
+            ca.saboor.larpdot.media.UpNextTrackInfo(
+                title = "Up Next Track",
+                artist = "Next Artist",
+            )
+        } else null
+    val isUpNextHidden get() = !elementVisibility.upNext
+    val showsUpNext get() = (elementVisibility.upNext || showHiddenElements) && displayUpNext != null
     val isAppActionsHidden get() = !elementVisibility.appActions
     private val realSessionActions get() = mediaInfo.sessionActions.filter { it.iconResourceId != 0 && it.iconPackageName != null }
     val sessionActions get() = if (elementVisibility.appActions || showHiddenElements) realSessionActions else emptyList()
@@ -506,23 +559,6 @@ private class ScrubCallbacks(
     val onDragEnd: (Float) -> Unit,
     val onDragCancel: () -> Unit,
 )
-
-@Composable
-private fun ExpandedMusicBackground(
-    albumArt: Bitmap?,
-    albumArtStyle: OverlayPreferences.ExpandedBackgroundStyle,
-    playerLayout: OverlayPreferences.ExpandedPlayerLayout,
-    backgroundOpacity: Float,
-    modifier: Modifier,
-) {
-    ExpandedImageBackground(
-        bitmap = albumArt,
-        style = albumArtStyle,
-        isVertical = playerLayout == OverlayPreferences.ExpandedPlayerLayout.MATERIAL_3_EXPRESSIVE,
-        backgroundOpacity = backgroundOpacity,
-        modifier = modifier,
-    )
-}
 
 @Composable
 internal fun ExpandedImageBackground(
@@ -587,33 +623,24 @@ internal fun ExpandedImageBackground(
 
                 if (isVertical) {
                     val alphaStops = if (isBlended) {
-                        arrayOf(
-                            0.00f to Color.Transparent,
-                            0.20f to Color.Transparent,
-                            0.50f to Color.White.copy(alpha = 0.45f),
-                            0.80f to Color.White.copy(alpha = 0.85f),
-                            1.00f to Color.White,
-                        )
+                        ExpandedVerticalBlendedAlphaStops
                     } else {
-                        arrayOf(
-                            0.00f to Color.Transparent,
-                            0.20f to Color.Transparent,
-                            0.50f to Color.White.copy(alpha = 0.30f),
-                            0.80f to Color.White.copy(alpha = 0.65f),
-                            1.00f to Color.White.copy(alpha = 0.70f),
-                        )
+                        ExpandedVerticalFadedAlphaStops
                     }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .drawWithContent {
-                                drawContent()
-                                if (isBlended) drawRect(Color.Black.copy(alpha = 0.35f))
-                                drawRect(
-                                    brush = Brush.verticalGradient(colorStops = alphaStops),
-                                    blendMode = BlendMode.DstIn,
-                                )
+                            .drawWithCache {
+                                val verticalFade = Brush.verticalGradient(colorStops = alphaStops)
+                                onDrawWithContent {
+                                    drawContent()
+                                    if (isBlended) drawRect(Color.Black.copy(alpha = 0.35f))
+                                    drawRect(
+                                        brush = verticalFade,
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
                             },
                     ) {
                         Canvas(
@@ -638,26 +665,23 @@ internal fun ExpandedImageBackground(
                     val totalArtWidth = if (isBlended) realArtHeight * 1.5f else realArtHeight
                     val topSeamPx = with(density) { topReflectionHeight.toPx() }
                     val realArtPx = with(density) { realArtHeight.toPx() }
-                    val fadeBrush = if (isBlended) {
-                        Brush.horizontalGradient(listOf(Color.White, Color.Transparent))
-                    } else {
-                        Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color.White.copy(alpha = 0.65f),
-                                1.00f to Color.Transparent,
-                            )
-                        )
-                    }
 
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
                             .width(totalArtWidth)
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .drawWithContent {
-                                drawContent()
-                                if (isBlended) drawRect(Color.Black.copy(alpha = 0.35f))
-                                drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+                            .drawWithCache {
+                                val fadeBrush = if (isBlended) {
+                                    Brush.horizontalGradient(ExpandedHorizontalBlendedColors)
+                                } else {
+                                    Brush.horizontalGradient(colorStops = ExpandedHorizontalFadedStops)
+                                }
+                                onDrawWithContent {
+                                    drawContent()
+                                    if (isBlended) drawRect(Color.Black.copy(alpha = 0.35f))
+                                    drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+                                }
                             },
                     ) {
                         Canvas(
@@ -793,7 +817,7 @@ private fun DrawScope.drawHorizontalAlbumWithReflections(
 }
 
 @Composable
-private fun ExpandedDominantGlowLayer(
+internal fun ExpandedDominantGlowLayer(
     accentColor: Color,
     glowSides: OverlayPreferences.ExpandedGlowSides,
     glowAlphaProvider: () -> Float,
@@ -824,6 +848,28 @@ private fun ExpandedDominantGlowLayer(
     )
 }
 
+private val ExpandedVerticalBlendedAlphaStops = arrayOf(
+    0.00f to Color.Transparent,
+    0.20f to Color.Transparent,
+    0.50f to Color.White.copy(alpha = 0.45f),
+    0.80f to Color.White.copy(alpha = 0.85f),
+    1.00f to Color.White,
+)
+private val ExpandedVerticalFadedAlphaStops = arrayOf(
+    0.00f to Color.Transparent,
+    0.20f to Color.Transparent,
+    0.50f to Color.White.copy(alpha = 0.30f),
+    0.80f to Color.White.copy(alpha = 0.65f),
+    1.00f to Color.White.copy(alpha = 0.70f),
+)
+private val ExpandedHorizontalBlendedColors = listOf(Color.White, Color.Transparent)
+private val ExpandedHorizontalFadedStops = arrayOf(
+    0.00f to Color.White.copy(alpha = 0.65f),
+    1.00f to Color.Transparent,
+)
+private val ExpandedHighlightShape8 = RoundedCornerShape(8.dp)
+private val ExpandedHighlightShape10 = RoundedCornerShape(10.dp)
+
 @Composable
 private fun ExpandedMusicHeader(
     p: ExpandedLayoutParams,
@@ -838,24 +884,29 @@ private fun ExpandedMusicHeader(
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val trackStyle = p.visibleTrackInfoStyle
-    fun textWidth(text: String, style: TextStyle): Dp = with(density) {
-        textMeasurer.measure(
-            text,
-            style,
-            maxLines = 1,
-            softWrap = false,
-        ).size.width.toDp()
-    }
+    val albumTextStyle = MaterialTheme.typography.bodySmall
+    val titleText = p.mediaInfo.title.ifEmpty { "No Media Playing" }
     val artist = p.mediaInfo.artist.takeIf { trackStyle.showArtist && it.isNotBlank() }
     val album = p.mediaInfo.displayAlbum.takeIf { trackStyle.showAlbum && it.isNotBlank() }
     val inlineAlbum = trackStyle.albumBesideArtist && artist != null && album != null
-    val bpmWidth = if (showsInlineBpm) 64.dp else 0.dp
-    val desiredTrackWidth = if (p.showsVisualizer) maxOf(
-        if (trackStyle.showTitle) textWidth(p.mediaInfo.title.ifEmpty { "No Media Playing" }, titleStyle) else 0.dp,
-        (if (artist != null) textWidth(if (inlineAlbum) "$artist • $album" else artist, artistStyle) else 0.dp) + bpmWidth,
-        if (album != null && !inlineAlbum) textWidth(album, MaterialTheme.typography.bodySmall) else 0.dp,
-        if (p.showsAudioOutputChip) 84.dp else 0.dp,
-    ) else 0.dp
+    val desiredTrackWidth = remember(
+        textMeasurer, density, p.showsVisualizer, trackStyle.showTitle, titleText, titleStyle,
+        artist, album, inlineAlbum, artistStyle, albumTextStyle, showsInlineBpm, p.audioOutputInTrackInfo, p.showsAudioOutputChip,
+    ) {
+        if (!p.showsVisualizer) return@remember 0.dp
+        fun textWidth(text: String, style: TextStyle): Dp = with(density) {
+            textMeasurer.measure(text, style, maxLines = 1, softWrap = false).size.width.toDp()
+        }
+        val audioWidth = if (p.audioOutputInTrackInfo) (if (p.showsAudioOutputChip) 84.dp else 34.dp) else 0.dp
+        val bpmWidth = if (showsInlineBpm) 64.dp else 0.dp
+        val footerWidth = audioWidth + bpmWidth + (if (p.audioOutputInTrackInfo && showsInlineBpm) 6.dp else 0.dp)
+        maxOf(
+            if (trackStyle.showTitle) textWidth(titleText, titleStyle) else 0.dp,
+            if (artist != null) textWidth(if (inlineAlbum) "$artist • $album" else artist, artistStyle) else 0.dp,
+            if (album != null && !inlineAlbum) textWidth(album, albumTextStyle) else 0.dp,
+            footerWidth,
+        )
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val availableWidth = (maxWidth - fixedWidth).coerceAtLeast(0.dp)
         val visualizerMaxWidth = (availableWidth - desiredTrackWidth).coerceIn(minOf(22.dp, availableWidth), availableWidth)
@@ -890,7 +941,7 @@ private fun ExpandedVisualizerSlot(
         visualizerAnchor = visualizerAnchor,
         modifier = modifier
             .then(
-                if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape8)
                 else Modifier
             )
             .then(
@@ -905,14 +956,168 @@ private fun ExpandedVisualizerSlot(
 }
 
 @Composable
+private fun ExpandedSpeedChip(p: ExpandedLayoutParams) {
+    val speed = p.mediaInfo.playbackSpeed
+    val canSet = p.mediaInfo.canSetPlaybackSpeed
+    val label = MediaPlaybackState.formatPlaybackSpeedLabel(speed)
+    val highlightedSpeed = kotlin.math.abs(speed - 1.0f) > 0.01f
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (highlightedSpeed) p.accentColor.copy(alpha = 0.22f)
+                else Color.White.copy(alpha = 0.12f),
+            )
+            .then(
+                if (p.highlightPlaybackSpeed) {
+                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(50))
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                when {
+                    p.onPlaybackSpeedClick != null -> Modifier.clickable(onClick = p.onPlaybackSpeedClick)
+                    canSet && p.onPlaybackControlsClick == null -> Modifier.clickable {
+                        p.hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                        MediaPlaybackState.cyclePlaybackSpeed()
+                    }
+                    else -> Modifier
+                }
+            )
+            .hiddenPreview(p.isPlaybackSpeedHidden)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (highlightedSpeed) p.accentColor else Color.White.copy(alpha = 0.88f),
+            maxLines = 1,
+        )
+    }
+}
+
+internal val SESSION_PEEK_WIDTH_DP = 36.dp
+internal val SESSION_PEEK_GAP_DP = 8.dp
+internal val SESSION_PEEK_SLOT_DP = SESSION_PEEK_WIDTH_DP + SESSION_PEEK_GAP_DP
+
+internal data class SessionPeekLayout(
+    val mainWidthDp: Float,
+    val mainCenterShiftDp: Float,
+    val hasLeftPeek: Boolean,
+    val hasRightPeek: Boolean,
+)
+
+internal fun computeSessionPeekLayout(
+    totalWidthDp: Float,
+    hasLeftPeek: Boolean,
+    hasRightPeek: Boolean,
+    peekSlotDp: Float = SESSION_PEEK_SLOT_DP.value,
+    minMainWidthDp: Float = 180f,
+): SessionPeekLayout {
+    val leftReserve = if (hasLeftPeek) peekSlotDp else 0f
+    val rightReserve = if (hasRightPeek) peekSlotDp else 0f
+    val mainWidth = (totalWidthDp - leftReserve - rightReserve).coerceAtLeast(minOf(minMainWidthDp, totalWidthDp))
+    val actualExtra = (totalWidthDp - mainWidth).coerceAtLeast(0f)
+    val actualLeft = when {
+        hasLeftPeek && hasRightPeek -> actualExtra / 2f
+        hasLeftPeek -> actualExtra
+        else -> 0f
+    }
+    val actualRight = (actualExtra - actualLeft).coerceAtLeast(0f)
+    return SessionPeekLayout(
+        mainWidthDp = mainWidth,
+        mainCenterShiftDp = (actualLeft - actualRight) / 2f,
+        hasLeftPeek = hasLeftPeek && actualLeft > 0f,
+        hasRightPeek = hasRightPeek && actualRight > 0f,
+    )
+}
+
+internal fun computeSessionPeekHeightDp(
+    mainHeightDp: Float,
+    mainCornerRadiusDp: Float,
+): Float {
+    val safeMain = mainHeightDp.coerceAtLeast(0f)
+    if (safeMain <= 0f) return 0f
+    // Shorter than the main island so it tucks cleanly inside the main card's rounded corners.
+    val verticalInset = maxOf(14f, mainCornerRadiusDp * 0.55f).coerceAtMost(24f)
+    val minHeight = minOf(safeMain, 56f)
+    return (safeMain - verticalInset * 2f).coerceAtLeast(minHeight)
+}
+
+@Composable
+internal fun AdjacentSessionPeekIsland(
+    session: ca.saboor.larpdot.media.AdjacentMediaSession,
+    shape: Shape,
+    backgroundColor: Color,
+    backgroundAlpha: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    hidden: Boolean = false,
+) {
+    val artwork = session.albumArt?.takeUnless(Bitmap::isRecycled)
+    val fallbackBrush = remember(session.dominantColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                session.dominantColor.copy(alpha = 0.48f),
+                Color.Black.copy(alpha = 0.82f),
+            ),
+        )
+    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(backgroundColor.copy(alpha = backgroundAlpha), shape)
+            .then(
+                if (highlighted) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+                else Modifier
+            )
+            .clickable(onClick = onClick)
+            .hiddenPreview(hidden),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (artwork != null) {
+            Image(
+                bitmap = remember(artwork) { artwork.asImageBitmap() },
+                contentDescription = session.title.ifBlank { session.appName ?: "Switch media session" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.22f)),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(fallbackBrush),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = LarpIcons.MusicNote,
+                    contentDescription = session.title.ifBlank { session.appName ?: "Switch media session" },
+                    tint = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExpandedBpmChip(p: ExpandedLayoutParams) {
     val bpm = p.displayBpm ?: return
-    val shape = RoundedCornerShape(8.dp)
     BpmChip(
         bpm = bpm,
+        showBackground = p.bpmChipBackground,
         modifier = Modifier
             .then(
-                if (p.highlightBpmChip) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+                if (p.highlightBpmChip) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape8)
                 else Modifier
             )
             .then(
@@ -940,7 +1145,6 @@ private fun ExpandedSessionActionButton(
     val appIcon = remember(action.iconPackageName, action.iconResourceId) {
         loadMediaSessionActionIcon(context, action.iconPackageName, action.iconResourceId)?.asImageBitmap()
     } ?: return
-    val shape = RoundedCornerShape(10.dp)
     IconButton(
         onClick = {
             if (onPreviewClick != null) {
@@ -953,7 +1157,7 @@ private fun ExpandedSessionActionButton(
         modifier = modifier
             .size(buttonSize)
             .then(
-                if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+                if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape10)
                 else Modifier
             )
             .hiddenPreview(hidden),
@@ -981,13 +1185,12 @@ private fun ExpandedPlaceholderActionButton(
     modifier: Modifier = Modifier,
     inactiveAlpha: Float = 0.82f,
 ) {
-    val shape = RoundedCornerShape(10.dp)
     IconButton(
         onClick = onClick,
         modifier = modifier
             .size(buttonSize)
             .then(
-                if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+                if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape10)
                 else Modifier
             )
             .hiddenPreview(hidden),
@@ -1008,8 +1211,8 @@ private fun ExpandedTrackProgress(p: ExpandedLayoutParams, modifier: Modifier = 
             durationMs = p.mediaInfo.durationMs,
             isPlaying = p.mediaInfo.isPlaying,
             activeFractionProvider = p.activeFractionProvider,
-            accentColor = p.accentColor,
-            useAccentColor = p.progressBarAccentColor,
+            colors = p.musicColors,
+            colorMode = p.progressBarColorMode,
             showSquiggles = p.showProgressSquiggles,
             onDragStart = p.scrubCallbacks.onDragStart,
             onDragChange = p.scrubCallbacks.onDragChange,
@@ -1096,15 +1299,30 @@ private fun quickSeekHandler(p: ExpandedLayoutParams, deltaMs: Long): (() -> Uni
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ExpandedAudioOutputControl(p: ExpandedLayoutParams) {
+private fun ExpandedAudioOutputControl(
+    p: ExpandedLayoutParams,
+    modifier: Modifier = Modifier,
+    compactButtonSize: Dp = 36.dp,
+) {
     val onClick = p.onAudioOutputClick ?: {
         AudioOutputTracker.openOutputSwitcher(p.context, p.mediaInfo.playerPackageName)
         p.onCollapse()
     }
     if (p.showsAudioOutputChip) {
-        AudioOutputChip(onClick = onClick, highlighted = p.highlightAudioOutput)
+        AudioOutputChip(
+            onClick = onClick,
+            modifier = modifier,
+            highlighted = p.highlightAudioOutput,
+            showBackground = p.audioOutputBackground,
+        )
     } else {
-        AudioOutputButton(onClick = onClick, highlighted = p.highlightAudioOutput)
+        AudioOutputButton(
+            onClick = onClick,
+            highlighted = p.highlightAudioOutput,
+            modifier = modifier,
+            showBackground = p.audioOutputBackground,
+            buttonSize = compactButtonSize,
+        )
     }
 }
 
@@ -1114,8 +1332,7 @@ private fun rememberEstimatedTrackInfoHeightDp(
     titleTextStyle: TextStyle,
     artistTextStyle: TextStyle,
     titleArtistSpacing: Dp,
-    showInlineBpm: Boolean,
-    showFooterChip: Boolean,
+    showFooterRow: Boolean,
 ): Dp {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -1126,602 +1343,276 @@ private fun rememberEstimatedTrackInfoHeightDp(
     val showArtist = trackStyle.showArtist && p.mediaInfo.artist.isNotBlank()
     val showAlbum = trackStyle.showAlbum && p.mediaInfo.displayAlbum.isNotBlank()
     val inlineAlbum = trackStyle.albumBesideArtist && showArtist && showAlbum
-    val showArtistRow = showArtist || showInlineBpm
-    fun lineHeightDp(style: TextStyle): Dp = with(density) {
-        textMeasurer.measure(
-            "Ag",
-            style,
-            maxLines = 1,
-            softWrap = false,
-        ).size.height.toDp()
+    return remember(
+        textMeasurer, density, titleTextStyle, artistTextStyle, albumTextStyle, chipTextStyle,
+        titleArtistSpacing, showTitle, showArtist, showAlbum, inlineAlbum,
+        showFooterRow, p.highlightTrackInfo,
+    ) {
+        fun lineHeightDp(style: TextStyle): Dp = with(density) {
+            textMeasurer.measure("Ag", style, maxLines = 1, softWrap = false).size.height.toDp()
+        }
+        var total = 0.dp
+        if (showTitle) {
+            total += lineHeightDp(titleTextStyle)
+        }
+        if (showArtist) {
+            if (showTitle) total += titleArtistSpacing
+            total += lineHeightDp(artistTextStyle)
+        }
+        if (showAlbum && !inlineAlbum) {
+            if (showTitle || showArtist) total += 2.dp
+            total += lineHeightDp(albumTextStyle)
+        }
+        if (showFooterRow) {
+            if (showTitle || showArtist || (showAlbum && !inlineAlbum)) total += 6.dp
+            total += maxOf(13.dp, lineHeightDp(chipTextStyle)) + 6.dp
+        }
+        if (p.highlightTrackInfo && total > 0.dp) total += 8.dp
+        total
     }
-    var total = 0.dp
-    if (showTitle) {
-        total += lineHeightDp(titleTextStyle)
-    }
-    if (showArtistRow) {
-        if (showTitle) total += titleArtistSpacing
-        val artistH = if (showArtist) lineHeightDp(artistTextStyle) else 0.dp
-        val bpmH = if (showInlineBpm) maxOf(12.dp, lineHeightDp(chipTextStyle)) + 6.dp else 0.dp
-        total += maxOf(artistH, bpmH)
-    }
-    if (showFooterChip) {
-        if (showTitle || showArtistRow) total += 6.dp
-        total += maxOf(13.dp, lineHeightDp(chipTextStyle)) + 4.dp
-    }
-    if (showAlbum && !inlineAlbum) {
-        if (showTitle || showArtistRow || showFooterChip) total += 2.dp
-        total += lineHeightDp(albumTextStyle)
-    }
-    if (p.highlightTrackInfo && total > 0.dp) total += 8.dp
-    return total
 }
 
 @Composable
-private fun RowScope.ExpandedHeaderArtwork(
+private fun ExpandedPlayerArtwork(
     p: ExpandedLayoutParams,
-    shape: Shape,
     artworkSize: Dp,
-    artworkTop: Dp,
+    modifier: Modifier = Modifier,
+    large: Boolean = false,
 ) {
     val artwork = p.mediaInfo.albumArt ?: return
+    val shape = p.artworkShape
     ExpandedArtwork(
         artwork = artwork,
         anchor = p.artworkAnchor,
         glow = p.artworkGlow,
         shape = shape,
-        opacity = { p.albumArtPlaybackAlpha },
+        opacity = { p.albumArtPlaybackAlphaState.value },
         progressProvider = p.expandedArtProgressProvider,
         progressColor = p.accentColor,
-        progressStrokeWidth = 2.5.dp,
-        modifier = Modifier
-            .align(Alignment.Top)
-            .padding(top = artworkTop)
+        progressStrokeWidth = if (large) 3.5.dp else 2.5.dp,
+        progressGap = if (large) 3.dp else 2.dp,
+        modifier = modifier
             .size(artworkSize)
             .then(if (p.highlightAlbumArt) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
-            .then(if (p.onAlbumArtClick != null) Modifier.clickable(onClick = p.onAlbumArtClick) else Modifier)
+            .then(
+                if (p.onAlbumArtClick != null || large) Modifier.clickable {
+                    p.onAlbumArtClick?.invoke() ?: openPlayerApp(p.context, p.mediaInfo)
+                } else Modifier,
+            )
             .hiddenPreview(p.isArtworkHidden)
             .graphicsLayer {
-                scaleX = p.albumArtPlaybackScale
-                scaleY = p.albumArtPlaybackScale
-                alpha = p.albumArtPlaybackAlpha
+                val scale = p.albumArtPlaybackScaleState.value
+                scaleX = scale
+                scaleY = scale
+                alpha = p.albumArtPlaybackAlphaState.value
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
     )
 }
 
 @Composable
-private fun ExpandedAndroidMediaLayout(p: ExpandedLayoutParams) {
+private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean) {
     val density = LocalDensity.current
-    val showProgress = p.showsProgress
-    val sessionActions = p.sessionActions.take(3)
-    val placeholderActions = if (p.showsPlaceholderAppActions) listOf(LarpIcons.StarBorder) else emptyList()
-    val actionCount = if (sessionActions.isNotEmpty()) sessionActions.size else placeholderActions.size
-    val hasAppActions = actionCount > 0
-    val skipButtonsWidth = if (p.showsMainControls) 72.dp else 0.dp
-    val minimumProgressWidth = if (p.timestampPlacement == OverlayPreferences.ProgressTimestampPlacement.BESIDE) 124.dp else 48.dp
-    val separateSessionActions = showProgress && hasAppActions &&
-        p.cardWidth - 48.dp - skipButtonsWidth - 30.dp * actionCount < minimumProgressWidth
-    val actionButtons: @Composable (Modifier) -> Unit = { buttonModifier ->
-        if (sessionActions.isNotEmpty()) {
-            sessionActions.forEach { action ->
-                ExpandedSessionActionButton(
-                    context = p.context,
-                    action = action,
-                    accentColor = p.accentColor,
-                    buttonSize = 30.dp,
-                    iconSize = 18.dp,
-                    modifier = buttonModifier,
-                    hapticFeedback = p.hapticFeedback,
-                    onPreviewClick = p.onAppActionsClick,
-                    highlight = p.highlightAppActions,
-                    hidden = p.isAppActionsHidden,
-                )
-            }
-        } else {
-            placeholderActions.forEach { icon ->
-                ExpandedPlaceholderActionButton(
-                    icon = icon,
-                    contentDescription = "App actions",
-                    buttonSize = 30.dp,
-                    iconSize = 18.dp,
-                    onClick = { p.onAppActionsClick?.invoke() },
-                    highlight = p.highlightAppActions,
-                    hidden = p.isAppActionsHidden,
-                    modifier = buttonModifier,
-                )
-            }
-        }
-    }
-    val startPadding = 24.dp
-    val showsBpm = p.showsBpm
-    val hasTrackInfo = p.showsTrackText || p.showsAudioOutputChip
-    val hasRightColumn = p.showsVisualizer || p.showsAudioOutputButton || p.showsMainControls
-    val hasHeader = p.showsArtwork || hasTrackInfo || hasRightColumn
-    val bpmRowHeight = maxOf(32.dp, p.topContentInset)
+    val artworkSizeOption by OverlayPreferences.expandedArtworkSizeFlow.collectAsState()
+    val playPausePosition by OverlayPreferences.expandedPlayPausePositionFlow.collectAsState()
+    val bpmPosition by OverlayPreferences.expandedBpmPositionFlow.collectAsState()
+    val trackTextSize by OverlayPreferences.expandedTrackTextSizeFlow.collectAsState()
+    val visualizerStyle by OverlayPreferences.expandedVisualizerStyleFlow.collectAsState()
+    val artworkOnTop = p.showsArtwork && artworkAbove
+    val artworkBeside = p.showsArtwork && !artworkAbove
+    val smallArtwork = artworkSizeOption == OverlayPreferences.ExpandedArtworkSize.SMALL
+    val playInHeader = p.showsPlayPause && playPausePosition == OverlayPreferences.ExpandedPlayPausePosition.HEADER
+
+    val inlineBpm = bpmPosition == OverlayPreferences.ExpandedBpmPosition.BESIDE_ARTIST && p.showsInlineBpm
+    val bpmTopLeft = p.showsBpm && bpmPosition == OverlayPreferences.ExpandedBpmPosition.TOP_LEFT
+    val bpmTopRight = p.showsBpm && bpmPosition == OverlayPreferences.ExpandedBpmPosition.TOP_RIGHT
+    val bpmWithActions = p.showsBpm && bpmPosition == OverlayPreferences.ExpandedBpmPosition.BESIDE_APP_ACTIONS
+
+    val audioTopLeft = p.audioOutputPosition == OverlayPreferences.ExpandedAudioOutputPosition.TOP_LEFT
+    val audioTopRight = p.audioOutputPosition == OverlayPreferences.ExpandedAudioOutputPosition.TOP_RIGHT
+    val audioInTrackInfo = p.audioOutputInTrackInfo
+    val audioWithActions = p.audioOutputPosition == OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_APP_ACTIONS
+
+    val hasTopLeft = bpmTopLeft || audioTopLeft
+    val hasTopRight = bpmTopRight || audioTopRight
+    val hasTopRow = hasTopLeft || hasTopRight
+    val largeText = trackTextSize == OverlayPreferences.ExpandedTrackTextSize.LARGE
+    val roundedBars = visualizerStyle == OverlayPreferences.ExpandedVisualizerStyle.ROUNDED
+    val titleStyle = if (largeText) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge
+    val artistStyle = if (largeText) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
+    val titleArtistSpacing = if (largeText) 4.dp else 3.dp
+    val startPadding = if (p.cardWidth < 280.dp) 16.dp else 22.dp
+    val hasTrackInfo = p.showsTrackText || audioInTrackInfo || inlineBpm
+    val hasRightColumn = p.showsVisualizer || playInHeader
+    val hasHeader = artworkBeside || hasTrackInfo || hasRightColumn
+    val overlaysTopRow = hasTopRow && !hasTopLeft && hasHeader && !artworkOnTop && p.cardWidth >= 280.dp
+    val topRowHeight = maxOf(32.dp, p.topContentInset)
     val estimatedInfoHeight = if (hasTrackInfo) {
         rememberEstimatedTrackInfoHeightDp(
             p = p,
-            titleTextStyle = MaterialTheme.typography.headlineSmall,
-            artistTextStyle = MaterialTheme.typography.titleMedium,
-            titleArtistSpacing = 4.dp,
-            showInlineBpm = false,
-            showFooterChip = p.showsAudioOutputChip,
+            titleTextStyle = titleStyle,
+            artistTextStyle = artistStyle,
+            titleArtistSpacing = titleArtistSpacing,
+            showFooterRow = audioInTrackInfo || inlineBpm,
         )
     } else 0.dp
     var measuredInfoHeight by remember(
         p.visibleTrackInfoStyle,
         p.mediaInfo.artist.isNotBlank(),
         p.mediaInfo.displayAlbum.isNotBlank(),
-        p.showsAudioOutputChip,
+        audioInTrackInfo,
+        p.audioOutputStyle,
+        inlineBpm,
+        trackTextSize,
         p.highlightTrackInfo,
     ) { mutableStateOf<Dp?>(null) }
     val infoHeight = if (hasTrackInfo) (measuredInfoHeight ?: estimatedInfoHeight) else 0.dp
-    val topRightRowMinWidth = (if (p.showsVisualizer) 22.dp else 0.dp) +
-        (if (p.showsVisualizer && p.showsAudioOutputButton) 6.dp else 0.dp) +
-        (if (p.showsAudioOutputButton) 36.dp else 0.dp)
-    val rightMinWidth = maxOf(
-        if (p.showsMainControls) 64.dp else 0.dp,
-        topRightRowMinWidth,
-    )
-    val artInfoGap = if (p.showsArtwork && hasTrackInfo) 14.dp else 0.dp
-    val infoRightGap = if (hasTrackInfo && hasRightColumn) 16.dp else 0.dp
+    val utilityWidth = if (p.showsVisualizer) 22.dp else 0.dp
+    val headerPlayWidth = if (playInHeader) {
+        if (p.highlightPlaybackControls) 70.dp else 64.dp
+    } else 0.dp
+    val rightMinWidth = maxOf(utilityWidth, headerPlayWidth)
+    val artInfoGap = if (artworkBeside && hasTrackInfo) 14.dp else 0.dp
+    val infoRightGap = if (hasTrackInfo && hasRightColumn) 12.dp else 0.dp
+    val topRightReserved = (if (bpmTopRight) with(density) { 76.sp.toDp() } else 0.dp) +
+        (if (audioTopRight) if (p.showsAudioOutputChip) 96.dp else 34.dp else 0.dp)
+    val infoBelowTopRow = overlaysTopRow && rightMinWidth + infoRightGap < topRightReserved
     val minTrackInfoWidth = if (hasTrackInfo) 96.dp else 0.dp
     val maxWidthForArtwork = (p.cardWidth - startPadding * 2 - rightMinWidth - artInfoGap - infoRightGap - minTrackInfoWidth)
-        .coerceAtLeast(56.dp)
+        .coerceAtLeast(32.dp)
     val headerLayout = expandedHeaderArtworkLayout(
         startPaddingDp = startPadding.value,
-        topContentInsetDp = p.topContentInset.value,
+        topContentInsetDp = if (hasTopRow && !overlaysTopRow) 0f else p.topContentInset.value,
         cutoutStartDp = p.cutoutStart.value,
-        baseArtworkSizeDp = 56f,
+        baseArtworkSizeDp = if (smallArtwork) 56f else 64f,
         infoHeightDp = infoHeight.value,
         maxWidthForArtworkDp = maxWidthForArtwork.value,
-        minInfoTopOverrideDp = if (showsBpm && !hasRightColumn) (bpmRowHeight + 6.dp).value else 0f,
+        minInfoTopOverrideDp = if (infoBelowTopRow) (topRowHeight + 6.dp).value else 0f,
+        topPaddingDp = if (hasTopRow && !overlaysTopRow) 0f else startPadding.value,
     )
     val artworkTop = headerLayout.artworkTopDp.dp
     val artworkSize = headerLayout.artworkSizeDp.dp
-    val infoTop = if (p.showsArtwork) {
-        headerLayout.infoTopDp.dp
-    } else {
-        maxOf(startPadding, p.topContentInset, if (showsBpm && !hasRightColumn) bpmRowHeight + 6.dp else 0.dp)
+    val infoTop = when {
+        artworkBeside -> headerLayout.infoTopDp.dp
+        artworkOnTop || (hasTopRow && !overlaysTopRow) -> 0.dp
+        infoBelowTopRow -> topRowHeight + 6.dp
+        else -> maxOf(startPadding, p.topContentInset)
     }
     val rightTop = when {
-        showsBpm -> maxOf(artworkTop, bpmRowHeight + 6.dp)
-        p.showsArtwork -> artworkTop
+        overlaysTopRow -> maxOf(artworkTop, topRowHeight + 6.dp)
+        artworkBeside -> artworkTop
         else -> infoTop
     }
-    val rightMinHeight = if (p.showsArtwork) {
-        (artworkTop + artworkSize - rightTop).coerceAtLeast(0.dp)
-    } else infoHeight
-    val bpmRow: @Composable () -> Unit = {
+    val rightMinHeight = if (artworkBeside) (artworkTop + artworkSize - rightTop).coerceAtLeast(0.dp) else infoHeight
+    val topChipRow: @Composable () -> Unit = {
+        val cutoutClearance = if (hasTopLeft && hasTopRight && p.topContentInset > 0.dp) {
+            (p.cutoutSpan + 12.dp).coerceAtMost(((p.cardWidth - startPadding * 2) * 0.35f).coerceAtLeast(8.dp))
+        } else 8.dp
         Row(
-            modifier = Modifier.fillMaxWidth().height(bpmRowHeight),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(topRowHeight),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End,
         ) {
-            ExpandedBpmChip(p)
-        }
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                start = startPadding,
-                end = startPadding,
-                top = if (hasHeader || showsBpm) 0.dp else maxOf(startPadding, p.topContentInset),
-                bottom = 20.dp,
-            ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (!hasHeader && showsBpm) {
-            bpmRow()
-        }
-
-        if (hasHeader) ExpandedMusicHeader(
-            p, MaterialTheme.typography.headlineSmall, MaterialTheme.typography.titleMedium,
-            fixedWidth = (if (p.showsArtwork) artworkSize + artInfoGap else 0.dp) +
-                infoRightGap +
-                (if (p.showsAudioOutputButton) 42.dp else 0.dp),
-            showsInlineBpm = false,
-            verticalAlignment = Alignment.Top,
-            overlay = if (showsBpm) { { bpmRow() } } else null,
-        ) { visualizerMaxWidth ->
-            if (p.showsArtwork) {
-                ExpandedHeaderArtwork(p, p.artworkShape, artworkSize, artworkTop)
-                if (hasTrackInfo) Spacer(Modifier.width(14.dp))
-            }
-
-            if (hasTrackInfo) ExpandedTrackInfoColumn(
-                mediaInfo = p.mediaInfo,
-                trackInfoStyle = p.visibleTrackInfoStyle,
-                accentColor = p.accentColor,
-                titleTextStyle = MaterialTheme.typography.headlineSmall,
-                artistTextStyle = MaterialTheme.typography.titleMedium,
-                artistAlpha = 0.80f,
-                titleArtistSpacing = 4.dp,
-                footerContent = if (p.showsAudioOutputChip) { { ExpandedAudioOutputControl(p) } } else null,
-                onClick = { p.onTrackInfoClick?.invoke() ?: openPlayerApp(p.context, p.mediaInfo) },
-                highlight = p.highlightTrackInfo,
-                textHidden = p.isTrackInfoHidden,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(top = infoTop, end = if (hasRightColumn) 16.dp else 0.dp)
-                    .onSizeChanged { size ->
-                        val h = with(density) { size.height.toDp() }
-                        if (h > 0.dp && measuredInfoHeight != h) measuredInfoHeight = h
-                    },
-            ) else if (p.showsArtwork && hasRightColumn) {
+            if (hasTopLeft) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (audioTopLeft) ExpandedAudioOutputControl(
+                        p,
+                        modifier = Modifier.weight(1f, fill = false),
+                        compactButtonSize = 28.dp,
+                    )
+                    if (bpmTopLeft) ExpandedBpmChip(p)
+                }
+            } else {
                 Spacer(Modifier.weight(1f))
             }
-
-            if (hasRightColumn) Column(
-                modifier = Modifier
-                    .padding(top = rightTop)
-                    .heightIn(min = rightMinHeight),
-                horizontalAlignment = if (p.showsAudioOutputButton) Alignment.End else Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                if (p.showsVisualizer || p.showsAudioOutputButton) Row(
+            if (hasTopLeft && hasTopRight) {
+                Spacer(Modifier.width(cutoutClearance))
+            }
+            if (hasTopRight) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (p.showsVisualizer) ExpandedVisualizerSlot(
-                        mediaInfo = p.mediaInfo,
-                        waveformBandCount = p.waveformBandCount,
-                        minHeight = 4.dp,
-                        barCornerRadius = 2.dp,
-                        highlight = p.highlightVisualizer,
-                        onClick = p.onVisualizerClick,
-                        visualizerAnchor = p.visualizerAnchor,
-                        contentAlignment = if (p.showsAudioOutputButton) Alignment.CenterEnd else Alignment.Center,
-                        hidden = p.isVisualizerHidden,
-                        modifier = Modifier.widthIn(max = visualizerMaxWidth).height(20.dp),
-                    )
-                    if (p.showsAudioOutputButton) ExpandedAudioOutputControl(p)
-                }
-                if ((p.showsVisualizer || p.showsAudioOutputButton) && p.showsMainControls) {
-                    Spacer(Modifier.height(if (p.showsAudioOutputButton) 8.dp else 14.dp))
-                }
-                if (p.showsMainControls) {
-                    val style = p.playbackControlsStyle
-                    val visuals = resolvePlaybackButtonVisuals(style, p.accentColor)
-                    Surface(
-                        onClick = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.togglePlayPause() },
-                        shape = visuals.playShape,
-                        color = visuals.playBgColor,
-                        modifier = Modifier
-                            .width(64.dp)
-                            .height(46.dp)
-                            .appTourTarget(AppTourStep.MUSIC_PLAYBACK_PREVIEW)
-                            .then(
-                                if (p.highlightPlaybackControls) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, visuals.playShape)
-                                else Modifier
-                            )
-                            .hiddenPreview(p.isMainControlsHidden)
-                            .graphicsLayer {
-                                val scale = p.bpmPulseScale()
-                                scaleX = scale
-                                scaleY = scale
-                            },
-                        shadowElevation = if (style.playPauseBackground) 2.dp else 0.dp,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            PlaybackIcon(
-                                playing = p.mediaInfo.isPlaying,
-                                tint = visuals.playTint,
-                                size = 26.dp,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (showProgress || p.showsMainControls || hasAppActions) Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val visuals = resolvePlaybackButtonVisuals(p.playbackControlsStyle, p.accentColor)
-            val inlineControl = Modifier.alignBy { it.measuredHeight / 2 }
-
-            if (p.showsMainControls) Surface(
-                shape = visuals.prevShape,
-                color = visuals.skipBgColor,
-                modifier = inlineControl
-                    .size(36.dp)
-                    .clip(visuals.prevShape)
-                    .combinedClickable(
-                        onClick = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipPrevious() },
-                        onLongClick = quickSeekHandler(p, -p.quickSeekStepMs),
-                    )
-                    .then(
-                        if (p.highlightPlaybackControls) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, visuals.prevShape)
-                        else Modifier
-                    )
-                    .hiddenPreview(p.isMainControlsHidden),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = LarpIcons.SkipPrevious,
-                        contentDescription = "Previous track",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp),
+                    if (bpmTopRight) ExpandedBpmChip(p)
+                    if (audioTopRight) ExpandedAudioOutputControl(
+                        p,
+                        modifier = Modifier.weight(1f, fill = false),
+                        compactButtonSize = 28.dp,
                     )
                 }
-            }
-
-            if (showProgress) ExpandedTrackProgress(
-                p, Modifier.weight(1f).alignBy(ScrubberCenter).padding(horizontal = 4.dp),
-            )
-
-            if (p.showsMainControls) Surface(
-                shape = visuals.nextShape,
-                color = visuals.skipBgColor,
-                modifier = inlineControl
-                    .size(36.dp)
-                    .clip(visuals.nextShape)
-                    .combinedClickable(
-                        onClick = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipNext() },
-                        onLongClick = quickSeekHandler(p, p.quickSeekStepMs),
-                    )
-                    .then(
-                        if (p.highlightPlaybackControls) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, visuals.nextShape)
-                        else Modifier
-                    )
-                    .hiddenPreview(p.isMainControlsHidden),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = LarpIcons.SkipNext,
-                        contentDescription = "Next track",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-
-            if (!separateSessionActions) actionButtons(inlineControl)
-        }
-        if (separateSessionActions) Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            actionButtons(Modifier)
-        }
-    }
-}
-
-@Composable
-private fun ExpandedMaterialExpressiveLayout(p: ExpandedLayoutParams) {
-    val sessionActions = p.sessionActions.take(3)
-    val placeholderActions = if (p.showsPlaceholderAppActions) listOf(LarpIcons.StarBorder, LarpIcons.Shuffle) else emptyList()
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                start = 20.dp,
-                end = 20.dp,
-                top = if (p.topContentInset > 0.dp) p.topContentInset else 18.dp,
-                bottom = 20.dp,
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (p.showsArtwork) {
-            ExpandedArtwork(
-                artwork = p.mediaInfo.albumArt!!,
-                anchor = p.artworkAnchor,
-                glow = p.artworkGlow,
-                shape = p.artworkShape,
-                opacity = { p.albumArtPlaybackAlpha },
-                progressProvider = p.expandedArtProgressProvider,
-                progressColor = p.accentColor,
-                progressStrokeWidth = 3.5.dp,
-                progressGap = 3.dp,
-                modifier = Modifier
-                    .size(140.dp)
-                    .then(
-                        if (p.highlightAlbumArt) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, p.artworkShape)
-                        else Modifier
-                    )
-                    .clickable { p.onAlbumArtClick?.invoke() ?: openPlayerApp(p.context, p.mediaInfo) }
-                    .hiddenPreview(p.isArtworkHidden)
-                    .graphicsLayer {
-                        scaleX = p.albumArtPlaybackScale
-                        scaleY = p.albumArtPlaybackScale
-                        alpha = p.albumArtPlaybackAlpha
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                    },
-            )
-        }
-
-        if (p.showsTrackInfoWithBpm || p.showsVisualizer || p.showsAudioOutputButton) ExpandedMusicHeader(
-            p, MaterialTheme.typography.titleMedium, MaterialTheme.typography.bodyMedium,
-            fixedWidth = (if (p.showsTrackInfoWithBpm) 14.dp else 0.dp) +
-                (if (p.showsAudioOutputButton) 42.dp else 0.dp),
-        ) { visualizerMaxWidth ->
-            if (p.showsTrackInfoWithBpm) ExpandedTrackInfoColumn(
-                mediaInfo = p.mediaInfo,
-                trackInfoStyle = p.visibleTrackInfoStyle,
-                accentColor = p.accentColor,
-                titleTextStyle = MaterialTheme.typography.titleMedium,
-                artistTextStyle = MaterialTheme.typography.bodyMedium,
-                artistAlpha = 0.72f,
-                titleArtistSpacing = 2.dp,
-                textAlign = TextAlign.Start,
-                bpmChip = if (p.showsInlineBpm) {
-                    { ExpandedBpmChip(p) }
-                } else null,
-                footerContent = if (p.showsAudioOutputChip) { { ExpandedAudioOutputControl(p) } } else null,
-                onClick = { p.onTrackInfoClick?.invoke() ?: openPlayerApp(p.context, p.mediaInfo) },
-                highlight = p.highlightTrackInfo,
-                textHidden = p.isTrackInfoHidden,
-                modifier = Modifier.weight(1f),
-            )
-            if (p.showsTrackInfoWithBpm && (p.showsVisualizer || p.showsAudioOutputButton)) {
-                Spacer(Modifier.width(14.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (p.showsVisualizer) ExpandedVisualizerSlot(
-                    mediaInfo = p.mediaInfo,
-                    waveformBandCount = p.waveformBandCount,
-                    minHeight = 3.dp,
-                    highlight = p.highlightVisualizer,
-                    onClick = p.onVisualizerClick,
-                    visualizerAnchor = p.visualizerAnchor,
-                    contentAlignment = Alignment.CenterEnd,
-                    hidden = p.isVisualizerHidden,
-                    modifier = Modifier.widthIn(max = visualizerMaxWidth).height(20.dp),
-                )
-                if (p.showsAudioOutputButton) ExpandedAudioOutputControl(p)
-            }
-        }
-
-        if (p.showsProgress) ExpandedTrackProgress(p, Modifier.fillMaxWidth())
-
-        if (p.showsMainControls) ExpandedPlaybackControlsRow(
-            isPlaying = p.mediaInfo.isPlaying,
-            accentColor = p.accentColor,
-            style = p.playbackControlsStyle,
-            skipWidth = 60.dp,
-            skipHeight = 50.dp,
-            skipIconSize = 28.dp,
-            playWidth = 68.dp,
-            playHeight = 56.dp,
-            playIconSize = 31.dp,
-            defaultSpacing = 8.dp,
-            bpmPulseScale = p.bpmPulseScale,
-            onPrevious = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipPrevious() },
-            onPlayPause = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.togglePlayPause() },
-            onNext = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipNext() },
-            onLongPressPrevious = quickSeekHandler(p, -p.quickSeekStepMs),
-            onLongPressNext = quickSeekHandler(p, p.quickSeekStepMs),
-            highlight = p.highlightPlaybackControls,
-            hidden = p.isMainControlsHidden,
-            modifier = Modifier.appTourTarget(AppTourStep.MUSIC_PLAYBACK_PREVIEW),
-        )
-
-        if (sessionActions.isNotEmpty() || placeholderActions.isNotEmpty()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (sessionActions.isNotEmpty()) {
-                    sessionActions.forEach { action ->
-                        ExpandedSessionActionButton(
-                            context = p.context,
-                            action = action,
-                            accentColor = p.accentColor,
-                            buttonSize = 32.dp,
-                            iconSize = 18.dp,
-                            hapticFeedback = p.hapticFeedback,
-                            onPreviewClick = p.onAppActionsClick,
-                            highlight = p.highlightAppActions,
-                            hidden = p.isAppActionsHidden,
-                        )
-                    }
-                } else {
-                    placeholderActions.forEach { icon ->
-                        ExpandedPlaceholderActionButton(
-                            icon = icon,
-                            contentDescription = "App actions",
-                            buttonSize = 32.dp,
-                            iconSize = 18.dp,
-                            onClick = { p.onAppActionsClick?.invoke() },
-                            highlight = p.highlightAppActions,
-                            hidden = p.isAppActionsHidden,
-                        )
-                    }
-                }
+            } else {
+                Spacer(Modifier.weight(1f))
             }
         }
     }
-}
-
-@Composable
-private fun ExpandedClassicMediaLayout(p: ExpandedLayoutParams) {
-    val density = LocalDensity.current
-    val sessionActions = p.sessionActions.take(2)
-    val placeholderActions = if (p.showsPlaceholderAppActions) listOf(LarpIcons.StarBorder, LarpIcons.Shuffle) else emptyList()
-    val startPadding = 22.dp
-    val showInlineBpm = p.showsInlineBpm
-    val hasTrackInfo = p.showsTrackInfoWithBpm
-    val hasRightColumn = p.showsVisualizer || p.showsAudioOutputButton
-    val hasHeader = p.showsArtwork || hasTrackInfo || hasRightColumn
-    val estimatedInfoHeight = if (hasTrackInfo) {
-        rememberEstimatedTrackInfoHeightDp(
-            p = p,
-            titleTextStyle = MaterialTheme.typography.titleLarge,
-            artistTextStyle = MaterialTheme.typography.bodyMedium,
-            titleArtistSpacing = 3.dp,
-            showInlineBpm = showInlineBpm,
-            showFooterChip = p.showsAudioOutputChip,
-        )
-    } else 0.dp
-    var measuredInfoHeight by remember(
-        p.visibleTrackInfoStyle,
-        p.mediaInfo.artist.isNotBlank(),
-        p.mediaInfo.displayAlbum.isNotBlank(),
-        p.showsAudioOutputChip,
-        showInlineBpm,
-        p.highlightTrackInfo,
-    ) { mutableStateOf<Dp?>(null) }
-    val infoHeight = if (hasTrackInfo) (measuredInfoHeight ?: estimatedInfoHeight) else 0.dp
-    val rightMinWidth = (if (p.showsVisualizer) 22.dp else 0.dp) +
-        (if (p.showsVisualizer && p.showsAudioOutputButton) 6.dp else 0.dp) +
-        (if (p.showsAudioOutputButton) 36.dp else 0.dp)
-    val artInfoGap = if (p.showsArtwork && hasTrackInfo) 14.dp else 0.dp
-    val infoRightGap = if (hasTrackInfo && hasRightColumn) 12.dp else 0.dp
-    val minTrackInfoWidth = if (hasTrackInfo) 96.dp else 0.dp
-    val maxWidthForArtwork = (p.cardWidth - startPadding * 2 - rightMinWidth - artInfoGap - infoRightGap - minTrackInfoWidth)
-        .coerceAtLeast(64.dp)
-    val headerLayout = expandedHeaderArtworkLayout(
-        startPaddingDp = startPadding.value,
-        topContentInsetDp = p.topContentInset.value,
-        cutoutStartDp = p.cutoutStart.value,
-        baseArtworkSizeDp = 64f,
-        infoHeightDp = infoHeight.value,
-        maxWidthForArtworkDp = maxWidthForArtwork.value,
-    )
-    val artworkTop = headerLayout.artworkTopDp.dp
-    val artworkSize = headerLayout.artworkSizeDp.dp
-    val infoTop = if (p.showsArtwork) headerLayout.infoTopDp.dp else maxOf(startPadding, p.topContentInset)
-    val rightTop = if (p.showsArtwork) artworkTop else infoTop
-    val rightMinHeight = if (p.showsArtwork) artworkSize else infoHeight
+    val columnTopPadding = when {
+        hasTopRow -> if (p.topContentInset > 0.dp) 0.dp else 10.dp
+        hasHeader && !artworkOnTop -> 0.dp
+        else -> maxOf(startPadding, p.topContentInset)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
                 start = startPadding,
                 end = startPadding,
-                top = if (hasHeader) 0.dp else maxOf(startPadding, p.topContentInset),
+                top = columnTopPadding,
                 bottom = 18.dp,
             ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (hasTopRow && !overlaysTopRow) topChipRow()
+
+        if (artworkOnTop) {
+            val maxArtworkSize = if (smallArtwork) 124.dp else 140.dp
+            val artworkSize = minOf(maxArtworkSize, (p.cardWidth - startPadding * 2).coerceAtLeast(1.dp) * 0.64f)
+            ExpandedPlayerArtwork(p, artworkSize, Modifier.align(Alignment.CenterHorizontally), large = true)
+        }
+
         if (hasHeader) ExpandedMusicHeader(
-            p, MaterialTheme.typography.titleLarge, MaterialTheme.typography.bodyMedium,
-            fixedWidth = (if (p.showsArtwork) artworkSize + artInfoGap else 0.dp) +
-                infoRightGap +
-                (if (p.showsAudioOutputButton) 42.dp else 0.dp),
+            p, titleStyle, artistStyle,
+            fixedWidth = (if (artworkBeside) artworkSize + artInfoGap else 0.dp) + infoRightGap,
+            showsInlineBpm = inlineBpm,
             verticalAlignment = Alignment.Top,
+            overlay = if (overlaysTopRow) { { topChipRow() } } else null,
         ) { visualizerMaxWidth ->
-            if (p.showsArtwork) {
-                ExpandedHeaderArtwork(p, p.artworkShape, artworkSize, artworkTop)
+            if (artworkBeside) {
+                ExpandedPlayerArtwork(p, artworkSize, Modifier.align(Alignment.Top).padding(top = artworkTop))
                 if (hasTrackInfo) Spacer(Modifier.width(14.dp))
             }
             if (hasTrackInfo) ExpandedTrackInfoColumn(
                 mediaInfo = p.mediaInfo,
                 trackInfoStyle = p.visibleTrackInfoStyle,
-                accentColor = p.accentColor,
-                titleTextStyle = MaterialTheme.typography.titleLarge,
-                artistTextStyle = MaterialTheme.typography.bodyMedium,
-                artistAlpha = 0.62f,
-                titleArtistSpacing = 3.dp,
-                bpmChip = if (showInlineBpm) {
-                    { ExpandedBpmChip(p) }
+                musicColors = p.musicColors,
+                titleTextStyle = titleStyle,
+                artistTextStyle = artistStyle,
+                artistAlpha = if (largeText) 0.80f else 0.62f,
+                titleArtistSpacing = titleArtistSpacing,
+                footerContent = if (audioInTrackInfo || inlineBpm) {
+                    {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (audioInTrackInfo) {
+                                ExpandedAudioOutputControl(
+                                    p,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    compactButtonSize = 30.dp,
+                                )
+                            }
+                            if (inlineBpm) {
+                                ExpandedBpmChip(p)
+                            }
+                        }
+                    }
                 } else null,
-                footerContent = if (p.showsAudioOutputChip) { { ExpandedAudioOutputControl(p) } } else null,
                 onClick = { p.onTrackInfoClick?.invoke() ?: openPlayerApp(p.context, p.mediaInfo) },
                 highlight = p.highlightTrackInfo,
                 textHidden = p.isTrackInfoHidden,
@@ -1732,104 +1623,453 @@ private fun ExpandedClassicMediaLayout(p: ExpandedLayoutParams) {
                         val h = with(density) { size.height.toDp() }
                         if (h > 0.dp && measuredInfoHeight != h) measuredInfoHeight = h
                     },
-            ) else if (p.showsArtwork && hasRightColumn) {
+            ) else if (hasRightColumn) {
                 Spacer(Modifier.weight(1f))
             }
             if (hasTrackInfo && hasRightColumn) {
                 Spacer(Modifier.width(12.dp))
             }
-            if (hasRightColumn) Row(
-                modifier = Modifier
-                    .padding(top = rightTop)
-                    .heightIn(min = rightMinHeight),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (hasRightColumn) Column(
+                modifier = Modifier.padding(top = rightTop).heightIn(min = rightMinHeight),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             ) {
                 if (p.showsVisualizer) ExpandedVisualizerSlot(
                     mediaInfo = p.mediaInfo,
                     waveformBandCount = p.waveformBandCount,
-                    minHeight = 3.dp,
+                    minHeight = if (roundedBars) 4.dp else 3.dp,
+                    barCornerRadius = if (roundedBars) 2.dp else 1.5.dp,
                     highlight = p.highlightVisualizer,
                     onClick = p.onVisualizerClick,
                     visualizerAnchor = p.visualizerAnchor,
-                    contentAlignment = Alignment.CenterEnd,
+                    contentAlignment = if (roundedBars) Alignment.Center else Alignment.CenterEnd,
                     hidden = p.isVisualizerHidden,
                     modifier = Modifier.widthIn(max = visualizerMaxWidth).height(20.dp),
                 )
-                if (p.showsAudioOutputButton) ExpandedAudioOutputControl(p)
+                if (playInHeader) ExpandedPlayerButtons(p, showPlay = true, showPrev = false, showNext = false, header = true)
             }
         }
 
-        if (p.showsProgress) ExpandedTrackProgress(p, Modifier.fillMaxWidth())
+        ExpandedPlayerControls(
+            p = p,
+            playInHeader = playInHeader,
+            contentWidth = p.cardWidth - startPadding * 2,
+            bpmWithActions = bpmWithActions,
+            audioWithActions = audioWithActions,
+        )
 
-        if (p.showsMainControls || sessionActions.isNotEmpty() || placeholderActions.isNotEmpty()) Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            val style = p.playbackControlsStyle
-            if (p.showsMainControls) ExpandedPlaybackControlsRow(
-                isPlaying = p.mediaInfo.isPlaying,
-                accentColor = p.accentColor,
-                style = style,
-                skipWidth = if (style.material3ButtonGroup || style.skipBackground) 44.dp else 38.dp,
-                skipHeight = 40.dp,
-                skipIconSize = 25.dp,
-                playWidth = if (style.material3ButtonGroup || style.playPauseBackground) 52.dp else 46.dp,
-                playHeight = 46.dp,
-                playIconSize = 30.dp,
-                defaultSpacing = 12.dp,
-                bpmPulseScale = p.bpmPulseScale,
-                onPrevious = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipPrevious() },
-                onPlayPause = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.togglePlayPause() },
-                onNext = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipNext() },
-                onLongPressPrevious = quickSeekHandler(p, -p.quickSeekStepMs),
-                onLongPressNext = quickSeekHandler(p, p.quickSeekStepMs),
-                highlight = p.highlightPlaybackControls,
-                hidden = p.isMainControlsHidden,
-                modifier = Modifier.align(Alignment.Center).appTourTarget(AppTourStep.MUSIC_PLAYBACK_PREVIEW),
-            )
-
-            if (sessionActions.isNotEmpty()) {
-                sessionActions.forEachIndexed { index, action ->
-                    ExpandedSessionActionButton(
-                        context = p.context,
-                        action = action,
-                        accentColor = p.accentColor,
-                        buttonSize = 38.dp,
-                        iconSize = 19.dp,
-                        inactiveAlpha = 0.72f,
-                        hapticFeedback = p.hapticFeedback,
-                        onPreviewClick = p.onAppActionsClick,
-                        highlight = p.highlightAppActions,
-                        hidden = p.isAppActionsHidden,
-                        modifier = Modifier.align(if (index == 0) Alignment.CenterStart else Alignment.CenterEnd),
-                    )
-                }
-            } else {
-                placeholderActions.forEachIndexed { index, icon ->
-                    ExpandedPlaceholderActionButton(
-                        icon = icon,
-                        contentDescription = "App actions",
-                        buttonSize = 38.dp,
-                        iconSize = 19.dp,
-                        inactiveAlpha = 0.72f,
-                        onClick = { p.onAppActionsClick?.invoke() },
-                        highlight = p.highlightAppActions,
-                        hidden = p.isAppActionsHidden,
-                        modifier = Modifier.align(if (index == 0) Alignment.CenterStart else Alignment.CenterEnd),
-                    )
-                }
+        if (p.showsUpNext) {
+            p.displayUpNext?.let { upNext ->
+                ExpandedUpNextBlock(
+                    p = p,
+                    upNext = upNext,
+                )
             }
         }
     }
 }
 
+internal fun resolveUpNextAccentColor(
+    upNextColors: ArtworkColors?,
+    fallbackAccent: Color,
+): Color = upNextColors?.primary ?: fallbackAccent
+
+@Composable
+private fun ExpandedUpNextBlock(
+    p: ExpandedLayoutParams,
+    upNext: ca.saboor.larpdot.media.UpNextTrackInfo,
+) {
+    val blockShape = RoundedCornerShape(14.dp)
+    val artShape = RoundedCornerShape(9.dp)
+    val artwork = upNext.albumArt?.takeUnless(Bitmap::isRecycled)
+    val extractedColors by produceState(
+        initialValue = upNext.artworkColors,
+        artwork,
+        upNext.artworkColors,
+    ) {
+        value = upNext.artworkColors ?: artwork?.let { bitmap ->
+            withContext(Dispatchers.Default) {
+                DominantColorExtractor.extractArtworkColors(bitmap)
+            }
+        }
+    }
+    val upNextColors = extractedColors ?: p.musicColors
+    val upNextAccent = resolveUpNextAccentColor(extractedColors, p.accentColor)
+    val titleColor = upNextColors.forMusicElement(p.visibleTrackInfoStyle.titleColorMode).primary
+    val detailColor = upNextColors.forMusicElement(p.visibleTrackInfoStyle.detailsColorMode).primary
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(blockShape)
+            .background(
+                if (artwork != null) Color.Black.copy(alpha = 0.28f)
+                else Color.White.copy(alpha = 0.08f)
+            )
+            .then(
+                if (p.highlightUpNext) {
+                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, blockShape)
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                when {
+                    p.onUpNextClick != null -> Modifier.clickable(onClick = p.onUpNextClick)
+                    p.onPlaybackControlsClick == null -> Modifier.clickable {
+                        p.hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                        MediaPlaybackState.playUpNext()
+                    }
+                    else -> Modifier
+                }
+            )
+            .hiddenPreview(p.isUpNextHidden),
+    ) {
+        if (artwork != null) {
+            if (supportsRenderBlur()) {
+                Image(
+                    bitmap = remember(artwork) { artwork.asImageBitmap() },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            scaleX = 1.45f
+                            scaleY = 1.45f
+                            alpha = 0.30f
+                        }
+                        .blur(18.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    upNextAccent.copy(alpha = 0.22f),
+                                    upNextAccent.copy(alpha = 0.08f),
+                                ),
+                            ),
+                        ),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (artwork != null) {
+                Image(
+                    bitmap = remember(artwork) { artwork.asImageBitmap() },
+                    contentDescription = upNext.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(artShape),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(artShape)
+                        .background(Color.White.copy(alpha = 0.10f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = LarpIcons.MusicNote,
+                        contentDescription = null,
+                        tint = upNextAccent.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = "UP NEXT",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        letterSpacing = 0.6.sp,
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = upNextAccent.copy(alpha = 0.92f),
+                    maxLines = 1,
+                )
+                MarqueeText(
+                    text = upNext.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = titleColor,
+                    textAlign = TextAlign.Start,
+                )
+                if (upNext.artist.isNotBlank()) {
+                    MarqueeText(
+                        text = upNext.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = detailColor.copy(alpha = 0.72f),
+                        textAlign = TextAlign.Start,
+                    )
+                }
+            }
+            Icon(
+                imageVector = LarpIcons.SkipNext,
+                contentDescription = "Play next track",
+                tint = upNextAccent.copy(alpha = 0.75f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedPlayerControls(
+    p: ExpandedLayoutParams,
+    playInHeader: Boolean,
+    contentWidth: Dp,
+    bpmWithActions: Boolean = false,
+    audioWithActions: Boolean = false,
+) {
+    val skipPosition by OverlayPreferences.expandedSkipPositionFlow.collectAsState()
+    val appActionsPosition by OverlayPreferences.expandedAppActionsPositionFlow.collectAsState()
+    val skipPrevBesideProgress = p.showsPrevious && p.showsProgress &&
+        skipPosition == OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS
+    val skipNextBesideProgress = p.showsNext && p.showsProgress &&
+        skipPosition == OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS
+    val anySkipBesideProgress = skipPrevBesideProgress || skipNextBesideProgress
+    val playInRow = p.showsPlayPause && !playInHeader
+    val skipPrevInRow = p.showsPrevious && !skipPrevBesideProgress
+    val skipNextInRow = p.showsNext && !skipNextBesideProgress
+    val hasPlaybackRow = playInRow || skipPrevInRow || skipNextInRow
+    val sessionActions = p.sessionActions.take(3)
+    val placeholderActions = if (p.showsPlaceholderAppActions) listOf(LarpIcons.StarBorder, LarpIcons.Shuffle) else emptyList()
+    val actionCount = sessionActions.size + placeholderActions.size
+    val showSpeedChip = p.showsPlaybackSpeed
+    val hasActionsOrUtility = actionCount > 0 || showSpeedChip
+    val hasChipsWithActions = bpmWithActions || audioWithActions
+    if (!p.showsProgress && !hasPlaybackRow && !hasActionsOrUtility && !hasChipsWithActions) return
+
+    val actionButton: @Composable (Int, Dp) -> Unit = { index, size ->
+        val action = sessionActions.getOrNull(index)
+        if (action != null) {
+            ExpandedSessionActionButton(
+                context = p.context,
+                action = action,
+                accentColor = p.accentColor,
+                buttonSize = size,
+                iconSize = 18.dp,
+                hapticFeedback = p.hapticFeedback,
+                onPreviewClick = p.onAppActionsClick,
+                highlight = p.highlightAppActions,
+                hidden = p.isAppActionsHidden,
+            )
+        } else {
+            ExpandedPlaceholderActionButton(
+                icon = placeholderActions[index],
+                contentDescription = "App actions",
+                buttonSize = size,
+                iconSize = 18.dp,
+                onClick = { p.onAppActionsClick?.invoke() },
+                highlight = p.highlightAppActions,
+                hidden = p.isAppActionsHidden,
+            )
+        }
+    }
+
+    val stripButtonsWidth = (if (skipPrevBesideProgress) 36.dp else 0.dp) +
+        (if (skipNextBesideProgress) 36.dp else 0.dp)
+    val minimumProgressWidth = if (p.timestampPlacement == OverlayPreferences.ProgressTimestampPlacement.BESIDE) 124.dp else 48.dp
+    val utilityWidth = if (showSpeedChip) 42.dp else 0.dp
+    val actionsWidth = 30.dp * actionCount +
+        utilityWidth +
+        (if (actionCount > 0 && showSpeedChip) 6.dp else 0.dp)
+    val chipsWidth = (if (bpmWithActions) 68.dp else 0.dp) +
+        (if (audioWithActions) (if (p.showsAudioOutputChip) 96.dp else 32.dp) else 0.dp) +
+        (if (bpmWithActions && audioWithActions) 6.dp else 0.dp)
+    val actionsClusterWidth = actionsWidth +
+        chipsWidth +
+        (if (hasActionsOrUtility && hasChipsWithActions) 6.dp else 0.dp)
+    val clusterBesideProgress = p.showsProgress && (hasActionsOrUtility || hasChipsWithActions) &&
+        appActionsPosition == OverlayPreferences.ExpandedAppActionsPosition.BESIDE_PROGRESS &&
+        contentWidth >= stripButtonsWidth + actionsClusterWidth + minimumProgressWidth
+    val actionsBesideProgress = clusterBesideProgress && hasActionsOrUtility
+    val chipsBesideProgress = clusterBesideProgress && hasChipsWithActions
+
+    val startSideWidth = if (actionCount >= 1) 34.dp else 0.dp
+    val endActionsCount = (actionCount - 1).coerceAtLeast(0)
+    val endSideWidth = 34.dp * endActionsCount +
+        (if (showSpeedChip) 44.dp else 0.dp) +
+        (if (endActionsCount > 0 && showSpeedChip) 4.dp else 0.dp)
+    val sideWidth = maxOf(startSideWidth, endSideWidth)
+    val minPlaybackWidth = (if (playInRow) 54.dp else 0.dp) +
+        (if (skipPrevInRow) 40.dp else 0.dp) +
+        (if (skipNextInRow) 40.dp else 0.dp)
+    val actionsBesidePlayback = !hasChipsWithActions && hasPlaybackRow && (actionCount > 0 || showSpeedChip) &&
+        appActionsPosition == OverlayPreferences.ExpandedAppActionsPosition.BESIDE &&
+        contentWidth >= minPlaybackWidth + sideWidth * 2
+
+    if (p.showsProgress) {
+        if (anySkipBesideProgress || clusterBesideProgress) Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val visuals = resolvePlaybackButtonVisuals(p.playbackControlsStyle, p.accentColor)
+            val inline = Modifier.alignBy { it.measuredHeight / 2 }
+            if (skipPrevBesideProgress) ExpandedProgressSkip(p, next = false, visuals = visuals, modifier = inline)
+            ExpandedTrackProgress(p, Modifier.weight(1f).alignBy(ScrubberCenter).padding(horizontal = 4.dp))
+            if (skipNextBesideProgress) ExpandedProgressSkip(p, next = true, visuals = visuals, modifier = inline)
+            if (clusterBesideProgress) Row(
+                modifier = inline,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (actionsBesideProgress && actionCount > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        repeat(actionCount) { actionButton(it, 30.dp) }
+                    }
+                }
+                if (actionsBesideProgress && showSpeedChip) ExpandedSpeedChip(p)
+                if (bpmWithActions) ExpandedBpmChip(p)
+                if (audioWithActions) ExpandedAudioOutputControl(p, compactButtonSize = 30.dp)
+            }
+        } else {
+            ExpandedTrackProgress(p, Modifier.fillMaxWidth())
+        }
+    }
+    if (hasPlaybackRow) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        ExpandedPlayerButtons(
+            p = p,
+            showPlay = playInRow,
+            showPrev = skipPrevInRow,
+            showNext = skipNextInRow,
+            availableWidth = if (actionsBesidePlayback) contentWidth - sideWidth * 2 else contentWidth,
+            spacing = if (actionsBesidePlayback) 4.dp else 12.dp,
+        )
+        if (actionsBesidePlayback) {
+            if (actionCount >= 1) {
+                Box(Modifier.align(Alignment.CenterStart)) { actionButton(0, 34.dp) }
+            }
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (index in 1 until actionCount) actionButton(index, 34.dp)
+                if (showSpeedChip) ExpandedSpeedChip(p)
+            }
+        }
+    }
+    val showBottomActions = actionCount > 0 && !actionsBesideProgress && !actionsBesidePlayback
+    val showBottomSpeed = showSpeedChip && !actionsBesideProgress && !actionsBesidePlayback
+    val showBottomChips = hasChipsWithActions && !chipsBesideProgress
+    if (showBottomActions || showBottomSpeed || showBottomChips) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            if (showBottomActions) {
+                repeat(actionCount) { actionButton(it, 32.dp) }
+            }
+            if (showBottomSpeed) {
+                ExpandedSpeedChip(p)
+            }
+            if (showBottomChips && bpmWithActions) {
+                ExpandedBpmChip(p)
+            }
+            if (showBottomChips && audioWithActions) {
+                ExpandedAudioOutputControl(
+                    p,
+                    modifier = Modifier.weight(1f, fill = false),
+                    compactButtonSize = 32.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedProgressSkip(p: ExpandedLayoutParams, next: Boolean, visuals: PlaybackButtonVisuals, modifier: Modifier) {
+    val shape = if (next) visuals.nextShape else visuals.prevShape
+    ExpandedSkipButton(
+        next = next,
+        visuals = visuals,
+        width = 36.dp,
+        height = 36.dp,
+        iconSize = 24.dp,
+        onClick = { p.onPlaybackControlsClick?.invoke() ?: if (next) MediaPlaybackState.skipNext() else MediaPlaybackState.skipPrevious() },
+        onLongClick = quickSeekHandler(p, if (next) p.quickSeekStepMs else -p.quickSeekStepMs),
+        modifier = modifier
+            .then(if (p.highlightPlaybackControls) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+            .hiddenPreview(if (next) p.isNextHidden else p.isPreviousHidden),
+    )
+}
+
+@Composable
+private fun ExpandedPlayerButtons(
+    p: ExpandedLayoutParams,
+    showPlay: Boolean,
+    showPrev: Boolean,
+    showNext: Boolean,
+    availableWidth: Dp = p.cardWidth,
+    spacing: Dp = 12.dp,
+    header: Boolean = false,
+) {
+    val buttonCount = (if (showPlay) 1 else 0) + (if (showPrev) 1 else 0) + (if (showNext) 1 else 0)
+    if (buttonCount == 0) return
+    val colorMode by OverlayPreferences.playPauseColorModeFlow.collectAsState()
+    val style = p.playbackControlsStyle.copy(playPauseAccentColor = colorMode != MusicColorMode.WHITE)
+    val gradient = p.musicColors.takeIf { colorMode == MusicColorMode.GRADIENT }
+    val playColor = if (gradient != null) lerp(gradient.primary, gradient.secondary, 0.5f) else p.accentColor
+    val skipWidth = if (style.material3ButtonGroup || style.skipBackground) 44.dp else 38.dp
+    val playWidth = if (header) 64.dp else if (style.material3ButtonGroup || style.playPauseBackground) 52.dp else 46.dp
+    val groupSpacing = if (style.material3ButtonGroup) 3.dp else spacing
+    val highlightPadding = if (p.highlightPlaybackControls && !header) 6.dp else 0.dp
+    val buttonWidth = (availableWidth - groupSpacing * (buttonCount - 1) - highlightPadding).coerceAtLeast(1.dp)
+    val requestedWidth = (if (showPlay) playWidth else 0.dp) +
+        (if (showPrev) skipWidth else 0.dp) +
+        (if (showNext) skipWidth else 0.dp)
+    val scale = (buttonWidth / requestedWidth).coerceAtMost(1f)
+    ExpandedPlaybackControlsRow(
+        isPlaying = p.mediaInfo.isPlaying,
+        accentColor = playColor,
+        style = style,
+        skipWidth = skipWidth * scale,
+        skipHeight = 40.dp,
+        skipIconSize = 25.dp,
+        playWidth = playWidth * scale,
+        playHeight = 46.dp,
+        playIconSize = if (header) 26.dp else 30.dp,
+        defaultSpacing = spacing,
+        bpmPulseScale = p.bpmPulseScale,
+        onPrevious = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipPrevious() },
+        onPlayPause = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.togglePlayPause() },
+        onNext = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipNext() },
+        onLongPressPrevious = quickSeekHandler(p, -p.quickSeekStepMs),
+        onLongPressNext = quickSeekHandler(p, p.quickSeekStepMs),
+        highlight = p.highlightPlaybackControls,
+        hidden = p.isMainControlsHidden,
+        showPlayPause = showPlay,
+        showPrevious = showPrev,
+        showNext = showNext,
+        previousHidden = p.isPreviousHidden,
+        playPauseHidden = p.isPlayPauseHidden,
+        nextHidden = p.isNextHidden,
+        playPauseGradient = gradient,
+        isBuffering = p.mediaInfo.isBuffering,
+        modifier = if (showPlay) Modifier.appTourTarget(AppTourStep.MUSIC_PLAYBACK_PREVIEW) else Modifier,
+    )
+}
 
 @Composable
 private fun ExpandedTrackInfoColumn(
     mediaInfo: MediaTrackInfo,
     trackInfoStyle: OverlayPreferences.TrackInfoStyle,
-    accentColor: Color,
+    musicColors: ArtworkColors,
     titleTextStyle: androidx.compose.ui.text.TextStyle,
     artistTextStyle: androidx.compose.ui.text.TextStyle,
     artistAlpha: Float,
@@ -1839,13 +2079,16 @@ private fun ExpandedTrackInfoColumn(
     highlight: Boolean = false,
     textHidden: Boolean = false,
     textAlign: TextAlign? = null,
-    bpmChip: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
 ) {
+    val titleColor = musicColors.forMusicElement(trackInfoStyle.titleColorMode).primary
+    val detailColor = musicColors.forMusicElement(trackInfoStyle.detailsColorMode).primary
+    val titleGradient = musicColors.takeIf { trackInfoStyle.titleColorMode == MusicColorMode.GRADIENT }
+    val detailGradient = musicColors.takeIf { trackInfoStyle.detailsColorMode == MusicColorMode.GRADIENT }
     val showArtist = trackInfoStyle.showArtist && mediaInfo.artist.isNotBlank()
     val showAlbum = trackInfoStyle.showAlbum && mediaInfo.displayAlbum.isNotBlank()
     val inlineAlbum = trackInfoStyle.albumBesideArtist && showArtist && showAlbum
-    val showArtistRow = showArtist || bpmChip != null
+    val showSeparateAlbum = showAlbum && !inlineAlbum
     Column(
         modifier = modifier
             .then(
@@ -1861,46 +2104,36 @@ private fun ExpandedTrackInfoColumn(
             MarqueeText(
                 text = mediaInfo.title.ifEmpty { "No Media Playing" },
                 style = titleTextStyle,
-                color = if (trackInfoStyle.titleAccentColor) accentColor else Color.White,
+                color = titleColor,
                 textAlign = textAlign ?: TextAlign.Start,
-                modifier = Modifier.hiddenPreview(textHidden),
+                modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(titleGradient),
             )
         }
-        if (showArtistRow) {
+        if (showArtist) {
             if (trackInfoStyle.showTitle) Spacer(Modifier.height(titleArtistSpacing))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (showArtist) {
-                    MarqueeText(
-                        text = if (inlineAlbum) "${mediaInfo.artist} • ${mediaInfo.displayAlbum}" else mediaInfo.artist,
-                        style = artistTextStyle,
-                        color = Color.White.copy(alpha = artistAlpha),
-                        textAlign = textAlign ?: TextAlign.Start,
-                        modifier = Modifier.weight(1f, fill = false).hiddenPreview(textHidden),
-                    )
-                }
-                if (bpmChip != null) {
-                    if (showArtist) {
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    bpmChip()
-                }
-            }
+            MarqueeText(
+                text = if (inlineAlbum) "${mediaInfo.artist} • ${mediaInfo.displayAlbum}" else mediaInfo.artist,
+                style = artistTextStyle,
+                color = detailColor.copy(alpha = artistAlpha),
+                textAlign = textAlign ?: TextAlign.Start,
+                modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(detailGradient),
+            )
         }
-        if (footerContent != null) {
-            if (trackInfoStyle.showTitle || showArtistRow) {
-                Spacer(Modifier.height(6.dp))
-            }
-            footerContent()
-        }
-        if (showAlbum && !inlineAlbum) {
-            if (trackInfoStyle.showTitle || showArtistRow || footerContent != null) Spacer(Modifier.height(2.dp))
+        if (showSeparateAlbum) {
+            if (trackInfoStyle.showTitle || showArtist) Spacer(Modifier.height(2.dp))
             MarqueeText(
                 text = mediaInfo.displayAlbum,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.58f),
+                color = detailColor.copy(alpha = 0.58f),
                 textAlign = textAlign ?: TextAlign.Start,
-                modifier = Modifier.hiddenPreview(textHidden),
+                modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(detailGradient),
             )
+        }
+        if (footerContent != null) {
+            if (trackInfoStyle.showTitle || showArtist || showSeparateAlbum) {
+                Spacer(Modifier.height(6.dp))
+            }
+            footerContent()
         }
     }
 }

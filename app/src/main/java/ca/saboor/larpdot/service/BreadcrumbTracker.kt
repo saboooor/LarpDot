@@ -255,7 +255,7 @@ object BreadcrumbTracker {
         if (launcherCacheTimeMs == 0L || now - launcherCacheTimeMs > LAUNCHER_CACHE_TTL_MS) {
             val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             val resolved = runCatching {
-                context.packageManager.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                context.packageManager.queryIntentActivitiesCompat(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
                     .mapNotNull { it.activityInfo?.packageName }
                     .toSet()
             }.getOrDefault(emptySet())
@@ -284,7 +284,7 @@ object BreadcrumbTracker {
             labelCache[packageName]?.let { return it }
         }
         val label = runCatching {
-            val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
+            val appInfo = context.packageManager.getApplicationInfoCompat(packageName)
             context.packageManager.getApplicationLabel(appInfo).toString().trim()
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
         synchronized(labelCache) {

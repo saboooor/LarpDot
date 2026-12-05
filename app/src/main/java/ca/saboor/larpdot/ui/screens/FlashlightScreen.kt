@@ -1,18 +1,21 @@
 package ca.saboor.larpdot.ui.screens
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,22 +37,22 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.ui.overlay.supportsRenderBlur
-import ca.saboor.larpdot.ui.components.LarpButtonOption
-import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.FlashlightPreviewElement
 import ca.saboor.larpdot.ui.components.IslandPreview
-import ca.saboor.larpdot.ui.components.IslandPreviewType
-import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.IslandPreviewInspectorHeader
+import ca.saboor.larpdot.ui.components.IslandPreviewType
+import ca.saboor.larpdot.ui.components.LarpButtonOption
+import ca.saboor.larpdot.ui.components.LarpCard
+import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
+import ca.saboor.larpdot.ui.components.LarpOptionGroupRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.motionItem
 
 private enum class FlashlightSettingsSection(val label: String) {
-    LAYOUT("Layout"), ISLAND("Island"), HARDWARE("Hardware"),
+    PREVIEW("Tap to Edit"), ISLAND("Island"), HARDWARE("Hardware"),
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -59,54 +62,8 @@ fun FlashlightScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var settingsSection by rememberSaveable { mutableStateOf<FlashlightSettingsSection?>(FlashlightSettingsSection.LAYOUT) }
+    var settingsSection by rememberSaveable { mutableStateOf(FlashlightSettingsSection.PREVIEW) }
     var selectedPreviewElement by remember { mutableStateOf<FlashlightPreviewElement?>(null) }
-
-    val expandedStyle by OverlayPreferences.flashlightExpandedStyleFlow.collectAsState()
-    val beamBlur by OverlayPreferences.flashlightBeamBlurFlow.collectAsState()
-    val isFlashlightOn by FlashlightController.isFlashlightOn.collectAsState()
-    val isBoostSupported by FlashlightController.isBoostSupported.collectAsState()
-    val isBoostStarting by FlashlightController.isBoostStarting.collectAsState()
-    val boostEnabled by OverlayPreferences.flashlightBoostFlow.collectAsState()
-    val flashlightError by FlashlightController.lastError.collectAsState()
-    var pendingBoostPermission by remember { mutableStateOf(false) }
-    var pendingTorchPermission by remember { mutableStateOf(false) }
-
-    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            FlashlightController.refreshHardware()
-            if (pendingBoostPermission) FlashlightController.setBoostEnabled(true)
-            if (pendingTorchPermission) FlashlightController.turnOn()
-        }
-        pendingBoostPermission = false
-        pendingTorchPermission = false
-    }
-
-    val onSetTorch: (Boolean) -> Unit = { enabled ->
-        if (enabled && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            pendingTorchPermission = true
-            cameraPermission.launch(Manifest.permission.CAMERA)
-        } else {
-            FlashlightController.setTorch(enabled)
-        }
-    }
-
-    val onSetBoost: (Boolean) -> Unit = { enabled ->
-        if (enabled && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            pendingBoostPermission = true
-            cameraPermission.launch(Manifest.permission.CAMERA)
-        } else {
-            FlashlightController.setBoostEnabled(enabled)
-        }
-    }
-
-    val onCheckCameraSupport: () -> Unit = {
-        if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            cameraPermission.launch(Manifest.permission.CAMERA)
-        } else {
-            FlashlightController.refreshHardware()
-        }
-    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -117,26 +74,30 @@ fun FlashlightScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val showInIsland by OverlayPreferences.showFlashlightIslandFlow.collectAsState()
-    val showExpandedOutline by OverlayPreferences.showExpandedFlashlightOutlineFlow.collectAsState()
-    val alwaysShowSecondaryInfo by OverlayPreferences.flashlightAlwaysShowSecondaryInfoFlow.collectAsState()
-    val collapseRightWing by OverlayPreferences.flashlightCollapseRightWingFlow.collectAsState()
-
     LaunchedEffect(Unit) {
         FlashlightController.init(context)
         FlashlightController.refreshHardware()
-        OverlayPreferences.getFlashlightExpandedStyle(context)
-        OverlayPreferences.isFlashlightBeamBlurEnabled(context)
+        OverlayPreferences.getFlashlightBeamStyle(context)
+        OverlayPreferences.getFlashlightOrientation(context)
         OverlayPreferences.isShowFlashlightIslandEnabled(context)
         OverlayPreferences.getMinimizedFlashlightLeftSide(context)
         OverlayPreferences.getMinimizedFlashlightRightSide(context)
         OverlayPreferences.isShowExpandedFlashlightOutlineEnabled(context)
+        OverlayPreferences.isShowFlashlightStepDotsEnabled(context)
         OverlayPreferences.isFlashlightAlwaysShowSecondaryInfoEnabled(context)
         OverlayPreferences.isFlashlightCollapseRightWingEnabled(context)
         OverlayPreferences.isFlashlightBoostEnabled(context)
     }
 
+    val scrollState = rememberLazyListState()
+    ScrollToInspectorEffect(
+        scrollState = scrollState,
+        selectedKey = selectedPreviewElement,
+        inspectorItemKey = selectedPreviewElement?.let { "flashlight_inspector_${it.name}" },
+    )
+
     LazyColumn(
+        state = scrollState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -144,50 +105,29 @@ fun FlashlightScreen(
         item(key = "settings_sections") {
             LarpConnectedButtons(
                 options = FlashlightSettingsSection.entries.map { section ->
-                    LarpButtonOption(section.label, checked = settingsSection == section) { checked ->
-                        settingsSection = section.takeIf { checked }
+                    val icon = when (section) {
+                        FlashlightSettingsSection.PREVIEW -> LarpIcons.FlashlightOn
+                        FlashlightSettingsSection.ISLAND -> LarpIcons.Tune
+                        FlashlightSettingsSection.HARDWARE -> LarpIcons.WbSunny
+                    }
+                    LarpButtonOption(section.label, checked = settingsSection == section, icon = icon) {
+                        settingsSection = section
                     }
                 },
-                singleSelection = false,
             )
         }
-        val section = settingsSection
-        if (section == FlashlightSettingsSection.LAYOUT) {
-            item(key = "expanded_style_layout") {
-                LarpConnectedButtons(
-                    options = OverlayPreferences.FlashlightExpandedStyle.entries.map { style ->
-                        LarpButtonOption(
-                            checked = expandedStyle == style,
-                            label = style.label,
-                            onCheckedChange = {
-                                OverlayPreferences.setFlashlightExpandedStyle(context, style)
-                                if (style != OverlayPreferences.FlashlightExpandedStyle.BEAM &&
-                                    selectedPreviewElement == FlashlightPreviewElement.EXPANDED_BEAM
-                                ) {
-                                    selectedPreviewElement = null
-                                }
-                            },
-                        )
-                    },
-                )
+        when (settingsSection) {
+            FlashlightSettingsSection.PREVIEW -> Unit
+            FlashlightSettingsSection.ISLAND -> {
+                motionItem(key = "minimized_controls") {
+                    FlashlightIslandSettingsCard()
+                }
             }
-        } else if (section != null) {
-            flashlightSettingsItems(
-                section = section,
-                context = context,
-                showInIsland = showInIsland,
-                showExpandedOutline = showExpandedOutline,
-                alwaysShowSecondaryInfo = alwaysShowSecondaryInfo,
-                collapseRightWing = collapseRightWing,
-                isFlashlightOn = isFlashlightOn,
-                isBoostSupported = isBoostSupported,
-                isBoostStarting = isBoostStarting,
-                boostEnabled = boostEnabled,
-                flashlightError = flashlightError,
-                onSetTorch = onSetTorch,
-                onSetBoost = onSetBoost,
-                onCheckCameraSupport = onCheckCameraSupport,
-            )
+            FlashlightSettingsSection.HARDWARE -> {
+                motionItem(key = "hardware_controls") {
+                    FlashlightHardwareSection()
+                }
+            }
         }
 
         item(key = "preview") {
@@ -196,8 +136,12 @@ fun FlashlightScreen(
                 type = IslandPreviewType.FLASHLIGHT,
                 selectedFlashlightElement = selectedPreviewElement,
                 onFlashlightElementClick = { element ->
-                    if (element != FlashlightPreviewElement.EXPANDED_BEAM || supportsRenderBlur()) {
-                        selectedPreviewElement = if (selectedPreviewElement == element) null else element
+                    selectedPreviewElement = if (element == FlashlightPreviewElement.EXPANDED_BUTTON) {
+                        FlashlightPreviewElement.EXPANDED_BUTTON
+                    } else if (selectedPreviewElement == element) {
+                        null
+                    } else {
+                        element
                     }
                 },
             )
@@ -208,8 +152,6 @@ fun FlashlightScreen(
                 FlashlightPreviewInspectorCard(
                     element = activeElement,
                     onDismiss = { selectedPreviewElement = null },
-                    context = context,
-                    beamBlur = beamBlur,
                 )
             }
         }
@@ -221,9 +163,8 @@ fun FlashlightScreen(
 private fun FlashlightPreviewInspectorCard(
     element: FlashlightPreviewElement,
     onDismiss: () -> Unit,
-    context: Context,
-    beamBlur: Boolean,
 ) {
+    val context = LocalContext.current
     val leftSide by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
     val rightSide by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
     fun sideIcon(side: OverlayPreferences.MinimizedFlashlightSideContent) = when (side) {
@@ -234,7 +175,9 @@ private fun FlashlightPreviewInspectorCard(
     val (title, icon) = when (element) {
         FlashlightPreviewElement.MINIMIZED_PILL -> "Minimized Left Side" to sideIcon(leftSide)
         FlashlightPreviewElement.MINIMIZED_RADIAL -> "Minimized Right Side" to sideIcon(rightSide)
+        FlashlightPreviewElement.EXPANDED_BACKGROUND -> "Expanded Background" to LarpIcons.Palette
         FlashlightPreviewElement.EXPANDED_BEAM -> "Beam Settings" to LarpIcons.WbSunny
+        FlashlightPreviewElement.EXPANDED_BUTTON -> "Flashlight Button" to LarpIcons.FlashlightOn
     }
 
     LarpCard {
@@ -258,11 +201,48 @@ private fun FlashlightPreviewInspectorCard(
                     )
                 }
 
+                FlashlightPreviewElement.EXPANDED_BACKGROUND -> {
+                    val backgroundColor by OverlayPreferences.flashlightExpandedBackgroundColorFlow.collectAsState()
+                    ExpandedBackgroundColorSettings(
+                        setting = backgroundColor,
+                        onChange = { OverlayPreferences.setFlashlightExpandedBackgroundColor(context, it) },
+                    )
+                }
+
                 FlashlightPreviewElement.EXPANDED_BEAM -> {
+                    val beamStyle by OverlayPreferences.flashlightBeamStyleFlow.collectAsState()
+                    val orientation by OverlayPreferences.flashlightOrientationFlow.collectAsState()
+                    val showStepDots by OverlayPreferences.showFlashlightStepDotsFlow.collectAsState()
+                    LarpOptionGroupRow(
+                        title = "Beam Style",
+                        options = OverlayPreferences.FlashlightBeamStyle.entries,
+                        selected = beamStyle,
+                        label = { it.label },
+                        onSelected = { OverlayPreferences.setFlashlightBeamStyle(context, it) },
+                    )
+                    LarpDivider()
+                    LarpOptionGroupRow(
+                        title = "Orientation",
+                        options = OverlayPreferences.FlashlightOrientation.entries,
+                        selected = orientation,
+                        label = { it.label },
+                        onSelected = { OverlayPreferences.setFlashlightOrientation(context, it) },
+                    )
+                    LarpDivider()
                     LarpSwitchRow(
-                        title = "Blur Beam",
-                        checked = beamBlur,
-                        onCheckedChange = { OverlayPreferences.setFlashlightBeamBlurEnabled(context, it) },
+                        title = "Brightness Dots",
+                        subtitle = "Show step dots along the brightness control",
+                        checked = showStepDots,
+                        onCheckedChange = { OverlayPreferences.setShowFlashlightStepDotsEnabled(context, it) },
+                    )
+                }
+
+                FlashlightPreviewElement.EXPANDED_BUTTON -> {
+                    val showExpandedOutline by OverlayPreferences.showExpandedFlashlightOutlineFlow.collectAsState()
+                    LarpSwitchRow(
+                        title = "Radial Progress",
+                        checked = showExpandedOutline,
+                        onCheckedChange = { OverlayPreferences.setShowExpandedFlashlightOutlineEnabled(context, it) },
                     )
                 }
             }
@@ -270,123 +250,132 @@ private fun FlashlightPreviewInspectorCard(
     }
 }
 
-private fun LazyListScope.flashlightSettingsItems(
-    section: FlashlightSettingsSection,
-    context: Context,
-    showInIsland: Boolean,
-    showExpandedOutline: Boolean,
-    alwaysShowSecondaryInfo: Boolean,
-    collapseRightWing: Boolean,
-    isFlashlightOn: Boolean,
-    isBoostSupported: Boolean,
-    isBoostStarting: Boolean,
-    boostEnabled: Boolean,
-    flashlightError: String?,
-    onSetTorch: (Boolean) -> Unit,
-    onSetBoost: (Boolean) -> Unit,
-    onCheckCameraSupport: () -> Unit,
-) {
-    when (section) {
-        FlashlightSettingsSection.LAYOUT -> Unit
-        FlashlightSettingsSection.ISLAND -> {
-            motionItem(key = "minimized_controls") {
-                SectionHeader(title = "Island")
-                LarpCard {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        LarpSwitchRow(
-                            title = "Show in Island",
-                            icon = LarpIcons.BrightnessMedium,
-                            checked = showInIsland,
-                            onCheckedChange = { OverlayPreferences.setShowFlashlightIslandEnabled(context, it) },
-                        )
+@Composable
+private fun FlashlightIslandSettingsCard() {
+    val context = LocalContext.current
+    val showInIsland by OverlayPreferences.showFlashlightIslandFlow.collectAsState()
+    val showStepDots by OverlayPreferences.showFlashlightStepDotsFlow.collectAsState()
+    val alwaysShowSecondaryInfo by OverlayPreferences.flashlightAlwaysShowSecondaryInfoFlow.collectAsState()
+    val collapseRightWing by OverlayPreferences.flashlightCollapseRightWingFlow.collectAsState()
 
-                        LarpDivider()
+    SectionHeader(title = "Island")
+    LarpCard {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            LarpSwitchRow(
+                title = "Show in Island",
+                icon = LarpIcons.BrightnessMedium,
+                checked = showInIsland,
+                onCheckedChange = { OverlayPreferences.setShowFlashlightIslandEnabled(context, it) },
+            )
 
-                        LarpSwitchRow(
-                            title = "Expanded Radial Progress",
-                            checked = showExpandedOutline,
-                            onCheckedChange = { OverlayPreferences.setShowExpandedFlashlightOutlineEnabled(context, it) },
-                        )
+            LarpDivider()
 
-                        LarpDivider()
+            LarpSwitchRow(
+                title = "Brightness Dots",
+                subtitle = "Show step dots along the brightness control",
+                checked = showStepDots,
+                onCheckedChange = { OverlayPreferences.setShowFlashlightStepDotsEnabled(context, it) },
+            )
 
-                        val backgroundColor by OverlayPreferences.flashlightExpandedBackgroundColorFlow.collectAsState()
-                        ExpandedBackgroundColorSettings(
-                            setting = backgroundColor,
-                            onChange = { OverlayPreferences.setFlashlightExpandedBackgroundColor(context, it) },
-                        )
-                        LarpDivider()
+            LarpDivider()
 
-                        LarpSwitchRow(
-                            title = "Always Show Secondary Info",
-                            subtitle = "Keep brightness info visible when Flashlight is in a secondary dot",
-                            icon = LarpIcons.Info,
-                            checked = alwaysShowSecondaryInfo,
-                            onCheckedChange = {
-                                OverlayPreferences.setFlashlightAlwaysShowSecondaryInfoEnabled(context, it)
-                            },
-                        )
+            SecondaryBubbleBehaviorSwitches(
+                alwaysShowSecondaryInfo = alwaysShowSecondaryInfo,
+                collapseRightWing = collapseRightWing,
+                secondaryInfoSubtitle = "Keep brightness info visible when Flashlight is in a secondary dot",
+                onAlwaysShowSecondaryInfoChange = {
+                    OverlayPreferences.setFlashlightAlwaysShowSecondaryInfoEnabled(context, it)
+                },
+                onCollapseRightWingChange = {
+                    OverlayPreferences.setFlashlightCollapseRightWingEnabled(context, it)
+                },
+                showDividerBetween = true,
+                titleCase = true,
+            )
+        }
+    }
+}
 
-                        LarpDivider()
+@Composable
+private fun FlashlightHardwareSection() {
+    val context = LocalContext.current
+    val isBoostSupported by FlashlightController.isBoostSupported.collectAsState()
+    val boostEnabled by OverlayPreferences.flashlightBoostFlow.collectAsState()
+    val flashlightError by FlashlightController.lastError.collectAsState()
+    var hasCameraPermission by remember {
+        mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    var pendingCameraAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-                        LarpSwitchRow(
-                            title = "Collapse Right Wing for Bubbles",
-                            subtitle = "Hide right-side content when secondary bubbles are shown to give them more space",
-                            icon = LarpIcons.BubbleChart,
-                            checked = collapseRightWing,
-                            onCheckedChange = {
-                                OverlayPreferences.setFlashlightCollapseRightWingEnabled(context, it)
-                            },
-                        )
-                    }
-                }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             }
         }
-        FlashlightSettingsSection.HARDWARE -> {
-            motionItem(key = "expanded_controls") {
-                SectionHeader(title = "Flashlight")
-                LarpCard {
-                    LarpSwitchRow(
-                        title = "Flashlight",
-                        subtitle = if (isBoostStarting) "Starting boost…" else null,
-                        icon = if (isFlashlightOn) LarpIcons.FlashlightOn else LarpIcons.FlashlightOff,
-                        checked = isFlashlightOn || isBoostStarting,
-                        onCheckedChange = onSetTorch,
-                    )
-                }
-            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
-            if (flashlightError != null) {
-                motionItem(key = "hardware_error") {
-                    Text(
-                        text = flashlightError,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasCameraPermission = granted || context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val action = pendingCameraAction
+        pendingCameraAction = null
+        if (granted) {
+            FlashlightController.refreshHardware()
+            action?.invoke()
+        }
+    }
 
-            motionItem(key = "overview_controls") {
-                SectionHeader(title = "Brightness Boost")
-                LarpCard {
-                    LarpSwitchRow(
-                        title = "Camera Boost",
-                        subtitle = if (isBoostSupported) {
-                            "Allows brightness above 100% using the camera. No photos or video are saved."
-                        } else {
-                            "Not supported on this device."
-                        },
-                        checked = boostEnabled && isBoostSupported,
-                        enabled = isBoostSupported,
-                        onCheckedChange = onSetBoost,
-                    )
-                    if (!isBoostSupported) {
-                        TextButton(onClick = onCheckCameraSupport) {
-                            Text("Check camera support")
+    fun runWithCameraPermission(requirePermission: Boolean = true, action: () -> Unit) {
+        if (requirePermission && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            pendingCameraAction = action
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        } else {
+            action()
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (flashlightError != null) {
+            Text(
+                text = flashlightError!!,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
+        Column {
+            SectionHeader(title = "Brightness Boost")
+            LarpCard {
+                LarpSwitchRow(
+                    title = "Camera Boost",
+                    subtitle = when {
+                        isBoostSupported -> "Allows brightness above 100% using the camera. No photos or video are saved."
+                        !hasCameraPermission -> "Grant camera permission to check boost support on this device."
+                        else -> "Not supported on this device."
+                    },
+                    checked = boostEnabled && isBoostSupported,
+                    enabled = isBoostSupported,
+                    onCheckedChange = { enabled ->
+                        runWithCameraPermission(requirePermission = enabled) {
+                            FlashlightController.setBoostEnabled(enabled)
                         }
+                    },
+                )
+                if (!isBoostSupported) {
+                    TextButton(
+                        onClick = {
+                            runWithCameraPermission { FlashlightController.refreshHardware() }
+                        },
+                    ) {
+                        Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Check camera support")
                     }
                 }
             }

@@ -1,9 +1,6 @@
 package ca.saboor.larpdot.ui.components
 
-import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,10 +35,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -104,7 +100,7 @@ internal fun resolveCustomIslandColor(
 }
 
 internal data class HsvColor(val hue: Float, val saturation: Float, val value: Float) {
-    fun toRgb(): Int = AndroidColor.HSVToColor(floatArrayOf(hue % 360f, saturation, value)) and 0xFFFFFF
+    fun toRgb(): Int = Color.hsv(((hue % 360f) + 360f) % 360f, saturation.coerceIn(0f, 1f), value.coerceIn(0f, 1f)).toArgb() and 0xFFFFFF
 
     companion object {
         fun fromRgb(rgb: Int, fallbackHue: Float = 0f): HsvColor {
@@ -118,14 +114,17 @@ internal data class HsvColor(val hue: Float, val saturation: Float, val value: F
 private val hueSpectrum = listOf(
     Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red,
 )
+private val SvScrimColors = listOf(Color.Transparent, Color.Black)
+private val ColorPickerShape = RoundedCornerShape(10.dp)
 
 @Composable
 internal fun ColorPicker(color: HsvColor, onColorChange: (HsvColor) -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
+    val hueColor = remember(color.hue) { Color.hsv(((color.hue % 360f) + 360f) % 360f, 1f, 1f) }
+    val latestColor = rememberUpdatedState(color)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Canvas(
-            Modifier.fillMaxWidth().height(128.dp).clip(shape)
-                .pickAt { x, y -> onColorChange(color.copy(saturation = x, value = 1f - y)) }
+        Spacer(
+            Modifier.fillMaxWidth().height(128.dp).clip(ColorPickerShape)
+                .pickAt { x, y -> onColorChange(latestColor.value.copy(saturation = x, value = 1f - y)) }
                 .semantics {
                     contentDescription = "Saturation and brightness"
                     stateDescription = "${(color.saturation * 100).roundToInt()}% saturation, " +
@@ -148,16 +147,21 @@ internal fun ColorPicker(color: HsvColor, onColorChange: (HsvColor) -> Unit) {
                             true
                         },
                     )
+                }
+                .drawWithCache {
+                    val horizontalBrush = Brush.horizontalGradient(listOf(Color.White, hueColor))
+                    val verticalBrush = Brush.verticalGradient(SvScrimColors)
+                    onDrawBehind {
+                        drawRect(horizontalBrush)
+                        drawRect(verticalBrush)
+                        val c = latestColor.value
+                        drawPickerHandle(Offset(c.saturation * size.width, (1f - c.value) * size.height))
+                    }
                 },
-        ) {
-            val hue = Color.hsv(color.hue % 360f, 1f, 1f)
-            drawRect(Brush.horizontalGradient(listOf(Color.White, hue)))
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
-            drawPickerHandle(Offset(color.saturation * size.width, (1f - color.value) * size.height))
-        }
-        Canvas(
+        )
+        Spacer(
             Modifier.fillMaxWidth().height(44.dp)
-                .pickAt { x, _ -> onColorChange(color.copy(hue = x * 360f)) }
+                .pickAt { x, _ -> onColorChange(latestColor.value.copy(hue = x * 360f)) }
                 .semantics {
                     contentDescription = "Hue"
                     progressBarRangeInfo = ProgressBarRangeInfo(color.hue, 0f..360f)
@@ -165,17 +169,24 @@ internal fun ColorPicker(color: HsvColor, onColorChange: (HsvColor) -> Unit) {
                         onColorChange(color.copy(hue = it.coerceIn(0f, 360f)))
                         true
                     }
+                }
+                .drawWithCache {
+                    val trackHeight = 20.dp.toPx()
+                    val trackTop = (size.height - trackHeight) / 2f
+                    val trackSize = Size(size.width, trackHeight)
+                    val trackRadius = CornerRadius(trackHeight / 2f)
+                    val hueBrush = Brush.horizontalGradient(hueSpectrum)
+                    onDrawBehind {
+                        drawRoundRect(
+                            brush = hueBrush,
+                            topLeft = Offset(0f, trackTop),
+                            size = trackSize,
+                            cornerRadius = trackRadius,
+                        )
+                        drawPickerHandle(Offset(latestColor.value.hue / 360f * size.width, size.height / 2f))
+                    }
                 },
-        ) {
-            val trackHeight = 20.dp.toPx()
-            drawRoundRect(
-                brush = Brush.horizontalGradient(hueSpectrum),
-                topLeft = Offset(0f, (size.height - trackHeight) / 2f),
-                size = Size(size.width, trackHeight),
-                cornerRadius = CornerRadius(trackHeight / 2f),
-            )
-            drawPickerHandle(Offset(color.hue / 360f * size.width, size.height / 2f))
-        }
+        )
     }
 }
 
@@ -401,7 +412,7 @@ private fun ColorOptionChip(
 }
 
 @Composable
-internal fun LarpColorPickerDialog(
+private fun LarpColorPickerDialog(
     title: String,
     initial: CustomIslandColor,
     supportsDynamicModes: Boolean = true,
@@ -411,74 +422,37 @@ internal fun LarpColorPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (CustomIslandColor) -> Unit,
 ) {
-    val activity = LocalActivity.current
     var draft by remember(initial) { mutableStateOf(initial) }
-    var captureRequested by remember { mutableStateOf(false) }
-    var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
-
-    LaunchedEffect(captureRequested) {
-        if (!captureRequested) return@LaunchedEffect
-        // Let the dialog leave the window before taking the screenshot.
-        withFrameNanos { }
-        withFrameNanos { }
-        captureScreenBitmap(activity) { bitmap ->
-            captureRequested = false
-            if (bitmap != null) {
-                capturedBitmap = bitmap
-            }
-        }
-    }
-
-    val activeScreenCapture = capturedBitmap
-    if (activeScreenCapture != null) {
-        val currentRgb = resolveCustomIslandColor(draft, materialYouColor, dominantColor).toRgbInt()
-        ScreenColorPickerOverlay(
-            bitmap = activeScreenCapture,
-            initialRgb = currentRgb,
-            onPickFromOtherApp = if (canPickFromOtherApps()) {
-                {
-                    capturedBitmap = null
-                    ExternalScreenColorSession.start(activity) { externalBitmap ->
-                        if (externalBitmap != null) {
-                            capturedBitmap = externalBitmap
-                        }
-                    }
+    ScreenColorPickerHost(
+        initialRgb = { resolveCustomIslandColor(draft, materialYouColor, dominantColor).toRgbInt() },
+        onColorPicked = { pickedRgb ->
+            draft = CustomIslandColor(mode = CustomColorMode.CUSTOM, rgb = pickedRgb)
+        },
+    ) { requestScreenPick ->
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(title) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    LarpColorPickerContent(
+                        selection = draft,
+                        onSelectionChange = { draft = it },
+                        supportsDynamicModes = supportsDynamicModes,
+                        materialYouColor = materialYouColor,
+                        dominantColor = dominantColor,
+                        dominantLabel = dominantLabel,
+                        onPickFromScreen = requestScreenPick,
+                    )
                 }
-            } else null,
-            onConfirm = { pickedRgb ->
-                draft = CustomIslandColor(mode = CustomColorMode.CUSTOM, rgb = pickedRgb)
-                capturedBitmap = null
             },
-            onDismiss = { capturedBitmap = null },
+            confirmButton = {
+                TextButton(onClick = { onConfirm(draft) }) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            },
         )
-        return
     }
-
-    if (captureRequested) return
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                LarpColorPickerContent(
-                    selection = draft,
-                    onSelectionChange = { draft = it },
-                    supportsDynamicModes = supportsDynamicModes,
-                    materialYouColor = materialYouColor,
-                    dominantColor = dominantColor,
-                    dominantLabel = dominantLabel,
-                    onPickFromScreen = { captureRequested = true },
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(draft) }) { Text("Apply") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
 }
 
 @Composable

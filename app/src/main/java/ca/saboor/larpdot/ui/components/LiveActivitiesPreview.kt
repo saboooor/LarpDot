@@ -23,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -34,16 +33,13 @@ import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.ui.overlay.rememberActiveBackdropBlur
-import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
-import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.CompactMediaWings
 import ca.saboor.larpdot.ui.overlay.CompactNotificationActivityContent
 import ca.saboor.larpdot.ui.overlay.ExpandedNotificationActivityContent
 import ca.saboor.larpdot.ui.overlay.expandedActivitySize
-import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberCompactActivityExtraDp
+import ca.saboor.larpdot.ui.overlay.rememberActivityAccentColor
 import ca.saboor.larpdot.ui.overlay.rememberCompactActivityStatus
 import ca.saboor.larpdot.ui.overlay.rememberFittedCompactWings
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -134,7 +130,8 @@ fun LiveActivitiesPreview(
                 contentIntent = null,
                 actions = emptyList(),
                 bluetoothDeviceType = "Earbuds",
-                earbudBatteryLevels = EarbudBatteryLevels(left = 84, right = 76),
+                bluetoothCodec = "LDAC",
+                earbudBatteryLevels = EarbudBatteryLevels(left = 84, right = 76, case = 92, caseCharging = true),
             )
             LiveActivityPreviewSample.CHARGING -> NotificationActivityInfo(
                 key = "preview_charging",
@@ -151,6 +148,10 @@ fun LiveActivitiesPreview(
                 postedAtMillis = 1L,
                 contentIntent = null,
                 actions = emptyList(),
+                batteryWatts = 27f,
+                batteryTempC = 34f,
+                batteryTimeRemainingMs = 18 * 60_000L,
+                batteryChargeLimitPercent = 80,
             )
             LiveActivityPreviewSample.PROGRESS -> NotificationActivityInfo(
                 key = "preview_progress",
@@ -182,14 +183,18 @@ fun LiveActivitiesPreview(
                 chronometerCountsDown = true,
                 postedAtMillis = 1L,
                 contentIntent = null,
-                actions = emptyList(),
+                actions = listOf(
+                    NotificationActivityAction("Pause", noopPendingIntent),
+                    NotificationActivityAction("+1:00", noopPendingIntent),
+                    NotificationActivityAction("Stop", noopPendingIntent),
+                ),
             )
             LiveActivityPreviewSample.CALL -> NotificationActivityInfo(
                 key = "preview_call",
                 packageName = "com.google.android.dialer",
                 appName = "Phone",
                 title = "Alex Rivera",
-                text = "On speaker",
+                text = "Mobile",
                 kind = NotificationActivityKind.CALL,
                 progress = null,
                 progressMax = null,
@@ -198,7 +203,9 @@ fun LiveActivitiesPreview(
                 chronometerCountsDown = false,
                 postedAtMillis = 1L,
                 contentIntent = null,
-                actions = emptyList(),
+                actions = listOf(
+                    NotificationActivityAction("Hang up", noopPendingIntent),
+                ),
             )
             LiveActivityPreviewSample.DND -> NotificationActivityInfo(
                 key = "preview_dnd",
@@ -215,28 +222,20 @@ fun LiveActivitiesPreview(
                 postedAtMillis = 1L,
                 contentIntent = null,
                 actions = emptyList(),
+                isDndActive = true,
             )
         }
     }
 
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
-    val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
-    val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
-    val blurEnabled = rememberActiveBackdropBlur()
     val backgroundColor = rememberExpandedIslandColor(IslandType.NOTIFICATION_ACTIVITY, activity = sampleActivity)
-    val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
-    val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val cutoutMode = islandCutoutMode(cutoutInfo)
-    val showIslandOutline = !cutoutMode.attachesToEdge && ca.saboor.larpdot.service.resolveIslandOutlineVisible(
-        islandOutlineMode,
-        ca.saboor.larpdot.service.isPitchBlackPixel(MaterialTheme.colorScheme.background.toArgb()),
+    val chrome = rememberIslandPreviewChromeState(
+        cutoutInfo = cutoutInfo,
+        outlineAccent = rememberActivityAccentColor(sampleActivity),
     )
-
-    val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
-    val cutoutDiameterDp = cameraGeometry.diameter.dp
-    val cutoutSpan = previewCutoutSpan(cutoutInfo, cutoutMode, cutoutDiameterDp, density)
-    val compactThickness = cameraGeometry.thickness.dp
-    val compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
+    val cutoutMode = chrome.cutoutMode
+    val cutoutDiameterDp = chrome.cutoutDiameterDp
+    val cutoutSpan = chrome.cutoutSpan
 
     val compactStatus = rememberCompactActivityStatus(sampleActivity)
     val targetCompactExtra = rememberCompactActivityExtraDp(
@@ -270,24 +269,31 @@ fun LiveActivitiesPreview(
         animationSpec = LarpMotion.resize(),
         label = "activity_preview_expanded_height",
     )
-    val expandedCornerRadiusDp = expandedIslandCornerRadius(
-        preferredRadius = cornerRadius,
-        displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-    ).dp.coerceAtMost(minOf(animatedCardWidth, animatedCardHeight) / 2f)
-    val containerShape = previewCardShape(expandedCornerRadiusDp, squircleEnabled, blurEnabled, cutoutMode, cutoutDiameterDp)
+    val expandedCornerRadiusDp = chrome.expandedCornerRadiusDp(cutoutInfo, density, animatedCardWidth, animatedCardHeight)
+    val containerShape = previewCardShape(
+        expandedCornerRadiusDp,
+        chrome.squircleEnabled,
+        chrome.blurEnabled,
+        cutoutMode,
+        cutoutDiameterDp,
+        chrome.compactCornerRadius,
+    )
+    val sampleOptions = remember(selectedSampleIndex) {
+        LiveActivityPreviewSample.entries.mapIndexed { index, sample ->
+            LarpButtonOption(
+                checked = selectedSampleIndex == index,
+                label = sample.label,
+                onCheckedChange = { selectedSampleIndex = index },
+            )
+        }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         LarpConnectedButtons(
-            options = LiveActivityPreviewSample.entries.mapIndexed { index, sample ->
-                LarpButtonOption(
-                    checked = selectedSampleIndex == index,
-                    label = sample.label,
-                    onCheckedChange = { selectedSampleIndex = index },
-                )
-            },
+            options = sampleOptions,
             maxButtonsPerRow = 4,
         )
 
@@ -302,9 +308,9 @@ fun LiveActivitiesPreview(
                 cutoutInfo = cutoutInfo,
                 cutoutMode = cutoutMode,
                 width = animatedCompactWidth,
-                height = compactThickness,
-                cornerRadius = compactCornerRadius,
-                outlineColor = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent,
+                height = chrome.compactThickness,
+                cornerRadius = chrome.compactCornerRadius,
+                outlineColor = chrome.outline,
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -342,11 +348,11 @@ fun LiveActivitiesPreview(
                         progressFraction = 0f,
                         cornerRadius = expandedCornerRadiusDp,
                         shape = containerShape,
-                        trackColor = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent,
+                        trackColor = chrome.outline,
                         progressColor = Color.Transparent,
                     ),
                 shape = containerShape,
-                color = backgroundColor.copy(alpha = backgroundOpacity.coerceIn(0f, 1f)),
+                color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
                 attachedToEdge = cutoutMode.attachesToEdge,
             ) {
                 Box(
@@ -358,6 +364,7 @@ fun LiveActivitiesPreview(
                         cardWidth = expandedSize.width,
                         topContentInset = cutoutDiameterDp + 8.dp,
                         spanIconLeftOfCutout = true,
+                        backgroundShape = containerShape,
                     )
                     PreviewCameraCutout(
                         diameter = cutoutDiameterDp,

@@ -3,7 +3,9 @@ package ca.saboor.larpdot.service
 import androidx.compose.ui.geometry.Rect
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.ui.overlay.calculateBreadcrumbLayoutSpec
+import ca.saboor.larpdot.ui.overlay.shouldTriggerBreadcrumbShadeSwipe
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -231,5 +233,22 @@ class BreadcrumbTrackerTest {
         )
 
         assertEquals(0f, spec.maxWidthDp, 0.01f)
+    }
+
+    @Test
+    fun breadcrumbDownwardSwipeOpensShadeWithoutTriggeringOnTapsOrHorizontalDrags() {
+        val density = 3f
+        assertTrue(shouldTriggerBreadcrumbShadeSwipe(dxPx = 4f, dyPx = 30f, density = density))
+        assertTrue(
+            shouldTriggerBreadcrumbShadeSwipe(
+                dxPx = 2f,
+                dyPx = 15f,
+                density = density,
+                velocityYPxPerSec = 900f,
+            ),
+        )
+        assertFalse(shouldTriggerBreadcrumbShadeSwipe(dxPx = 2f, dyPx = 6f, density = density))
+        assertFalse(shouldTriggerBreadcrumbShadeSwipe(dxPx = 40f, dyPx = 10f, density = density))
+        assertFalse(shouldTriggerBreadcrumbShadeSwipe(dxPx = 0f, dyPx = -24f, density = density))
     }
 }

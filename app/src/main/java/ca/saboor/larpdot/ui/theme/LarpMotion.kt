@@ -99,25 +99,41 @@ internal object LarpMotion {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 internal object QuickExpressiveMotion : MotionScheme {
     private val expressive = MotionScheme.expressive()
+    private val defaultSpatial: FiniteAnimationSpec<Any> = faster(expressive.defaultSpatialSpec())
+    private val fastSpatial: FiniteAnimationSpec<Any> = faster(expressive.fastSpatialSpec())
+    private val slowSpatial: FiniteAnimationSpec<Any> = faster(expressive.slowSpatialSpec())
+    private val defaultEffects: FiniteAnimationSpec<Any> = faster(expressive.defaultEffectsSpec())
+    private val fastEffects: FiniteAnimationSpec<Any> = faster(expressive.fastEffectsSpec())
+    private val slowEffects: FiniteAnimationSpec<Any> = faster(expressive.slowEffectsSpec())
 
-    override fun <T> defaultSpatialSpec() = faster(expressive.defaultSpatialSpec<T>())
-    override fun <T> fastSpatialSpec() = faster(expressive.fastSpatialSpec<T>())
-    override fun <T> slowSpatialSpec() = faster(expressive.slowSpatialSpec<T>())
-    override fun <T> defaultEffectsSpec() = faster(expressive.defaultEffectsSpec<T>())
-    override fun <T> fastEffectsSpec() = faster(expressive.fastEffectsSpec<T>())
-    override fun <T> slowEffectsSpec() = faster(expressive.slowEffectsSpec<T>())
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> defaultSpatialSpec() = defaultSpatial as FiniteAnimationSpec<T>
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> fastSpatialSpec() = fastSpatial as FiniteAnimationSpec<T>
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> slowSpatialSpec() = slowSpatial as FiniteAnimationSpec<T>
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> defaultEffectsSpec() = defaultEffects as FiniteAnimationSpec<T>
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> fastEffectsSpec() = fastEffects as FiniteAnimationSpec<T>
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> slowEffectsSpec() = slowEffects as FiniteAnimationSpec<T>
 
     private fun <T> faster(spec: FiniteAnimationSpec<T>): FiniteAnimationSpec<T> =
         if (spec is SpringSpec) LarpMotion.quickSpring(spec.dampingRatio, spec.stiffness, spec.visibilityThreshold)
         else spec
 }
 
+private val motionItemFadeIn = LarpMotion.fade<Float>()
+private val motionItemPlacement = LarpMotion.resize<androidx.compose.ui.unit.IntOffset>()
+private val motionItemFadeOut = LarpMotion.fade<Float>(140)
+
 internal fun LazyListScope.motionItem(key: String, content: @Composable () -> Unit) {
     item(key = key) {
         Column(Modifier.animateItem(
-            fadeInSpec = LarpMotion.fade(),
-            placementSpec = LarpMotion.resize(),
-            fadeOutSpec = LarpMotion.fade(140),
+            fadeInSpec = motionItemFadeIn,
+            placementSpec = motionItemPlacement,
+            fadeOutSpec = motionItemFadeOut,
         )) {
             content()
         }

@@ -241,7 +241,11 @@ internal fun CustomIsland.notificationFilterSummary(): String? {
         return if (conditions.size > 1) "$formatted +${conditions.size - 1}" else formatted
     }
     if (notificationRule.matchChannel && notificationRule.channelId.isNotBlank()) {
-        return "Channel: ${notificationRule.channelId.trim().take(20)}"
+        val channelText = "Channel: ${notificationRule.channelId.trim().take(20)}"
+        return if (notificationRule.requireCustomContent) "$channelText • Custom content" else channelText
+    }
+    if (notificationRule.requireCustomContent) {
+        return "Has custom notification content"
     }
     return null
 }
@@ -394,10 +398,21 @@ internal data class CustomIslandSettings(
     val swipeDownId: String? = null,
     val pending: PendingIslandWidget? = null,
 ) {
-    val activeIslands get() = islands.filter { it.id in activeIds && !it.isSwipeDownOnly && it.hasContent }
-    val activeIsland get() = activeIslands.firstOrNull()
-    val swipeDownIsland get() = islands.firstOrNull { it.id == swipeDownId && it.isSwipeDownOnly && it.hasExpandedContent }
-    val existingSwipeDownIsland get() = islands.firstOrNull { it.isSwipeDownOnly }
+    val activeIslands: List<CustomIsland> by lazy(LazyThreadSafetyMode.NONE) {
+        islands.filter { it.id in activeIds && !it.isSwipeDownOnly && it.hasContent }
+    }
+    val activeIsland: CustomIsland? get() = activeIslands.firstOrNull()
+    val swipeDownIsland: CustomIsland? by lazy(LazyThreadSafetyMode.NONE) {
+        islands.firstOrNull { it.id == swipeDownId && it.isSwipeDownOnly && it.hasExpandedContent }
+    }
+    val existingSwipeDownIsland: CustomIsland? by lazy(LazyThreadSafetyMode.NONE) {
+        islands.firstOrNull { it.isSwipeDownOnly }
+    }
+    val usesNotificationContentView: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        islands.any { island ->
+            island.expandedComponents.any { it.kind == CustomComponentKind.NOTIFICATION_CONTENT }
+        }
+    }
     fun isActive(islandId: String): Boolean = activeIslands.any { it.id == islandId }
     fun canUseSwipeDownVisibility(islandId: String): Boolean =
         islands.none { it.id != islandId && it.isSwipeDownOnly }

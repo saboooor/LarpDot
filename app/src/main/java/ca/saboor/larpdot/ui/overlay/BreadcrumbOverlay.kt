@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
@@ -12,9 +13,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +38,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.PlatformTextStyle
@@ -51,6 +56,7 @@ import ca.saboor.larpdot.cutout.CutoutDetector
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.BreadcrumbEntry
 import ca.saboor.larpdot.service.BreadcrumbTracker
+import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.OverlayLifecycleOwner
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.theme.LarpDotTheme
@@ -63,6 +69,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val BREADCRUMB_HEIGHT_DP = 34f
@@ -150,16 +157,37 @@ internal fun calculateBreadcrumbLayoutSpec(
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/** True when a downward drag/flick on the top-left breadcrumb should open the notification shade. */
+internal fun shouldTriggerBreadcrumbShadeSwipe(
+    dxPx: Float,
+    dyPx: Float,
+    density: Float,
+    velocityYPxPerSec: Float = 0f,
+    gestureEnded: Boolean = false,
+    cancelled: Boolean = false,
+): Boolean = shouldTriggerRightShadeSwipe(
+    dxPx = dxPx,
+    dyPx = dyPx,
+    density = density,
+    velocityYPxPerSec = velocityYPxPerSec,
+    gestureEnded = gestureEnded,
+    cancelled = cancelled,
+)
+
 @Composable
 internal fun BreadcrumbChip(
     entry: BreadcrumbEntry?,
     maxWidth: Dp,
     onClick: () -> Unit,
     onDismiss: () -> Unit,
+    onSwipeDown: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current.density
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentOnSwipeDown by rememberUpdatedState(onSwipeDown)
     var lastEntry by remember { mutableStateOf(entry) }
     if (entry != null) lastEntry = entry
 
@@ -174,18 +202,89 @@ internal fun BreadcrumbChip(
             modifier = Modifier
                 .widthIn(min = minOf(60.dp, maxWidth), max = maxWidth)
                 .heightIn(min = BREADCRUMB_HEIGHT_DP.dp)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {
-                        haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
-                        onClick()
-                    },
-                    onLongClick = {
-                        haptic.performIslandHaptic(HapticFeedbackType.LongPress)
-                        onDismiss()
-                    },
-                )
+                .pointerInput(density) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = down.position
+                        val downTime = down.uptimeMillis
+                        val slop = viewConfiguration.touchSlop
+                        val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPosition(downTime, downPos)
+
+                        var movedPastSlop = false
+                        var shadeOpened = false
+                        var longPressed = false
+
+                        while (true) {
+                            val elapsed = SystemClock.uptimeMillis() - downTime
+                            val waitMs = if (!movedPastSlop && !longPressed && !shadeOpened) {
+                                (longPressTimeoutMs - elapsed).coerceAtLeast(1L)
+                            } else {
+                                null
+                            }
+                            val event = if (waitMs != null) {
+                                withTimeoutOrNull(waitMs) { awaitPointerEvent() }
+                            } else {
+                                awaitPointerEvent()
+                            }
+                            if (event == null) {
+                                longPressed = true
+                                haptic.performIslandHaptic(HapticFeedbackType.LongPress)
+                                currentOnDismiss()
+                                continue
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+                            val pos = change.position
+                            velocityTracker.addPosition(change.uptimeMillis, pos)
+
+                            val dx = pos.x - downPos.x
+                            val dy = pos.y - downPos.y
+                            if (!movedPastSlop && (abs(dx) > slop || abs(dy) > slop)) {
+                                movedPastSlop = true
+                            }
+
+                            if (change.changedToUpIgnoreConsumed()) {
+                                change.consume()
+                                if (!shadeOpened && !longPressed) {
+                                    val vy = velocityTracker.calculateVelocity().y
+                                    if (shouldTriggerBreadcrumbShadeSwipe(dx, dy, density, vy, gestureEnded = true)) {
+                                        shadeOpened = true
+                                        haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                                        currentOnSwipeDown()
+                                    } else if (!movedPastSlop) {
+                                        haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                                        currentOnClick()
+                                    }
+                                }
+                                break
+                            }
+
+                            if (!change.pressed) {
+                                if (!shadeOpened && !longPressed) {
+                                    val vy = velocityTracker.calculateVelocity().y
+                                    if (shouldTriggerBreadcrumbShadeSwipe(dx, dy, density, vy, cancelled = true)) {
+                                        shadeOpened = true
+                                        currentOnSwipeDown()
+                                    }
+                                }
+                                break
+                            }
+
+                            if (!shadeOpened && !longPressed) {
+                                val vy = velocityTracker.calculateVelocity().y
+                                if (shouldTriggerBreadcrumbShadeSwipe(dx, dy, density, vy)) {
+                                    shadeOpened = true
+                                    change.consume()
+                                    haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                                    currentOnSwipeDown()
+                                }
+                            }
+                        }
+                    }
+                }
                 .padding(end = 12.dp, bottom = 14.dp),
             contentAlignment = Alignment.TopStart,
         ) {
@@ -266,8 +365,9 @@ class BreadcrumbOverlayController(
                 BreadcrumbTracker.currentBreadcrumb,
                 BreadcrumbTracker.positionPreviewActive,
                 isIslandExpandedFlow,
-            ) { enabled, entry, previewActive, islandExpanded ->
-                if (!enabled || islandExpanded) null
+                DotAccessibilityService.isNotificationShadeOpenFlow,
+            ) { enabled, entry, previewActive, islandExpanded, shadeOpen ->
+                if (!enabled || islandExpanded || shadeOpen) null
                 else entry ?: if (previewActive) PREVIEW_BREADCRUMB else null
             }
             combine(
@@ -339,28 +439,17 @@ class BreadcrumbOverlayController(
         }
         maxWidthDp = spec.maxWidthDp.dp
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        val params = createOverlayWindowParams(
+            width = WindowManager.LayoutParams.WRAP_CONTENT,
+            height = WindowManager.LayoutParams.WRAP_CONTENT,
+            windowType = windowType,
+            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.LEFT
-            x = spec.xPx
-            y = spec.yPx
-            windowAnimations = 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                fitInsetsTypes = 0
-                fitInsetsSides = 0
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+            x = spec.xPx,
+            y = spec.yPx,
+        )
 
         val existing = breadcrumbView
         if (existing != null && isWindowAttached) {
@@ -394,6 +483,9 @@ class BreadcrumbOverlayController(
                             } else {
                                 BreadcrumbTracker.dismiss()
                             }
+                        },
+                        onSwipeDown = {
+                            DotAccessibilityService.openNotificationShade(context)
                         },
                     )
                 }

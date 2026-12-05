@@ -5,9 +5,11 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattConnectionSettings
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
 import android.content.Context
+import android.os.Build
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import java.util.UUID
 import kotlinx.coroutines.channels.Channel
@@ -37,7 +39,6 @@ internal fun earbudBatteryPercent(value: ByteArray): Int? =
     value.singleOrNull()?.toInt()?.takeIf { it in 0..100 }
 
 @SuppressLint("MissingPermission")
-@Suppress("DEPRECATION") // The transport-specific overload is available on all supported versions.
 internal suspend fun readEarbudBatteryLevels(context: Context, device: BluetoothDevice): EarbudBatteryLevels? {
     val connection = Channel<Boolean>(Channel.CONFLATED)
     val discovery = Channel<Boolean>(Channel.CONFLATED)
@@ -89,8 +90,16 @@ internal suspend fun readEarbudBatteryLevels(context: Context, device: Bluetooth
     var right: Int? = null
     try {
         withTimeoutOrNull(EARBUD_BATTERY_READ_TIMEOUT_MS) {
-            val gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-                ?: return@withTimeoutOrNull
+            val gatt = if (Build.VERSION.SDK_INT >= 37) {
+                val settings = BluetoothGattConnectionSettings.Builder()
+                    .setTransport(BluetoothDevice.TRANSPORT_LE)
+                    .setAutoConnectEnabled(false)
+                    .build()
+                device.connectGatt(settings, context.mainExecutor, callback)
+            } else {
+                @Suppress("DEPRECATION")
+                device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+            } ?: return@withTimeoutOrNull
             try {
                 if (connection.receiveCatching().getOrNull() != true ||
                     !gatt.discoverServices() || discovery.receiveCatching().getOrNull() != true

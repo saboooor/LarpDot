@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import android.media.AudioManager
 import android.view.Display
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,8 +18,6 @@ class ProximityWakeControllerTest {
                 isInteractive = true,
                 isProximityNear = true,
                 msSinceProximityNear = 100L,
-                msSinceLastWake = 5_000L,
-                alreadyWokeForCurrentCover = false,
             ),
         )
 
@@ -30,8 +29,6 @@ class ProximityWakeControllerTest {
                 isInteractive = false,
                 isProximityNear = true,
                 msSinceProximityNear = 100L,
-                msSinceLastWake = 5_000L,
-                alreadyWokeForCurrentCover = false,
             ),
         )
 
@@ -43,34 +40,6 @@ class ProximityWakeControllerTest {
                 isInteractive = true,
                 isProximityNear = false,
                 msSinceProximityNear = 10_000L,
-                msSinceLastWake = 5_000L,
-                alreadyWokeForCurrentCover = false,
-            ),
-        )
-
-        // Already woke for the same cover cycle -> must NOT loop.
-        assertFalse(
-            shouldTriggerProximityWake(
-                previousDisplayState = Display.STATE_ON,
-                currentDisplayState = Display.STATE_OFF,
-                isInteractive = true,
-                isProximityNear = true,
-                msSinceProximityNear = 100L,
-                msSinceLastWake = 5_000L,
-                alreadyWokeForCurrentCover = true,
-            ),
-        )
-
-        // Within cooldown window -> must NOT re-trigger.
-        assertFalse(
-            shouldTriggerProximityWake(
-                previousDisplayState = Display.STATE_ON,
-                currentDisplayState = Display.STATE_OFF,
-                isInteractive = true,
-                isProximityNear = true,
-                msSinceProximityNear = 100L,
-                msSinceLastWake = 500L,
-                alreadyWokeForCurrentCover = false,
             ),
         )
 
@@ -82,8 +51,6 @@ class ProximityWakeControllerTest {
                 isInteractive = true,
                 isProximityNear = true,
                 msSinceProximityNear = 0L,
-                msSinceLastWake = 5_000L,
-                alreadyWokeForCurrentCover = false,
                 msSinceDisplayOff = 40L,
             ),
         )
@@ -96,9 +63,90 @@ class ProximityWakeControllerTest {
                 isInteractive = true,
                 isProximityNear = true,
                 msSinceProximityNear = 0L,
-                msSinceLastWake = 5_000L,
-                alreadyWokeForCurrentCover = false,
                 msSinceDisplayOff = 5_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun monitorsProximitySensorOnlyDuringCallsOrCommunicationAudio() {
+        // Normal unlocked usage with no call -> sensor stays unregistered to save battery.
+        assertFalse(
+            shouldMonitorProximitySensor(
+                enabled = true,
+                screenOn = true,
+                locked = false,
+                audioMode = AudioManager.MODE_NORMAL,
+                hasActiveCallActivity = false,
+            ),
+        )
+
+        // Active phone call / VoIP audio mode -> sensor registers.
+        assertTrue(
+            shouldMonitorProximitySensor(
+                enabled = true,
+                screenOn = true,
+                locked = false,
+                audioMode = AudioManager.MODE_IN_CALL,
+                hasActiveCallActivity = false,
+            ),
+        )
+        assertTrue(
+            shouldMonitorProximitySensor(
+                enabled = true,
+                screenOn = true,
+                locked = false,
+                audioMode = AudioManager.MODE_IN_COMMUNICATION,
+                hasActiveCallActivity = false,
+            ),
+        )
+        assertTrue(
+            shouldMonitorProximitySensor(
+                enabled = true,
+                screenOn = true,
+                locked = false,
+                audioMode = AudioManager.MODE_RINGTONE,
+                hasActiveCallActivity = false,
+            ),
+        )
+
+        // Active call Live Activity even before audio mode switches -> sensor registers.
+        assertTrue(
+            shouldMonitorProximitySensor(
+                enabled = true,
+                screenOn = true,
+                locked = false,
+                audioMode = AudioManager.MODE_NORMAL,
+                hasActiveCallActivity = true,
+            ),
+        )
+
+        // Disabled, screen off, or locked -> never registers.
+        assertFalse(
+            shouldMonitorProximitySensor(
+                enabled = false,
+                screenOn = true,
+                locked = false,
+                audioMode = AudioManager.MODE_IN_CALL,
+                hasActiveCallActivity = true,
+            ),
+        )
+        assertFalse(
+            shouldMonitorProximitySensor(
+                enabled = true,
+                screenOn = false,
+                locked = false,
+                audioMode = AudioManager.MODE_IN_CALL,
+                hasActiveCallActivity = true,
+            ),
+        )
+        assertFalse(
+            shouldMonitorProximitySensor(
+                enabled = true,
+                screenOn = true,
+                locked = true,
+                audioMode = AudioManager.MODE_IN_CALL,
+                hasActiveCallActivity = true,
             ),
         )
     }

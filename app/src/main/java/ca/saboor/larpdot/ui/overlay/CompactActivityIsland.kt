@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +59,7 @@ import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.IslandAnnouncement
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.isDndOffTitle
 import ca.saboor.larpdot.ui.components.MarqueeText
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -82,7 +84,7 @@ private val NAV_DISTANCE_SPACE_REGEX = Regex("""\b(\d+(?:\.\d+)?)\s*(mi|km)\b"""
 
 /**
  * Checks whether an activity is certainly a download rather than a generic progress notification.
- * If true, the download icon is shown. If false, the app icon is displayed instead.
+ * If true, the download icon is shown. If false, the notification icon tinted with the app color is displayed instead.
  */
 internal fun isCertainDownload(activity: NotificationActivityInfo): Boolean {
     if (activity.kind != NotificationActivityKind.PROGRESS) return false
@@ -124,7 +126,7 @@ internal fun resolveActivityIconTint(
     appDominantColor: Color?,
     primaryColor: Color,
 ): Color {
-    if (useAppColor) {
+    if (useAppColor || usesAppNotificationStyle(activity)) {
         resolveActivityAppColor(activity, appDominantColor)?.let { return it }
     }
     return when (activity.kind) {
@@ -134,13 +136,18 @@ internal fun resolveActivityIconTint(
             else -> Color(0xFF4CAF50)
         }
         NotificationActivityKind.DND -> {
-            if (activity.title.contains("Off", ignoreCase = true)) Color(0xFF9E9E9E)
+            if (isDndOffTitle(activity.title)) Color(0xFF9E9E9E)
             else Color(0xFF9C7CF8)
         }
         NotificationActivityKind.BLUETOOTH -> {
             val isDisconnected = activity.text?.contains("Disconnected", ignoreCase = true) == true
             if (isDisconnected) primaryColor.copy(alpha = 0.45f) else primaryColor
         }
+        NotificationActivityKind.TIMER -> {
+            if (isRecordingChronometerActivity(activity)) Color(0xFFFF5252)
+            else activityIconTint(activity.kind, primaryColor)
+        }
+        NotificationActivityKind.SYSTEM_STATUS -> systemStatusActivityTint(activity, primaryColor)
         else -> activityIconTint(activity.kind, primaryColor)
     }
 }
@@ -174,27 +181,24 @@ private fun isMonochromeBitmap(bitmap: Bitmap): Boolean {
     return visiblePixels > 0 && colorfulPixels * 10 <= visiblePixels
 }
 
-internal fun usesAppIconBitmap(activity: NotificationActivityInfo): Boolean =
-    (activity.kind == NotificationActivityKind.LIVE_UPDATE ||
-        (activity.kind == NotificationActivityKind.PROGRESS && !isCertainDownload(activity))) &&
-        activity.appIcon != null
+internal fun usesAppNotificationStyle(activity: NotificationActivityInfo): Boolean =
+    activity.kind == NotificationActivityKind.LIVE_UPDATE ||
+        (activity.kind == NotificationActivityKind.PROGRESS && !isCertainDownload(activity))
+
+internal fun usesNotificationIconBitmap(activity: NotificationActivityInfo): Boolean =
+    usesAppNotificationStyle(activity) && activity.notificationIcon != null
 
 internal fun resolveActivityAccentColor(
     activity: NotificationActivityInfo,
     useAppColor: Boolean,
     appDominantColor: Color?,
     primaryColor: Color,
-): Color {
-    if (usesAppIconBitmap(activity)) {
-        (appDominantColor ?: resolveActivityAppColor(activity, null))?.let { return it }
-    }
-    return resolveActivityIconTint(
-        activity = activity,
-        useAppColor = useAppColor,
-        appDominantColor = appDominantColor,
-        primaryColor = primaryColor,
-    )
-}
+): Color = resolveActivityIconTint(
+    activity = activity,
+    useAppColor = useAppColor,
+    appDominantColor = appDominantColor,
+    primaryColor = primaryColor,
+)
 
 @Composable
 internal fun rememberActivityAccentColor(activity: NotificationActivityInfo?): Color {
@@ -202,7 +206,7 @@ internal fun rememberActivityAccentColor(activity: NotificationActivityInfo?): C
     if (activity == null) return primaryColor
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
     val useAppColor = activitySettings.useAppColorForIcons
-    val needsAppIconColor = usesAppIconBitmap(activity) || (useAppColor && activity.notificationColor == null)
+    val needsAppIconColor = (useAppColor || usesAppNotificationStyle(activity)) && activity.notificationColor == null
     val appDominantColor = if (needsAppIconColor) {
         rememberAppDominantColor(activity.packageName, activity.appIcon)
     } else null
@@ -225,16 +229,26 @@ fun ActivityIcon(
     val primaryColor = MaterialTheme.colorScheme.primary
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
     val useAppColor = activitySettings.useAppColorForIcons
-    val appDominantColor = if (useAppColor && activity.notificationColor == null) {
+    val needsAppIconColor = (useAppColor || usesAppNotificationStyle(activity)) && activity.notificationColor == null
+    val appDominantColor = if (needsAppIconColor) {
         rememberAppDominantColor(activity.packageName, activity.appIcon)
     } else null
     val resolvedAppColor = remember(activity.packageName, activity.notificationColor, appDominantColor) {
         resolveActivityAppColor(activity, appDominantColor)
     }
     val maneuver = activity.maneuverIcon
-    val appIcon = activity.appIcon
+    val callerAvatar = activity.callerAvatar
+    val notificationIcon = activity.notificationIcon
 
     when {
+        activity.kind == NotificationActivityKind.CALL && callerAvatar != null -> {
+            Image(
+                bitmap = remember(callerAvatar) { callerAvatar.asImageBitmap() },
+                contentDescription = activity.title.ifBlank { activity.appName },
+                modifier = modifier.clip(CircleShape),
+                contentScale = ContentScale.Crop,
+            )
+        }
         activity.kind == NotificationActivityKind.NAVIGATION && maneuver != null -> {
             val maneuverTint = if (useAppColor && resolvedAppColor != null) {
                 val monochrome = remember(maneuver) { isMonochromeBitmap(maneuver) }
@@ -248,12 +262,19 @@ fun ActivityIcon(
                 colorFilter = maneuverTint,
             )
         }
-        usesAppIconBitmap(activity) && appIcon != null -> {
+        usesNotificationIconBitmap(activity) && notificationIcon != null -> {
+            val tint = resolveActivityIconTint(
+                activity = activity,
+                useAppColor = useAppColor,
+                appDominantColor = appDominantColor,
+                primaryColor = primaryColor,
+            )
             Image(
-                bitmap = remember(appIcon) { appIcon.asImageBitmap() },
+                bitmap = remember(notificationIcon) { notificationIcon.asImageBitmap() },
                 contentDescription = activity.appName,
-                modifier = modifier.clip(iconShape),
-                contentScale = ContentScale.Crop,
+                modifier = modifier,
+                contentScale = ContentScale.Fit,
+                colorFilter = ColorFilter.tint(tint),
             )
         }
         else -> {
@@ -267,6 +288,7 @@ fun ActivityIcon(
                 NotificationActivityKind.BLUETOOTH,
                 NotificationActivityKind.AUDIO_OUTPUT,
                 NotificationActivityKind.DND,
+                NotificationActivityKind.SYSTEM_STATUS,
                 -> activity.title
                 else -> activity.appName
             }
@@ -464,7 +486,8 @@ internal fun CompactNotificationActivityContent(
     var lastAnnouncement by remember(activity.key) { mutableStateOf(announcement) }
     if (announcement != null) lastAnnouncement = announcement
     val activeAnnouncement = announcement ?: lastAnnouncement
-    val showAnnouncement = activeAnnouncement != null && announcementAlpha > 0.01f
+    val announcementText = activeAnnouncement?.let { CompactAnnouncementText(it.title, it.subtitle) }
+    val showAnnouncement = announcementText != null && announcementAlpha > 0.01f
     val announcementTextStyle = compactMusicWingTextStyle()
 
     val icon = @Composable {
@@ -522,13 +545,8 @@ internal fun CompactNotificationActivityContent(
                 contentAlignment = if (!wingsTogether && radialProgress != null) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
                 if (showAnnouncement) {
-                    val label = if (activeAnnouncement.subtitle.isNotBlank()) {
-                        "${activeAnnouncement.title} • ${activeAnnouncement.subtitle}"
-                    } else {
-                        activeAnnouncement.title
-                    }
                     MarqueeText(
-                        text = label,
+                        text = announcementText.label,
                         color = Color.White,
                         style = statusStyle.copy(fontSize = 13.sp),
                         fadeWidth = 6.dp,
@@ -565,6 +583,8 @@ internal fun CompactNotificationActivityContent(
         val leadingWeight = (1f - trailingWingFraction).coerceIn(0f, 1f)
         val trailingWeight = trailingWingFraction.coerceIn(0f, 1f)
         val announceInset = (cutoutDiameterDp / 3f).coerceAtLeast(compactActivityOuterPadding)
+        val showAnnounceLeading = showAnnouncement && announcementText.leadingText.isNotBlank()
+        val showAnnounceTrailing = showAnnouncement && announcementText.trailingText.isNotBlank()
         Row(
             modifier = modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -575,21 +595,21 @@ internal fun CompactNotificationActivityContent(
                     modifier = Modifier
                         .weight(leadingWeight)
                         .fillMaxHeight()
-                        .padding(start = if (showAnnouncement && wingPlacement != CompactWingPlacement.TRAILING) {
+                        .padding(start = if (showAnnounceLeading && wingPlacement != CompactWingPlacement.TRAILING) {
                             announceInset
                         } else leadingInset),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = when {
-                        showAnnouncement -> Arrangement.spacedBy(4.dp)
+                        showAnnounceLeading -> Arrangement.spacedBy(4.dp)
                         wingsTogether && trailingWeight > 0.001f -> Arrangement.End
                         else -> Arrangement.Start
                     },
                 ) {
                     icon()
-                    if (showAnnouncement && activeAnnouncement.title.isNotBlank()) {
+                    if (showAnnounceLeading) {
                         MarqueeText(
-                            text = activeAnnouncement.title,
-                            color = Color.White,
+                            text = announcementText.leadingText,
+                            color = if (announcementText.effectiveTitleOnRight) accentColor.copy(alpha = 0.95f) else Color.White,
                             style = announcementTextStyle,
                             textAlign = TextAlign.End,
                             fadeWidth = 6.dp,
@@ -606,7 +626,6 @@ internal fun CompactNotificationActivityContent(
             }
             Spacer(Modifier.width(if (wingPlacement == CompactWingPlacement.SPLIT) cutoutSpan else wingGap))
             if (trailingWeight > 0.001f) {
-                val showAnnounceSubtitle = showAnnouncement && activeAnnouncement.subtitle.isNotBlank()
                 Row(
                     modifier = Modifier
                         .weight(trailingWeight)
@@ -615,21 +634,21 @@ internal fun CompactNotificationActivityContent(
                             end = when {
                                 wingPlacement == CompactWingPlacement.LEADING -> 0.dp
                                 radialProgress != null -> compactRingInset
-                                showAnnouncement -> announceInset
+                                showAnnounceTrailing -> announceInset
                                 else -> compactActivityOuterPadding
                             },
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = when {
-                        showAnnounceSubtitle -> Arrangement.spacedBy(4.dp)
+                        showAnnounceTrailing -> Arrangement.spacedBy(4.dp)
                         wingsTogether && leadingWeight > 0.001f -> Arrangement.Start
                         else -> Arrangement.End
                     },
                 ) {
-                    if (showAnnounceSubtitle) {
+                    if (showAnnounceTrailing) {
                         MarqueeText(
-                            text = activeAnnouncement.subtitle,
-                            color = accentColor.copy(alpha = 0.95f),
+                            text = announcementText.trailingText,
+                            color = if (announcementText.effectiveTitleOnRight) Color.White else accentColor.copy(alpha = 0.95f),
                             style = announcementTextStyle,
                             textAlign = TextAlign.Start,
                             fadeWidth = 6.dp,
@@ -651,7 +670,7 @@ internal fun CompactNotificationActivityContent(
                             diameter = compactRingDiameter,
                             modifier = Modifier.morphingElement(progressAnchor),
                         )
-                    } else if (!showAnnounceSubtitle && status.isNotEmpty()) {
+                    } else if (!showAnnounceTrailing && status.isNotEmpty()) {
                         summary()
                     }
                 }
@@ -673,14 +692,15 @@ internal fun activityIcon(kind: NotificationActivityKind): ImageVector = when (k
     NotificationActivityKind.DND -> LarpIcons.DoNotDisturbOn
     NotificationActivityKind.BLUETOOTH -> LarpIcons.BluetoothConnected
     NotificationActivityKind.AUDIO_OUTPUT -> LarpIcons.Headphones
+    NotificationActivityKind.SYSTEM_STATUS -> LarpIcons.Security
 }
 
 internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = when (activity.kind) {
     NotificationActivityKind.LIVE_UPDATE -> LarpIcons.NotificationsActive
     NotificationActivityKind.PROGRESS -> if (isCertainDownload(activity)) LarpIcons.Download else LarpIcons.Notifications
     NotificationActivityKind.NAVIGATION -> LarpIcons.Navigation
-    NotificationActivityKind.CALL -> LarpIcons.Call
-    NotificationActivityKind.TIMER -> LarpIcons.Timer
+    NotificationActivityKind.CALL -> if (activity.isVideoCall) LarpIcons.Videocam else LarpIcons.Call
+    NotificationActivityKind.TIMER -> timerActivityIcon(activity)
     NotificationActivityKind.BATTERY_CHARGING -> LarpIcons.BatteryChargingFull
     NotificationActivityKind.BATTERY_LOW -> LarpIcons.BatteryAlert
     NotificationActivityKind.SOUND_MODE -> when {
@@ -688,9 +708,82 @@ internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = whe
         activity.title.contains("Vibrate", ignoreCase = true) || activity.text?.contains("Vibrate", ignoreCase = true) == true -> LarpIcons.Vibration
         else -> LarpIcons.VolumeUp
     }
-    NotificationActivityKind.DND -> LarpIcons.DoNotDisturbOn
+    NotificationActivityKind.DND -> dndActivityIcon(activity)
     NotificationActivityKind.BLUETOOTH -> bluetoothDeviceIcon(activity)
     NotificationActivityKind.AUDIO_OUTPUT -> audioOutputActivityIcon(activity)
+    NotificationActivityKind.SYSTEM_STATUS -> systemStatusActivityIcon(activity)
+}
+
+internal fun systemStatusActivityIcon(activity: NotificationActivityInfo): ImageVector = when {
+    activity.key.contains("airplane", ignoreCase = true) || activity.title.contains("Airplane", ignoreCase = true) ->
+        LarpIcons.AirplanemodeActive
+    activity.key.contains("hotspot", ignoreCase = true) || activity.title.contains("Hotspot", ignoreCase = true) ->
+        LarpIcons.WifiTethering
+    activity.key.contains("display", ignoreCase = true) || activity.title.contains("Display", ignoreCase = true) ||
+        activity.title.contains("Mirroring", ignoreCase = true) ->
+        LarpIcons.Cast
+    activity.key.contains("usb", ignoreCase = true) || activity.title.contains("USB", ignoreCase = true) ->
+        LarpIcons.Usb
+    activity.key.contains("thermal", ignoreCase = true) || activity.title.contains("Overheating", ignoreCase = true) ||
+        activity.title.contains("Thermal", ignoreCase = true) || activity.title.contains("Warm", ignoreCase = true) ->
+        LarpIcons.Thermostat
+    else -> LarpIcons.Security
+}
+
+internal fun systemStatusActivityTint(activity: NotificationActivityInfo, fallback: Color): Color {
+    val isOff = ca.saboor.larpdot.service.isSystemStatusInactiveTitle(activity.title)
+    if (isOff) return Color(0xFF9E9E9E)
+    return when {
+        activity.key.contains("thermal", ignoreCase = true) || activity.title.contains("Overheating", ignoreCase = true) ||
+            activity.title.contains("Thermal", ignoreCase = true) -> Color(0xFFFF5252)
+        activity.key.contains("airplane", ignoreCase = true) -> Color(0xFF42A5F5)
+        activity.key.contains("hotspot", ignoreCase = true) -> Color(0xFF26A69A)
+        activity.key.contains("vpn", ignoreCase = true) -> Color(0xFF66BB6A)
+        activity.key.contains("display", ignoreCase = true) -> Color(0xFFAB47BC)
+        else -> fallback
+    }
+}
+
+internal fun isScreenRecordingChronometerActivity(activity: NotificationActivityInfo): Boolean {
+    if (activity.chronometerCountsDown) return false
+    val combined = "${activity.title} ${activity.text.orEmpty()} ${activity.appName}".lowercase()
+    return combined.contains("screen record") ||
+        combined.contains("recording screen") ||
+        combined.contains("screen cast") ||
+        combined.contains("screencast")
+}
+
+internal fun isVoiceRecordingChronometerActivity(activity: NotificationActivityInfo): Boolean {
+    if (activity.chronometerCountsDown) return false
+    val combined = "${activity.title} ${activity.text.orEmpty()} ${activity.appName}".lowercase()
+    return combined.contains("recorder") ||
+        combined.contains("voice memo") ||
+        combined.contains("recording") ||
+        combined.contains("dictation") ||
+        combined.contains("dictating")
+}
+
+internal fun isRecordingChronometerActivity(activity: NotificationActivityInfo): Boolean =
+    isScreenRecordingChronometerActivity(activity) || isVoiceRecordingChronometerActivity(activity)
+
+internal fun timerActivityIcon(activity: NotificationActivityInfo): ImageVector = when {
+    activity.chronometerCountsDown -> LarpIcons.Timer
+    isScreenRecordingChronometerActivity(activity) -> LarpIcons.Videocam
+    isVoiceRecordingChronometerActivity(activity) -> LarpIcons.Mic
+    else -> LarpIcons.Timer
+}
+
+internal fun dndActivityIcon(activity: NotificationActivityInfo): ImageVector {
+    val lower = activity.title.lowercase()
+    return when {
+        lower.contains("bedtime") || lower.contains("sleep") || lower.contains("wind down") || lower.contains("night") ->
+            LarpIcons.Bedtime
+        lower.contains("driving") || lower.contains("drive") || lower.contains("commute") ->
+            LarpIcons.DirectionsCar
+        lower.contains("gaming") || lower.contains("game") ->
+            LarpIcons.SportsEsports
+        else -> LarpIcons.DoNotDisturbOn
+    }
 }
 
 internal fun bluetoothDeviceIcon(activity: NotificationActivityInfo): ImageVector {
@@ -733,6 +826,7 @@ private fun audioOutputActivityIcon(activity: NotificationActivityInfo): ImageVe
     val type = activity.bluetoothDeviceType.orEmpty().lowercase()
     val name = activity.title.lowercase()
     return when {
+        type.contains("cast") -> LarpIcons.Cast
         name == "this phone" || type.contains("switched from") -> LarpIcons.PhoneAndroid
         type.contains("usb") -> LarpIcons.Usb
         type.contains("car") -> LarpIcons.DirectionsCar
@@ -752,6 +846,7 @@ internal fun activityIconTint(kind: NotificationActivityKind, fallback: Color): 
     NotificationActivityKind.NAVIGATION,
     NotificationActivityKind.BLUETOOTH,
     NotificationActivityKind.AUDIO_OUTPUT,
+    NotificationActivityKind.SYSTEM_STATUS,
     NotificationActivityKind.PROGRESS,
     -> fallback
 }
@@ -864,6 +959,16 @@ internal fun compactStatusFallback(activity: NotificationActivityInfo): String {
         NotificationActivityKind.DND -> ""
         NotificationActivityKind.BLUETOOTH -> ""
         NotificationActivityKind.AUDIO_OUTPUT -> activity.title
+        NotificationActivityKind.SYSTEM_STATUS -> when {
+            ca.saboor.larpdot.service.isSystemStatusInactiveTitle(activity.title) -> "Off"
+            activity.key.contains("vpn", ignoreCase = true) -> "VPN"
+            activity.key.contains("airplane", ignoreCase = true) -> "Flight"
+            activity.key.contains("hotspot", ignoreCase = true) -> "Hotspot"
+            activity.key.contains("display", ignoreCase = true) -> "Cast"
+            activity.key.contains("usb", ignoreCase = true) -> "USB"
+            activity.key.contains("thermal", ignoreCase = true) -> "Hot"
+            else -> ""
+        }
     }
 }
 

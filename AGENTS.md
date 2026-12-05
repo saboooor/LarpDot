@@ -31,5 +31,8 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 11. **Artificial app return animation**
     - Do not draw an overlay card, icon, or proxy window shrinking into the island when returning Home. A launcher integration may redirect Android's actual closing window animation.
 
+12. **Camera & microphone privacy dots**
+    - Do not add camera or microphone usage privacy indicator dots (`CameraManager.AvailabilityCallback` / `AudioManager.AudioRecordingCallback` status dots) inside the Dynamic Island.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

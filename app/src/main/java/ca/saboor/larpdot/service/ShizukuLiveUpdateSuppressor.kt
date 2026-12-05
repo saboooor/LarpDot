@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
@@ -188,21 +189,13 @@ internal class LiveUpdateSuppressionTracker(
     ) {
         if (packageName.isBlank() || packageName == ownPackageName) return
         if (!enabled && !minimizeForCustomIsland) {
-            val channelToRestore = synchronized(lock) {
-                removeChannelReasonLocked(key, ChannelMinimizeReason.CUSTOM_ISLAND)
+            val (channelToRestore, hasSuppressedPackages) = synchronized(lock) {
+                removeChannelReasonLocked(key, ChannelMinimizeReason.CUSTOM_ISLAND) to suppressedPackages.isNotEmpty()
             }
             if (channelToRestore != null) {
-                val (ck, chUid, token) = channelToRestore
-                if (backend.restoreChannel(ck.packageName, chUid, ck.channelId, token)) {
-                    synchronized(lock) {
-                        if (trackedKeysByChannel[ck].isNullOrEmpty()) {
-                            minimizedChannels.remove(ck)
-                            persistChannelsLocked()
-                        }
-                    }
-                }
+                restoreChannelsAndPersist(listOf(channelToRestore))
             }
-            if (suppressedPackages.isNotEmpty()) {
+            if (hasSuppressedPackages) {
                 restorePromotionsOnly()
             }
             return
@@ -250,15 +243,7 @@ internal class LiveUpdateSuppressionTracker(
         }
 
         if (channelToRestore != null) {
-            val (ck, chUid, token) = channelToRestore
-            if (backend.restoreChannel(ck.packageName, chUid, ck.channelId, token)) {
-                synchronized(lock) {
-                    if (trackedKeysByChannel[ck].isNullOrEmpty()) {
-                        minimizedChannels.remove(ck)
-                        persistChannelsLocked()
-                    }
-                }
-            }
+            restoreChannelsAndPersist(listOf(channelToRestore))
         }
 
         if ((!shouldRevokePromotion && !shouldMinimizeChannel) || !backend.isReady()) return
@@ -322,27 +307,11 @@ internal class LiveUpdateSuppressionTracker(
         }
 
         if (channelToRestore != null) {
-            val (ck, uid, token) = channelToRestore
-            if (backend.restoreChannel(ck.packageName, uid, ck.channelId, token)) {
-                synchronized(lock) {
-                    if (trackedKeysByChannel[ck].isNullOrEmpty()) {
-                        minimizedChannels.remove(ck)
-                        persistChannelsLocked()
-                    }
-                }
-            }
+            restoreChannelsAndPersist(listOf(channelToRestore))
         }
 
         if (packageToRestore != null) {
-            val (pkg, uid, token) = packageToRestore
-            if (backend.restorePromotion(pkg, uid, token)) {
-                synchronized(lock) {
-                    if (trackedKeysByPackage[pkg].isNullOrEmpty()) {
-                        suppressedPackages.remove(pkg)
-                        persistLocked()
-                    }
-                }
-            }
+            restorePackagesAndPersist(listOf(packageToRestore))
         }
     }
 
@@ -413,26 +382,8 @@ internal class LiveUpdateSuppressionTracker(
                 }
             }
         }
-        channelsToRestore.forEach { (ck, uid, token) ->
-            if (backend.restoreChannel(ck.packageName, uid, ck.channelId, token)) {
-                synchronized(lock) {
-                    if (trackedKeysByChannel[ck].isNullOrEmpty()) {
-                        minimizedChannels.remove(ck)
-                        persistChannelsLocked()
-                    }
-                }
-            }
-        }
-        packagesToRestore.forEach { (pkg, uid, token) ->
-            if (backend.restorePromotion(pkg, uid, token)) {
-                synchronized(lock) {
-                    if (trackedKeysByPackage[pkg].isNullOrEmpty()) {
-                        suppressedPackages.remove(pkg)
-                        persistLocked()
-                    }
-                }
-            }
-        }
+        restoreChannelsAndPersist(channelsToRestore)
+        restorePackagesAndPersist(packagesToRestore)
     }
 
     private fun restorePromotionsOnly() {
@@ -441,19 +392,7 @@ internal class LiveUpdateSuppressionTracker(
             packageByKey.clear()
             suppressedPackages.entries.map { (pkg, entry) -> Triple(pkg, entry.uid, entry.restoreToken) }
         }
-        if (pkgEntries.isEmpty()) return
-        val restoredPackages = mutableSetOf<String>()
-        pkgEntries.forEach { (pkg, uid, token) ->
-            if (backend.restorePromotion(pkg, uid, token)) {
-                restoredPackages += pkg
-            }
-        }
-        if (restoredPackages.isNotEmpty()) {
-            synchronized(lock) {
-                restoredPackages.forEach { suppressedPackages.remove(it) }
-                persistLocked()
-            }
-        }
+        restorePackagesAndPersist(pkgEntries, checkTracked = false)
     }
 
     fun restoreLiveUpdateChannels() {
@@ -477,16 +416,7 @@ internal class LiveUpdateSuppressionTracker(
                 }
             }
         }
-        channelsToRestore.forEach { (ck, uid, token) ->
-            if (backend.restoreChannel(ck.packageName, uid, ck.channelId, token)) {
-                synchronized(lock) {
-                    if (trackedKeysByChannel[ck].isNullOrEmpty()) {
-                        minimizedChannels.remove(ck)
-                        persistChannelsLocked()
-                    }
-                }
-            }
-        }
+        restoreChannelsAndPersist(channelsToRestore)
     }
 
     fun restoreAllChannels() {
@@ -496,20 +426,7 @@ internal class LiveUpdateSuppressionTracker(
             channelReasonsByKey.clear()
             minimizedChannels.entries.map { (ck, entry) -> Triple(ck, entry.uid, entry.restoreToken) }
         }
-        if (entries.isEmpty()) return
-
-        val restored = mutableSetOf<ChannelKey>()
-        entries.forEach { (ck, uid, token) ->
-            if (backend.restoreChannel(ck.packageName, uid, ck.channelId, token)) {
-                restored += ck
-            }
-        }
-        if (restored.isNotEmpty()) {
-            synchronized(lock) {
-                restored.forEach { minimizedChannels.remove(it) }
-                persistChannelsLocked()
-            }
-        }
+        restoreChannelsAndPersist(entries, checkTracked = false)
     }
 
     fun restoreAll() {
@@ -523,35 +440,53 @@ internal class LiveUpdateSuppressionTracker(
             val chs = minimizedChannels.entries.map { (ck, entry) -> Triple(ck, entry.uid, entry.restoreToken) }
             pkgs to chs
         }
+        restoreChannelsAndPersist(channelEntries, checkTracked = false)
+        restorePackagesAndPersist(pkgEntries, checkTracked = false)
+    }
 
-        if (channelEntries.isNotEmpty()) {
-            val restoredChannels = mutableSetOf<ChannelKey>()
-            channelEntries.forEach { (ck, uid, token) ->
-                if (backend.restoreChannel(ck.packageName, uid, ck.channelId, token)) {
-                    restoredChannels += ck
-                }
-            }
-            if (restoredChannels.isNotEmpty()) {
-                synchronized(lock) {
-                    restoredChannels.forEach { minimizedChannels.remove(it) }
-                    persistChannelsLocked()
-                }
+    private fun restoreChannelsAndPersist(
+        entries: List<Triple<ChannelKey, Int, MinimizedChannelRestoreToken>>,
+        checkTracked: Boolean = true,
+    ) {
+        if (entries.isEmpty()) return
+        val restored = mutableListOf<ChannelKey>()
+        entries.forEach { (ck, uid, token) ->
+            if (backend.restoreChannel(ck.packageName, uid, ck.channelId, token)) {
+                restored += ck
             }
         }
+        if (restored.isEmpty()) return
+        synchronized(lock) {
+            var changed = false
+            restored.forEach { ck ->
+                if (!checkTracked || trackedKeysByChannel[ck].isNullOrEmpty()) {
+                    if (minimizedChannels.remove(ck) != null) changed = true
+                }
+            }
+            if (changed) persistChannelsLocked()
+        }
+    }
 
-        if (pkgEntries.isNotEmpty()) {
-            val restoredPackages = mutableSetOf<String>()
-            pkgEntries.forEach { (pkg, uid, token) ->
-                if (backend.restorePromotion(pkg, uid, token)) {
-                    restoredPackages += pkg
+    private fun restorePackagesAndPersist(
+        entries: List<Triple<String, Int, PromotedRestoreToken>>,
+        checkTracked: Boolean = true,
+    ) {
+        if (entries.isEmpty()) return
+        val restored = mutableListOf<String>()
+        entries.forEach { (pkg, uid, token) ->
+            if (backend.restorePromotion(pkg, uid, token)) {
+                restored += pkg
+            }
+        }
+        if (restored.isEmpty()) return
+        synchronized(lock) {
+            var changed = false
+            restored.forEach { pkg ->
+                if (!checkTracked || trackedKeysByPackage[pkg].isNullOrEmpty()) {
+                    if (suppressedPackages.remove(pkg) != null) changed = true
                 }
             }
-            if (restoredPackages.isNotEmpty()) {
-                synchronized(lock) {
-                    restoredPackages.forEach { suppressedPackages.remove(it) }
-                    persistLocked()
-                }
-            }
+            if (changed) persistLocked()
         }
     }
 
@@ -591,10 +526,20 @@ internal class LiveUpdateSuppressionTracker(
 
     fun suppressedPackageNames(): Set<String> = synchronized(lock) { suppressedPackages.keys.toSet() }
 
+    fun suppressedPackageCount(): Int = synchronized(lock) { suppressedPackages.size }
+
     fun minimizedChannelIds(): Set<Pair<String, String>> =
         synchronized(lock) { minimizedChannels.keys.map { it.packageName to it.channelId }.toSet() }
 
     fun isTrackedKey(key: String): Boolean = synchronized(lock) { key in packageByKey }
+
+    fun hasTrackedKeyOrSuppressedState(key: String): Boolean = synchronized(lock) {
+        key in packageByKey || key in channelByKey || suppressedPackages.isNotEmpty()
+    }
+
+    fun isKeyTrackedForRemoval(key: String): Boolean = synchronized(lock) {
+        key in packageByKey || key in channelByKey || key in channelReasonsByKey
+    }
 
     private fun persistLocked() {
         store?.save(
@@ -655,7 +600,7 @@ internal object ShizukuLiveUpdateSuppressor {
     fun isTrackedKey(key: String): Boolean = tracker?.isTrackedKey(key) == true
 
     private fun publishState() {
-        _suppressedCount.value = tracker?.suppressedPackageNames()?.size ?: 0
+        _suppressedCount.value = tracker?.suppressedPackageCount() ?: 0
         _lastError.value = ShizukuPromotionBackend.lastErrorMessage()
     }
 
@@ -708,7 +653,7 @@ internal object ShizukuLiveUpdateSuppressor {
                         )
                 }
                 Triple(shizukuStatus, liveUpdatesActive, minimizeLiveUpdatesNow to customMinimizeActive)
-            }.collect { (shizukuStatus, liveUpdatesActive, minimizeFlags) ->
+            }.distinctUntilChanged().collect { (shizukuStatus, liveUpdatesActive, minimizeFlags) ->
                 val (minimizeLiveUpdatesNow, customMinimizeActive) = minimizeFlags
 
                 if (shizukuStatus == ShizukuLiveUpdateStatus.READY && !legacyChannelsUpgraded) {
@@ -783,8 +728,12 @@ internal object ShizukuLiveUpdateSuppressor {
             deviceLocked = deviceLocked,
         )
         val minimizeForCustom = shouldMinimizeForCustomIsland(overlayEnabled, sbn.key, deviceLocked)
-        val promoted = if (isSupportedApi()) isPromotedLiveUpdate(sbn.notification) else false
         val key = sbn.key
+        // Fast path: skip UID resolution and coroutine dispatch when suppression is inactive and nothing is tracked.
+        if (!enabled && !minimizeForCustom && tracker?.hasTrackedKeyOrSuppressedState(key) != true) {
+            return
+        }
+        val promoted = if (isSupportedApi()) isPromotedLiveUpdate(sbn.notification) else false
         val pkg = sbn.packageName
         val channelId = sbn.notification?.channelId.orEmpty()
         if (channelId.isNotBlank() && (minimizeChannel || minimizeForCustom)) {
@@ -813,6 +762,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
     fun onNotificationRemoved(context: Context, key: String) {
         initialize(context)
+        if (tracker?.isKeyTrackedForRemoval(key) != true) return
         scope.launch {
             tracker?.onNotificationRemoved(key)
             publishState()
@@ -938,7 +888,7 @@ internal object ShizukuLiveUpdateSuppressor {
             return sbn.uid
         }
         return runCatching {
-            context.packageManager.getApplicationInfo(sbn.packageName, 0).uid
+            context.packageManager.getApplicationInfoCompat(sbn.packageName).uid
         }.getOrNull()
     }
 

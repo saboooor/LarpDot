@@ -15,7 +15,6 @@ internal fun IslandCompactContent(
     activity: NotificationActivityInfo?,
     diameter: Dp,
     landscape: Boolean,
-    showTitle: Boolean,
     announcing: Boolean,
     trailingWingFraction: Float,
     artworkAnchor: ArtworkAnchor? = null,
@@ -25,8 +24,6 @@ internal fun IslandCompactContent(
     customIsland: CustomIsland? = null,
     activityAnnouncement: ca.saboor.larpdot.service.IslandAnnouncement? = null,
     customAnnouncement: CompactAnnouncementText? = null,
-    onExpand: () -> Unit = {},
-    onFlashlightToggle: () -> Unit = {},
     cutoutSpan: Dp = diameter,
     wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     wingGap: Dp = 0.dp,
@@ -46,7 +43,7 @@ internal fun IslandCompactContent(
         )
         IslandType.MEDIA -> CompactIslandContent(
             mediaInfo = media, cutoutDiameterDp = diameter,
-            showMinimizedTitle = showTitle, isSongAnnouncement = announcing,
+            isSongAnnouncement = announcing,
             trailingWingFraction = trailingWingFraction, artworkAnchor = artworkAnchor,
             visualizerAnchor = visualizerAnchor,
             cutoutSpan = cutoutSpan,
@@ -54,8 +51,7 @@ internal fun IslandCompactContent(
             wingGap = wingGap,
         )
         IslandType.FLASHLIGHT -> CompactFlashlightContent(
-            cutoutDiameterDp = diameter, onExpand = onExpand,
-            onFlashlightToggle = onFlashlightToggle, isLandscape = landscape,
+            cutoutDiameterDp = diameter, isLandscape = landscape,
             trailingWingFraction = trailingWingFraction, status = model.presentation.status,
             iconAnchor = iconAnchor, progressAnchor = progressAnchor,
             cutoutSpan = cutoutSpan,

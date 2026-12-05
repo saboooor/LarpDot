@@ -6,16 +6,17 @@ import {
 } from '@qwik.dev/router';
 import { eq } from 'drizzle-orm';
 import Check from 'lucide-icons-qwik/icons/Check';
-import ChevronLeft from 'lucide-icons-qwik/icons/ChevronLeft';
 import Copy from 'lucide-icons-qwik/icons/Copy';
 import Download from 'lucide-icons-qwik/icons/Download';
 import Layers from 'lucide-icons-qwik/icons/Layers';
 import Link2 from 'lucide-icons-qwik/icons/Link2';
-import Package from 'lucide-icons-qwik/icons/Package';
-import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import { IslandPreview } from '~/components/IslandPreview';
+import { BackToCatalogLink, PresetTypeBadge } from '~/components/PresetShared';
 import { getDB, presets } from '~/util/db';
-import { recordPresetCopy } from '~/util/presetActions';
+import {
+  copyPresetShareCode,
+  downloadPresetJson,
+} from '~/util/presetClientActions';
 import {
   formatAppDisplayName,
   formatComponentKindLabel,
@@ -97,40 +98,18 @@ export default component$(() => {
 
   return (
     <section class="mx-auto max-w-5xl px-4 pt-10 pb-16 sm:px-6">
-      <Link
-        href="/presets"
-        class="lum-btn lum-bg-transparent text-lum-text-secondary -ml-2 mb-4 text-xs hover:text-lum-text"
-      >
-        <ChevronLeft size={16} />
-        Back to Preset Catalog
-      </Link>
+      <BackToCatalogLink class="mb-4" />
 
       {/* Header Card */}
       <div class="lum-card mb-6 p-6">
         <div class="flex flex-col justify-between gap-4 md:flex-row md:items-start">
           <div class="min-w-0 flex-1">
             <div class="mb-2 flex flex-wrap items-center gap-2">
-              <span
-                class={{
-                  'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold': true,
-                  'bg-lum-accent/15 text-lum-accent':
-                    preset.isBundle,
-                  'bg-lum-input-bg text-lum-text-secondary':
-                    !preset.isBundle,
-                }}
-              >
-                {preset.isBundle ? (
-                  <>
-                    <Package size={13} />
-                    App Bundle • {preset.islandCount} islands
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={13} />
-                    Custom Island Preset
-                  </>
-                )}
-              </span>
+              <PresetTypeBadge
+                isBundle={preset.isBundle}
+                islandCount={preset.islandCount}
+                variant="detail"
+              />
 
               <span class="inline-flex items-center gap-1 rounded-full bg-lum-input-bg px-2.5 py-0.5 text-xs text-lum-text-secondary">
                 <Layers size={12} class="text-lum-accent" />
@@ -168,27 +147,16 @@ export default component$(() => {
               type="button"
               class="lum-btn lum-bg-lum-accent px-4 py-2.5 text-sm"
               onClick$={async () => {
-                try {
-                  await navigator.clipboard.writeText(preset.shareCode);
-                  copiedCode.value = true;
-                  pushToast(toasts, {
-                    title: 'Share code copied',
-                    description:
-                      'Open LarpDot → Custom Islands → Presets → Import.',
-                    tone: 'success',
-                  });
-                  const updated = await recordPresetCopy(preset.id);
-                  if (typeof updated === 'number') copyCount.value = updated;
-                  window.setTimeout(() => {
-                    copiedCode.value = false;
-                  }, 2200);
-                } catch {
-                  pushToast(toasts, {
-                    title: 'Copy failed',
-                    description: 'Select the share code box below to copy.',
-                    tone: 'error',
-                  });
-                }
+                await copyPresetShareCode(preset, {
+                  toasts,
+                  copied: copiedCode,
+                  copyCount,
+                  successDescription:
+                    'Open LarpDot → Custom Islands → Presets → Import.',
+                  errorTitle: 'Copy failed',
+                  errorDescription: 'Select the share code box below to copy.',
+                  resetDelayMs: 2200,
+                });
               }}
             >
               {copiedCode.value ? <Check size={16} /> : <Copy size={16} />}
@@ -199,16 +167,7 @@ export default component$(() => {
               type="button"
               class="lum-btn px-4 py-2.5 text-sm"
               onClick$={async () => {
-                const json = formatShareJson(preset.payload);
-                const blob = new Blob([json], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement('a');
-                link.href = url;
-                link.download = `${preset.slug}.larpdot.json`;
-                link.click();
-                URL.revokeObjectURL(url);
-                const updated = await recordPresetCopy(preset.id);
-                if (typeof updated === 'number') copyCount.value = updated;
+                await downloadPresetJson(preset, copyCount);
               }}
             >
               <Download size={16} />

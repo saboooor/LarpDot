@@ -167,20 +167,19 @@ object CutoutDetector {
             context
         }
 
-        val (screenWidth, screenHeight) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wm = displayContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-            val bounds = wm?.currentWindowMetrics?.bounds
-            if (bounds != null) {
-                Pair(bounds.width().toFloat(), bounds.height().toFloat())
-            } else {
-                val dm = displayContext.resources.displayMetrics
-                Pair(dm.widthPixels.toFloat(), dm.heightPixels.toFloat())
-            }
+        val windowMetrics = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                (displayContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.currentWindowMetrics
+            }.getOrNull()
+        } else null
+        val dm = displayContext.resources.displayMetrics
+        val (screenWidth, screenHeight) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && windowMetrics != null) {
+            val bounds = windowMetrics.bounds
+            Pair(bounds.width().toFloat(), bounds.height().toFloat())
         } else {
-            val dm = displayContext.resources.displayMetrics
             Pair(dm.widthPixels.toFloat(), dm.heightPixels.toFloat())
         }
-        val density = displayContext.resources.displayMetrics.density
+        val density = dm.density
 
         val rotation = display?.rotation ?: Surface.ROTATION_0
         val edge = when (rotation) {
@@ -192,13 +191,9 @@ object CutoutDetector {
         val isLandscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270 || screenWidth > screenHeight
 
         // Default fallback position: top center of status bar in portrait, or left/right edge in landscape
-        val resourceId = displayContext.resources.getIdentifier("status_bar_height", "dimen", "android")
-        val statusBarHeight = if (resourceId > 0) {
-            displayContext.resources.getDimensionPixelSize(resourceId).toFloat()
-        } else {
-            24f * density
-        }
-        val displayCornerRadius = detectDisplayCornerRadius(displayContext)
+        val statusBarHeight = displayContext.resources.androidDimenPx("status_bar_height") ?: (24f * density)
+        val windowInsets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowMetrics?.windowInsets else null
+        val displayCornerRadius = detectDisplayCornerRadius(displayContext, windowInsets)
         val defaultRadius = 16f * density
 
         val (defaultCenterX, defaultCenterY) = computeFallbackCutoutCenter(
@@ -211,12 +206,7 @@ object CutoutDetector {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val cutout: DisplayCutout? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try {
-                    val displayWm = displayContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-                    displayWm?.currentWindowMetrics?.windowInsets?.displayCutout
-                } catch (_: Exception) {
-                    null
-                } ?: display?.cutout
+                windowInsets?.displayCutout ?: display?.cutout
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 display?.cutout
             } else {
@@ -229,11 +219,11 @@ object CutoutDetector {
                     .minByOrNull { it.width().toLong() * it.height() }
                 val cutoutPath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) cutout.cutoutPath else null
                 val exactPath = if (cutoutPath != null && targetRect != null) {
-                    val boundsPath = android.graphics.Path().apply {
-                        addRect(RectF(targetRect), android.graphics.Path.Direction.CW)
+                    val boundsPath = Path().apply {
+                        addRect(RectF(targetRect), Path.Direction.CW)
                     }
-                    android.graphics.Path(cutoutPath).takeIf {
-                        it.op(boundsPath, android.graphics.Path.Op.INTERSECT) && !it.isEmpty
+                    Path(cutoutPath).takeIf {
+                        it.op(boundsPath, Path.Op.INTERSECT) && !it.isEmpty
                     }
                 } else cutoutPath
                 val exactRect = exactPath?.let { path ->
@@ -251,9 +241,11 @@ object CutoutDetector {
                         CutoutEdge.LEFT -> bounds.left
                         CutoutEdge.RIGHT -> screenWidth - bounds.right
                     }
+                    val strip = RectF()
+                    val stripPath = Path()
                     fun spanAt(fraction: Float): Float? {
                         val path = exactPath ?: return null
-                        val strip = RectF(bounds)
+                        strip.set(bounds)
                         when (edge) {
                             CutoutEdge.TOP -> {
                                 strip.top = bounds.top + depth * fraction
@@ -272,10 +264,9 @@ object CutoutDetector {
                                 strip.left = strip.right - 1f
                             }
                         }
-                        val stripPath = android.graphics.Path().apply {
-                            addRect(strip, android.graphics.Path.Direction.CW)
-                        }
-                        if (!stripPath.op(path, android.graphics.Path.Op.INTERSECT) || stripPath.isEmpty) return null
+                        stripPath.rewind()
+                        stripPath.addRect(strip, Path.Direction.CW)
+                        if (!stripPath.op(path, Path.Op.INTERSECT) || stripPath.isEmpty) return null
                         stripPath.computeBounds(strip, true)
                         return if (isHorizontalEdge) strip.width() else strip.height()
                     }
@@ -319,47 +310,32 @@ object CutoutDetector {
         )
     }
 
+    private fun android.content.res.Resources.androidDimenPx(name: String): Float? = runCatching {
+        val resId = getIdentifier(name, "dimen", "android")
+        if (resId > 0) getDimensionPixelSize(resId).takeIf { it > 0 }?.toFloat() else null
+    }.getOrNull()
+
     /**
      * Detects the physical display's rounded corner radius in pixels.
      */
-    fun detectDisplayCornerRadius(context: Context): Float {
-        val dm = context.resources.displayMetrics
-        val density = dm.density
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-                if (wm != null) {
-                    val insets = wm.currentWindowMetrics.windowInsets
-                    val tl = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)
-                    val tr = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)
-                    val r = tl?.radius ?: tr?.radius ?: 0
-                    if (r > 0) {
-                        return r.toFloat()
-                    }
-                }
-            } catch (_: Exception) {}
+    private fun detectDisplayCornerRadius(
+        context: Context,
+        windowInsets: android.view.WindowInsets? = null,
+    ): Float {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowInsets != null) {
+            runCatching {
+                val tl = windowInsets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)
+                val tr = windowInsets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)
+                val r = tl?.radius ?: tr?.radius ?: 0
+                if (r > 0) return r.toFloat()
+            }
         }
 
-        // Fallback via internal system dimension "rounded_corner_radius" (standard Android framework dimen)
-        try {
-            val resId = context.resources.getIdentifier("rounded_corner_radius", "dimen", "android")
-            if (resId > 0) {
-                val r = context.resources.getDimensionPixelSize(resId)
-                if (r > 0) return r.toFloat()
-            }
-        } catch (_: Exception) {}
-
-        // Fallback via internal system dimension "rounded_corner_radius_top"
-        try {
-            val resIdTop = context.resources.getIdentifier("rounded_corner_radius_top", "dimen", "android")
-            if (resIdTop > 0) {
-                val r = context.resources.getDimensionPixelSize(resIdTop)
-                if (r > 0) return r.toFloat()
-            }
-        } catch (_: Exception) {}
+        val res = context.resources
+        res.androidDimenPx("rounded_corner_radius")?.let { return it }
+        res.androidDimenPx("rounded_corner_radius_top")?.let { return it }
 
         // Fallback default: 34dp (standard curve for modern bezel-less screens)
-        return 34f * density
+        return 34f * res.displayMetrics.density
     }
 }

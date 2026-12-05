@@ -12,8 +12,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,11 +96,14 @@ internal data class AlbumArtGlowShapeKey(
     }
 }
 
+private val ZeroFloatState: State<Float> = mutableFloatStateOf(0f)
+
 @Immutable
 internal data class AlbumArtGlowState(
     val blurredArtwork: ImageBitmap? = null,
-    val alpha: Float = 0f,
+    val alphaState: State<Float> = ZeroFloatState,
 ) {
+    val alpha: Float get() = alphaState.value
     val isVisible: Boolean get() = blurredArtwork != null && alpha > GLOW_ALPHA_EPSILON
 
     companion object {
@@ -124,12 +130,14 @@ internal fun rememberAlbumArtGlow(
     val enabled by OverlayPreferences.albumArtGlowFlow.collectAsState()
     val albumArt = media.albumArt
     val targetAlpha = if (enabled && albumArt != null) 1f else 0f
-    val alpha by animateFloatAsState(
+    val alphaState = animateFloatAsState(
         targetValue = targetAlpha,
         animationSpec = LarpMotion.fade(),
         label = "album_art_glow_alpha",
     )
-    val shouldRender = enabled || alpha > GLOW_ALPHA_EPSILON
+    val shouldRender by remember(enabled, alphaState) {
+        derivedStateOf { enabled || alphaState.value > GLOW_ALPHA_EPSILON }
+    }
     val cachedHit = remember(albumArt, shouldRender, shapeKey) {
         if (albumArt != null && shouldRender) getCachedBlurredArtwork(albumArt, shapeKey) else null
     }
@@ -150,14 +158,14 @@ internal fun rememberAlbumArtGlow(
     }
     return AlbumArtGlowState(
         blurredArtwork = blurred ?: retainedHolder[0],
-        alpha = alpha,
+        alphaState = alphaState,
     )
 }
 
 internal fun Modifier.albumArtGlow(glow: AlbumArtGlowState, anchor: ArtworkAnchor?): Modifier {
-    if (!glow.isVisible) return this
+    if (glow.blurredArtwork == null) return this
     return drawWithContent {
-        if (anchor?.isMoving() != true) {
+        if (anchor?.isMoving() != true && glow.isVisible) {
             drawBlurredArtworkHalo(glow, size, opacity = 1f)
         }
         drawContent()
@@ -261,11 +269,7 @@ private fun createShapeMaskPath(shape: Shape?): AndroidPath? {
         layoutDirection = LayoutDirection.Ltr,
         density = Density(1f),
     )
-    return when (outline) {
-        is Outline.Generic -> outline.path.asAndroidPath()
-        is Outline.Rounded -> ComposePath().apply { addRoundRect(outline.roundRect) }.asAndroidPath()
-        is Outline.Rectangle -> ComposePath().apply { addRect(outline.rect) }.asAndroidPath()
-    }
+    return outline.toPath().asAndroidPath()
 }
 
 private fun createBlurredArtworkBitmap(source: Bitmap, shape: Shape? = null): Bitmap? {

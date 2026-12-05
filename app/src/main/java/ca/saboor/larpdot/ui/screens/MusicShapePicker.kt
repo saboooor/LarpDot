@@ -36,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.overlay.nestedAlbumArtShape
@@ -50,6 +49,57 @@ private enum class ShapeCategory(val label: String) {
     EXPRESSIVE("Expressive"),
 }
 
+private val GEOMETRIC_SHAPES = listOf(
+    OverlayPreferences.NestedAlbumArtShape.ROUNDED_SQUARE,
+    OverlayPreferences.NestedAlbumArtShape.CIRCLE,
+    OverlayPreferences.NestedAlbumArtShape.SEMI_CIRCLE,
+    OverlayPreferences.NestedAlbumArtShape.OVAL,
+    OverlayPreferences.NestedAlbumArtShape.PILL,
+    OverlayPreferences.NestedAlbumArtShape.SLANTED,
+    OverlayPreferences.NestedAlbumArtShape.TRIANGLE,
+    OverlayPreferences.NestedAlbumArtShape.DIAMOND,
+    OverlayPreferences.NestedAlbumArtShape.PENTAGON,
+    OverlayPreferences.NestedAlbumArtShape.GEM,
+)
+
+private val COOKIE_SHAPES = listOf(
+    OverlayPreferences.NestedAlbumArtShape.COOKIE,
+    OverlayPreferences.NestedAlbumArtShape.COOKIE_6,
+    OverlayPreferences.NestedAlbumArtShape.COOKIE_7,
+    OverlayPreferences.NestedAlbumArtShape.COOKIE_9,
+    OverlayPreferences.NestedAlbumArtShape.COOKIE_12,
+    OverlayPreferences.NestedAlbumArtShape.CLOVER,
+    OverlayPreferences.NestedAlbumArtShape.CLOVER_8,
+)
+
+private val STAR_SHAPES = listOf(
+    OverlayPreferences.NestedAlbumArtShape.SUNNY,
+    OverlayPreferences.NestedAlbumArtShape.VERY_SUNNY,
+    OverlayPreferences.NestedAlbumArtShape.BURST,
+    OverlayPreferences.NestedAlbumArtShape.SOFT_BURST,
+    OverlayPreferences.NestedAlbumArtShape.BOOM,
+    OverlayPreferences.NestedAlbumArtShape.SOFT_BOOM,
+)
+
+private val EXPRESSIVE_SHAPES = listOf(
+    OverlayPreferences.NestedAlbumArtShape.HEART,
+    OverlayPreferences.NestedAlbumArtShape.FLOWER,
+    OverlayPreferences.NestedAlbumArtShape.GHOSTISH,
+    OverlayPreferences.NestedAlbumArtShape.BUN,
+    OverlayPreferences.NestedAlbumArtShape.PUFFY,
+    OverlayPreferences.NestedAlbumArtShape.PUFFY_DIAMOND,
+    OverlayPreferences.NestedAlbumArtShape.PIXEL_CIRCLE,
+    OverlayPreferences.NestedAlbumArtShape.PIXEL_TRIANGLE,
+    OverlayPreferences.NestedAlbumArtShape.ARCH,
+    OverlayPreferences.NestedAlbumArtShape.FAN,
+    OverlayPreferences.NestedAlbumArtShape.ARROW,
+    OverlayPreferences.NestedAlbumArtShape.CLAM_SHELL,
+)
+
+private val SHAPE_CATEGORY_ROW1 = listOf(ShapeCategory.ALL, ShapeCategory.GEOMETRIC, ShapeCategory.COOKIES)
+private val SHAPE_CATEGORY_ROW2 = listOf(ShapeCategory.STARS, ShapeCategory.EXPRESSIVE)
+private val ROTATION_PRESETS = listOf(0f, 45f, 90f, 180f, 270f)
+
 @Composable
 internal fun ShapePickerSection(
     title: String,
@@ -60,67 +110,12 @@ internal fun ShapePickerSection(
 ) {
     var selectedCategory by remember { mutableStateOf(ShapeCategory.ALL) }
 
-    val geometricShapes = remember {
-        listOf(
-            OverlayPreferences.NestedAlbumArtShape.ROUNDED_SQUARE,
-            OverlayPreferences.NestedAlbumArtShape.CIRCLE,
-            OverlayPreferences.NestedAlbumArtShape.SEMI_CIRCLE,
-            OverlayPreferences.NestedAlbumArtShape.OVAL,
-            OverlayPreferences.NestedAlbumArtShape.PILL,
-            OverlayPreferences.NestedAlbumArtShape.SLANTED,
-            OverlayPreferences.NestedAlbumArtShape.TRIANGLE,
-            OverlayPreferences.NestedAlbumArtShape.DIAMOND,
-            OverlayPreferences.NestedAlbumArtShape.PENTAGON,
-            OverlayPreferences.NestedAlbumArtShape.GEM,
-        )
-    }
-
-    val cookieShapes = remember {
-        listOf(
-            OverlayPreferences.NestedAlbumArtShape.COOKIE,
-            OverlayPreferences.NestedAlbumArtShape.COOKIE_6,
-            OverlayPreferences.NestedAlbumArtShape.COOKIE_7,
-            OverlayPreferences.NestedAlbumArtShape.COOKIE_9,
-            OverlayPreferences.NestedAlbumArtShape.COOKIE_12,
-            OverlayPreferences.NestedAlbumArtShape.CLOVER,
-            OverlayPreferences.NestedAlbumArtShape.CLOVER_8,
-        )
-    }
-
-    val starShapes = remember {
-        listOf(
-            OverlayPreferences.NestedAlbumArtShape.SUNNY,
-            OverlayPreferences.NestedAlbumArtShape.VERY_SUNNY,
-            OverlayPreferences.NestedAlbumArtShape.BURST,
-            OverlayPreferences.NestedAlbumArtShape.SOFT_BURST,
-            OverlayPreferences.NestedAlbumArtShape.BOOM,
-            OverlayPreferences.NestedAlbumArtShape.SOFT_BOOM,
-        )
-    }
-
-    val expressiveShapes = remember {
-        listOf(
-            OverlayPreferences.NestedAlbumArtShape.HEART,
-            OverlayPreferences.NestedAlbumArtShape.FLOWER,
-            OverlayPreferences.NestedAlbumArtShape.GHOSTISH,
-            OverlayPreferences.NestedAlbumArtShape.BUN,
-            OverlayPreferences.NestedAlbumArtShape.PUFFY,
-            OverlayPreferences.NestedAlbumArtShape.PUFFY_DIAMOND,
-            OverlayPreferences.NestedAlbumArtShape.PIXEL_CIRCLE,
-            OverlayPreferences.NestedAlbumArtShape.PIXEL_TRIANGLE,
-            OverlayPreferences.NestedAlbumArtShape.ARCH,
-            OverlayPreferences.NestedAlbumArtShape.FAN,
-            OverlayPreferences.NestedAlbumArtShape.ARROW,
-            OverlayPreferences.NestedAlbumArtShape.CLAM_SHELL,
-        )
-    }
-
     val displayedShapes = when (selectedCategory) {
         ShapeCategory.ALL -> OverlayPreferences.NestedAlbumArtShape.entries
-        ShapeCategory.GEOMETRIC -> geometricShapes
-        ShapeCategory.COOKIES -> cookieShapes
-        ShapeCategory.STARS -> starShapes
-        ShapeCategory.EXPRESSIVE -> expressiveShapes
+        ShapeCategory.GEOMETRIC -> GEOMETRIC_SHAPES
+        ShapeCategory.COOKIES -> COOKIE_SHAPES
+        ShapeCategory.STARS -> STAR_SHAPES
+        ShapeCategory.EXPRESSIVE -> EXPRESSIVE_SHAPES
     }
 
     Column(
@@ -159,12 +154,8 @@ internal fun ShapePickerSection(
             }
         }
 
-        // Category Filter ButtonGroups
-        val catRow1 = listOf(ShapeCategory.ALL, ShapeCategory.GEOMETRIC, ShapeCategory.COOKIES)
-        val catRow2 = listOf(ShapeCategory.STARS, ShapeCategory.EXPRESSIVE)
-
         LarpConnectedButtons(
-            options = catRow1.map { category ->
+            options = SHAPE_CATEGORY_ROW1.map { category ->
                 LarpButtonOption(
                     checked = selectedCategory == category,
                     label = category.label,
@@ -174,7 +165,7 @@ internal fun ShapePickerSection(
         )
 
         LarpConnectedButtons(
-            options = catRow2.map { category ->
+            options = SHAPE_CATEGORY_ROW2.map { category ->
                 LarpButtonOption(
                     checked = selectedCategory == category,
                     label = category.label,
@@ -255,10 +246,8 @@ internal fun ShapePickerSection(
             )
         }
 
-        // Quick Rotation Presets ButtonGroup
-        val rotationPresets = listOf(0f, 45f, 90f, 180f, 270f)
         LarpConnectedButtons(
-            options = rotationPresets.map { preset ->
+            options = ROTATION_PRESETS.map { preset ->
                 val isSelected = (((rotationDegrees % 360f) + 360f) % 360f).roundToInt() == preset.toInt()
                 LarpButtonOption(
                     checked = isSelected,

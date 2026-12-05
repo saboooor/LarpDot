@@ -151,6 +151,9 @@ private fun CompactMusicNestedArtwork(
     )
 }
 
+private val BasicFadedLeadingStops = arrayOf(0.00f to Color.White, 1.00f to Color.Transparent)
+private val BasicFadedTrailingStops = arrayOf(0.00f to Color.Transparent, 1.00f to Color.White)
+
 @Composable
 private fun CompactMusicBasicFadedArtwork(
     bitmap: Bitmap,
@@ -160,11 +163,7 @@ private fun CompactMusicBasicFadedArtwork(
     modifier: Modifier = Modifier,
     isTrailing: Boolean = false,
 ) {
-    val stops = if (isTrailing) {
-        arrayOf(0.00f to Color.Transparent, 1.00f to Color.White)
-    } else {
-        arrayOf(0.00f to Color.White, 1.00f to Color.Transparent)
-    }
+    val stops = if (isTrailing) BasicFadedTrailingStops else BasicFadedLeadingStops
     Image(
         bitmap = remember(bitmap) { bitmap.asImageBitmap() },
         contentDescription = null,
@@ -173,16 +172,19 @@ private fun CompactMusicBasicFadedArtwork(
             .graphicsLayer {
                 compositingStrategy = CompositingStrategy.Offscreen
             }
-            .drawWithContent {
-                drawContent()
-                drawRect(
-                    brush = if (isLandscape) {
-                        Brush.verticalGradient(colorStops = stops)
-                    } else {
-                        Brush.horizontalGradient(colorStops = stops)
-                    },
-                    blendMode = BlendMode.DstIn,
-                )
+            .drawWithCache {
+                val fadeBrush = if (isLandscape) {
+                    Brush.verticalGradient(colorStops = stops)
+                } else {
+                    Brush.horizontalGradient(colorStops = stops)
+                }
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = fadeBrush,
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
             }
             .artworkTile(
                 artworkAnchor,
@@ -653,10 +655,6 @@ internal fun CompactIslandContent(
     nestedShape: OverlayPreferences.NestedAlbumArtShape = OverlayPreferences.minimizedAlbumArtShapeFlow.collectAsState().value,
     nestedRotation: Float = OverlayPreferences.minimizedAlbumArtRotationFlow.collectAsState().value,
     showDominantGlow: Boolean = OverlayPreferences.showMinimizedDominantColorGlowFlow.collectAsState().value,
-    showMinimizedTitle: Boolean = OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState().value == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE ||
-        OverlayPreferences.minimizedMusicRightSideFlow.collectAsState().value == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE,
-    showVisualizer: Boolean = OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState().value == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER ||
-        OverlayPreferences.minimizedMusicRightSideFlow.collectAsState().value == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER,
     waveformBandCount: Int = OverlayPreferences.waveformBandCountFlow.collectAsState().value,
     waveformBarWidth: Float = OverlayPreferences.waveformBarWidthFlow.collectAsState().value,
     waveformBarSpacing: Float = OverlayPreferences.waveformBarSpacingFlow.collectAsState().value,
@@ -690,7 +688,7 @@ internal fun CompactIslandContent(
     val materialYouPrimary = MaterialTheme.colorScheme.primary
     val accentColor = if (mediaInfo.albumArt == null) materialYouPrimary else mediaInfo.dominantColor
     val dotRadiusPx = with(density) { (cutoutDiameterDp / 2f).toPx() }
-    val glowAlpha by animateFloatAsState(
+    val glowAlphaState = animateFloatAsState(
         targetValue = if (mediaInfo.isPlaying) 0.28f else 0.08f,
         animationSpec = LarpMotion.fade(360),
         label = "compact_glow_alpha",
@@ -724,7 +722,7 @@ internal fun CompactIslandContent(
         if (bpmPulseEnabled && mediaInfo.isPlaying) {
             0.16f + (0.22f * bpmPulseState.value * pulseAmount)
         } else {
-            glowAlpha
+            glowAlphaState.value
         }
     }
 

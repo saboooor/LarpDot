@@ -24,6 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
+private val LarpListItemShape = RoundedCornerShape(16.dp)
+
 /**
  * Shared row item used across reorderable and selectable lists (Island Priority,
  * Custom Islands, App Blacklist) with consistent pill surface styling, optional
@@ -173,14 +175,14 @@ fun LarpListItem(
     if (onClick != null) {
         Surface(
             onClick = onClick,
-            shape = RoundedCornerShape(16.dp),
+            shape = LarpListItemShape,
             color = containerColor,
             modifier = modifier.fillMaxWidth(),
             content = rowContent,
         )
     } else {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = LarpListItemShape,
             color = containerColor,
             modifier = modifier.fillMaxWidth(),
             content = rowContent,

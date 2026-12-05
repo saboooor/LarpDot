@@ -17,6 +17,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IslandGeometryTest {
+    @Test fun compactFrameHandoffInterpolatesAttachedShouldersAndRadius() {
+        val source = CompactIslandFrame(
+            bounds = Rect(20f, 8f, 100f, 32f),
+            attachedBounds = Rect(12f, 0f, 110f, 32f),
+            cornerRadiusDp = 12f,
+        )
+        val target = CompactIslandFrame(
+            bounds = Rect(32f, 12f, 80f, 36f),
+            attachedBounds = Rect(30f, 0f, 84f, 36f),
+            cornerRadiusDp = 24f,
+        )
+        val halfway = source.toward(target, 0.5f)
+        assertEquals(Rect(26f, 10f, 90f, 34f), halfway.bounds)
+        assertEquals(5f to 7f, halfway.attachedShoulderWidths(CutoutEdge.TOP))
+        assertEquals(18f, requireNotNull(halfway.cornerRadiusDp), 0f)
+        assertEquals(target, source.toward(target, 1f))
+    }
+
+    @Test fun attachedTeardropCanUseFullBodyDepthForCornerRadius() {
+        assertEquals(16f, islandBodyCornerLimit(80f, 32f, teardrop = false), 0f)
+        assertEquals(32f, islandBodyCornerLimit(80f, 32f, teardrop = true), 0f)
+        assertEquals(20f, islandBodyCornerLimit(40f, 32f, teardrop = true), 0f)
+    }
+
     @Test fun albumArtStylesFallBackToEffectsAvailableOnTheDevice() {
         assertEquals(AlbumArtStyle.NESTED, supportedMinimizedArtworkStyle(AlbumArtStyle.BLENDED, sdk = 32))
         assertEquals(AlbumArtStyle.BLENDED, supportedMinimizedArtworkStyle(AlbumArtStyle.BLENDED, sdk = 33))
@@ -292,6 +316,47 @@ class IslandGeometryTest {
     @Test fun compactWidthRespectsTheConfiguredMaximum() {
         val wings = fitCompactMediaWings(CompactMediaWings(188f, 188f), 24f, 400f, 200f, 50f)
         assertEquals(212f, wings.widthDp + 24f, 0.001f)
+    }
+
+    @Test fun secondaryAnnouncementRespectsMaxWidthPercent() {
+        // Side room 188dp, gap 6dp -> at 50% max width, cap is 188*0.5 - 6 = 88dp; at 100%, cap is 182dp.
+        assertEquals(
+            88f,
+            secondaryAnnouncementExtentDp(
+                normalExtentDp = 30f,
+                wingExtentDp = 44f,
+                textExtentDp = 120f,
+                sideRoomDp = 188f,
+                bubbleGapDp = 6f,
+                maxWidthPercent = 50f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            164f,
+            secondaryAnnouncementExtentDp(
+                normalExtentDp = 30f,
+                wingExtentDp = 44f,
+                textExtentDp = 120f,
+                sideRoomDp = 188f,
+                bubbleGapDp = 6f,
+                maxWidthPercent = 100f,
+            ),
+            0.001f,
+        )
+        // Falls back to normal extent if max width leaves less than 16dp for text.
+        assertEquals(
+            30f,
+            secondaryAnnouncementExtentDp(
+                normalExtentDp = 30f,
+                wingExtentDp = 64f,
+                textExtentDp = 90f,
+                sideRoomDp = 188f,
+                bubbleGapDp = 6f,
+                maxWidthPercent = 40f,
+            ),
+            0.001f,
+        )
     }
 
     @Test fun fullWidthKeepsAnOffCenterCameraAnchored() {
@@ -705,6 +770,20 @@ class IslandGeometryTest {
         assertEquals(24f, shortInfo.artworkTopDp, 0.001f)
         assertEquals(56f, shortInfo.artworkSizeDp, 0.001f)
         assertEquals(36f, shortInfo.infoTopDp, 0.001f)
+
+        // Below a dedicated top-chip row (e.g., top-left chip), header adds no extra top padding above artwork
+        val belowTopRow = expandedHeaderArtworkLayout(
+            startPaddingDp = 22f,
+            topContentInsetDp = 0f,
+            cutoutStartDp = 178f,
+            baseArtworkSizeDp = 64f,
+            infoHeightDp = 44f,
+            maxWidthForArtworkDp = 140f,
+            topPaddingDp = 0f,
+        )
+        assertEquals(0f, belowTopRow.artworkTopDp, 0.001f)
+        assertEquals(64f, belowTopRow.artworkSizeDp, 0.001f)
+        assertEquals(10f, belowTopRow.infoTopDp, 0.001f)
     }
 
     @Test fun symmetricMinimizedMusicSideHelpersResolveSecondaryAndInfo() {

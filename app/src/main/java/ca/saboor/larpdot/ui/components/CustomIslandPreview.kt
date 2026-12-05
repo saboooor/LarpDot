@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -29,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -42,9 +42,6 @@ import ca.saboor.larpdot.service.CustomIslandPosition
 import ca.saboor.larpdot.service.CustomIslandSlot
 import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomIslandTapAction
-import ca.saboor.larpdot.ui.overlay.rememberActiveBackdropBlur
-import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
-import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.customIslandSources
 import ca.saboor.larpdot.ui.overlay.expandedCustomWingSpacing
 import ca.saboor.larpdot.ui.overlay.rememberCustomExpandedWidths
@@ -62,12 +59,14 @@ import ca.saboor.larpdot.ui.overlay.customWidgetWingInset
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 import ca.saboor.larpdot.ui.overlay.image
-import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandCompactExtra
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandDominantColor
+import ca.saboor.larpdot.ui.overlay.rememberCustomIslandOutlineAccent
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandPlaceholderValues
 import ca.saboor.larpdot.ui.overlay.secondaryBubbleIconSize
 import ca.saboor.larpdot.ui.theme.LarpIcons
+
+private val CustomExpandedWingPreviewShape = RoundedCornerShape(12.dp)
 
 @Composable
 internal fun CustomIslandPreview(
@@ -88,21 +87,16 @@ internal fun CustomIslandPreview(
     } else emptyMap()
     val appOverride = island.tapAppPackage.takeIf { island.tapAction == CustomIslandTapAction.OPEN_APP }
     val density = LocalDensity.current
-    val diameter = islandCameraGeometry(cutoutInfo.radiusPx, density.density).diameter.dp
-    val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
-    val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
-    val squircle by OverlayPreferences.islandSquircleEnabled.collectAsState()
-    val blur = rememberActiveBackdropBlur()
     val backgroundColor = rememberExpandedIslandColor(IslandType.CUSTOM, custom = island)
-    val opacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
-    val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val previewBackgroundArgb = MaterialTheme.colorScheme.background.toArgb()
-    val cutoutMode = islandCutoutMode(cutoutInfo)
-    val showIslandOutline = !cutoutMode.attachesToEdge && ca.saboor.larpdot.service.resolveIslandOutlineVisible(
-        islandOutlineMode,
-        ca.saboor.larpdot.service.isPitchBlackPixel(previewBackgroundArgb),
+    val chrome = rememberIslandPreviewChromeState(
+        cutoutInfo = cutoutInfo,
+        outlineAccent = rememberCustomIslandOutlineAccent(island),
     )
+    val cutoutMode = chrome.cutoutMode
+    val diameter = chrome.cutoutDiameterDp
+    val cutoutSpan = chrome.cutoutSpan
+    val outline = chrome.outline
 
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val compactExtra = rememberCustomIslandCompactExtra(
@@ -111,7 +105,6 @@ internal fun CustomIslandPreview(
             preview = true,
             placeholderValues = placeholderValues,
         )
-        val cutoutSpan = previewCutoutSpan(cutoutInfo, cutoutMode, diameter, density)
         val compactWidth = (cutoutSpan + compactExtra).coerceAtMost(maxWidth)
         val spanFull = island.main.spanFullIsland
         val widths = rememberCustomExpandedWidths(island, maxWidth, diameter, preview = true, previewSources = sources)
@@ -119,12 +112,15 @@ internal fun CustomIslandPreview(
         val fitContent = island.main.autoWidth
         val previewTop = if (cutoutMode.attachesToEdge) 0.dp else 14.dp
         val cameraTop = (with(density) { cutoutInfo.centerY.toDp() } - diameter / 2 - previewTop).coerceAtLeast(0.dp)
-        val radius = expandedIslandCornerRadius(
-            preferredRadius = cornerRadius,
-            displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-        ).dp
-        val cardShape = previewCardShape(radius, squircle, blur, cutoutMode, diameter)
-        val outline = if (showIslandOutline) Color(0x30FFFFFF) else Color.Transparent
+        val radius = chrome.expandedCornerRadiusDp(cutoutInfo, density)
+        val cardShape = previewCardShape(
+            radius,
+            chrome.squircleEnabled,
+            chrome.blurEnabled,
+            cutoutMode,
+            diameter,
+            chrome.compactCornerRadius,
+        )
 
         @Composable
         fun ExpandedWing(slot: CustomIslandSlot, position: CustomIslandPosition, width: Dp, modifier: Modifier) {
@@ -154,7 +150,7 @@ internal fun CustomIslandPreview(
                     cutoutMode = cutoutMode,
                     width = compactWidth,
                     height = diameter,
-                    cornerRadius = compactRadius.dp,
+                    cornerRadius = chrome.compactCornerRadius,
                     outlineColor = outline,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -182,17 +178,17 @@ internal fun CustomIslandPreview(
 
             ExpandedIslandPreviewSurface(
                 modifier = Modifier.width(cardWidth).heightIn(max = 360.dp).then(
-                    if (showIslandOutline) Modifier.border(0.75.dp, outline, cardShape) else Modifier
+                    if (outline.alpha > 0f) Modifier.border(0.75.dp, outline, cardShape) else Modifier
                 ),
                 shape = cardShape,
-                color = backgroundColor.copy(alpha = opacity.coerceIn(0f, 1f)),
+                color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
                 attachedToEdge = cutoutMode.attachesToEdge,
             ) {
                 Box(Modifier.fillMaxWidth()) {
                     CustomIslandExpandedBackground(
                         island = island,
                         sources = sources,
-                        backgroundOpacity = opacity,
+                        backgroundOpacity = chrome.backgroundOpacity,
                         preview = true,
                         dominantColor = dominantColor,
                         modifier = Modifier.matchParentSize().clip(cardShape),
@@ -284,7 +280,6 @@ private fun CustomExpandedWingPreview(
     dominantColor: Color?,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(12.dp)
     val highlight = selected == position
     val borderColor = if (highlight) MaterialTheme.colorScheme.primary else Color(0x33FFFFFF)
     val wingModifier = if (slot.text != null) {
@@ -295,7 +290,7 @@ private fun CustomExpandedWingPreview(
     Box(
         modifier = wingModifier
             .height(48.dp)
-            .border(if (highlight) 2.dp else 1.dp, borderColor, shape)
+            .border(if (highlight) 2.dp else 1.dp, borderColor, CustomExpandedWingPreviewShape)
             .clickable(onClickLabel = "Edit ${position.label.lowercase()}", role = Role.Button) { onSelect(position) },
         contentAlignment = Alignment.Center,
     ) {
@@ -322,11 +317,10 @@ private fun CustomWingPreview(
     appOverride: String?,
     dominantColor: Color?,
 ) {
-    val shape = RoundedCornerShape(diameter / 2)
     val highlight = selected == position
     Box(
         modifier = Modifier.fillMaxSize()
-            .border(1.5.dp, if (highlight) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
+            .border(1.5.dp, if (highlight) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
             .clickable(onClickLabel = "Edit ${position.label.lowercase()}", role = Role.Button) { onSelect(position) },
         contentAlignment = if (position == CustomIslandPosition.LEFT) Alignment.CenterStart else Alignment.CenterEnd,
     ) {

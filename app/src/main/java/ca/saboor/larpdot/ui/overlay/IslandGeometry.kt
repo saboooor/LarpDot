@@ -26,18 +26,36 @@ internal data class CompactIslandFrame(
     fun toward(target: CompactIslandFrame, fraction: Float): CompactIslandFrame {
         if (fraction <= 0f) return this
         if (fraction >= 1f) return target
+        fun interpolateBounds(start: Rect, end: Rect) = Rect(
+            lerp(start.left, end.left, fraction),
+            lerp(start.top, end.top, fraction),
+            lerp(start.right, end.right, fraction),
+            lerp(start.bottom, end.bottom, fraction),
+        )
         return copy(
-            bounds = Rect(
-                lerp(bounds.left, target.bounds.left, fraction),
-                lerp(bounds.top, target.bounds.top, fraction),
-                lerp(bounds.right, target.bounds.right, fraction),
-                lerp(bounds.bottom, target.bounds.bottom, fraction),
-            ),
+            bounds = interpolateBounds(bounds, target.bounds),
+            attachedBounds = if (attachedBounds != null || target.attachedBounds != null) {
+                interpolateBounds(attachedBounds ?: bounds, target.attachedBounds ?: target.bounds)
+            } else null,
+            cornerRadiusDp = if (cornerRadiusDp != null && target.cornerRadiusDp != null) {
+                lerp(cornerRadiusDp, target.cornerRadiusDp, fraction)
+            } else cornerRadiusDp,
             trailingFraction = lerp(trailingFraction, target.trailingFraction, fraction),
             wingGapDp = lerp(wingGapDp, target.wingGapDp, fraction),
         )
     }
+
+    fun attachedShoulderWidths(edge: CutoutEdge): Pair<Float, Float>? = attachedBounds?.let { outline ->
+        if (edge == CutoutEdge.TOP || edge == CutoutEdge.BOTTOM) {
+            (bounds.left - outline.left).coerceAtLeast(0f) to (outline.right - bounds.right).coerceAtLeast(0f)
+        } else {
+            (bounds.top - outline.top).coerceAtLeast(0f) to (outline.bottom - bounds.bottom).coerceAtLeast(0f)
+        }
+    }
 }
+
+internal fun islandBodyCornerLimit(span: Float, depth: Float, teardrop: Boolean): Float =
+    minOf(span / 2f, if (teardrop) depth else depth / 2f)
 
 fun islandTouchRegion(bounds: List<Rect>, paddingPx: Float): IslandTouchRegion? {
     val visible = bounds.filter { it.width > 0f && it.height > 0f }
@@ -179,7 +197,7 @@ internal data class ExpandedHeaderArtworkLayout(
 
 /**
  * Computes square artwork placement and size alongside track info for horizontal expanded music
- * layouts (Android Media Controls and iPhone):
+ * layouts:
  * - Top padding above artwork matches [startPaddingDp] (unless a top-left camera leaves no room).
  * - Artwork matches [infoHeightDp], and expands by 2x the camera clearance offset whenever the
  *   camera pushes track info below [artworkTopDp], keeping track info vertically centered.
@@ -192,11 +210,12 @@ internal fun expandedHeaderArtworkLayout(
     infoHeightDp: Float,
     maxWidthForArtworkDp: Float,
     minInfoTopOverrideDp: Float = 0f,
+    topPaddingDp: Float = startPaddingDp,
 ): ExpandedHeaderArtworkLayout {
-    val overlapsCamera = topContentInsetDp > startPaddingDp
+    val overlapsCamera = topContentInsetDp > topPaddingDp
     val widthBesideCamera = (cutoutStartDp - startPaddingDp - 8f).coerceAtLeast(0f)
     val canSitBesideCamera = !overlapsCamera || widthBesideCamera >= 32f
-    val artworkTopDp = if (canSitBesideCamera) startPaddingDp else maxOf(startPaddingDp, topContentInsetDp)
+    val artworkTopDp = if (canSitBesideCamera) topPaddingDp else maxOf(topPaddingDp, topContentInsetDp)
     val cameraWidthCap = if (overlapsCamera && canSitBesideCamera) widthBesideCamera else Float.POSITIVE_INFINITY
     val maxArtworkSize = minOf(cameraWidthCap, maxWidthForArtworkDp).coerceAtLeast(32f)
     val minArtworkSize = minOf(baseArtworkSizeDp, maxArtworkSize)
@@ -327,6 +346,24 @@ internal fun fitCompactMediaWings(
         return CompactMediaWings(wing, wing)
     }
     return CompactMediaWings(minOf(requested.leadingDp, leadingRoom * fraction), minOf(requested.trailingDp, trailingRoom * fraction))
+}
+
+/**
+ * Computes the expanded extent for an announcing secondary bubble on its side of the cutout,
+ * respecting the configured minimized max-width percentage just like primary announcements.
+ */
+internal fun secondaryAnnouncementExtentDp(
+    normalExtentDp: Float,
+    wingExtentDp: Float,
+    textExtentDp: Float,
+    sideRoomDp: Float,
+    bubbleGapDp: Float,
+    maxWidthPercent: Float,
+): Float {
+    val fraction = maxWidthPercent.coerceIn(40f, 100f) / 100f
+    val maxExtentDp = (sideRoomDp * fraction - bubbleGapDp).coerceAtLeast(0f)
+    if (maxExtentDp < wingExtentDp + 16f) return normalExtentDp
+    return minOf(wingExtentDp + textExtentDp.coerceAtLeast(32f), maxExtentDp)
 }
 
 /**

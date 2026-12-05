@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -135,10 +136,13 @@ internal fun rememberIslandPressFeedback(
             }
         }
     }
-    return IslandPressFeedback(scaleAnim.value, modifier)
+    val scaleState = remember(scaleAnim) { scaleAnim.asState() }
+    return remember(scaleState, modifier) { IslandPressFeedback(scaleState, modifier) }
 }
 
-internal data class IslandPressFeedback(val scale: Float, val modifier: Modifier)
+internal data class IslandPressFeedback(val scaleState: State<Float>, val modifier: Modifier) {
+    val scale: Float get() = scaleState.value
+}
 
 /** One tap/hold implementation for every slot. A completed hold never also fires a tap. */
 @Composable

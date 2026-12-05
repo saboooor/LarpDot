@@ -153,18 +153,7 @@ private fun DrawScope.drawArtwork(
     val sourceWidth = (bitmap.height * ratio).roundToInt().coerceIn(1, bitmap.width)
     val sourceHeight = (bitmap.width / ratio).roundToInt().coerceIn(1, bitmap.height)
     val outline = style.shape?.createOutline(tileSize, layoutDirection, this)
-    val path = when (outline) {
-        is Outline.Generic -> outline.path
-        is Outline.Rounded -> reusablePath.apply {
-            rewind()
-            addRoundRect(outline.roundRect)
-        }
-        is Outline.Rectangle -> reusablePath.apply {
-            rewind()
-            addRect(outline.rect)
-        }
-        null -> null
-    }
+    val path = outline?.toPath(reusablePath)
 
     fun drawTile() {
         drawImage(

@@ -282,6 +282,51 @@ class IslandModelTest {
         // High-contrast button content color adapts to bright vs dark accents
         assertEquals(Color(0xFF141416), activityButtonContentColor(Color(0xFF80FFD4)))
         assertEquals(Color.White, activityButtonContentColor(Color(0xFF1E40AF)))
+
+        // Live Update and generic Progress activities always use the notification icon + app color
+        // (preferring notificationColor, then appDominantColor) instead of the raw launcher app icon.
+        val uberLive = mapsNav.copy(
+            key = "live-uber",
+            packageName = "com.ubercab",
+            appName = "Uber",
+            title = "Driver arriving",
+            kind = NotificationActivityKind.LIVE_UPDATE,
+            notificationColor = 0xFF276EF1.toInt(),
+        )
+        val expectedUberBlue = Color(ca.saboor.larpdot.media.DominantColorExtractor.ensureColorVisible(0xFF276EF1.toInt()))
+        assertTrue(usesAppNotificationStyle(uberLive))
+        assertEquals(
+            expectedUberBlue,
+            resolveActivityIconTint(uberLive, useAppColor = false, appDominantColor = appOrange, primaryColor = materialYou),
+        )
+        assertEquals(
+            appOrange,
+            resolveActivityIconTint(uberLive.copy(notificationColor = null), useAppColor = false, appDominantColor = appOrange, primaryColor = materialYou),
+        )
+        assertEquals(
+            expectedUberBlue,
+            resolveActivityAccentColor(uberLive, useAppColor = false, appDominantColor = appOrange, primaryColor = materialYou),
+        )
+        val genericProgress = uberLive.copy(
+            key = "prog-upload",
+            title = "Uploading video",
+            text = "45%",
+            kind = NotificationActivityKind.PROGRESS,
+            notificationColor = null,
+        )
+        assertTrue(usesAppNotificationStyle(genericProgress))
+        assertEquals(
+            appOrange,
+            resolveActivityIconTint(genericProgress, useAppColor = false, appDominantColor = appOrange, primaryColor = materialYou),
+        )
+        val downloadProgress = genericProgress.copy(
+            title = "Downloading update",
+        )
+        assertFalse(usesAppNotificationStyle(downloadProgress))
+        assertEquals(
+            materialYou,
+            resolveActivityIconTint(downloadProgress, useAppColor = false, appDominantColor = appOrange, primaryColor = materialYou),
+        )
     }
 
     @Test

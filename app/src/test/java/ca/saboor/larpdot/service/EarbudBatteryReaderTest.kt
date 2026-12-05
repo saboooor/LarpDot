@@ -12,6 +12,34 @@ class EarbudBatteryReaderTest {
         assertEquals(EarbudBatteryLevels(42, 90), mergeEarbudBatteryLevels(EarbudBatteryLevels(42, null), metadata))
         assertEquals(EarbudBatteryLevels(null, 0), mergeEarbudBatteryLevels(EarbudBatteryLevels(null, 0), null))
         assertNull(mergeEarbudBatteryLevels(null, null))
+
+        val withCase = EarbudBatteryLevels(
+            left = 60,
+            right = 90,
+            case = 85,
+            leftCharging = true,
+            caseCharging = true,
+        )
+        assertEquals(
+            EarbudBatteryLevels(left = 42, right = 90, case = 85, leftCharging = true, caseCharging = true),
+            mergeEarbudBatteryLevels(EarbudBatteryLevels(42, null), withCase),
+        )
+    }
+
+    @Test fun formatsBluetoothAudioCodecLabelsCleanly() {
+        assertEquals("LDAC", formatBluetoothCodecIdLabel(LEGACY_CODEC_ID_LDAC))
+        assertEquals("LDAC", formatBluetoothCodecIdLabel(android.bluetooth.BluetoothCodecType.CODEC_ID_SONY_LDAC))
+        assertEquals("LHDC V5", formatBluetoothCodecIdLabel(android.bluetooth.BluetoothCodecType.CODEC_ID_LHDCV5))
+        assertEquals("aptX HD", formatBluetoothCodecIdLabel(android.bluetooth.BluetoothCodecType.CODEC_ID_APTX_HD))
+        assertEquals("AAC", formatBluetoothCodecIdLabel(android.bluetooth.BluetoothCodecType.CODEC_ID_AAC))
+        assertEquals("LC3", formatBluetoothCodecIdLabel(-1L, "LC3"))
+        assertNull(formatBluetoothCodecIdLabel(-1L, "INVALID CODEC"))
+
+        assertEquals("LDAC", formatBluetoothCodecLabel(LEGACY_CODEC_TYPE_LDAC))
+        assertEquals("aptX HD", formatBluetoothCodecLabel(LEGACY_CODEC_TYPE_APTX_HD))
+        assertEquals("AAC", formatBluetoothCodecLabel(LEGACY_CODEC_TYPE_AAC))
+        assertEquals("LC3", formatBluetoothCodecLabel(LEGACY_CODEC_TYPE_LC3))
+        assertNull(formatBluetoothCodecLabel(LEGACY_CODEC_TYPE_INVALID, "INVALID CODEC"))
     }
 
     @Test fun usesThePresentationDescriptionToIdentifyEachEarbud() {

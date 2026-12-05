@@ -2,7 +2,6 @@ import { $, component$, useContext, useSignal } from '@qwik.dev/core';
 import { Link, type DocumentHead } from '@qwik.dev/router';
 import AlertCircle from 'lucide-icons-qwik/icons/AlertCircle';
 import CheckCircle2 from 'lucide-icons-qwik/icons/CheckCircle2';
-import ChevronLeft from 'lucide-icons-qwik/icons/ChevronLeft';
 import Copy from 'lucide-icons-qwik/icons/Copy';
 import FileUp from 'lucide-icons-qwik/icons/FileUp';
 import Package from 'lucide-icons-qwik/icons/Package';
@@ -10,6 +9,7 @@ import SearchCode from 'lucide-icons-qwik/icons/SearchCode';
 import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import { IslandPreview } from '~/components/IslandPreview';
+import { BackToCatalogLink } from '~/components/PresetShared';
 import {
   decodeShareInput,
   encodeShareCode,
@@ -27,9 +27,11 @@ export default component$(() => {
   const decoded = useSignal<DecodedLarpDotShare | null>(null);
   const canonicalCode = useSignal('');
   const parseError = useSignal<string | null>(null);
+  const requestId = useSignal(0);
 
   const inspect = $(async (raw: string) => {
     rawInput.value = raw;
+    const currentId = ++requestId.value;
     if (!raw.trim()) {
       decoded.value = null;
       canonicalCode.value = '';
@@ -38,6 +40,7 @@ export default component$(() => {
     }
 
     const result = await decodeShareInput(raw);
+    if (requestId.value !== currentId) return;
     if (!result) {
       decoded.value = null;
       canonicalCode.value = '';
@@ -48,7 +51,9 @@ export default component$(() => {
 
     decoded.value = result;
     parseError.value = null;
-    canonicalCode.value = await encodeShareCode(result.envelope);
+    const encoded = await encodeShareCode(result.envelope);
+    if (requestId.value !== currentId) return;
+    canonicalCode.value = encoded;
   });
 
   const submitUrl =
@@ -59,13 +64,7 @@ export default component$(() => {
   return (
     <section class="mx-auto max-w-5xl px-4 pt-10 pb-16 sm:px-6">
       <div class="mb-6">
-        <Link
-          href="/presets"
-          class="lum-btn lum-bg-transparent text-lum-text-secondary -ml-2 mb-3 text-xs hover:text-lum-text"
-        >
-          <ChevronLeft size={16} />
-          Back to Preset Catalog
-        </Link>
+        <BackToCatalogLink class="mb-3" />
 
         <h1 class="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
           <SearchCode size={26} class="text-lum-accent" />

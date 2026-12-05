@@ -25,6 +25,7 @@ enum class AudioOutputKind {
     CAR_AUDIO,
     HEARING_AID,
     EXTERNAL_DISPLAY,
+    REMOTE_CAST,
 }
 
 data class AudioOutputDevice(
@@ -48,6 +49,7 @@ internal fun selectPrimaryAudioOutput(devices: List<AudioOutputDevice>): AudioOu
 }
 
 private fun outputPriority(kind: AudioOutputKind): Int = when (kind) {
+    AudioOutputKind.REMOTE_CAST -> 70
     AudioOutputKind.CAR_AUDIO -> 60
     AudioOutputKind.BLUETOOTH_AUDIO -> 50
     AudioOutputKind.HEARING_AID -> 45
@@ -141,7 +143,7 @@ object AudioOutputTracker {
             val panel = Intent(LEGACY_MEDIA_OUTPUT_PANEL)
                 .putExtra("com.android.settings.panel.extra.PACKAGE_NAME", packageName ?: context.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val activity = context.packageManager.queryIntentActivities(panel, PackageManager.MATCH_DEFAULT_ONLY)
+            val activity = context.packageManager.queryIntentActivitiesCompat(panel, PackageManager.MATCH_DEFAULT_ONLY)
                 .firstOrNull { it.activityInfo.canLaunchSystemComponent(context) }
                 ?.activityInfo
             if (activity != null && runCatching {
@@ -154,7 +156,7 @@ object AudioOutputTracker {
 
     private fun showSystemUiOutputDialog(context: Context, intent: Intent): Boolean {
         intent.setPackage(SYSTEM_UI_PACKAGE)
-        if (context.packageManager.queryBroadcastReceivers(intent, 0).none {
+        if (context.packageManager.queryBroadcastReceiversCompat(intent).none {
                 it.activityInfo.canLaunchSystemComponent(context)
             }
         ) return false
@@ -170,14 +172,16 @@ object AudioOutputTracker {
 
     private fun toAudioOutputDevice(info: AudioDeviceInfo): AudioOutputDevice? {
         val rawName = info.productName?.toString()?.trim().orEmpty()
+        val address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.address.orEmpty() else ""
+        fun resolveBluetoothKind(): AudioOutputKind {
+            val isCar = isCarAudioName(rawName) ||
+                (appContext?.let { SystemEventManager.isCarAudioBluetoothAddress(it, address) } == true)
+            return if (isCar) AudioOutputKind.CAR_AUDIO else AudioOutputKind.BLUETOOTH_AUDIO
+        }
         val kind = when (info.type) {
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
             AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-            -> if (rawName.contains("car", ignoreCase = true) || rawName.contains("auto", ignoreCase = true)) {
-                AudioOutputKind.CAR_AUDIO
-            } else {
-                AudioOutputKind.BLUETOOTH_AUDIO
-            }
+            -> resolveBluetoothKind()
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_AUX_LINE,
@@ -197,7 +201,7 @@ object AudioOutputTracker {
                         info.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
                         (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && info.type == AudioDeviceInfo.TYPE_BLE_BROADCAST)
                     )
-                if (isBleAudio) AudioOutputKind.BLUETOOTH_AUDIO else return null
+                if (isBleAudio) resolveBluetoothKind() else return null
             }
         }
 
@@ -208,21 +212,42 @@ object AudioOutputTracker {
             AudioOutputKind.USB_AUDIO -> "USB Audio"
             AudioOutputKind.HEARING_AID -> "Hearing Aid"
             AudioOutputKind.EXTERNAL_DISPLAY -> "External Display"
+            AudioOutputKind.REMOTE_CAST -> "Cast device"
             AudioOutputKind.PHONE_SPEAKER -> "This phone"
         }
-        val address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.address.orEmpty() else ""
         val aliasName = if (kind == AudioOutputKind.BLUETOOTH_AUDIO || kind == AudioOutputKind.CAR_AUDIO) {
             appContext?.let { SystemEventManager.lookupFriendlyBluetoothNameByAddress(it, address) }
         } else null
         val name = aliasName
             ?: rawName.takeIf { it.isNotBlank() && !it.equals(Build.MODEL, ignoreCase = true) }
             ?: fallbackName
-        val id = "${kind.name}:${address.ifBlank { name }}"
+        val finalKind = if (kind == AudioOutputKind.BLUETOOTH_AUDIO && isCarAudioName(name)) {
+            AudioOutputKind.CAR_AUDIO
+        } else {
+            kind
+        }
+        val id = "${finalKind.name}:${address.ifBlank { name }}"
         return AudioOutputDevice(
             id = id,
             name = name,
-            kind = kind,
+            kind = finalKind,
             isExternal = true,
         )
     }
+}
+
+private val CAR_AUDIO_NAME_HINTS = listOf(
+    "car", "auto", "uconnect", "sync", "hft", "carplay", "mychevrolet", "mylink",
+    "tesla", "honda", "toyota", "subaru", "mazda", "hyundai", "kia", "nissan", "lexus", "bmw", "audi", "mercedes",
+)
+
+private val CAR_AUDIO_NAME_REGEX = Regex(
+    """\b(?:${CAR_AUDIO_NAME_HINTS.joinToString("|") { Regex.escape(it) }})""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun isCarAudioName(name: String?): Boolean {
+    val trimmed = name?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false
+    return CAR_AUDIO_NAME_REGEX.containsMatchIn(trimmed)
 }

@@ -8,6 +8,12 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.util.UUID
 
+internal fun Collection<CustomNotification>.visibleForLockState(
+    deviceLocked: Boolean,
+    lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
+): Collection<CustomNotification> =
+    if (deviceLocked) filter { it.isVisibleOnLockScreen(lockScreenPolicy) } else this
+
 internal fun matchingCustomNotificationIds(
     customIslands: List<CustomIsland>,
     notifications: Collection<CustomNotification>,
@@ -18,11 +24,7 @@ internal fun matchingCustomNotificationIds(
     if (isExiting || customIslands.isEmpty() || notifications.isEmpty()) {
         return emptySet()
     }
-    val visibleNotifications = if (deviceLocked) {
-        notifications.filter { it.isVisibleOnLockScreen(lockScreenPolicy) }
-    } else {
-        notifications
-    }
+    val visibleNotifications = notifications.visibleForLockState(deviceLocked, lockScreenPolicy)
     if (visibleNotifications.isEmpty()) return emptySet()
     return buildSet {
         for (island in customIslands) {
@@ -44,11 +46,7 @@ internal fun announcingCustomIslandIds(
     if (isExiting || announcementKey == null || customIslands.isEmpty() || notifications.isEmpty()) {
         return emptySet()
     }
-    val visibleNotifications = if (deviceLocked) {
-        notifications.filter { it.isVisibleOnLockScreen(lockScreenPolicy) }
-    } else {
-        notifications
-    }
+    val visibleNotifications = notifications.visibleForLockState(deviceLocked, lockScreenPolicy)
     if (visibleNotifications.isEmpty()) return emptySet()
     return buildSet {
         for (island in customIslands) {
@@ -107,7 +105,7 @@ internal object CustomIslandJsonCodec {
         }
         val pending = root.obj("pending")?.let { json ->
             val id = json.int("id", -1)
-            val position = CustomIslandPosition.entries.firstOrNull { it.name == json.str("position") }
+            val position = json.enumOrNull<CustomIslandPosition>("position")
             val islandId = json.str("island")
             if (id > 0 && position != null && islands.any { it.id == islandId }) {
                 PendingIslandWidget(islandId, position, id)
@@ -197,23 +195,19 @@ internal object CustomIslandJsonCodec {
             main = decodeSlot(CustomIslandPosition.MAIN, json.obj(CustomIslandPosition.MAIN.name), includeWidgets),
             expandedLeft = decodeSlot(CustomIslandPosition.EXPANDED_LEFT, json.obj(CustomIslandPosition.EXPANDED_LEFT.name), includeWidgets),
             expandedRight = decodeSlot(CustomIslandPosition.EXPANDED_RIGHT, json.obj(CustomIslandPosition.EXPANDED_RIGHT.name), includeWidgets),
-            visibility = CustomIslandVisibility.entries.firstOrNull { it.name == json.str("visibility") }
-                ?: CustomIslandVisibility.IDLE,
-            condition = CustomIslandCondition.entries.firstOrNull { it.name == json.str("condition") }
-                ?: CustomIslandCondition.MUSIC,
-            activityKind = NotificationActivityKind.entries.firstOrNull { it.name == json.str("activityKind") },
+            visibility = json.enumOrNull<CustomIslandVisibility>("visibility") ?: CustomIslandVisibility.IDLE,
+            condition = json.enumOrNull<CustomIslandCondition>("condition") ?: CustomIslandCondition.MUSIC,
+            activityKind = json.enumOrNull<NotificationActivityKind>("activityKind"),
             notificationRule = decodeNotificationRule(json.obj("notificationRule")),
             components = components,
-            tapAction = CustomIslandTapAction.entries.firstOrNull { it.name == json.str("tapAction") }
-                ?: CustomIslandTapAction.EXPAND,
+            tapAction = json.enumOrNull<CustomIslandTapAction>("tapAction") ?: CustomIslandTapAction.EXPAND,
             notificationActionTitle = json.str("notificationActionTitle").take(150),
             tapAppPackage = json.str("tapAppPackage").takeIf(String::isNotBlank)?.take(200),
-            backgroundStyle = OverlayPreferences.ExpandedBackgroundStyle.entries
-                .firstOrNull { it.name == json.str("backgroundStyle") }
+            backgroundStyle = json.enumOrNull<OverlayPreferences.ExpandedBackgroundStyle>("backgroundStyle")
                 ?: OverlayPreferences.ExpandedBackgroundStyle.NONE,
-            backgroundImage = CustomIslandImage.entries.firstOrNull { it.name == json.str("backgroundImage") },
+            backgroundImage = json.enumOrNull<CustomIslandImage>("backgroundImage"),
             backgroundColor = OverlayPreferences.IslandBackgroundColorSetting.parse(json.str("backgroundColor").takeIf(String::isNotBlank)),
-            alertMode = AutoAlertMode.entries.firstOrNull { it.name == json.str("alertMode") },
+            alertMode = json.enumOrNull<AutoAlertMode>("alertMode"),
             alwaysShowSecondaryInfo = json.bool("alwaysShowSecondaryInfo", false),
             collapseRightWing = json.bool("collapseRightWing", false),
         )
@@ -232,6 +226,9 @@ internal object CustomIslandJsonCodec {
         }
         if (rule.minimizeOnlyWhenUnlocked) {
             addProperty("minimizeOnlyWhenUnlocked", true)
+        }
+        if (rule.requireCustomContent) {
+            addProperty("requireCustomContent", true)
         }
         if (rule.conditions.isNotEmpty()) {
             add("conditions", JsonArray().apply {
@@ -256,17 +253,11 @@ internal object CustomIslandJsonCodec {
             }?.distinct().orEmpty()
         val conditions = rule?.get("conditions")?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull { elem ->
             val entry = elem.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
-            val field = CustomNotificationField.entries.firstOrNull { it.name == entry.str("field") }
-                ?: CustomNotificationField.TITLE
-            val operator = CustomNotificationOperator.entries.firstOrNull { it.name == entry.str("operator") }
-                ?: CustomNotificationOperator.CONTAINS
-            val join = CustomConditionJoin.entries.firstOrNull { it.name == entry.str("join") }
-                ?: CustomConditionJoin.AND
             CustomNotificationCondition(
-                field = field,
-                operator = operator,
+                field = entry.enumOrNull<CustomNotificationField>("field") ?: CustomNotificationField.TITLE,
+                operator = entry.enumOrNull<CustomNotificationOperator>("operator") ?: CustomNotificationOperator.CONTAINS,
                 pattern = entry.str("pattern").take(1000),
-                join = join,
+                join = entry.enumOrNull<CustomConditionJoin>("join") ?: CustomConditionJoin.AND,
             )
         }.orEmpty()
         return CustomNotificationRule(
@@ -279,6 +270,7 @@ internal object CustomIslandJsonCodec {
             minimizeOnlyWhenUnlocked = rule?.bool("minimizeOnlyWhenUnlocked", false) ?: false,
             conditions = conditions,
             additionalPackages = additionalPackages,
+            requireCustomContent = rule?.bool("requireCustomContent", false) ?: false,
         )
     }
 
@@ -308,7 +300,7 @@ internal object CustomIslandJsonCodec {
         includeWidgets: Boolean,
         freshIds: Boolean,
     ): CustomIslandComponent? {
-        val kind = CustomComponentKind.entries.firstOrNull { it.name == entry.str("kind") } ?: return null
+        val kind = entry.enumOrNull<CustomComponentKind>("kind") ?: return null
         if (!includeWidgets && kind == CustomComponentKind.WIDGET) return null
         val widgetId = if (includeWidgets) entry.int("widget", -1).takeIf { it > 0 } else null
         if (kind == CustomComponentKind.WIDGET && widgetId == null) return null
@@ -382,18 +374,18 @@ internal object CustomIslandJsonCodec {
         } else null
         val iconColor = entry.obj("iconColor")?.let { colorObj ->
             CustomIslandColor(
-                mode = CustomColorMode.entries.firstOrNull { it.name == colorObj.str("mode") } ?: CustomColorMode.MATERIAL_YOU,
+                mode = colorObj.enumOrNull<CustomColorMode>("mode") ?: CustomColorMode.MATERIAL_YOU,
                 rgb = colorObj.int("rgb", 0xFFFFFF).coerceIn(0, 0xFFFFFF),
             )
         } ?: CustomIslandColor()
         val width = entry.int("width", position.defaultWidth).coerceIn(position.minWidth, position.maxWidth)
         return CustomIslandSlot(
             icon = if (widget == null && slotText == null && position != CustomIslandPosition.MAIN) {
-                CustomIslandIcon.entries.firstOrNull { it.name == entry.str("icon") }
+                entry.enumOrNull<CustomIslandIcon>("icon")
             } else null,
             widgetId = widget,
             image = if (widget == null && slotText == null && position != CustomIslandPosition.MAIN) {
-                CustomIslandImage.entries.firstOrNull { it.name == entry.str("image") }
+                entry.enumOrNull<CustomIslandImage>("image")
             } else null,
             text = slotText,
             textStyle = decodeTextStyle(entry.obj("textStyle"), defaultSize = 12, defaultAlignment = CustomTextAlignment.CENTER),
@@ -430,8 +422,8 @@ internal object CustomIslandJsonCodec {
             bold = obj.bool("bold", false),
             italic = obj.bool("italic", false),
             underline = obj.bool("underline", false),
-            alignment = CustomTextAlignment.entries.firstOrNull { it.name == obj.str("alignment") } ?: defaultAlignment,
-            colorMode = CustomColorMode.entries.firstOrNull { it.name == obj.str("colorMode") } ?: CustomColorMode.CUSTOM,
+            alignment = obj.enumOrNull<CustomTextAlignment>("alignment") ?: defaultAlignment,
+            colorMode = obj.enumOrNull<CustomColorMode>("colorMode") ?: CustomColorMode.CUSTOM,
         )
 
     private fun encodeButtonStyle(style: OverlayPreferences.PlaybackControlsStyle): JsonObject = JsonObject().apply {
@@ -454,8 +446,7 @@ internal object CustomIslandJsonCodec {
             cornerRadiusDp = obj.double("radius", 20.0).takeIf(Double::isFinite)
                 ?.coerceIn(0.0, 32.0)?.toFloat() ?: 20f,
             material3ButtonGroup = obj.bool("connected", false),
-            buttonColorMode = OverlayPreferences.ButtonColorMode.entries
-                .firstOrNull { it.name == obj.str("colorMode") }
+            buttonColorMode = obj.enumOrNull<OverlayPreferences.ButtonColorMode>("colorMode")
                 ?: OverlayPreferences.ButtonColorMode.DEFAULT,
         )
 
@@ -468,6 +459,12 @@ internal object CustomIslandJsonCodec {
         obj?.int("rgb", -1)?.takeIf { it in 0..0xFFFFFF }?.let { rgb ->
             WidgetColorKey(rgb, obj.int("tolerance", 10).coerceIn(0, 100))
         }
+
+    private inline fun <reified T : Enum<T>> JsonObject.enumOrNull(key: String): T? {
+        val raw = str(key)
+        if (raw.isEmpty()) return null
+        return enumValues<T>().firstOrNull { it.name == raw }
+    }
 
     fun JsonObject.obj(key: String): JsonObject? =
         get(key)?.takeIf(JsonElement::isJsonObject)?.asJsonObject

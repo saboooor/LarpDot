@@ -1,18 +1,25 @@
 package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.media.ArtworkColors
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.computePerimeterSamplePoints
-import ca.saboor.larpdot.service.isBackgroundPitchBlackFromSamples
-import ca.saboor.larpdot.service.isPitchBlackPixel
-import ca.saboor.larpdot.service.resolveIslandOutlineVisible
+import ca.saboor.larpdot.service.dynamicIslandOutlineStrength
+import ca.saboor.larpdot.service.resolveIslandOutlineStrength
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IslandPresentationTest {
+    @Test fun musicColorsResolveToTheSamePaletteAcrossElements() {
+        val artwork = ArtworkColors(Color.Red, Color.Blue)
+        assertEquals(artwork, artwork.forMusicElement(OverlayPreferences.MusicColorMode.GRADIENT))
+        assertEquals(ArtworkColors(Color.Red, Color.Red), artwork.forMusicElement(OverlayPreferences.MusicColorMode.SOLID))
+        assertEquals(ArtworkColors(Color.White, Color.White), artwork.forMusicElement(OverlayPreferences.MusicColorMode.WHITE))
+    }
+
     @Test fun allProvidersUseTheSameOrientationRules() {
         for (type in IslandType.entries) {
             val model = IslandModel(type, {}, presentation = IslandPresentation(compactExtra = 80.dp, landscapeExtra = 60.dp))
@@ -29,29 +36,43 @@ class IslandPresentationTest {
         assertEquals(28.dp, presentation.width(24.dp, 28.dp, true, 120.dp))
     }
 
+    @Test fun expandedMusicWidthsFitNarrowPortraitWindows() {
+        val compact = OverlayPreferences.ExpandedPlayerWidth.COMPACT
+        val full = OverlayPreferences.ExpandedPlayerWidth.FULL
+        assertEquals(232.dp, expandedMediaCardWidth(compact, 280.dp, 16.dp))
+        assertEquals(232.dp, expandedMediaCardWidth(compact, 320.dp, 16.dp))
+        assertEquals(248.dp, expandedMediaCardWidth(compact, 360.dp, 16.dp))
+        assertEquals(248.dp, expandedMediaCardWidth(compact, 448.dp, 16.dp))
+        assertEquals(288.dp, expandedMediaCardWidth(full, 320.dp, 16.dp))
+    }
+
     @Test fun islandOutlineFadesWithVisibility() {
         assertEquals(0f, islandOutlineColor(0f).alpha, 0f)
         assertEquals(19f / 255f, islandOutlineColor(0.4f).alpha, 0.0001f)
         assertEquals(48f / 255f, islandOutlineColor(1f).alpha, 0.0001f)
         assertEquals(0f, islandOutlineColor(1f, enabled = false).alpha, 0f)
+        assertEquals(Color(0x1300FF00), islandOutlineColor(0.4f, color = Color.Green))
     }
 
-    @Test fun dynamicIslandOutlineDetectsPitchBlackPerimeterExcludingBubbles() {
-        // Pure OLED black and near-black count as pitch black; dark-mode grays and white do not
-        assertTrue(isPitchBlackPixel(0xFF000000.toInt()))
-        assertTrue(isPitchBlackPixel(0xFF0C0C0C.toInt()))
-        assertFalse(isPitchBlackPixel(0xFF141218.toInt()))
-        assertFalse(isPitchBlackPixel(0xFF1E1E1E.toInt()))
-        assertFalse(isPitchBlackPixel(0xFFFFFFFF.toInt()))
+    @Test fun dynamicIslandOutlineFadesAcrossNearBlackBackgrounds() {
+        fun uniform(argb: Int) = dynamicIslandOutlineStrength(List(20) { argb })
+        assertEquals(1f, uniform(0xFF000000.toInt()), 0f)
+        assertEquals(2f / 3f, uniform(0xFF060606.toInt()), 0.001f)
+        assertEquals(1f / 3f, uniform(0xFF0C0C0C.toInt()), 0.001f)
+        assertEquals(0f, uniform(0xFF141218.toInt()), 0f)
+        assertEquals(0f, dynamicIslandOutlineStrength(emptyList()), 0f)
 
-        // Status bar icons on a pitch-black background still pass the threshold
         val blackWithIcons = List(16) { 0xFF000000.toInt() } + List(4) { 0xFFFFFFFF.toInt() }
-        assertTrue(isBackgroundPitchBlackFromSamples(blackWithIcons))
+        assertEquals(1f, dynamicIslandOutlineStrength(blackWithIcons), 0f)
+        val darkPatchOnBrightBackground = List(4) { 0xFF000000.toInt() } + List(16) { 0xFFFFFFFF.toInt() }
+        assertEquals(0f, dynamicIslandOutlineStrength(darkPatchOnBrightBackground), 0f)
 
-        // Material dark-gray surface fails the threshold
-        assertFalse(isBackgroundPitchBlackFromSamples(List(20) { 0xFF141218.toInt() }))
-        assertFalse(isBackgroundPitchBlackFromSamples(emptyList()))
+        assertEquals(0f, resolveIslandOutlineStrength(OverlayPreferences.IslandOutlineMode.OFF, 1f), 0f)
+        assertEquals(1f, resolveIslandOutlineStrength(OverlayPreferences.IslandOutlineMode.ON, 0f), 0f)
+        assertEquals(0.4f, resolveIslandOutlineStrength(OverlayPreferences.IslandOutlineMode.DYNAMIC, 0.4f), 0f)
+    }
 
+    @Test fun outlineSamplesStayOutsideTheIslandAndSecondaryBubbles() {
         // Sample points stay outside both the main pill and any secondary bubbles
         val pill = Rect(400f, 18f, 680f, 90f)
         val secondary = Rect(696f, 18f, 768f, 90f)
@@ -59,11 +80,5 @@ class IslandPresentationTest {
         assertTrue(points.isNotEmpty())
         assertTrue(points.none { (x, y) -> x.toFloat() in pill.left..pill.right && y.toFloat() in pill.top..pill.bottom })
         assertTrue(points.none { (x, y) -> x.toFloat() in secondary.left..secondary.right && y.toFloat() in secondary.top..secondary.bottom })
-
-        // Mode resolution
-        assertFalse(resolveIslandOutlineVisible(OverlayPreferences.IslandOutlineMode.OFF, isBackgroundPitchBlack = true))
-        assertTrue(resolveIslandOutlineVisible(OverlayPreferences.IslandOutlineMode.ON, isBackgroundPitchBlack = false))
-        assertTrue(resolveIslandOutlineVisible(OverlayPreferences.IslandOutlineMode.DYNAMIC, isBackgroundPitchBlack = true))
-        assertFalse(resolveIslandOutlineVisible(OverlayPreferences.IslandOutlineMode.DYNAMIC, isBackgroundPitchBlack = false))
     }
 }

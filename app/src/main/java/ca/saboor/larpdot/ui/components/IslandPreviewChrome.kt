@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -23,10 +24,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -39,17 +43,105 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.toArgb
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.dynamicIslandOutlineStrength
+import ca.saboor.larpdot.service.resolveIslandOutlineStrength
 import ca.saboor.larpdot.ui.overlay.attachedIslandShape
 import ca.saboor.larpdot.ui.overlay.drawAttachedIsland
+import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
+import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
+import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
+import ca.saboor.larpdot.ui.overlay.islandOutlineColor
+import ca.saboor.larpdot.ui.overlay.rememberActiveBackdropBlur
 import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
 import ca.saboor.larpdot.ui.overlay.squircleShape
 import ca.saboor.larpdot.ui.theme.LarpIcons
+
+internal data class IslandPreviewChromeState(
+    val cutoutMode: IslandCutoutMode,
+    val cutoutDiameterDp: Dp,
+    val cutoutSpan: Dp,
+    val compactThickness: Dp,
+    val compactCornerRadius: Dp,
+    val cornerRadius: Float,
+    val squircleEnabled: Boolean,
+    val blurEnabled: Boolean,
+    val backgroundOpacity: Float,
+    val outline: Color,
+) {
+    fun expandedCornerRadiusDp(
+        cutoutInfo: CutoutInfo,
+        density: Density,
+        cardWidth: Dp? = null,
+        cardHeight: Dp? = null,
+    ): Dp {
+        val base = expandedIslandCornerRadius(
+            preferredRadius = cornerRadius,
+            displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
+        ).dp
+        return if (cutoutMode.attachesToEdge || cardWidth == null || cardHeight == null) {
+            base
+        } else {
+            base.coerceAtMost(minOf(cardWidth, cardHeight) / 2f)
+        }
+    }
+}
+
+@Composable
+internal fun rememberIslandPreviewChromeState(
+    cutoutInfo: CutoutInfo,
+    outlineAccent: Color = Color.White,
+): IslandPreviewChromeState {
+    val density = LocalDensity.current
+    val cutoutMode = islandCutoutMode(cutoutInfo)
+    val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
+    val cutoutDiameterDp = cameraGeometry.diameter.dp
+    val cutoutSpan = previewCutoutSpan(cutoutInfo, cutoutMode, cutoutDiameterDp, density)
+    val compactCornerRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
+    val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
+    val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
+    val blurEnabled = rememberActiveBackdropBlur()
+    val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
+    val outline = previewIslandOutlineColor(
+        cutoutMode = cutoutMode,
+        backgroundArgb = MaterialTheme.colorScheme.background.toArgb(),
+        accent = outlineAccent,
+    )
+    return IslandPreviewChromeState(
+        cutoutMode = cutoutMode,
+        cutoutDiameterDp = cutoutDiameterDp,
+        cutoutSpan = cutoutSpan,
+        compactThickness = cameraGeometry.thickness.dp,
+        compactCornerRadius = compactCornerRadius.dp,
+        cornerRadius = cornerRadius,
+        squircleEnabled = squircleEnabled,
+        blurEnabled = blurEnabled,
+        backgroundOpacity = backgroundOpacity.coerceIn(0f, 1f),
+        outline = outline,
+    )
+}
+
+@Composable
+internal fun previewIslandOutlineColor(
+    cutoutMode: IslandCutoutMode,
+    backgroundArgb: Int,
+    accent: Color = Color.White,
+): Color {
+    if (cutoutMode.attachesToEdge) return Color.Transparent
+    val mode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
+    val tintOutline by OverlayPreferences.tintIslandOutlineFlow.collectAsState()
+    val dynamicStrength = remember(backgroundArgb) { dynamicIslandOutlineStrength(listOf(backgroundArgb)) }
+    return islandOutlineColor(
+        resolveIslandOutlineStrength(mode, dynamicStrength),
+        color = if (tintOutline) accent else Color.White,
+    )
+}
 
 @Composable
 internal fun IslandPreviewInspectorHeader(title: String, icon: ImageVector, onDismiss: () -> Unit) {
@@ -92,23 +184,31 @@ internal fun PreviewCameraCutout(
         return
     }
 
-    Canvas(modifier.width(span).height(diameter)) {
-        val shoulder = minOf(3.dp.toPx(), size.width / 4f)
-        val strokeWidth = 0.75.dp.toPx()
-        val shape = attachedIslandShape(
-            edge = CutoutEdge.TOP,
-            extensionPx = (if (minimized) MinimizedPreviewEdgeGap.toPx() else 0f) + strokeWidth,
-            radiusPx = size.height * if (mode == IslandCutoutMode.TEARDROP) 0.5f else 0.3f,
-            teardrop = mode == IslandCutoutMode.TEARDROP,
-            shoulderLimitPx = shoulder,
-        )
-        val body = Size(size.width - shoulder * 2f, size.height)
-        val outline = shape.createOutline(body, layoutDirection, this) as Outline.Generic
-        translate(left = shoulder) {
-            drawPath(outline.path, Color(0xFF0D0D0D))
-            drawPath(outline.path, Color(0x28FFFFFF), style = Stroke(strokeWidth))
-        }
-    }
+    Spacer(
+        modifier
+            .width(span)
+            .height(diameter)
+            .drawWithCache {
+                val shoulder = minOf(3.dp.toPx(), size.width / 4f)
+                val strokeWidth = 0.75.dp.toPx()
+                val stroke = Stroke(strokeWidth)
+                val shape = attachedIslandShape(
+                    edge = CutoutEdge.TOP,
+                    extensionPx = (if (minimized) MinimizedPreviewEdgeGap.toPx() else 0f) + strokeWidth,
+                    radiusPx = size.height * if (mode == IslandCutoutMode.TEARDROP) 0.5f else 0.3f,
+                    teardrop = mode == IslandCutoutMode.TEARDROP,
+                    shoulderLimitPx = shoulder,
+                )
+                val body = Size(size.width - shoulder * 2f, size.height)
+                val outline = shape.createOutline(body, layoutDirection, this) as Outline.Generic
+                onDrawBehind {
+                    translate(left = shoulder) {
+                        drawPath(outline.path, Color(0xFF0D0D0D))
+                        drawPath(outline.path, Color(0x28FFFFFF), style = stroke)
+                    }
+                }
+            },
+    )
 }
 
 @Composable
@@ -125,7 +225,7 @@ internal fun MinimizedIslandPreviewSurface(
 ) {
     if (!cutoutMode.attachesToEdge) {
         val radius = cornerRadius.coerceAtMost(height / 2f)
-        val shape = RoundedCornerShape(radius)
+        val shape = remember(radius) { RoundedCornerShape(radius) }
         Surface(
             modifier = Modifier.width(width).height(height).then(modifier).islandFluidProgressBorder(
                 progressFraction = 0f,
@@ -157,13 +257,17 @@ internal fun MinimizedIslandPreviewSurface(
         contentAlignment = Alignment.BottomCenter,
     ) {
         val bodyWidth = width.coerceAtMost((maxWidth - 24.dp).coerceAtLeast(1.dp))
-        val shape = with(density) {
+        val shoulderLimitPx = with(density) { ((maxWidth - bodyWidth) / 2f).toPx() }
+        val edgeGapPx = with(density) { edgeGap.toPx() }
+        val radiusPx = with(density) { cornerRadius.toPx() }
+        val isTeardrop = cutoutMode == IslandCutoutMode.TEARDROP
+        val shape = remember(edgeGapPx, radiusPx, isTeardrop, shoulderLimitPx) {
             attachedIslandShape(
                 edge = CutoutEdge.TOP,
-                extensionPx = edgeGap.toPx(),
-                radiusPx = cornerRadius.toPx(),
-                teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
-                shoulderLimitPx = ((maxWidth - bodyWidth) / 2f).toPx(),
+                extensionPx = edgeGapPx,
+                radiusPx = radiusPx,
+                teardrop = isTeardrop,
+                shoulderLimitPx = shoulderLimitPx,
             )
         }
         Box(
@@ -214,24 +318,28 @@ internal fun previewCardShape(
     blurEnabled: Boolean,
     cutoutMode: IslandCutoutMode,
     compactDepth: Dp,
+    compactCornerRadius: Dp,
 ): Shape {
     val density = LocalDensity.current
     if (cutoutMode.attachesToEdge) {
-        val compactRadius = OverlayPreferences.compactCornerRadiusFlow.collectAsState().value.dp
-        return with(density) {
+        val radiusPx = with(density) { cornerRadiusDp.toPx() }
+        val compactDepthPx = with(density) { compactDepth.toPx() }
+        val compactRadiusPx = with(density) { compactCornerRadius.toPx() }
+        val isTeardrop = cutoutMode == IslandCutoutMode.TEARDROP
+        return remember(radiusPx, isTeardrop, compactDepthPx, compactRadiusPx) {
             attachedIslandShape(
                 edge = CutoutEdge.TOP,
                 extensionPx = 0f,
-                radiusPx = cornerRadiusDp.toPx(),
-                teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
-                compactDepthPx = compactDepth.toPx(),
-                compactRadiusPx = compactRadius.toPx(),
+                radiusPx = radiusPx,
+                teardrop = isTeardrop,
+                compactDepthPx = compactDepthPx,
+                compactRadiusPx = compactRadiusPx,
             )
         }
     }
     if (!squircleEnabled || blurEnabled) {
-        return RoundedCornerShape(cornerRadiusDp)
+        return remember(cornerRadiusDp) { RoundedCornerShape(cornerRadiusDp) }
     }
     val radiusPx = with(density) { cornerRadiusDp.toPx() }
-    return squircleShape(radiusPx, 0.80f)
+    return remember(radiusPx) { squircleShape(radiusPx, 0.80f) }
 }

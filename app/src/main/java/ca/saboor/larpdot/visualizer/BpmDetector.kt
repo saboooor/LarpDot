@@ -3,10 +3,13 @@ package ca.saboor.larpdot.visualizer
 import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +28,6 @@ import java.util.concurrent.ConcurrentHashMap
 object BpmDetector {
 
     private const val TAG = "BpmDetector"
-    const val DEFAULT_BPM = 120f
     private const val PREFS_NAME = "bpm_cache_v2"
     private const val MAX_CACHE_ENTRIES = 500
     private const val FAILURE_RETRY_MS = 15L * 60L * 1000L
@@ -44,15 +46,29 @@ object BpmDetector {
     private val _detectedTrack = MutableStateFlow<String?>(null)
     val detectedTrack: StateFlow<String?> = _detectedTrack.asStateFlow()
 
-    private val _detectedSource = MutableStateFlow<String?>(null)
-    val detectedSource: StateFlow<String?> = _detectedSource.asStateFlow()
-
     private val _isDetecting = MutableStateFlow(false)
     val isDetecting: StateFlow<Boolean> = _isDetecting.asStateFlow()
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var activeJob: Job? = null
     private var lastKey: String? = null
+
+    private fun publishState(
+        bpm: Float?,
+        resolved: Boolean,
+        track: String?,
+        detecting: Boolean = false,
+    ) {
+        _currentBpm.value = bpm
+        _isResolved.value = resolved
+        _detectedTrack.value = track
+        _isDetecting.value = detecting
+    }
+
+    private fun matchesArtistName(expectedLower: String, candidateLower: String): Boolean =
+        candidateLower.isNotBlank() && (expectedLower.contains(candidateLower) || candidateLower.contains(expectedLower))
+
+    private fun isValidBpm(bpm: Float): Boolean = bpm in 30.0f..300.0f
 
     fun init(context: Context) {
         val app = context.applicationContext
@@ -80,15 +96,13 @@ object BpmDetector {
         }
 
         if (title.isNullOrBlank()) {
-            _currentBpm.value = null
-            _isResolved.value = false
-            _detectedTrack.value = null
-            _detectedSource.value = null
-            _isDetecting.value = false
+            publishState(bpm = null, resolved = false, track = null)
             return
         }
 
-        val key = sanitizeKey(title, artist ?: "")
+        val safeArtist = artist ?: ""
+        val trackLabel = "$title • $safeArtist"
+        val key = sanitizeKey(title, safeArtist)
         if (key == lastKey && (_detectedTrack.value != null || activeJob?.isActive == true)) {
             return
         }
@@ -96,22 +110,14 @@ object BpmDetector {
         val cached = bpmCache[key]
         if (cached != null) {
             lastKey = key
-            _currentBpm.value = cached
-            _isResolved.value = true
-            _detectedTrack.value = "$title • ${artist ?: ""}"
-            _detectedSource.value = "Cache"
-            _isDetecting.value = false
+            publishState(bpm = cached, resolved = true, track = trackLabel)
             return
         }
 
         val failedAt = failedKeys[key]
         if (failedAt != null && System.currentTimeMillis() - failedAt < FAILURE_RETRY_MS) {
             lastKey = key
-            _currentBpm.value = null
-            _isResolved.value = false
-            _detectedTrack.value = "$title • ${artist ?: ""}"
-            _detectedSource.value = null
-            _isDetecting.value = false
+            publishState(bpm = null, resolved = false, track = trackLabel)
             return
         }
         if (failedAt != null) failedKeys.remove(key, failedAt)
@@ -123,26 +129,18 @@ object BpmDetector {
         _isResolved.value = false
 
         activeJob = scope.launch {
-            val detected = fetchBpm(title, artist ?: "")
+            val detected = fetchBpm(title, safeArtist)
             if (isActive) {
                 if (detected != null) {
-                    val (effectiveBpm, sourceName) = detected
                     failedKeys.remove(key)
-                    bpmCache[key] = effectiveBpm
-                    saveToDisk(key, effectiveBpm)
-                    _currentBpm.value = effectiveBpm
-                    _isResolved.value = true
-                    _detectedTrack.value = "$title • ${artist ?: ""}"
-                    _detectedSource.value = sourceName
+                    bpmCache[key] = detected
+                    saveToDisk(key, detected)
+                    publishState(bpm = detected, resolved = true, track = trackLabel)
                 } else {
                     if (failedKeys.size >= 256) failedKeys.clear()
                     failedKeys[key] = System.currentTimeMillis()
-                    _currentBpm.value = null
-                    _isResolved.value = false
-                    _detectedTrack.value = "$title • ${artist ?: ""}"
-                    _detectedSource.value = null
+                    publishState(bpm = null, resolved = false, track = trackLabel)
                 }
-                _isDetecting.value = false
             }
         }
     }
@@ -170,26 +168,20 @@ object BpmDetector {
     private fun fetchUrlText(urlString: String): String =
         VisualizerHttp.fetchText(urlString, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
 
-    private suspend fun fetchBpm(title: String, artist: String): Pair<Float, String>? {
+    private suspend fun fetchBpm(title: String, artist: String): Float? {
         val cleanT = cleanTitle(title)
         val cleanA = cleanArtist(artist)
+        currentCoroutineContext().ensureActive()
 
         // 1. Primary: ReccoBeats audio-features API (Spotify-aligned high-precision tempos, strict artist match)
-        val reccobeatsResult = fetchReccoBeatsBpm(cleanT, cleanA)
-        if (reccobeatsResult != null) {
-            return reccobeatsResult to "ReccoBeats"
-        }
+        fetchReccoBeatsBpm(cleanT, cleanA)?.let { return it }
+        currentCoroutineContext().ensureActive()
 
         // 2. Secondary: Deezer search & track API (strict artist match)
-        val deezerResult = fetchDeezerBpm(cleanT, cleanA)
-        if (deezerResult != null) {
-            return deezerResult to "Deezer"
-        }
-
-        return null
+        return fetchDeezerBpm(cleanT, cleanA)
     }
 
-    private fun fetchReccoBeatsBpm(cleanTitle: String, cleanArtist: String): Float? {
+    private suspend fun fetchReccoBeatsBpm(cleanTitle: String, cleanArtist: String): Float? {
         return try {
             val encodedTitle = URLEncoder.encode(cleanTitle, "UTF-8")
             val response = fetchUrlText("https://api.reccobeats.com/v1/track/search?searchText=$encodedTitle&size=10")
@@ -208,7 +200,7 @@ object BpmDetector {
                 if (artists != null) {
                     for (a in 0 until artists.length()) {
                         val artistName = artists.optJSONObject(a)?.optString("name", "")?.lowercase() ?: ""
-                        if (artistName.isNotBlank() && (lowerArtist.contains(artistName) || artistName.contains(lowerArtist))) {
+                        if (matchesArtistName(lowerArtist, artistName)) {
                             matchesArtist = true
                             break
                         }
@@ -223,17 +215,20 @@ object BpmDetector {
             // CRITICAL: Do NOT fall back to items[0] if artist does not match!
             if (matchedId.isNullOrBlank()) return null
 
+            currentCoroutineContext().ensureActive()
             val featResp = fetchUrlText("https://api.reccobeats.com/v1/track/$matchedId/audio-features")
             val featJson = JSONObject(featResp)
             val tempo = featJson.optDouble("tempo", 0.0).toFloat()
-            if (tempo in 30.0f..300.0f) tempo else null
+            if (isValidBpm(tempo)) tempo else null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "ReccoBeats BPM fetch failed: ${e.message}")
             null
         }
     }
 
-    private fun fetchDeezerBpm(cleanTitle: String, cleanArtist: String): Float? {
+    private suspend fun fetchDeezerBpm(cleanTitle: String, cleanArtist: String): Float? {
         return try {
             val query = URLEncoder.encode("$cleanTitle $cleanArtist".trim(), "UTF-8")
             val response = fetchUrlText("https://api.deezer.com/search?q=$query&limit=5")
@@ -244,23 +239,21 @@ object BpmDetector {
 
             val lowerArtist = cleanArtist.lowercase()
             for (i in 0 until minOf(data.length(), 5)) {
+                currentCoroutineContext().ensureActive()
                 val item = data.optJSONObject(i) ?: continue
-                val artistObj = item.optJSONObject("artist")
-                val artistName = artistObj?.optString("name", "")?.lowercase() ?: ""
-                val matchesArtist = artistName.isNotBlank() && (lowerArtist.contains(artistName) || artistName.contains(lowerArtist))
-                if (!matchesArtist) continue
+                val artistName = item.optJSONObject("artist")?.optString("name", "")?.lowercase() ?: ""
+                if (!matchesArtistName(lowerArtist, artistName)) continue
 
                 val trackId = item.optLong("id")
                 if (trackId <= 0L) continue
 
                 val trackResp = fetchUrlText("https://api.deezer.com/track/$trackId")
-                val trackJson = JSONObject(trackResp)
-                val rawBpm = trackJson.optDouble("bpm", 0.0).toFloat()
-                if (rawBpm in 30.0f..300.0f) {
-                    return rawBpm
-                }
+                val rawBpm = JSONObject(trackResp).optDouble("bpm", 0.0).toFloat()
+                if (isValidBpm(rawBpm)) return rawBpm
             }
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Deezer BPM fetch failed: ${e.message}")
             null

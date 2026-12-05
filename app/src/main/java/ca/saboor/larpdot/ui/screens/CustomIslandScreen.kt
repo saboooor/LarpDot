@@ -46,10 +46,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -86,8 +86,8 @@ import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.LarpSliderRow
-import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity
+import ca.saboor.larpdot.ui.overlay.CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS
 import ca.saboor.larpdot.ui.overlay.customIslandPlaceholders
 import ca.saboor.larpdot.ui.overlay.image
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandDominantColor
@@ -95,7 +95,11 @@ import ca.saboor.larpdot.ui.components.LarpSubPageTopBar
 import ca.saboor.larpdot.ui.components.WidgetProviderPreview
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+
+private val SORTED_CUSTOM_ISLAND_ICONS = CustomIslandIcon.entries.sortedBy { it.label }
 
 private enum class CustomIslandSettingsSection(val label: String) {
     LAYOUT("Layout"), BACKGROUND("Background"), VISIBILITY("Visibility"), CONDITION("Condition"), TAP("Tap Action"),
@@ -109,7 +113,11 @@ private data class BundleShareRequest(
 )
 
 @Composable
-internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
+internal fun CustomIslandScreen(
+    cutoutInfo: CutoutInfo,
+    resetTick: Int = 0,
+    builtInSection: (@Composable () -> Unit)? = null,
+) {
     val tour = LocalAppTour.current
     val context = LocalContext.current
     val settings by CustomIslandStore.settings.collectAsState()
@@ -117,7 +125,14 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
     val activity = LocalActivity.current
     val slideTravel = with(LocalDensity.current) { 18.dp.roundToPx() }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var handledResetTick by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(resetTick) }
     val editingIsland = settings.islands.firstOrNull { it.id == editingId }
+    LaunchedEffect(resetTick) {
+        if (resetTick != handledResetTick) {
+            handledResetTick = resetTick
+            editingId = null
+        }
+    }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var shareIslandId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -173,11 +188,46 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
     ) { targetIslandId ->
         val pageIsland = targetIslandId?.let { id -> settings.islands.firstOrNull { it.id == id } }
         if (pageIsland == null) {
+            val trimmedQuery = islandSearchQuery.trim()
+            val visibleIslands = remember(settings.islands, trimmedQuery, context) {
+                if (trimmedQuery.isEmpty()) {
+                    settings.islands
+                } else {
+                    settings.islands.filter { island ->
+                        val pkg = island.associatedAppPackage { widgetId ->
+                            CustomIslandWidgets.info(widgetId)?.provider?.packageName
+                        }
+                        val appLabel = pkg?.let { resolveAppLabel(context, it) }.orEmpty()
+                        val info = displayInfo(island)
+                        island.name.contains(trimmedQuery, ignoreCase = true) ||
+                            info.title.contains(trimmedQuery, ignoreCase = true) ||
+                            info.subtitle.contains(trimmedQuery, ignoreCase = true) ||
+                            appLabel.contains(trimmedQuery, ignoreCase = true) ||
+                            (pkg?.contains(trimmedQuery, ignoreCase = true) == true)
+                    }
+                }
+            }
+            val islandGroups = remember(visibleIslands, context) {
+                groupByApp(
+                    items = visibleIslands,
+                    packageOf = { island ->
+                        island.associatedAppPackage { widgetId ->
+                            CustomIslandWidgets.info(widgetId)?.provider?.packageName
+                        }
+                    },
+                    resolveAppName = { pkg -> resolveAppLabel(context, pkg) },
+                )
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (builtInSection != null) {
+                    item(key = "built_in_islands") {
+                        builtInSection()
+                    }
+                }
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -231,23 +281,6 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                             )
                         }
                     }
-                    val trimmedQuery = islandSearchQuery.trim()
-                    val visibleIslands = if (trimmedQuery.isEmpty()) {
-                        settings.islands
-                    } else {
-                        settings.islands.filter { island ->
-                            val pkg = island.associatedAppPackage { widgetId ->
-                                CustomIslandWidgets.info(widgetId)?.provider?.packageName
-                            }
-                            val appLabel = pkg?.let { resolveAppLabel(context, it) }.orEmpty()
-                            val info = displayInfo(island)
-                            island.name.contains(trimmedQuery, ignoreCase = true) ||
-                                info.title.contains(trimmedQuery, ignoreCase = true) ||
-                                info.subtitle.contains(trimmedQuery, ignoreCase = true) ||
-                                appLabel.contains(trimmedQuery, ignoreCase = true) ||
-                                (pkg?.contains(trimmedQuery, ignoreCase = true) == true)
-                        }
-                    }
                     if (visibleIslands.isEmpty()) {
                         item(key = "search_empty") {
                             LarpCard {
@@ -259,15 +292,6 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                             }
                         }
                     } else {
-                        val islandGroups = groupByApp(
-                            items = visibleIslands,
-                            packageOf = { island ->
-                                island.associatedAppPackage { widgetId ->
-                                    CustomIslandWidgets.info(widgetId)?.provider?.packageName
-                                }
-                            },
-                            resolveAppName = { pkg -> resolveAppLabel(context, pkg) },
-                        )
                         items(islandGroups, key = { "group:${it.packageName ?: "__general__"}" }) { group ->
                         LarpCard {
                             AppCategoryHeader(
@@ -296,11 +320,9 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                                 group.items.forEachIndexed { index, island ->
                                     val active = isIslandActive(island)
                                     val info = remember(island) { displayInfo(island) }
-                                    val itemIcon = island.left.icon?.image
-                                        ?: island.right.icon?.image
-                                        ?: island.expandedLeft.icon?.image
-                                        ?: island.expandedRight.icon?.image
-                                        ?: if (island.isSwipeDownOnly) LarpIcons.KeyboardArrowDown else LarpIcons.Apps
+                                    val itemIcon = island.representativeIcon(
+                                        fallback = if (island.isSwipeDownOnly) LarpIcons.KeyboardArrowDown else LarpIcons.Apps,
+                                    )
                                     LarpListItem(
                                         title = info.title,
                                         subtitle = info.subtitle,
@@ -348,6 +370,13 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                                                 enabled = island.hasContent || active,
                                                 onCheckedChange = { setIslandActive(island, it) },
                                             )
+                                            Spacer(Modifier.width(6.dp))
+                                            Icon(
+                                                imageVector = LarpIcons.ArrowForwardIos,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(end = 4.dp).size(14.dp),
+                                            )
                                         },
                                     )
                                 }
@@ -390,19 +419,11 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                 }
             }
             val selectedComponent = pageIsland.expandedComponents.firstOrNull { it.id == editComponentId }
-            val inspectorHeaderHeight = with(LocalDensity.current) { 56.dp.roundToPx() }
-            LaunchedEffect(selectedComponent?.id) {
-                if (selectedComponent == null) return@LaunchedEffect
-                withFrameNanos { }
-                val layout = editorScroll.layoutInfo
-                val inspector = layout.visibleItemsInfo.firstOrNull { it.key == "component:${selectedComponent.id}" }
-                if (inspector != null && layout.viewportEndOffset - inspector.offset < inspectorHeaderHeight) {
-                    editorScroll.animateScrollToItem(inspector.index)
-                } else if (inspector == null) {
-                    val preview = layout.visibleItemsInfo.firstOrNull { it.key == "preview" }
-                    if (preview != null) editorScroll.animateScrollToItem(preview.index + 1)
-                }
-            }
+            ScrollToInspectorEffect(
+                scrollState = editorScroll,
+                selectedKey = selectedComponent?.id,
+                inspectorItemKey = selectedComponent?.let { "component:${it.id}" },
+            )
             BackHandler { editingId = null }
             Column(modifier = Modifier.fillMaxSize()) {
                 LarpSubPageTopBar(
@@ -441,7 +462,14 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                     item(key = "settings_sections") {
                         LarpConnectedButtons(
                             options = CustomIslandSettingsSection.entries.map { section ->
-                                LarpButtonOption(section.label, checked = settingsSection == section) { checked ->
+                                val icon = when (section) {
+                                    CustomIslandSettingsSection.LAYOUT -> LarpIcons.Tune
+                                    CustomIslandSettingsSection.BACKGROUND -> LarpIcons.Palette
+                                    CustomIslandSettingsSection.VISIBILITY -> LarpIcons.Layers
+                                    CustomIslandSettingsSection.CONDITION -> LarpIcons.NotificationsActive
+                                    CustomIslandSettingsSection.TAP -> LarpIcons.TouchApp
+                                }
+                                LarpButtonOption(section.label, checked = settingsSection == section, icon = icon) { checked ->
                                     settingsSection = section.takeIf { checked }
                                 }
                             },
@@ -707,7 +735,7 @@ internal fun CustomIslandScreen(cutoutInfo: CutoutInfo) {
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(CustomIslandIcon.entries.sortedBy { it.label }, key = { it.name }) { icon ->
+                    items(SORTED_CUSTOM_ISLAND_ICONS, key = { it.name }) { icon ->
                         val checked = slot.icon == icon
                         Surface(
                             selected = checked,
@@ -807,19 +835,12 @@ private fun CustomIslandVisibilitySettings(island: CustomIsland, otherSwipeDownT
         }
         if (!island.isSwipeDownOnly) {
             LarpDivider()
-            LarpSwitchRow(
-                title = "Always show secondary info",
-                subtitle = "Keep right-side info visible when this island is in a secondary dot",
-                icon = LarpIcons.Info,
-                checked = island.alwaysShowSecondaryInfo,
-                onCheckedChange = { CustomIslandStore.setAlwaysShowSecondaryInfo(island.id, it) },
-            )
-            LarpSwitchRow(
-                title = "Collapse right wing for bubbles",
-                subtitle = "Hide right-side content when secondary bubbles are shown to give them more space",
-                icon = LarpIcons.BubbleChart,
-                checked = island.collapseRightWing,
-                onCheckedChange = { CustomIslandStore.setCollapseRightWing(island.id, it) },
+            SecondaryBubbleBehaviorSwitches(
+                alwaysShowSecondaryInfo = island.alwaysShowSecondaryInfo,
+                collapseRightWing = island.collapseRightWing,
+                secondaryInfoSubtitle = "Keep right-side info visible when this island is in a secondary dot",
+                onAlwaysShowSecondaryInfoChange = { CustomIslandStore.setAlwaysShowSecondaryInfo(island.id, it) },
+                onCollapseRightWingChange = { CustomIslandStore.setCollapseRightWing(island.id, it) },
             )
         }
     }
@@ -839,6 +860,8 @@ private fun CustomIslandConditionSettings(island: CustomIsland) {
                 onClick = { CustomIslandStore.setVisibility(island.id, CustomIslandVisibility.CONDITIONAL) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                Icon(LarpIcons.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
                 Text("Switch to Conditional Visibility")
             }
         } else {
@@ -848,7 +871,13 @@ private fun CustomIslandConditionSettings(island: CustomIsland) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             LarpConnectedButtons(CustomIslandCondition.entries.map { condition ->
-                LarpButtonOption(condition.label, checked = island.condition == condition) {
+                val icon = when (condition) {
+                    CustomIslandCondition.MUSIC -> LarpIcons.MusicNote
+                    CustomIslandCondition.LIVE_ACTIVITY -> LarpIcons.NotificationsActive
+                    CustomIslandCondition.NOTIFICATION -> LarpIcons.Notifications
+                    CustomIslandCondition.FLASHLIGHT -> LarpIcons.FlashlightOn
+                }
+                LarpButtonOption(condition.label, checked = island.condition == condition, icon = icon) {
                     CustomIslandStore.setCondition(island.id, condition)
                 }
             })
@@ -917,7 +946,7 @@ private fun CustomIslandSlotSettings(
                 label = { Text("Text") },
                 singleLine = !position.isExpandedWing,
             )
-            val placeholders = customIslandPlaceholders(island)
+            val placeholders = (customIslandPlaceholders(island) + CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS).distinct()
             if (placeholders.isNotEmpty()) {
                 FlowRow {
                     placeholders.forEach { name ->
@@ -1015,26 +1044,32 @@ private fun CustomIslandSlotSettings(
 @Composable
 private fun CustomWidgetPicker(onDismiss: () -> Unit, onPick: (AppWidgetProviderInfo) -> Unit) {
     val context = LocalContext.current
-    val widgets = remember {
-        val packages = context.packageManager
-        CustomIslandWidgets.providers().map { provider ->
-            val packageName = provider.provider.packageName
-            val app = runCatching { packages.getApplicationLabel(packages.getApplicationInfo(packageName, 0)).toString() }
-                .getOrDefault(packageName)
-            val label = provider.loadLabel(packages).orEmpty().ifBlank { app }
-            Triple(provider, label, app)
-        }.sortedWith(compareBy({ it.third.lowercase() }, { it.second.lowercase() }))
+    val widgets by produceState<List<Triple<AppWidgetProviderInfo, String, String>>?>(null, context) {
+        value = withContext(Dispatchers.IO) {
+            val packages = context.packageManager
+            CustomIslandWidgets.providers().map { provider ->
+                val packageName = provider.provider.packageName
+                val app = resolveAppLabel(context, packageName)
+                val label = provider.loadLabel(packages).orEmpty().ifBlank { app }
+                Triple(provider, label, app)
+            }.sortedWith(compareBy({ it.third.lowercase() }, { it.second.lowercase() }))
+        }
     }
     var query by rememberSaveable { mutableStateOf("") }
-    val filtered = widgets.filter { (_, label, app) ->
-        query.isBlank() || label.contains(query.trim(), ignoreCase = true) || app.contains(query.trim(), ignoreCase = true)
+    val filtered = remember(widgets, query) {
+        val list = widgets.orEmpty()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) list
+        else list.filter { (_, label, app) ->
+            label.contains(trimmed, ignoreCase = true) || app.contains(trimmed, ignoreCase = true)
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Choose a Widget") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (widgets.isNotEmpty()) {
+                if (!widgets.isNullOrEmpty()) {
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
@@ -1051,7 +1086,13 @@ private fun CustomWidgetPicker(onDismiss: () -> Unit, onPick: (AppWidgetProvider
                     )
                 }
                 if (filtered.isEmpty()) {
-                    Text(if (widgets.isEmpty()) "No installed apps provide widgets." else "No matching widgets.")
+                    Text(
+                        when {
+                            widgets == null -> "Loading widgets…"
+                            widgets.isNullOrEmpty() -> "No installed apps provide widgets."
+                            else -> "No matching widgets."
+                        },
+                    )
                 } else {
                     LazyColumn(
                         Modifier.heightIn(max = 360.dp),

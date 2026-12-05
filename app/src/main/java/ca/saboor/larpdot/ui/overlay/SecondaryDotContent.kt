@@ -20,6 +20,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -27,10 +29,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.flashlight.FlashlightController
@@ -76,9 +77,13 @@ internal fun secondaryStatusTextWidth(
         else -> return 0f
     }
     val style = secondaryStatusStyle(status)
-    val sample = formatCompactStatus(status.map { if (it.isDigit()) '8' else it }.joinToString(""))
-    val width = rememberTextMeasurer().measure(sample, style, maxLines = 1, softWrap = false).size.width
-    return width / LocalDensity.current.density + 2f
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current.density
+    return remember(status, style, textMeasurer, density) {
+        val sample = formatCompactStatus(status.map { if (it.isDigit()) '8' else it }.joinToString(""))
+        val width = textMeasurer.measure(sample, style, maxLines = 1, softWrap = false).size.width
+        width / density + 2f
+    }
 }
 
 @Composable
@@ -86,23 +91,51 @@ private fun SecondaryAnnouncementLabel(
     announcement: CompactAnnouncementText,
     accent: Color,
     modifier: Modifier = Modifier,
+    captureReveal: Float? = null,
+    isExiting: Boolean = false,
 ) {
-    val label = remember(announcement, accent) {
-        buildAnnotatedString {
-            val subtitleStyle = SpanStyle(color = accent.copy(alpha = 0.95f))
-            if (announcement.leadingText.isNotBlank()) {
-                if (announcement.titleOnRight) withStyle(subtitleStyle) { append(announcement.leadingText) }
-                else append(announcement.leadingText)
-            }
-            if (announcement.trailingText.isNotBlank()) {
-                if (announcement.leadingText.isNotBlank()) append(" · ")
-                if (announcement.titleOnRight) append(announcement.trailingText)
-                else withStyle(subtitleStyle) { append(announcement.trailingText) }
+    val combinedRange = remember(announcement) { combinedAnnouncementRevealRange(announcement) }
+    if (combinedRange != null) {
+        val localReveal = remember(announcement) { Animatable(0f) }
+        LaunchedEffect(localReveal, captureReveal) {
+            if (captureReveal == null) {
+                localReveal.animateTo(
+                    1f,
+                    LarpMotion.timing(440, easing = androidx.compose.animation.core.LinearEasing),
+                )
             }
         }
+        val textColor = when {
+            announcement.leadingText.isBlank() && announcement.trailingText.isNotBlank() -> announcement.trailingColor(accent)
+            announcement.leadingText.isNotBlank() && announcement.trailingText.isBlank() -> announcement.leadingColor(accent)
+            else -> Color.White
+        }
+        AnnouncementRevealText(
+            text = announcement.label,
+            color = textColor,
+            style = compactMusicWingTextStyle(),
+            highlightRange = combinedRange,
+            reveal = captureReveal ?: localReveal.value,
+            textAlign = TextAlign.Center,
+            fadeWidth = 6.dp,
+            minFontSize = 10.5.sp,
+            initialDelayMillis = 600,
+            repeatDelayMillis = 1000,
+            velocity = 35.dp,
+            isExiting = isExiting,
+            modifier = modifier.padding(horizontal = 3.dp),
+        )
+        return
     }
-    val alpha = remember { Animatable(0f) }
+    val alpha = remember(announcement) { Animatable(0f) }
     LaunchedEffect(alpha) { alpha.animateTo(1f, LarpMotion.fade(160)) }
+    val label = remember(announcement, accent) {
+        buildAnnotatedString {
+            appendAnnouncementSide(announcement, leading = true, accent, 1f)
+            if (announcement.leadingText.isNotBlank() && announcement.trailingText.isNotBlank()) append(" · ")
+            appendAnnouncementSide(announcement, leading = false, accent, 1f)
+        }
+    }
     MarqueeText(
         text = label,
         color = Color.White,
@@ -126,6 +159,8 @@ internal fun SecondaryAnnouncementWings(
     leading: @Composable () -> Unit,
     trailing: @Composable () -> Unit,
     scrim: Boolean = false,
+    captureReveal: Float? = null,
+    isExiting: Boolean = false,
 ) {
     val labelModifier = if (scrim) Modifier.background(Color.Black.copy(alpha = 0.34f)) else Modifier
     if (isLandscape) {
@@ -134,7 +169,13 @@ internal fun SecondaryAnnouncementWings(
                 Box(Modifier.height(leadingExtent).fillMaxWidth(), contentAlignment = Alignment.Center) { leading() }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                SecondaryAnnouncementLabel(announcement, accent, Modifier.verticalActivityLabel().then(labelModifier))
+                SecondaryAnnouncementLabel(
+                    announcement,
+                    accent,
+                    Modifier.verticalActivityLabel().then(labelModifier),
+                    captureReveal = captureReveal,
+                    isExiting = isExiting,
+                )
             }
             if (trailingExtent > 0.dp) {
                 Box(Modifier.height(trailingExtent).fillMaxWidth(), contentAlignment = Alignment.Center) { trailing() }
@@ -146,7 +187,13 @@ internal fun SecondaryAnnouncementWings(
                 Box(Modifier.width(leadingExtent).fillMaxHeight(), contentAlignment = Alignment.Center) { leading() }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                SecondaryAnnouncementLabel(announcement, accent, labelModifier)
+                SecondaryAnnouncementLabel(
+                    announcement,
+                    accent,
+                    labelModifier,
+                    captureReveal = captureReveal,
+                    isExiting = isExiting,
+                )
             }
             if (trailingExtent > 0.dp) {
                 Box(Modifier.width(trailingExtent).fillMaxHeight().padding(end = 4.dp), contentAlignment = Alignment.CenterEnd) {
@@ -193,12 +240,36 @@ internal fun SecondaryDotContent(
         val dotSlot = customIsland?.let { island ->
             if (isLeftSource) island.left else island.right.takeIf { it.hasContent }
         }
-        val visibleSlots = if (customIsland != null && (showMiniPillWings || announcement != null)) {
+        var lastAnnouncement by remember(customIsland?.id) { mutableStateOf(announcement) }
+        if (announcement != null) lastAnnouncement = announcement
+        val activeAnnouncement = announcement ?: lastAnnouncement
+        val hasCaptureReveal = activeAnnouncement?.let { combinedAnnouncementRevealRange(it) != null } == true
+        val captureReveal = remember(customIsland?.id) { Animatable(0f) }
+        LaunchedEffect(announcement) {
+            if (announcement != null) {
+                if (combinedAnnouncementRevealRange(announcement) != null) {
+                    captureReveal.snapTo(0f)
+                    captureReveal.animateTo(
+                        1f,
+                        LarpMotion.timing(440, easing = androidx.compose.animation.core.LinearEasing),
+                    )
+                } else {
+                    captureReveal.snapTo(1f)
+                }
+            } else if (hasCaptureReveal) {
+                captureReveal.animateTo(
+                    0f,
+                    LarpMotion.timing(240, easing = androidx.compose.animation.core.LinearEasing),
+                )
+            }
+        }
+        val isAnnouncing = announcement != null || (hasCaptureReveal && captureReveal.value > 0.01f)
+        val visibleSlots = if (customIsland != null && (showMiniPillWings || isAnnouncing)) {
             listOf(customIsland.left, customIsland.right).filter { it.hasContent }
         } else {
             listOfNotNull(dotSlot)
         }
-        val needsDominant = announcement != null || visibleSlots.any { slot ->
+        val needsDominant = isAnnouncing || visibleSlots.any { slot ->
             slot.iconColor.mode == CustomColorMode.DOMINANT || slot.textStyle.colorMode == CustomColorMode.DOMINANT
         }
         val needsSources = needsDominant || visibleSlots.any { slot ->
@@ -215,11 +286,11 @@ internal fun SecondaryDotContent(
         } else emptyMap()
         val appOverride = customIsland?.tapAppPackage.takeIf { customIsland?.tapAction == CustomIslandTapAction.OPEN_APP }
 
-        if (announcement != null && customIsland != null) {
+        if (isAnnouncing && activeAnnouncement != null && customIsland != null) {
             val hasLeft = customIsland.left.hasContent
             val hasRight = customIsland.right.hasContent
             SecondaryAnnouncementWings(
-                announcement = announcement,
+                announcement = activeAnnouncement,
                 accent = dominantColor ?: MaterialTheme.colorScheme.primary,
                 isLandscape = isLandscape,
                 leadingExtent = if (hasLeft || !hasRight) bubbleThickness else 0.dp,
@@ -236,6 +307,8 @@ internal fun SecondaryDotContent(
                 trailing = {
                     CustomIslandWing(customIsland.right, bubbleIconSize, sources, placeholderValues, appOverride, dominantColor, progressAnchor)
                 },
+                captureReveal = if (hasCaptureReveal) captureReveal.value else null,
+                isExiting = announcement == null,
             )
             return
         }
@@ -368,7 +441,51 @@ internal fun SecondaryDotContent(
         )
         return
     }
-    val flashlightAccent = FlashlightWhite
+    if (type == IslandType.FLASHLIGHT) {
+        SecondaryFlashlightDotContent(
+            bubbleWidth = bubbleWidth,
+            bubbleHeight = bubbleHeight,
+            bubbleThickness = bubbleThickness,
+            isMiniPill = isMiniPill,
+            isLandscape = isLandscape,
+            flashlightStatus = flashlightStatus,
+            iconAnchor = iconAnchor,
+            progressAnchor = progressAnchor,
+            announcement = announcement,
+            announcementTrailingExtent = announcementTrailingExtent,
+        )
+        return
+    }
+    if (type == IslandType.NOTIFICATION_ACTIVITY) {
+        SecondaryActivityDotContent(
+            bubbleWidth = bubbleWidth,
+            bubbleHeight = bubbleHeight,
+            bubbleThickness = bubbleThickness,
+            isMiniPill = isMiniPill,
+            isLandscape = isLandscape,
+            notificationActivity = notificationActivity,
+            notificationActivityStatus = notificationActivityStatus,
+            iconAnchor = iconAnchor,
+            progressAnchor = progressAnchor,
+            announcement = announcement,
+            announcementTrailingExtent = announcementTrailingExtent,
+        )
+    }
+}
+
+@Composable
+private fun SecondaryFlashlightDotContent(
+    bubbleWidth: Dp,
+    bubbleHeight: Dp,
+    bubbleThickness: Dp,
+    isMiniPill: Boolean,
+    isLandscape: Boolean,
+    flashlightStatus: String,
+    iconAnchor: IslandElementAnchor?,
+    progressAnchor: IslandElementAnchor?,
+    announcement: CompactAnnouncementText?,
+    announcementTrailingExtent: Dp,
+) {
     val flashlightLeftSide by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
     val flashlightRightSide by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
     val showFlashlightRadial = flashlightLeftSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS ||
@@ -377,143 +494,185 @@ internal fun SecondaryDotContent(
     val maxTorchStrength by FlashlightController.maxStrength.collectAsState()
     val flashlightFraction = getFlashlightStrengthFraction(torchStrength, maxTorchStrength)
     val flashlightPercentLabel = flashlightStatus.removeSuffix("%").trim()
-    val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val activityAccent = if (type == IslandType.NOTIFICATION_ACTIVITY) {
-        rememberActivityAccentColor(notificationActivity)
-    } else primaryColor
     val bubbleIconSize = secondaryBubbleIconSize(bubbleThickness)
     val extraSpan = if (isLandscape) (bubbleHeight - bubbleWidth).coerceAtLeast(0.dp) else (bubbleWidth - bubbleHeight).coerceAtLeast(0.dp)
     val isPillShaped = (isMiniPill || announcement != null) && extraSpan > 4.dp
-    val iconInset = ((bubbleThickness - bubbleIconSize) / 2f).coerceAtLeast(4.dp)
-    val iconScale = (minOf(bubbleWidth, bubbleHeight) / bubbleThickness).coerceIn(0f, 1f)
-    val activityRadial = if (type == IslandType.NOTIFICATION_ACTIVITY) {
-        if (isPillShaped) {
-            activityRadialProgress(notificationActivity, activitySettings.progressOutline, activityAccent)
-        } else {
-            secondaryDotRadialProgress(notificationActivity, activitySettings.progressOutline, activityAccent)
-        }
-    } else null
-    val hasActivityDotRing = !isPillShaped && activityRadial != null && notificationActivity != null
-    val hasFlashlightDotRing = !isPillShaped && type == IslandType.FLASHLIGHT && showFlashlightRadial
-    val hasDotRing = hasActivityDotRing || hasFlashlightDotRing
-    val hasMiniPillRing = isPillShaped && (
-        (type == IslandType.NOTIFICATION_ACTIVITY && activityRadial != null) ||
-            (type == IslandType.FLASHLIGHT && showFlashlightRadial && flashlightPercentLabel.isNotEmpty())
-        )
     val dotRingDiameter = compactBatteryRingDiameter(bubbleThickness)
-    val miniPillRingDiameter = dotRingDiameter
-    val miniPillRingInset = compactEndInset(bubbleThickness, miniPillRingDiameter)
-    val leadingSlotSize = if (hasDotRing) dotRingDiameter else bubbleIconSize
-    val leftContent = @Composable {
-        when (type) {
-            IslandType.NOTIFICATION_ACTIVITY -> {
-                if (notificationActivity != null) {
-                    if (!isPillShaped && activityRadial != null) {
-                        val (percent, ringColor) = activityRadial
-                        RadialProgressIcon(
-                            progress = percent / 100f,
-                            color = ringColor,
-                            diameter = dotRingDiameter,
-                            ringModifier = Modifier.morphingElement(progressAnchor),
-                        ) { iconSize ->
-                            ActivityIcon(
-                                activity = notificationActivity,
-                                modifier = Modifier.size(iconSize).morphingElement(iconAnchor),
-                            )
-                        }
-                    } else {
-                        ActivityIcon(
-                            activity = notificationActivity,
-                            modifier = Modifier.size(bubbleIconSize).morphingElement(iconAnchor),
-                        )
-                    }
-                } else {
-                    Icon(
-                        imageVector = LarpIcons.Notifications,
-                        contentDescription = "Ongoing activity",
-                        tint = primaryColor,
-                        modifier = Modifier.size(bubbleIconSize),
-                    )
+    val hasDotRing = !isPillShaped && showFlashlightRadial
+    val hasMiniPillRing = isPillShaped && showFlashlightRadial && flashlightPercentLabel.isNotEmpty()
+    SecondaryStandardBubbleLayout(
+        bubbleWidth = bubbleWidth,
+        bubbleHeight = bubbleHeight,
+        bubbleThickness = bubbleThickness,
+        isPillShaped = isPillShaped,
+        isLandscape = isLandscape,
+        hasDotRing = hasDotRing,
+        hasMiniPillRing = hasMiniPillRing,
+        announcement = announcement,
+        announcementAccent = FlashlightWhite,
+        announcementTrailingExtent = announcementTrailingExtent,
+        leftContent = {
+            if (hasDotRing) {
+                RadialProgressIcon(
+                    progress = flashlightFraction,
+                    color = FlashlightWhite,
+                    diameter = dotRingDiameter,
+                    ringModifier = Modifier.morphingElement(progressAnchor),
+                ) { iconSize ->
+                    CompactFlashlightIcon(size = iconSize, iconAnchor = iconAnchor)
                 }
+            } else {
+                CompactFlashlightIcon(size = bubbleIconSize, iconAnchor = iconAnchor)
             }
-            IslandType.FLASHLIGHT -> {
-                if (hasFlashlightDotRing) {
+        },
+        rightContent = {
+            if (showFlashlightRadial && flashlightPercentLabel.isNotEmpty()) {
+                RadialProgressGauge(
+                    progress = flashlightFraction,
+                    text = flashlightPercentLabel,
+                    color = FlashlightWhite,
+                    diameter = dotRingDiameter,
+                    modifier = Modifier.morphingElement(progressAnchor),
+                )
+            } else {
+                MarqueeText(
+                    text = formatCompactStatus(flashlightStatus),
+                    color = FlashlightWhite,
+                    style = secondaryStatusStyle(flashlightStatus),
+                    fadeWidth = 4.dp,
+                    fillWidth = false,
+                    minFontSize = 10.5.sp,
+                    modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun SecondaryActivityDotContent(
+    bubbleWidth: Dp,
+    bubbleHeight: Dp,
+    bubbleThickness: Dp,
+    isMiniPill: Boolean,
+    isLandscape: Boolean,
+    notificationActivity: NotificationActivityInfo?,
+    notificationActivityStatus: String?,
+    iconAnchor: IslandElementAnchor?,
+    progressAnchor: IslandElementAnchor?,
+    announcement: CompactAnnouncementText?,
+    announcementTrailingExtent: Dp,
+) {
+    val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val activityAccent = rememberActivityAccentColor(notificationActivity)
+    val bubbleIconSize = secondaryBubbleIconSize(bubbleThickness)
+    val extraSpan = if (isLandscape) (bubbleHeight - bubbleWidth).coerceAtLeast(0.dp) else (bubbleWidth - bubbleHeight).coerceAtLeast(0.dp)
+    val isPillShaped = (isMiniPill || announcement != null) && extraSpan > 4.dp
+    val activityRadial = if (isPillShaped) {
+        activityRadialProgress(notificationActivity, activitySettings.progressOutline, activityAccent)
+    } else {
+        secondaryDotRadialProgress(notificationActivity, activitySettings.progressOutline, activityAccent)
+    }
+    val dotRingDiameter = compactBatteryRingDiameter(bubbleThickness)
+    val hasDotRing = !isPillShaped && activityRadial != null && notificationActivity != null
+    val hasMiniPillRing = isPillShaped && activityRadial != null
+    SecondaryStandardBubbleLayout(
+        bubbleWidth = bubbleWidth,
+        bubbleHeight = bubbleHeight,
+        bubbleThickness = bubbleThickness,
+        isPillShaped = isPillShaped,
+        isLandscape = isLandscape,
+        hasDotRing = hasDotRing,
+        hasMiniPillRing = hasMiniPillRing,
+        announcement = announcement,
+        announcementAccent = activityAccent,
+        announcementTrailingExtent = announcementTrailingExtent,
+        leftContent = {
+            if (notificationActivity != null) {
+                if (hasDotRing) {
+                    val (percent, ringColor) = activityRadial
                     RadialProgressIcon(
-                        progress = flashlightFraction,
-                        color = flashlightAccent,
+                        progress = percent / 100f,
+                        color = ringColor,
                         diameter = dotRingDiameter,
                         ringModifier = Modifier.morphingElement(progressAnchor),
                     ) { iconSize ->
-                        CompactFlashlightIcon(size = iconSize, iconAnchor = iconAnchor)
+                        ActivityIcon(
+                            activity = notificationActivity,
+                            modifier = Modifier.size(iconSize).morphingElement(iconAnchor),
+                        )
                     }
                 } else {
-                    CompactFlashlightIcon(size = bubbleIconSize, iconAnchor = iconAnchor)
+                    ActivityIcon(
+                        activity = notificationActivity,
+                        modifier = Modifier.size(bubbleIconSize).morphingElement(iconAnchor),
+                    )
                 }
+            } else {
+                Icon(
+                    imageVector = LarpIcons.Notifications,
+                    contentDescription = "Ongoing activity",
+                    tint = primaryColor,
+                    modifier = Modifier.size(bubbleIconSize),
+                )
             }
-            IslandType.MEDIA, IslandType.CUSTOM -> Unit
-        }
-    }
+        },
+        rightContent = {
+            if (activityRadial != null && notificationActivity != null) {
+                val (percent, ringColor) = activityRadial
+                RadialProgressGauge(
+                    progress = percent / 100f,
+                    text = percent.toString(),
+                    color = ringColor,
+                    diameter = dotRingDiameter,
+                    modifier = Modifier.morphingElement(progressAnchor),
+                )
+            } else {
+                val actStatus = notificationActivityStatus ?: ""
+                MarqueeText(
+                    text = formatCompactStatus(actStatus),
+                    color = Color.White,
+                    style = secondaryStatusStyle(actStatus),
+                    fadeWidth = 4.dp,
+                    fillWidth = false,
+                    minFontSize = 10.5.sp,
+                    modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
+                )
+            }
+        },
+    )
+}
 
-    val rightContent = @Composable {
-        when (type) {
-            IslandType.NOTIFICATION_ACTIVITY -> {
-                if (activityRadial != null && notificationActivity != null) {
-                    val (percent, ringColor) = activityRadial
-                    RadialProgressGauge(
-                        progress = percent / 100f,
-                        text = percent.toString(),
-                        color = ringColor,
-                        diameter = miniPillRingDiameter,
-                        modifier = Modifier.morphingElement(progressAnchor),
-                    )
-                } else {
-                    val actStatus = notificationActivityStatus ?: ""
-                    MarqueeText(
-                        text = formatCompactStatus(actStatus),
-                        color = Color.White,
-                        style = secondaryStatusStyle(actStatus),
-                        fadeWidth = 4.dp,
-                        fillWidth = false,
-                        minFontSize = 10.5.sp,
-                        modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
-                    )
-                }
-            }
-            IslandType.FLASHLIGHT -> {
-                if (showFlashlightRadial && flashlightPercentLabel.isNotEmpty()) {
-                    RadialProgressGauge(
-                        progress = flashlightFraction,
-                        text = flashlightPercentLabel,
-                        color = FlashlightWhite,
-                        diameter = miniPillRingDiameter,
-                        modifier = Modifier.morphingElement(progressAnchor),
-                    )
-                } else {
-                    MarqueeText(
-                        text = formatCompactStatus(flashlightStatus),
-                        color = flashlightAccent,
-                        style = secondaryStatusStyle(flashlightStatus),
-                        fadeWidth = 4.dp,
-                        fillWidth = false,
-                        minFontSize = 10.5.sp,
-                        modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
-                    )
-                }
-            }
-            IslandType.MEDIA, IslandType.CUSTOM -> Unit
-        }
-    }
-
+@Composable
+private fun SecondaryStandardBubbleLayout(
+    bubbleWidth: Dp,
+    bubbleHeight: Dp,
+    bubbleThickness: Dp,
+    isPillShaped: Boolean,
+    isLandscape: Boolean,
+    hasDotRing: Boolean,
+    hasMiniPillRing: Boolean,
+    announcement: CompactAnnouncementText?,
+    announcementAccent: Color,
+    announcementTrailingExtent: Dp,
+    leftContent: @Composable () -> Unit,
+    rightContent: @Composable () -> Unit,
+) {
     if (announcement != null) {
         SecondaryAnnouncementWings(
-            announcement, activityAccent, isLandscape, bubbleThickness, announcementTrailingExtent,
+            announcement, announcementAccent, isLandscape, bubbleThickness, announcementTrailingExtent,
             leading = leftContent,
             trailing = rightContent,
         )
         return
     }
-
+    val bubbleIconSize = secondaryBubbleIconSize(bubbleThickness)
+    val iconInset = ((bubbleThickness - bubbleIconSize) / 2f).coerceAtLeast(4.dp)
+    val iconScale = (minOf(bubbleWidth, bubbleHeight) / bubbleThickness).coerceIn(0f, 1f)
+    val dotRingDiameter = compactBatteryRingDiameter(bubbleThickness)
+    val miniPillRingInset = compactEndInset(bubbleThickness, dotRingDiameter)
+    val leadingSlotSize = if (hasDotRing) dotRingDiameter else bubbleIconSize
     val trailingMiniPillPadding = if (hasMiniPillRing) miniPillRingInset else iconInset
 
     if (isLandscape) {

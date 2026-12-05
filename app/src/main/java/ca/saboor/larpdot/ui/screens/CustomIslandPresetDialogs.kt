@@ -1,15 +1,11 @@
 package ca.saboor.larpdot.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,7 +40,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,11 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.CatalogFilterKind
 import ca.saboor.larpdot.service.CatalogPage
 import ca.saboor.larpdot.service.CatalogPresetEntry
@@ -71,23 +64,17 @@ import ca.saboor.larpdot.service.CustomIslandPresetStore
 import ca.saboor.larpdot.service.LARPDOT_CATALOG_BASE_URL
 import ca.saboor.larpdot.service.groupByApp
 import ca.saboor.larpdot.service.modeLabel
+import ca.saboor.larpdot.ui.components.LarpAppIcon
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpListItem
-import ca.saboor.larpdot.ui.overlay.image
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-internal fun resolveAppLabel(context: Context, packageName: String): String =
-    runCatching {
-        val pm = context.packageManager
-        pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-    }.getOrDefault(packageName).ifBlank { packageName }
 
 @Composable
 internal fun AppCategoryHeader(
@@ -97,35 +84,18 @@ internal fun AppCategoryHeader(
     modifier: Modifier = Modifier,
     onShareBundle: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
-    val appIcon by produceState<Bitmap?>(null, context, packageName) {
-        value = if (packageName != null) {
-            withContext(Dispatchers.IO) { NotificationActivityState.getOrLoadAppIcon(context, packageName) }
-        } else null
-    }
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val iconBitmap = appIcon?.takeUnless(Bitmap::isRecycled)
-        if (iconBitmap != null) {
-            val imageBitmap = remember(iconBitmap) { iconBitmap.asImageBitmap() }
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = appName,
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(6.dp)),
-            )
-        } else {
-            Icon(
-                imageVector = LarpIcons.Apps,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        LarpAppIcon(
+            packageName = packageName,
+            contentDescription = appName,
+            size = 24.dp,
+            cornerRadius = 6.dp,
+            fallbackIcon = LarpIcons.Apps,
+        )
         Text(
             text = appName,
             style = MaterialTheme.typography.titleSmall,
@@ -204,11 +174,7 @@ internal fun CustomIslandPresetsCard(
                             } else null,
                         )
                         group.items.forEach { preset ->
-                            val icon = preset.island.left.icon?.image
-                                ?: preset.island.right.icon?.image
-                                ?: preset.island.expandedLeft.icon?.image
-                                ?: preset.island.expandedRight.icon?.image
-                                ?: LarpIcons.Layers
+                            val icon = preset.island.representativeIcon(LarpIcons.Layers)
                             val subtitle = buildList {
                                 add(preset.island.modeLabel())
                                 if (preset.description.isNotBlank()) add(preset.description)
@@ -280,21 +246,26 @@ internal fun ShareOrSaveBundleDialog(
         )
     }
 
+    val scope = rememberCoroutineScope()
     val exportFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null && chosenPresets.isNotEmpty()) {
             val json = CustomIslandPresetCodec.toBundleShareJson(currentBundle)
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(json.toByteArray(Charsets.UTF_8))
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(json.toByteArray(Charsets.UTF_8))
+                        }
+                    }.isSuccess
                 }
-            }.isSuccess
-            Toast.makeText(
-                context,
-                if (ok) "Bundle exported" else "Could not export bundle",
-                Toast.LENGTH_SHORT,
-            ).show()
+                Toast.makeText(
+                    context,
+                    if (ok) "Bundle exported" else "Could not export bundle",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 
@@ -365,57 +336,22 @@ internal fun ShareOrSaveBundleDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        enabled = chosenPresets.isNotEmpty(),
-                        onClick = { shareBundleViaIntent(context, currentBundle) },
-                    ) {
-                        Icon(LarpIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share")
-                    }
-                    OutlinedButton(
-                        enabled = chosenPresets.isNotEmpty(),
-                        onClick = {
-                            val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText(currentBundle.name, code))
-                            Toast.makeText(context, "Bundle code copied", Toast.LENGTH_SHORT).show()
-                        },
-                    ) {
-                        Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Copy Code")
-                    }
-                    OutlinedButton(
-                        enabled = chosenPresets.isNotEmpty(),
-                        onClick = {
-                            val slug = currentBundle.name.lowercase()
-                                .replace(Regex("[^a-z0-9]+"), "-")
-                                .trim('-')
-                                .ifBlank { "custom-islands" }
-                            exportFileLauncher.launch("$slug-bundle.json")
-                        },
-                    ) {
-                        Icon(LarpIcons.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export .json")
-                    }
-                    OutlinedButton(
-                        enabled = chosenPresets.isNotEmpty(),
-                        onClick = {
-                            val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
-                            openWebCatalogSubmit(context, currentBundle.name, code)
-                        },
-                    ) {
-                        Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Publish")
-                    }
-                }
+                PresetShareActionsRow(
+                    enabled = chosenPresets.isNotEmpty(),
+                    onShare = { shareBundleViaIntent(context, currentBundle) },
+                    onCopyCode = {
+                        val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
+                        copyTextToClipboard(context, currentBundle.name, code)
+                        Toast.makeText(context, "Bundle code copied", Toast.LENGTH_SHORT).show()
+                    },
+                    onExportJson = {
+                        exportFileLauncher.launch("${slugifyFilename(currentBundle.name, "custom-islands")}-bundle.json")
+                    },
+                    onPublish = {
+                        val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
+                        openWebCatalogSubmit(context, currentBundle.name, code)
+                    },
+                )
             }
         },
         confirmButton = {
@@ -471,21 +407,26 @@ internal fun ShareOrSavePresetDialog(
             island = portableIsland.copy(name = name.trim().ifBlank { "Custom Island" }),
         )
     }
+    val scope = rememberCoroutineScope()
     val exportFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null) {
             val json = CustomIslandPresetCodec.toShareJson(currentPreset)
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(json.toByteArray(Charsets.UTF_8))
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(json.toByteArray(Charsets.UTF_8))
+                        }
+                    }.isSuccess
                 }
-            }.isSuccess
-            Toast.makeText(
-                context,
-                if (ok) "Preset exported" else "Could not export preset",
-                Toast.LENGTH_SHORT,
-            ).show()
+                Toast.makeText(
+                    context,
+                    if (ok) "Preset exported" else "Could not export preset",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 
@@ -515,47 +456,22 @@ internal fun ShareOrSavePresetDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(onClick = {
-                        sharePresetViaIntent(context, currentPreset)
-                    }) {
-                        Icon(LarpIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share")
-                    }
-                    OutlinedButton(onClick = {
+                PresetShareActionsRow(
+                    enabled = true,
+                    onShare = { sharePresetViaIntent(context, currentPreset) },
+                    onCopyCode = {
                         val code = CustomIslandPresetCodec.toShareCode(currentPreset)
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText(currentPreset.name, code))
+                        copyTextToClipboard(context, currentPreset.name, code)
                         Toast.makeText(context, "Share code copied", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Copy Code")
-                    }
-                    OutlinedButton(onClick = {
-                        val slug = currentPreset.name.lowercase()
-                            .replace(Regex("[^a-z0-9]+"), "-")
-                            .trim('-')
-                            .ifBlank { "custom-island" }
-                        exportFileLauncher.launch("$slug-preset.json")
-                    }) {
-                        Icon(LarpIcons.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export .json")
-                    }
-                    OutlinedButton(onClick = {
+                    },
+                    onExportJson = {
+                        exportFileLauncher.launch("${slugifyFilename(currentPreset.name, "custom-island")}-preset.json")
+                    },
+                    onPublish = {
                         val code = CustomIslandPresetCodec.toShareCode(currentPreset)
                         openWebCatalogSubmit(context, currentPreset.name, code)
-                    }) {
-                        Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Publish")
-                    }
-                }
+                    },
+                )
             }
         },
         confirmButton = {
@@ -572,6 +488,8 @@ internal fun ShareOrSavePresetDialog(
                         onDismiss()
                     }
                 }) {
+                    Icon(LarpIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("Save Preset")
                 }
             } else {
@@ -595,17 +513,22 @@ internal fun ImportPresetDialog(
     val parsed = remember(rawInput) { CustomIslandPresetCodec.fromAnyShareInput(rawInput) }
     val showError = rawInput.isNotBlank() && parsed == null
 
+    val scope = rememberCoroutineScope()
     val importFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val loaded = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
-            if (loaded != null) {
-                rawInput = loaded
-            } else {
-                Toast.makeText(context, "Could not read file", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                }
+                if (loaded != null) {
+                    rawInput = loaded
+                } else {
+                    Toast.makeText(context, "Could not read file", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -629,8 +552,7 @@ internal fun ImportPresetDialog(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        val clip = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        val clip = readTextFromClipboard(context)
                         if (clip.isNotBlank()) rawInput = clip
                         else Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
                     }) {
@@ -716,6 +638,8 @@ internal fun ImportPresetDialog(
                         }
                     },
                 ) {
+                    Icon(LarpIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(if (parsed?.isBundle == true) "Add All" else "Add Island")
                 }
             }
@@ -726,49 +650,97 @@ internal fun ImportPresetDialog(
     )
 }
 
-private fun sharePresetViaIntent(context: Context, preset: CustomIslandPreset) {
-    val code = CustomIslandPresetCodec.toShareCode(preset)
+private val SLUG_INVALID_REGEX = Regex("[^a-z0-9]+")
+
+private fun slugifyFilename(name: String, fallback: String): String =
+    name.lowercase().replace(SLUG_INVALID_REGEX, "-").trim('-').ifBlank { fallback }
+
+@Composable
+private fun PresetShareActionsRow(
+    enabled: Boolean,
+    onShare: () -> Unit,
+    onCopyCode: () -> Unit,
+    onExportJson: () -> Unit,
+    onPublish: () -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedButton(enabled = enabled, onClick = onShare) {
+            Icon(LarpIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Share")
+        }
+        OutlinedButton(enabled = enabled, onClick = onCopyCode) {
+            Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Copy Code")
+        }
+        OutlinedButton(enabled = enabled, onClick = onExportJson) {
+            Icon(LarpIcons.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Export .json")
+        }
+        OutlinedButton(enabled = enabled, onClick = onPublish) {
+            Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Publish")
+        }
+    }
+}
+
+private fun shareTextViaIntent(
+    context: Context,
+    subject: String,
+    chooserTitle: String,
+    header: String,
+    description: String,
+    code: String,
+) {
     val shareText = buildString {
-        append("LarpDot Custom Island Preset: ${preset.name}")
-        if (preset.description.isNotBlank()) {
-            append("\n${preset.description}")
+        append(header)
+        if (description.isNotBlank()) {
+            append('\n')
+            append(description)
         }
         append("\n\n")
         append(code)
     }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "LarpDot Preset: ${preset.name}")
+        putExtra(Intent.EXTRA_SUBJECT, subject)
         putExtra(Intent.EXTRA_TEXT, shareText)
     }
     runCatching {
-        context.startActivity(Intent.createChooser(intent, "Share preset"))
+        context.startActivity(Intent.createChooser(intent, chooserTitle))
     }
+}
+
+private fun sharePresetViaIntent(context: Context, preset: CustomIslandPreset) {
+    shareTextViaIntent(
+        context = context,
+        subject = "LarpDot Preset: ${preset.name}",
+        chooserTitle = "Share preset",
+        header = "LarpDot Custom Island Preset: ${preset.name}",
+        description = preset.description,
+        code = CustomIslandPresetCodec.toShareCode(preset),
+    )
 }
 
 private fun shareBundleViaIntent(context: Context, bundle: CustomIslandPresetBundle) {
-    val code = CustomIslandPresetCodec.toBundleShareCode(bundle)
-    val shareText = buildString {
-        append("LarpDot Island Bundle: ${bundle.name} (${bundle.presets.size} island${if (bundle.presets.size == 1) "" else "s"})")
-        if (bundle.description.isNotBlank()) {
-            append("\n${bundle.description}")
-        }
-        append("\n\n")
-        append(code)
-    }
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "LarpDot Bundle: ${bundle.name}")
-        putExtra(Intent.EXTRA_TEXT, shareText)
-    }
-    runCatching {
-        context.startActivity(Intent.createChooser(intent, "Share bundle"))
-    }
+    shareTextViaIntent(
+        context = context,
+        subject = "LarpDot Bundle: ${bundle.name}",
+        chooserTitle = "Share bundle",
+        header = "LarpDot Island Bundle: ${bundle.name} (${bundle.presets.size} island${if (bundle.presets.size == 1) "" else "s"})",
+        description = bundle.description,
+        code = CustomIslandPresetCodec.toBundleShareCode(bundle),
+    )
 }
 
 private fun openWebCatalogSubmit(context: Context, title: String, shareCode: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    clipboard?.setPrimaryClip(ClipData.newPlainText(title, shareCode))
+    copyTextToClipboard(context, title, shareCode)
     val url = CustomIslandCatalogClient.buildWebSubmitUrl(shareCode)
     val launched = runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
@@ -910,6 +882,8 @@ internal fun BrowseCatalogDialog(
                                 color = MaterialTheme.colorScheme.error,
                             )
                             OutlinedButton(onClick = { refreshNonce++ }) {
+                                Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text("Retry")
                             }
                         }
@@ -984,9 +958,13 @@ internal fun BrowseCatalogDialog(
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
                                             OutlinedButton(onClick = { applyEntry(entry, addToIslands = false) }) {
+                                                Icon(LarpIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
                                                 Text(if (entry.isBundle) "Save All" else "Save")
                                             }
                                             Button(onClick = { applyEntry(entry, addToIslands = true) }) {
+                                                Icon(LarpIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
                                                 Text(if (entry.isBundle) "Add All" else "Add Island")
                                             }
                                         }

@@ -14,8 +14,10 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -108,12 +110,15 @@ fun LarpDotTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme: ColorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val configuration = LocalConfiguration.current
+    val colorScheme: ColorScheme = remember(context, darkTheme, dynamicColor, configuration) {
+        when {
+            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            darkTheme -> DarkColorScheme
+            else -> LightColorScheme
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
     }
 
     MaterialExpressiveTheme(
@@ -128,10 +133,13 @@ fun LarpDotTheme(
 @Composable
 internal fun rememberIslandMaterialYouBackgroundColor(): Color {
     val context = LocalContext.current
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        dynamicDarkColorScheme(context).surfaceContainer
-    } else {
-        DarkColorScheme.surfaceContainer
+    val configuration = LocalConfiguration.current
+    return remember(context, configuration) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            dynamicDarkColorScheme(context).surfaceContainer
+        } else {
+            DarkColorScheme.surfaceContainer
+        }
     }
 }
 
@@ -139,14 +147,10 @@ internal val CompactIslandBackgroundColor = Color.Black
 
 @Composable
 internal fun rememberDefaultExpandedIslandBackgroundColor(): Color {
-    val rgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
     val useMaterialYou by OverlayPreferences.islandBackgroundColorMaterialYou.collectAsState()
-    val materialYouBg = rememberIslandMaterialYouBackgroundColor()
-    return if (useMaterialYou) {
-        materialYouBg
-    } else {
-        Color((rgb and 0xFFFFFF) or 0xFF000000.toInt())
-    }
+    if (useMaterialYou) return rememberIslandMaterialYouBackgroundColor()
+    val rgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
+    return Color((rgb and 0xFFFFFF) or 0xFF000000.toInt())
 }
 
 internal fun Color.tonedForIslandBackground(): Color {
@@ -165,8 +169,10 @@ internal fun resolveExpandedIslandBackgroundColor(
     return when (override.mode) {
         OverlayPreferences.IslandBackgroundColorMode.DEFAULT -> rememberDefaultExpandedIslandBackgroundColor()
         OverlayPreferences.IslandBackgroundColorMode.BLACK -> Color.Black
-        OverlayPreferences.IslandBackgroundColorMode.DOMINANT ->
-            dominantColor?.tonedForIslandBackground() ?: rememberDefaultExpandedIslandBackgroundColor()
+        OverlayPreferences.IslandBackgroundColorMode.DOMINANT -> {
+            remember(dominantColor) { dominantColor?.tonedForIslandBackground() }
+                ?: rememberDefaultExpandedIslandBackgroundColor()
+        }
         OverlayPreferences.IslandBackgroundColorMode.MATERIAL_YOU -> rememberIslandMaterialYouBackgroundColor()
         OverlayPreferences.IslandBackgroundColorMode.CUSTOM ->
             Color((override.rgb and 0xFFFFFF) or 0xFF000000.toInt())

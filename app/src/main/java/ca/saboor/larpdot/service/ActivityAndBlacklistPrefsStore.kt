@@ -26,9 +26,17 @@ internal object ActivityAndBlacklistPrefsStore {
     private const val KEY_NOTIFICATION_DND_ENABLED = "notification_dnd_enabled"
     private const val KEY_NOTIFICATION_BLUETOOTH_ENABLED = "notification_bluetooth_enabled"
     private const val KEY_NOTIFICATION_AUDIO_OUTPUT_ENABLED = "notification_audio_output_enabled"
+    private const val KEY_NOTIFICATION_SYSTEM_STATUS_ENABLED = "notification_system_status_enabled"
     private const val KEY_NOTIFICATION_CHARGE_LIMIT_ALERT_ENABLED = "notification_charge_limit_alert_enabled"
     private const val KEY_NOTIFICATION_CHARGE_LIMIT_PERCENT = "notification_charge_limit_percent"
     private const val KEY_NOTIFICATION_LOW_BATTERY_THRESHOLD_PERCENT = "notification_low_battery_threshold_percent"
+    private const val KEY_PERMANENT_CHARGING = "permanent_charging"
+    private const val KEY_PERMANENT_LOW_BATTERY = "permanent_lowbattery"
+    private const val KEY_PERMANENT_SOUND_MODE = "permanent_soundmode"
+    private const val KEY_PERMANENT_DND = "permanent_dnd"
+    private const val KEY_PERMANENT_BLUETOOTH = "permanent_bluetooth"
+    private const val KEY_PERMANENT_AUDIO_OUTPUT = "permanent_audio_output"
+    private const val KEY_PERMANENT_SYSTEM_STATUS = "permanent_system_status"
     private const val KEY_AUTO_EXPAND_LIVE_UPDATES = "auto_expand_live_updates"
     private const val KEY_AUTO_EXPAND_LIVE_UPDATES_ON_CHANGE = "auto_expand_live_updates_on_change"
     private const val KEY_AUTO_EXPAND_PROGRESS = "auto_expand_progress"
@@ -42,12 +50,14 @@ internal object ActivityAndBlacklistPrefsStore {
     private const val KEY_AUTO_EXPAND_DND = "auto_expand_dnd"
     private const val KEY_AUTO_EXPAND_BLUETOOTH = "auto_expand_bluetooth"
     private const val KEY_AUTO_EXPAND_AUDIO_OUTPUT = "auto_expand_audio_output"
+    private const val KEY_AUTO_EXPAND_SYSTEM_STATUS = "auto_expand_system_status"
     private const val KEY_NOTIFICATION_PROGRESS_OUTLINE_ENABLED = "notification_progress_outline_enabled"
     private const val KEY_NOTIFICATION_HIDE_STATUS_BAR_LIVE_UPDATES = "notification_hide_status_bar_live_updates"
     private const val KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES = "notification_minimize_status_bar_live_updates"
     private const val KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES_ONLY_WHEN_UNLOCKED =
         "notification_minimize_status_bar_live_updates_only_when_unlocked"
     private const val KEY_NOTIFICATION_USE_APP_COLOR_FOR_ICONS = "notification_use_app_color_for_icons"
+    private const val KEY_NOTIFICATION_AMBIENT_GLOW = "notification_ambient_glow"
     private const val KEY_ACTIVITY_BUTTON_BACKGROUND = "activity_button_background"
     private const val KEY_ACTIVITY_BUTTON_CORNER_RADIUS = "activity_button_corner_radius"
     private const val KEY_ACTIVITY_BUTTON_M3_GROUP = "activity_button_m3_group"
@@ -112,15 +122,17 @@ internal object ActivityAndBlacklistPrefsStore {
                 dnd = prefs.getBoolean(KEY_NOTIFICATION_DND_ENABLED, true),
                 bluetooth = prefs.getBoolean(KEY_NOTIFICATION_BLUETOOTH_ENABLED, true),
                 audioOutput = prefs.getBoolean(KEY_NOTIFICATION_AUDIO_OUTPUT_ENABLED, true),
+                systemStatus = prefs.getBoolean(KEY_NOTIFICATION_SYSTEM_STATUS_ENABLED, true),
                 chargeLimitAlert = prefs.getBoolean(KEY_NOTIFICATION_CHARGE_LIMIT_ALERT_ENABLED, false),
                 chargeLimitPercent = prefs.getInt(KEY_NOTIFICATION_CHARGE_LIMIT_PERCENT, 80).coerceIn(50, 100),
                 lowBatteryThresholdPercent = prefs.getInt(KEY_NOTIFICATION_LOW_BATTERY_THRESHOLD_PERCENT, 15).coerceIn(10, 30),
-                permanentCharging = prefs.getBoolean("permanent_charging", false),
-                permanentLowBattery = prefs.getBoolean("permanent_lowbattery", false),
-                permanentSoundMode = prefs.getBoolean("permanent_soundmode", false),
-                permanentDnd = prefs.getBoolean("permanent_dnd", false),
-                permanentBluetooth = prefs.getBoolean("permanent_bluetooth", false),
-                permanentAudioOutput = prefs.getBoolean("permanent_audio_output", false),
+                permanentCharging = prefs.getBoolean(KEY_PERMANENT_CHARGING, false),
+                permanentLowBattery = prefs.getBoolean(KEY_PERMANENT_LOW_BATTERY, false),
+                permanentSoundMode = prefs.getBoolean(KEY_PERMANENT_SOUND_MODE, false),
+                permanentDnd = prefs.getBoolean(KEY_PERMANENT_DND, false),
+                permanentBluetooth = prefs.getBoolean(KEY_PERMANENT_BLUETOOTH, false),
+                permanentAudioOutput = prefs.getBoolean(KEY_PERMANENT_AUDIO_OUTPUT, false),
+                permanentSystemStatus = prefs.getBoolean(KEY_PERMANENT_SYSTEM_STATUS, false),
                 autoExpandLiveUpdates = prefs.getAlertMode(KEY_AUTO_EXPAND_LIVE_UPDATES, AutoAlertMode.ANNOUNCE),
                 autoExpandLiveUpdatesOnChange = prefs.getAlertMode(KEY_AUTO_EXPAND_LIVE_UPDATES_ON_CHANGE, AutoAlertMode.ANNOUNCE),
                 autoExpandProgress = prefs.getAlertMode(KEY_AUTO_EXPAND_PROGRESS),
@@ -134,6 +146,7 @@ internal object ActivityAndBlacklistPrefsStore {
                 autoExpandDnd = prefs.getAlertMode(KEY_AUTO_EXPAND_DND),
                 autoExpandBluetooth = prefs.getAlertMode(KEY_AUTO_EXPAND_BLUETOOTH),
                 autoExpandAudioOutput = prefs.getAlertMode(KEY_AUTO_EXPAND_AUDIO_OUTPUT),
+                autoExpandSystemStatus = prefs.getAlertMode(KEY_AUTO_EXPAND_SYSTEM_STATUS),
                 progressOutline = prefs.getBoolean(KEY_NOTIFICATION_PROGRESS_OUTLINE_ENABLED, true),
                 hideStatusBarLiveUpdates = prefs.getBoolean(KEY_NOTIFICATION_HIDE_STATUS_BAR_LIVE_UPDATES, false),
                 minimizeStatusBarLiveUpdates = prefs.getBoolean(KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES, false),
@@ -142,6 +155,7 @@ internal object ActivityAndBlacklistPrefsStore {
                     false,
                 ),
                 useAppColorForIcons = prefs.getBoolean(KEY_NOTIFICATION_USE_APP_COLOR_FOR_ICONS, false),
+                ambientGlow = prefs.getBoolean(KEY_NOTIFICATION_AMBIENT_GLOW, true),
                 buttonStyle = OverlayPreferences.PlaybackControlsStyle(
                     skipBackground = prefs.getBoolean(
                         KEY_ACTIVITY_BUTTON_BACKGROUND,
@@ -155,8 +169,9 @@ internal object ActivityAndBlacklistPrefsStore {
                         KEY_ACTIVITY_BUTTON_M3_GROUP,
                         NotificationActivitySettings.DEFAULT_ACTIVITY_BUTTON_STYLE.material3ButtonGroup,
                     ),
-                    buttonColorMode = OverlayPreferences.ButtonColorMode.entries.firstOrNull {
-                        it.name == prefs.getString(KEY_ACTIVITY_BUTTON_COLOR_MODE, null)
+                    buttonColorMode = run {
+                        val storedColorMode = prefs.getString(KEY_ACTIVITY_BUTTON_COLOR_MODE, null)
+                        OverlayPreferences.ButtonColorMode.entries.firstOrNull { it.name == storedColorMode }
                     } ?: NotificationActivitySettings.DEFAULT_ACTIVITY_BUTTON_STYLE.buttonColorMode,
                 ),
                 alwaysShowSecondaryInfoIds = prefs.getStringSet(KEY_ACTIVITY_ALWAYS_SHOW_SECONDARY_INFO_IDS, emptySet())
@@ -169,8 +184,9 @@ internal object ActivityAndBlacklistPrefsStore {
                     ?: emptySet(),
             )
             isNotificationActivitySettingsInitialized = true
+            NotificationActivityState.configure(_notificationActivitySettingsFlow.value)
         }
-        return _notificationActivitySettingsFlow.value.also(NotificationActivityState::configure)
+        return _notificationActivitySettingsFlow.value
     }
 
     fun setNotificationActivitySettings(
@@ -191,15 +207,17 @@ internal object ActivityAndBlacklistPrefsStore {
             putBoolean(KEY_NOTIFICATION_DND_ENABLED, settings.dnd)
             putBoolean(KEY_NOTIFICATION_BLUETOOTH_ENABLED, settings.bluetooth)
             putBoolean(KEY_NOTIFICATION_AUDIO_OUTPUT_ENABLED, settings.audioOutput)
+            putBoolean(KEY_NOTIFICATION_SYSTEM_STATUS_ENABLED, settings.systemStatus)
             putBoolean(KEY_NOTIFICATION_CHARGE_LIMIT_ALERT_ENABLED, settings.chargeLimitAlert)
             putInt(KEY_NOTIFICATION_CHARGE_LIMIT_PERCENT, settings.chargeLimitPercent.coerceIn(50, 100))
             putInt(KEY_NOTIFICATION_LOW_BATTERY_THRESHOLD_PERCENT, settings.lowBatteryThresholdPercent.coerceIn(10, 30))
-            putBoolean("permanent_charging", settings.permanentCharging)
-            putBoolean("permanent_lowbattery", settings.permanentLowBattery)
-            putBoolean("permanent_soundmode", settings.permanentSoundMode)
-            putBoolean("permanent_dnd", settings.permanentDnd)
-            putBoolean("permanent_bluetooth", settings.permanentBluetooth)
-            putBoolean("permanent_audio_output", settings.permanentAudioOutput)
+            putBoolean(KEY_PERMANENT_CHARGING, settings.permanentCharging)
+            putBoolean(KEY_PERMANENT_LOW_BATTERY, settings.permanentLowBattery)
+            putBoolean(KEY_PERMANENT_SOUND_MODE, settings.permanentSoundMode)
+            putBoolean(KEY_PERMANENT_DND, settings.permanentDnd)
+            putBoolean(KEY_PERMANENT_BLUETOOTH, settings.permanentBluetooth)
+            putBoolean(KEY_PERMANENT_AUDIO_OUTPUT, settings.permanentAudioOutput)
+            putBoolean(KEY_PERMANENT_SYSTEM_STATUS, settings.permanentSystemStatus)
             putAlertMode(KEY_AUTO_EXPAND_LIVE_UPDATES, settings.autoExpandLiveUpdates)
             putAlertMode(KEY_AUTO_EXPAND_LIVE_UPDATES_ON_CHANGE, settings.autoExpandLiveUpdatesOnChange)
             putAlertMode(KEY_AUTO_EXPAND_PROGRESS, settings.autoExpandProgress)
@@ -213,6 +231,7 @@ internal object ActivityAndBlacklistPrefsStore {
             putAlertMode(KEY_AUTO_EXPAND_DND, settings.autoExpandDnd)
             putAlertMode(KEY_AUTO_EXPAND_BLUETOOTH, settings.autoExpandBluetooth)
             putAlertMode(KEY_AUTO_EXPAND_AUDIO_OUTPUT, settings.autoExpandAudioOutput)
+            putAlertMode(KEY_AUTO_EXPAND_SYSTEM_STATUS, settings.autoExpandSystemStatus)
             putBoolean(KEY_NOTIFICATION_PROGRESS_OUTLINE_ENABLED, settings.progressOutline)
             putBoolean(KEY_NOTIFICATION_HIDE_STATUS_BAR_LIVE_UPDATES, settings.hideStatusBarLiveUpdates)
             putBoolean(KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES, settings.minimizeStatusBarLiveUpdates)
@@ -221,6 +240,7 @@ internal object ActivityAndBlacklistPrefsStore {
                 settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
             )
             putBoolean(KEY_NOTIFICATION_USE_APP_COLOR_FOR_ICONS, settings.useAppColorForIcons)
+            putBoolean(KEY_NOTIFICATION_AMBIENT_GLOW, settings.ambientGlow)
             putBoolean(KEY_ACTIVITY_BUTTON_BACKGROUND, settings.buttonStyle.skipBackground)
             putFloat(KEY_ACTIVITY_BUTTON_CORNER_RADIUS, settings.buttonStyle.cornerRadiusDp.coerceIn(0f, 32f))
             putBoolean(KEY_ACTIVITY_BUTTON_M3_GROUP, settings.buttonStyle.material3ButtonGroup)
@@ -232,6 +252,7 @@ internal object ActivityAndBlacklistPrefsStore {
         isNotificationActivitySettingsInitialized = true
         NotificationActivityState.configure(settings)
         SystemEventManager.syncDoNotDisturbState(context)
+        SystemEventManager.syncSystemStatusStates(context)
         if (settings.permanentBluetooth) {
             SystemEventManager.syncConnectedBluetoothDevices(context)
         }

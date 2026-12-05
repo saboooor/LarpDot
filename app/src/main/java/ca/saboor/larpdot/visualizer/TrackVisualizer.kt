@@ -2,67 +2,17 @@ package ca.saboor.larpdot.visualizer
 
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
  * High-performance hardware-vsync multi-band audio visualizer.
- *
- * Characteristics:
- * - Dynamic Band Mapping: Each bar maps 1:1 to an acoustic frequency band.
- * - Spectral Contrast Enhancement: Emphasizes differences between bands so each bar
- *   stands out with distinct, dynamic heights rather than moving uniformly.
- * - Staggered Acoustic Ceiling: Shapes bands according to real acoustic equalizer profiles
- *   (e.g. Bass and Center Mids punch tall, Low Mids and Trebles flutter in lower registers).
- * - Per-Band Frequency Ballistics: Bass bands sustain longer, Treble bands decay rapidly.
- * - Smooth Play/Pause spring transitions down to compact resting pill dots.
- * - Zero allocations inside DrawScope.
- */
-@Composable
-fun TrackVisualizer(
-    amplitudes: FloatArray,
-    currentPositionMs: Long,
-    isPlaying: Boolean,
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-    fps: Int = 60,
-    barCount: Int = 5,
-    barWidth: Dp = 2.4.dp,
-    barSpacing: Dp = 2.dp,
-    maxHeight: Dp = 15.dp,
-    minHeight: Dp = 2.8.dp,
-    secondaryColor: Color = accentColor,
-) = TrackVisualizer(
-    amplitudes = amplitudes,
-    positionMsProvider = { currentPositionMs },
-    isPlaying = isPlaying,
-    accentColor = accentColor,
-    modifier = modifier,
-    fps = fps,
-    barCount = barCount,
-    barWidth = barWidth,
-    barSpacing = barSpacing,
-    maxHeight = maxHeight,
-    minHeight = minHeight,
-    secondaryColor = secondaryColor,
-)
-
-/**
- * Lambda-backed variant that reads live position inside DrawScope so callers
- * do not recompose on every playback tick.
+ * Reads live position inside DrawScope so callers do not recompose on every playback tick.
  */
 @Composable
 fun TrackVisualizer(
@@ -79,63 +29,30 @@ fun TrackVisualizer(
     minHeight: Dp = 2.8.dp,
     secondaryColor: Color = accentColor,
 ) {
-    val density = LocalDensity.current
-    val barWidthPx = with(density) { barWidth.toPx() }
-    val barSpacingPx = with(density) { barSpacing.toPx() }
-    val maxHeightPx = with(density) { maxHeight.toPx() }
-    val minHeightPx = with(density) { minHeight.toPx() }
-    val heightSpanPx = maxHeightPx - minHeightPx
+    val metrics = rememberVisualizerBarMetrics(barCount, barWidth, barSpacing, maxHeight, minHeight)
     val latestPositionProvider by rememberUpdatedState(positionMsProvider)
-
-    val weights = remember(barCount) { acousticBandWeights(barCount) }
     val playback = rememberVisualizerPlaybackStates(isPlaying, labelPrefix = "tv")
-
-    // Hardware frame clock
-    var vsyncClock by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(isPlaying) {
-        while (isPlaying) {
-            withFrameNanos { nanos -> vsyncClock = nanos }
-        }
-    }
+    val vsyncClock = rememberVsyncClock(isPlaying)
 
     // [0] = lastReportedPos, [1] = lastReportedTime; updated strictly inside DrawScope.
     val anchorPosAndTime = remember { longArrayOf(-1L, 0L) }
-
-    // Dynamic ballistic smoothing buffer sized to barCount
-    val safeCount = barCount.coerceAtLeast(1)
-    val ballisticHeights = remember(safeCount) { FloatArray(safeCount) }
-    val frameAmps = remember(safeCount) { FloatArray(safeCount) }
-    val cornerRadiusPx = barWidthPx / 2f
-
-    val totalWidth = (barCount * barWidthPx) + ((barCount - 1) * barSpacingPx)
-    WaveformCanvas(modifier, accentColor, secondaryColor, totalWidth) { gradient ->
-        // Subscribe to display refresh loop
-        val _tick = vsyncClock
-        val playProgress = playback.playProgress.value
-        val playAlpha = playback.playAlpha.value
-
-        val bandsInArray = if (barCount > 0 && amplitudes.isNotEmpty() && amplitudes.size % barCount == 0) {
+    val frameAmps = remember(barCount.coerceAtLeast(1)) { FloatArray(barCount.coerceAtLeast(1)) }
+    val bandsInArray = remember(amplitudes, barCount) {
+        if (barCount > 0 && amplitudes.isNotEmpty() && amplitudes.size % barCount == 0) {
             barCount
         } else {
             (3..32).firstOrNull { amplitudes.size % it == 0 } ?: 5
         }
-        val totalFrames = amplitudes.size / bandsInArray
+    }
+    val totalFrames = remember(amplitudes, bandsInArray) { amplitudes.size / bandsInArray }
+
+    WaveformCanvas(modifier, accentColor, secondaryColor, metrics.totalWidthPx) { gradient ->
+        vsyncClock.value
+        val playProgress = playback.playProgress.value
+        val playAlpha = playback.playAlpha.value
 
         if (totalFrames <= 0) {
-            // Resting state: Draw resting pill dots
-            var currentX = (size.width - totalWidth) / 2f
-            val centerY = size.height / 2f
-
-            for (i in 0 until barCount) {
-                drawRoundRect(
-                    brush = gradient,
-                    alpha = playAlpha,
-                    topLeft = Offset(currentX, centerY - (minHeightPx / 2f)),
-                    size = Size(barWidthPx, minHeightPx),
-                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                )
-                currentX += barWidthPx + barSpacingPx
-            }
+            drawRestingBars(metrics, gradient, playAlpha)
             return@WaveformCanvas
         }
 
@@ -173,69 +90,16 @@ fun TrackVisualizer(
         }
         val frameMean = frameSum / barCount.coerceAtLeast(1)
 
-        var currentX = (size.width - totalWidth) / 2f
-        val centerY = size.height / 2f
-
         // Step 2: Render each bar with spectral contrast and per-band ballistics
-        for (i in 0 until barCount) {
+        drawAnimatedBars(metrics, gradient, playAlpha, playProgress) { i, _ ->
             val amp = frameAmps[i]
-            // Spectral contrast enhancement: exaggerates differences between frequencies
-            val diff = amp - frameMean
-            val contrasted = (amp + (diff * 1.10f)).coerceIn(0.04f, 1.0f)
-
-            // Dynamic acoustic ceiling weighting: ensures bars sit at distinctly different heights
-            val w = weights.getOrElse(i) { 1.0f }
-            val targetHeight = (contrasted * w).coerceIn(0.0f, 1.0f)
-
-            val normalizedPos = if (barCount > 1) i.toFloat() / (barCount - 1) else 0.5f
-            val filteredHeight = stepBandBallistics(ballisticHeights[i], targetHeight, normalizedPos)
-            ballisticHeights[i] = filteredHeight
-
-            val activeHeightPx = minHeightPx + (heightSpanPx * filteredHeight)
-            val barH = (minHeightPx + (activeHeightPx - minHeightPx) * playProgress).coerceIn(minHeightPx, maxHeightPx)
-
-            drawRoundRect(
-                brush = gradient,
-                alpha = playAlpha,
-                topLeft = Offset(currentX, centerY - (barH / 2f)),
-                size = Size(barWidthPx, barH),
-                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-            )
-            currentX += barWidthPx + barSpacingPx
+            (amp + (amp - frameMean) * 1.10f).coerceIn(0.04f, 1.0f)
         }
     }
 }
 
 /**
- * Real-time dynamic visualizer driven directly by live hardware audio capture (Session 0).
- */
-@Composable
-fun LiveTrackVisualizer(
-    amplitudes: FloatArray?,
-    isPlaying: Boolean,
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-    barCount: Int = 5,
-    barWidth: Dp = 2.4.dp,
-    barSpacing: Dp = 2.dp,
-    maxHeight: Dp = 15.dp,
-    minHeight: Dp = 2.8.dp,
-    secondaryColor: Color = accentColor,
-) = LiveTrackVisualizer(
-    amplitudesProvider = { amplitudes },
-    isPlaying = isPlaying,
-    accentColor = accentColor,
-    modifier = modifier,
-    barCount = barCount,
-    barWidth = barWidth,
-    barSpacing = barSpacing,
-    maxHeight = maxHeight,
-    minHeight = minHeight,
-    secondaryColor = secondaryColor,
-)
-
-/**
- * Lambda-backed variant that polls live device audio amplitudes inside DrawScope
+ * Lambda-backed live visualizer that polls live device audio amplitudes inside DrawScope
  * on hardware vsync without triggering per-frame recompositions.
  */
 @Composable
@@ -251,49 +115,19 @@ fun LiveTrackVisualizer(
     minHeight: Dp = 2.8.dp,
     secondaryColor: Color = accentColor,
 ) {
-    val density = LocalDensity.current
-    val barWidthPx = with(density) { barWidth.toPx() }
-    val barSpacingPx = with(density) { barSpacing.toPx() }
-    val maxHeightPx = with(density) { maxHeight.toPx() }
-    val minHeightPx = with(density) { minHeight.toPx() }
-    val heightSpanPx = maxHeightPx - minHeightPx
+    val metrics = rememberVisualizerBarMetrics(barCount, barWidth, barSpacing, maxHeight, minHeight)
     val latestAmplitudesProvider by rememberUpdatedState(amplitudesProvider)
-
-    val weights = remember(barCount) { acousticBandWeights(barCount) }
     val playback = rememberVisualizerPlaybackStates(isPlaying, labelPrefix = "live")
+    val vsyncClock = rememberVsyncClock(isPlaying)
 
-    var vsyncClock by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(isPlaying) {
-        while (isPlaying) {
-            withFrameNanos { nanos -> vsyncClock = nanos }
-        }
-    }
-
-    val safeCount = barCount.coerceAtLeast(1)
-    val ballisticHeights = remember(safeCount) { FloatArray(safeCount) }
-    val cornerRadiusPx = barWidthPx / 2f
-
-    val totalWidth = (barCount * barWidthPx) + ((barCount - 1) * barSpacingPx)
-    WaveformCanvas(modifier, accentColor, secondaryColor, totalWidth) { gradient ->
-        val _tick = vsyncClock
+    WaveformCanvas(modifier, accentColor, secondaryColor, metrics.totalWidthPx) { gradient ->
+        vsyncClock.value
         val playProgress = playback.playProgress.value
         val playAlpha = playback.playAlpha.value
 
-        var currentX = (size.width - totalWidth) / 2f
-        val centerY = size.height / 2f
-
         val live = latestAmplitudesProvider()
         if (live == null || live.isEmpty() || !isPlaying) {
-            for (i in 0 until barCount) {
-                drawRoundRect(
-                    brush = gradient,
-                    alpha = playAlpha,
-                    topLeft = Offset(currentX, centerY - (minHeightPx / 2f)),
-                    size = Size(barWidthPx, minHeightPx),
-                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                )
-                currentX += barWidthPx + barSpacingPx
-            }
+            drawRestingBars(metrics, gradient, playAlpha)
             return@WaveformCanvas
         }
 
@@ -303,28 +137,9 @@ fun LiveTrackVisualizer(
         }
         val frameMean = frameSum / barCount.coerceAtLeast(1)
 
-        for (i in 0 until barCount) {
+        drawAnimatedBars(metrics, gradient, playAlpha, playProgress) { i, _ ->
             val rawAmp = live.getOrElse(i) { 0.05f }
-            val diff = rawAmp - frameMean
-            val contrasted = (rawAmp + (diff * 1.10f)).coerceIn(0.04f, 1.0f)
-            val w = weights.getOrElse(i) { 1.0f }
-            val targetHeight = (contrasted * w).coerceIn(0.0f, 1.0f)
-
-            val normalizedPos = if (barCount > 1) i.toFloat() / (barCount - 1) else 0.5f
-            val filteredHeight = stepBandBallistics(ballisticHeights[i], targetHeight, normalizedPos)
-            ballisticHeights[i] = filteredHeight
-
-            val activeHeightPx = minHeightPx + (heightSpanPx * filteredHeight)
-            val barH = (minHeightPx + (activeHeightPx - minHeightPx) * playProgress).coerceIn(minHeightPx, maxHeightPx)
-
-            drawRoundRect(
-                brush = gradient,
-                alpha = playAlpha,
-                topLeft = Offset(currentX, centerY - (barH / 2f)),
-                size = Size(barWidthPx, barH),
-                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-            )
-            currentX += barWidthPx + barSpacingPx
+            (rawAmp + (rawAmp - frameMean) * 1.10f).coerceIn(0.04f, 1.0f)
         }
     }
 }

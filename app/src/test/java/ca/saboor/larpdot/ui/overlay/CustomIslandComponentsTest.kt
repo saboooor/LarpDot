@@ -247,7 +247,110 @@ class CustomIslandComponentsTest {
         assertFalse(resolve("{value}", notification.copy(title = "Trip")).titleOnRight)
         val titleOnly = resolve("{title}", notification.copy(text = ""))
         assertEquals("", titleOnly.leadingText)
+        assertEquals("Ride Line 2", titleOnly.trailingText)
         assertEquals("Ride Line 2", titleOnly.label)
+
+        // Single-text announcements always place the lone text on the right side even when titleOnRight is false.
+        val titleOnlyDefault = resolve("{description}", notification.copy(text = ""))
+        assertTrue(titleOnlyDefault.effectiveTitleOnRight)
+        assertEquals("", titleOnlyDefault.leadingText)
+        assertEquals("Ride Line 2", titleOnlyDefault.trailingText)
+
+        val directTitleOnly = CompactAnnouncementText(title = "Timer finished", subtitle = "")
+        assertTrue(directTitleOnly.effectiveTitleOnRight)
+        assertEquals("", directTitleOnly.leadingText)
+        assertEquals("Timer finished", directTitleOnly.trailingText)
+
+        val directSubtitleOnly = CompactAnnouncementText(title = "", subtitle = "2 min left", titleOnRight = true)
+        assertFalse(directSubtitleOnly.effectiveTitleOnRight)
+        assertEquals("", directSubtitleOnly.leadingText)
+        assertEquals("2 min left", directSubtitleOnly.trailingText)
+    }
+
+    @Test fun announcementRevealsAroundTheActualCaptureInEachField() {
+        val rule = CustomNotificationRule(
+            packageName = "com.app",
+            conditions = listOf(
+                CustomNotificationCondition(CustomNotificationField.TITLE, pattern = "/Stop (?<stop>Central)/"),
+                CustomNotificationCondition(CustomNotificationField.TEXT, pattern = "/in (3) minutes/"),
+            ),
+        )
+        val island = CustomIsland("custom", notificationRule = rule)
+        val item = CustomNotification(
+            "n", "com.app", "", "  Central • Stop Central now  ", "Leaves in 3 minutes", 1, emptyList(),
+        )
+        val announcement = customIslandAnnouncementText(
+            requireNotNull(ca.saboor.larpdot.service.buildCustomNotificationAnnouncement(item)),
+            island.copy(left = island.left.copy(text = "{group2}"), right = island.right.copy(text = "{stop}")),
+            item,
+        )
+
+        assertTrue(announcement.titleOnRight)
+        assertEquals(15..21, announcement.titleRange)
+        assertEquals(10..10, announcement.subtitleRange)
+        val beginning = androidx.compose.ui.text.buildAnnotatedString {
+            appendAnnouncementSide(announcement, leading = false, androidx.compose.ui.graphics.Color.Cyan, reveal = 0f)
+        }
+        val hidden = beginning.spanStyles.filter { it.item.color == androidx.compose.ui.graphics.Color.Transparent }
+        assertEquals(listOf(0 to 15, 22 to 26), hidden.map { it.start to it.end })
+
+        // Single-text notification moved to right wing still finds a left-wing regex capture range.
+        val titleOnlyNotif = item.copy(text = "")
+        val titleOnlyIsland = island.copy(
+            notificationRule = rule.copy(conditions = listOf(rule.conditions.first())),
+            left = island.left.copy(text = "{stop}"),
+            right = island.right.copy(text = null),
+        )
+        val singleSide = customIslandAnnouncementText(
+            requireNotNull(ca.saboor.larpdot.service.buildCustomNotificationAnnouncement(titleOnlyNotif)),
+            titleOnlyIsland,
+            titleOnlyNotif,
+        )
+        assertTrue(singleSide.effectiveTitleOnRight)
+        assertEquals(15..21, singleSide.trailingRange)
+    }
+
+    @Test fun outwardBlurWaveRadiatesFromRegexEdgeAndSettlesSharp() {
+        assertEquals(0f, outwardExpandFraction(0f), 0.0001f)
+        assertEquals(1f, outwardExpandFraction(1f), 0.0001f)
+        assertTrue(outwardExpandFraction(0.3f) > 0.5f)
+
+        // At reveal = 0, flanking text is completely hidden everywhere.
+        val atZeroNear = outwardWaveAlphas(u = 0f, reveal = 0f)
+        assertEquals(0f, atZeroNear.sharpAlpha, 0.0001f)
+        assertEquals(0f, atZeroNear.blurAlpha, 0.0001f)
+
+        // Early in reveal, text right next to the regex blurs in first while the outer edge is still hidden.
+        val earlyNear = outwardWaveAlphas(u = 0f, reveal = 0.14f)
+        val earlyFar = outwardWaveAlphas(u = 1f, reveal = 0.14f)
+        assertTrue(earlyNear.blurAlpha > 0.2f)
+        assertEquals(0f, earlyNear.sharpAlpha, 0.0001f)
+        assertEquals(0f, earlyFar.blurAlpha, 0.0001f)
+
+        // Mid reveal, inner edge is sharp, middle is blurring in, far edge is still behind.
+        val midInner = outwardWaveAlphas(u = 0f, reveal = 0.45f)
+        val midOuter = outwardWaveAlphas(u = 0.5f, reveal = 0.45f)
+        assertEquals(1f, midInner.sharpAlpha, 0.0001f)
+        assertEquals(0f, midInner.blurAlpha, 0.0001f)
+        assertTrue(midOuter.blurAlpha > 0f)
+
+        // At reveal = 1, the entire segment is 100% sharp with zero blur.
+        for (u in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+            val done = outwardWaveAlphas(u = u, reveal = 1f)
+            assertEquals(1f, done.sharpAlpha, 0.0001f)
+            assertEquals(0f, done.blurAlpha, 0.0001f)
+        }
+
+        // Secondary bubble combined label shifts trailing capture range past "leading · ".
+        val combined = CompactAnnouncementText(
+            title = "Stop Central now",
+            subtitle = "Line 2",
+            titleOnRight = true,
+            titleRange = 5..11,
+        )
+        assertEquals("Line 2 · Stop Central now", combined.label)
+        assertEquals(14..20, combinedAnnouncementRevealRange(combined))
+        assertEquals("Central", combined.label.substring(combinedAnnouncementRevealRange(combined)!!))
     }
 
     @Test fun notificationConditionsCaptureWildcardRegexNamedAndBranchGroupsForPlaceholders() {
@@ -332,7 +435,7 @@ class CustomIslandComponentsTest {
             condition = CustomIslandCondition.NOTIFICATION,
             notificationRule = andCaptureRule,
         )
-        assertEquals(listOf("title", "description", "app", "stop", "1", "2"), customIslandPlaceholders(island))
+        assertEquals(listOf("title", "description", "app", "sender", "conversation", "stop", "1", "2"), customIslandPlaceholders(island))
     }
 
     @Test fun customWingMorphLinksMatchSameIconsAndImagesAcrossSidesAndSecondaryBubbles() {
@@ -526,5 +629,166 @@ class CustomIslandComponentsTest {
         assertEquals(14f, decodedStyle.cornerRadiusDp, 0.01f)
         assertTrue(decodedStyle.material3ButtonGroup)
         assertTrue(decodedStyle.skipBackground)
+    }
+
+    @Test fun liveActivityAppCustomNotificationContentLookupAndCustomIslandConditionWork() {
+        assertTrue(ca.saboor.larpdot.service.isDecoratedCustomViewTemplate("android.app.Notification\$DecoratedCustomViewStyle"))
+        assertTrue(ca.saboor.larpdot.service.isDecoratedCustomViewTemplate("android.app.Notification\$DecoratedMediaCustomViewStyle"))
+        assertFalse(ca.saboor.larpdot.service.isDecoratedCustomViewTemplate("android.app.Notification\$BigTextStyle"))
+        assertFalse(ca.saboor.larpdot.service.isDecoratedCustomViewTemplate(null))
+
+        val navActivity = ca.saboor.larpdot.notification.NotificationActivityInfo(
+            key = "maps-nav-key",
+            packageName = "com.google.android.apps.maps",
+            appName = "Maps",
+            title = "Turn right on Main St",
+            text = "12 min",
+            kind = ca.saboor.larpdot.notification.NotificationActivityKind.NAVIGATION,
+            progress = null,
+            progressMax = null,
+            progressIndeterminate = false,
+            chronometerBaseElapsedRealtime = null,
+            chronometerCountsDown = false,
+            postedAtMillis = 100L,
+            contentIntent = null,
+            actions = emptyList(),
+        )
+        val plainNavNotif = CustomNotification(
+            key = "maps-nav-key",
+            packageName = "com.google.android.apps.maps",
+            channelId = "navigation",
+            title = "Turn right on Main St",
+            text = "12 min",
+            postedAt = 100L,
+            actions = emptyList(),
+            hasCustomContent = false,
+        )
+        val mapsSiblingCustomNotif = CustomNotification(
+            key = "maps-transit-custom",
+            packageName = "com.google.android.apps.maps",
+            channelId = "transit",
+            title = "Line 2",
+            text = "Next stop",
+            postedAt = 150L,
+            actions = emptyList(),
+            hasCustomContent = true,
+        )
+        val otherAppCustomNotif = CustomNotification(
+            key = "uber-custom",
+            packageName = "com.ubercab",
+            channelId = "trip",
+            title = "Driver arriving",
+            text = "2 min",
+            postedAt = 200L,
+            actions = emptyList(),
+            hasCustomContent = true,
+        )
+
+        val notifications = mapOf(
+            plainNavNotif.key to plainNavNotif,
+            mapsSiblingCustomNotif.key to mapsSiblingCustomNotif,
+            otherAppCustomNotif.key to otherAppCustomNotif,
+        )
+        // Looks up sibling custom-content notification from the same app when the navigation notification itself is plain
+        assertEquals(
+            mapsSiblingCustomNotif,
+            ca.saboor.larpdot.service.findAppCustomNotificationContent(navActivity, notifications, locked = false),
+        )
+        // Prefers the exact activity notification when it has custom content
+        val directCustomNav = plainNavNotif.copy(hasCustomContent = true)
+        assertEquals(
+            directCustomNav,
+            ca.saboor.larpdot.service.findAppCustomNotificationContent(
+                navActivity,
+                notifications + (directCustomNav.key to directCustomNav),
+                locked = false,
+            ),
+        )
+        // Respects lock-screen privacy policy when locked
+        assertNull(
+            ca.saboor.larpdot.service.findAppCustomNotificationContent(
+                navActivity,
+                notifications,
+                locked = true,
+                lockScreenPolicy = ca.saboor.larpdot.service.LockScreenNotificationPolicy(showNotifications = false),
+            ),
+        )
+        // Never looks up app notifications for system activities
+        assertNull(
+            ca.saboor.larpdot.service.findAppCustomNotificationContent(
+                navActivity.copy(key = "system_dnd", packageName = "android"),
+                notifications,
+                locked = false,
+            ),
+        )
+
+        // CustomNotificationRule with requireCustomContent=true matches any app when no packages selected,
+        // or only selected packages when packages are specified.
+        val anyAppCustomRule = CustomNotificationRule(requireCustomContent = true)
+        assertFalse(anyAppCustomRule.matches(plainNavNotif))
+        assertTrue(anyAppCustomRule.matches(mapsSiblingCustomNotif))
+        assertTrue(anyAppCustomRule.matches(otherAppCustomNotif))
+
+        val mapsOnlyCustomRule = CustomNotificationRule(
+            packageName = "com.google.android.apps.maps",
+            requireCustomContent = true,
+        )
+        assertFalse(mapsOnlyCustomRule.matches(plainNavNotif))
+        assertTrue(mapsOnlyCustomRule.matches(mapsSiblingCustomNotif))
+        assertFalse(mapsOnlyCustomRule.matches(otherAppCustomNotif))
+
+        // Live Activity custom island with requireCustomContent=true only activates when the app has custom content
+        val navCustomIsland = CustomIsland(
+            id = "nav-custom-content",
+            visibility = CustomIslandVisibility.CONDITIONAL,
+            condition = CustomIslandCondition.LIVE_ACTIVITY,
+            activityKind = ca.saboor.larpdot.notification.NotificationActivityKind.NAVIGATION,
+            notificationRule = CustomNotificationRule(requireCustomContent = true),
+        )
+        val stackWithoutCustom = builtInIslandSlots(
+            music = false,
+            flashlight = false,
+            activity = navActivity,
+            shortTerms = emptyList(),
+            eligibleActivities = listOf(navActivity),
+            customIslands = listOf(navCustomIsland),
+            activeNotifications = listOf(plainNavNotif, otherAppCustomNotif),
+        )
+        assertFalse(stackWithoutCustom.ordered.any { it.content.customIslandId == navCustomIsland.id })
+
+        val stackWithCustom = builtInIslandSlots(
+            music = false,
+            flashlight = false,
+            activity = navActivity,
+            shortTerms = emptyList(),
+            eligibleActivities = listOf(navActivity),
+            customIslands = listOf(navCustomIsland),
+            activeNotifications = listOf(plainNavNotif, mapsSiblingCustomNotif),
+        )
+        assertTrue(stackWithCustom.ordered.any { it.content.customIslandId == navCustomIsland.id })
+
+        // resolveSources exposes sibling custom notification content for LIVE_ACTIVITY custom islands
+        val sources = navCustomIsland.resolveSources(
+            media = ca.saboor.larpdot.media.MediaTrackInfo(),
+            currentActivity = navActivity,
+            activities = listOf(navActivity),
+            notifications = notifications,
+            locked = false,
+        )
+        assertEquals(mapsSiblingCustomNotif, sources.activityCustomContentNotification)
+        assertTrue(sources.hasCustomNotificationContent)
+
+        // JSON codec round-trips requireCustomContent cleanly
+        val encoded = ca.saboor.larpdot.service.CustomIslandJsonCodec.encodeIsland(
+            island = navCustomIsland,
+            includeWidgets = false,
+            includeIds = true,
+        )
+        val decoded = ca.saboor.larpdot.service.CustomIslandJsonCodec.decodeIsland(
+            json = encoded,
+            includeWidgets = false,
+            freshIds = false,
+        )
+        assertTrue(decoded.notificationRule.requireCustomContent)
     }
 }

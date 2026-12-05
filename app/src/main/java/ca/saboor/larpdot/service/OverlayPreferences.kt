@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 object OverlayPreferences {
     const val AUTO_ISLAND_CORNER_RADIUS = -1f
+    const val MAX_COMPACT_CORNER_RADIUS = 72f
 
     private const val PREFS_NAME = "larpdot_overlay_prefs"
     private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
@@ -39,6 +40,7 @@ object OverlayPreferences {
     const val DEFAULT_HOLD_TO_EXPAND_DURATION_MS = 300
     const val MIN_HOLD_TO_EXPAND_DURATION_MS = 100
     const val MAX_HOLD_TO_EXPAND_DURATION_MS = 1000
+    private const val KEY_TINT_ISLAND_OUTLINE = "tint_island_outline"
     private const val KEY_ISLAND_OUTLINE_MODE = "island_outline_mode"
     private const val KEY_SMALLER_BUBBLES_MODE = "smaller_bubbles_mode"
     private const val KEY_ISLAND_SPACING_DP = "island_spacing_dp"
@@ -47,9 +49,16 @@ object OverlayPreferences {
     private const val KEY_EXPANDED_ALBUM_ART_STYLE = "expanded_album_art_style"
     private const val KEY_SHOW_EXPANDED_ALBUM_ART = "show_expanded_album_art"
     private const val KEY_ALBUM_ART_GLOW = "album_art_glow"
-    private const val KEY_EXPANDED_PLAYER_LAYOUT = "expanded_player_layout"
+    private const val LEGACY_EXPANDED_PLAYER_LAYOUT_KEY = "expanded_player_layout"
+    private const val KEY_EXPANDED_PLAYER_WIDTH = "expanded_player_width"
+    private const val KEY_EXPANDED_ARTWORK_POSITION = "expanded_artwork_position"
+    private const val KEY_EXPANDED_APP_ACTIONS_POSITION = "expanded_app_actions_position"
     private const val KEY_SHOW_PROGRESS_SQUIGGLES = "show_progress_squiggles"
     private const val KEY_PROGRESS_BAR_ACCENT_COLOR = "progress_bar_accent_color"
+    private const val KEY_PROGRESS_BAR_COLOR_MODE = "progress_bar_color_mode"
+    private const val KEY_PLAY_PAUSE_COLOR_MODE = "play_pause_color_mode"
+    private const val KEY_TITLE_COLOR_MODE = "title_color_mode"
+    private const val KEY_TRACK_DETAILS_COLOR_MODE = "track_details_color_mode"
     private const val KEY_PROGRESS_TIMESTAMP_PLACEMENT = "progress_timestamp_placement"
     private const val KEY_PLAYBACK_PLAY_PAUSE_BG = "playback_play_pause_bg"
     private const val KEY_PLAYBACK_PLAY_PAUSE_ACCENT = "playback_play_pause_accent"
@@ -64,11 +73,18 @@ object OverlayPreferences {
     private const val KEY_SHOW_EXPANDED_TRACK_INFO = "show_expanded_track_info"
     private const val KEY_SHOW_EXPANDED_PROGRESS = "show_expanded_progress"
     private const val KEY_SHOW_EXPANDED_MAIN_CONTROLS = "show_expanded_main_controls"
+    private const val KEY_SHOW_EXPANDED_SKIP_PREVIOUS = "show_expanded_skip_previous"
+    private const val KEY_SHOW_EXPANDED_PLAY_PAUSE = "show_expanded_play_pause"
+    private const val KEY_SHOW_EXPANDED_SKIP_NEXT = "show_expanded_skip_next"
     private const val KEY_SHOW_EXPANDED_APP_ACTIONS = "show_expanded_app_actions"
     private const val KEY_SHOW_EXPANDED_VISUALIZER = "show_expanded_visualizer"
     private const val KEY_SHOW_EXPANDED_BPM = "show_expanded_bpm"
+    private const val KEY_SHOW_EXPANDED_PLAYBACK_SPEED = "show_expanded_playback_speed"
+    private const val KEY_SHOW_EXPANDED_SESSION_SWITCHER = "show_expanded_session_switcher"
+    private const val KEY_SHOW_EXPANDED_UP_NEXT = "show_expanded_up_next"
     private const val KEY_MINIMIZED_ALBUM_ART_SHAPE = "minimized_album_art_shape"
     private const val KEY_EXPANDED_ALBUM_ART_SHAPE = "expanded_album_art_shape"
+    private const val KEY_SHOW_MUSIC_ISLAND = "show_music_island"
     private const val KEY_SHOW_MINIMIZED_PROGRESS_OUTLINE = "show_minimized_progress_outline"
     private const val KEY_SHOW_EXPANDED_PROGRESS_OUTLINE = "show_expanded_progress_outline"
     private const val KEY_MINIMIZED_ALBUM_ART_ROTATION = "minimized_album_art_rotation"
@@ -94,6 +110,10 @@ object OverlayPreferences {
     private const val KEY_RIGHT_SWIPE_FULL_SHADE = "right_swipe_full_shade"
     private const val KEY_WAKE_ON_PROXIMITY_BLACKOUT = "wake_on_proximity_blackout"
     private const val KEY_CAMERA_COVER_STYLE = "camera_cover_style"
+    private const val KEY_CAMERA_COVER_GRADIENT_END = "camera_cover_gradient_end"
+    const val DEFAULT_CAMERA_COVER_GRADIENT_END = 1.0f
+    private const val KEY_CAMERA_COVER_SOFTNESS = "camera_cover_softness"
+    const val DEFAULT_CAMERA_COVER_SOFTNESS = 0.5f
     private const val KEY_DEBUG_MODE = "debug_mode"
     private const val KEY_HIDE_WHEN_SCREEN_OFF = "hide_when_screen_off"
     private const val KEY_HIDE_ON_LOCK_SCREEN = "hide_on_lock_screen"
@@ -109,8 +129,10 @@ object OverlayPreferences {
     enum class CameraCoverStyle(val label: String, val description: String) {
         NONE("None", "Leave the camera cutout uncovered"),
         SWOOP("Swoop", "A wide, curved fade from the top edge"),
-        GRADIENT("Gradient", "Black at the camera, fading smoothly to transparent at the bottom of the island"),
-        CANOPY("Canopy", "A broad curved cover with a long, soft fade below the camera"),
+        GRADIENT("Gradient", "Black at the camera, fading smoothly down the island"),
+        RADIAL("Radial", "A soft circular gradient centered around the camera"),
+        ELLIPTICAL("Elliptical", "A wide horizontal oval fade hugging the top edge"),
+        VIGNETTE("Vignette", "Soft shadow around the top edge and upper corners"),
     }
 
     enum class IslandOutlineMode(val label: String) {
@@ -194,34 +216,73 @@ object OverlayPreferences {
         }
     }
 
-    private class BgColorPref(private val key: String) {
-        private val _flow = MutableStateFlow(IslandBackgroundColorSetting())
-        val flow: StateFlow<IslandBackgroundColorSetting> = _flow.asStateFlow()
-        private var initialized = false
-
-        fun reload(prefs: SharedPreferences): IslandBackgroundColorSetting {
-            val parsed = IslandBackgroundColorSetting.parse(prefs.getString(key, null))
-            _flow.value = parsed
-            initialized = true
-            return parsed
-        }
-
-        fun get(prefs: SharedPreferences): IslandBackgroundColorSetting = if (!initialized) reload(prefs) else _flow.value
-
-        fun set(prefs: SharedPreferences, value: IslandBackgroundColorSetting) {
-            val clean = value.copy(rgb = value.rgb and 0xFFFFFF)
-            prefs.edit { putString(key, clean.serialize()) }
-            _flow.value = clean
-            initialized = true
-        }
-    }
+    private class BgColorPref(key: String) : PrefState<IslandBackgroundColorSetting>(
+        default = IslandBackgroundColorSetting(),
+        read = { IslandBackgroundColorSetting.parse(it.getString(key, null)) },
+        write = { editor, value -> editor.putString(key, value.serialize()) },
+        normalize = { it.copy(rgb = it.rgb and 0xFFFFFF) },
+    )
 
     enum class AudioOutputStyle(val label: String) { CHIP("Chip"), BUTTON("Button") }
+    enum class ExpandedAudioOutputPosition(val label: String) {
+        TOP_LEFT("Top left"),
+        TOP_RIGHT("Top right"),
+        BESIDE_ARTIST("Under track info"),
+        BESIDE_APP_ACTIONS("Beside actions"),
+    }
 
-    enum class ExpandedPlayerLayout(val label: String) {
-        ANDROID_MEDIA_CONTROLS("Android Media Controls"),
-        MATERIAL_3_EXPRESSIVE("Material 3 Expressive"),
-        IPHONE("iPhone"),
+    enum class ExpandedPlayerWidth(val label: String) { COMPACT("Compact"), FULL("Full width") }
+    enum class ExpandedArtworkPosition(val label: String) { ABOVE("Above"), BESIDE("Beside") }
+    enum class ExpandedArtworkSize(val label: String) { SMALL("Small"), REGULAR("Regular") }
+    enum class ExpandedAppActionsPosition(val label: String) {
+        BELOW("Below playback"), BESIDE("Beside playback"), BESIDE_PROGRESS("Beside progress"),
+    }
+    enum class ExpandedPlayPausePosition(val label: String) {
+        HEADER("Beside track info"), PLAYBACK_ROW("Playback row"),
+    }
+    enum class ExpandedSkipPosition(val label: String) {
+        BESIDE_PROGRESS("Beside progress"), PLAYBACK_ROW("Playback row"),
+    }
+    enum class ExpandedBpmPosition(val label: String) {
+        TOP_LEFT("Top left"),
+        TOP_RIGHT("Top right"),
+        BESIDE_ARTIST("Under track info"),
+        BESIDE_APP_ACTIONS("Beside actions"),
+    }
+    enum class ExpandedTrackTextSize(val label: String) { REGULAR("Regular"), LARGE("Large") }
+    enum class ExpandedVisualizerStyle(val label: String) { SLIM("Slim"), ROUNDED("Rounded") }
+
+    internal data class LegacyExpandedPlayerOptions(
+        val width: ExpandedPlayerWidth = ExpandedPlayerWidth.FULL,
+        val artworkPosition: ExpandedArtworkPosition = ExpandedArtworkPosition.BESIDE,
+        val actionsPosition: ExpandedAppActionsPosition = ExpandedAppActionsPosition.BESIDE_PROGRESS,
+        val artworkSize: ExpandedArtworkSize = ExpandedArtworkSize.SMALL,
+        val playPausePosition: ExpandedPlayPausePosition = ExpandedPlayPausePosition.HEADER,
+        val skipPosition: ExpandedSkipPosition = ExpandedSkipPosition.BESIDE_PROGRESS,
+        val bpmPosition: ExpandedBpmPosition = ExpandedBpmPosition.TOP_RIGHT,
+        val trackTextSize: ExpandedTrackTextSize = ExpandedTrackTextSize.LARGE,
+        val visualizerStyle: ExpandedVisualizerStyle = ExpandedVisualizerStyle.ROUNDED,
+        val usedSavedPositions: Boolean = false,
+    )
+
+    internal fun legacyExpandedPlayerOptions(layout: String?): LegacyExpandedPlayerOptions? {
+        val expressive = layout == "MATERIAL_3_EXPRESSIVE"
+        return when (layout) {
+            "ANDROID_MEDIA_CONTROLS" -> LegacyExpandedPlayerOptions()
+            "CUSTOM", "IPHONE", "MATERIAL_3_EXPRESSIVE" -> LegacyExpandedPlayerOptions(
+                width = if (expressive) ExpandedPlayerWidth.COMPACT else ExpandedPlayerWidth.FULL,
+                artworkPosition = if (expressive) ExpandedArtworkPosition.ABOVE else ExpandedArtworkPosition.BESIDE,
+                artworkSize = ExpandedArtworkSize.REGULAR,
+                actionsPosition = if (expressive) ExpandedAppActionsPosition.BELOW else ExpandedAppActionsPosition.BESIDE,
+                playPausePosition = ExpandedPlayPausePosition.PLAYBACK_ROW,
+                skipPosition = ExpandedSkipPosition.PLAYBACK_ROW,
+                bpmPosition = ExpandedBpmPosition.BESIDE_ARTIST,
+                trackTextSize = ExpandedTrackTextSize.REGULAR,
+                visualizerStyle = ExpandedVisualizerStyle.SLIM,
+                usedSavedPositions = true,
+            )
+            else -> null
+        }
     }
 
     enum class ProgressTimestampPlacement(val label: String) {
@@ -230,9 +291,15 @@ object OverlayPreferences {
         BESIDE("Beside"),
     }
 
-    enum class FlashlightExpandedStyle(val label: String) {
-        BEAM("Beam"),
+    enum class FlashlightBeamStyle(val label: String) {
+        BLURRED("Blurred"),
+        REGULAR("Regular"),
         SLIDER("Slider"),
+    }
+
+    enum class FlashlightOrientation(val label: String) {
+        HORIZONTAL("Horizontal"),
+        VERTICAL("Vertical"),
     }
 
     enum class MinimizedMusicSideContent(val label: String) {
@@ -247,6 +314,15 @@ object OverlayPreferences {
         ICON("Icon"),
         RADIAL_PROGRESS("Radial Progress"),
         PERCENTAGE("Percentage"),
+    }
+
+    enum class MusicColorMode(val label: String) {
+        GRADIENT("Gradient"), SOLID("Solid"), WHITE("White");
+
+        companion object {
+            internal fun fromAccent(enabled: Boolean): MusicColorMode = if (enabled) SOLID else WHITE
+            internal fun fromName(name: String?): MusicColorMode? = entries.firstOrNull { it.name == name }
+        }
     }
 
     enum class VisualizerMode(val key: String, val title: String, val description: String) {
@@ -275,9 +351,15 @@ object OverlayPreferences {
         val trackInfo: Boolean = true,
         val progress: Boolean = true,
         val mainControls: Boolean = true,
+        val skipPrevious: Boolean = true,
+        val playPause: Boolean = true,
+        val skipNext: Boolean = true,
         val appActions: Boolean = true,
         val visualizer: Boolean = true,
         val bpm: Boolean = true,
+        val playbackSpeed: Boolean = true,
+        val sessionSwitcher: Boolean = true,
+        val upNext: Boolean = true,
     )
 
     data class ExpandedGlowSides(
@@ -308,7 +390,8 @@ object OverlayPreferences {
         val showTitle: Boolean = true,
         val showArtist: Boolean = true,
         val showAlbum: Boolean = false,
-        val titleAccentColor: Boolean = false,
+        val titleColorMode: MusicColorMode = MusicColorMode.WHITE,
+        val detailsColorMode: MusicColorMode = MusicColorMode.WHITE,
         val albumBesideArtist: Boolean = false,
     )
 
@@ -399,27 +482,12 @@ object OverlayPreferences {
         parse = AnimationSpeed::fromKey,
         serialize = { it.key },
     )
-    private val islandOutlineModePref = EnumPref(
-        KEY_ISLAND_OUTLINE_MODE,
-        IslandOutlineMode.ON,
-        parse = { saved -> IslandOutlineMode.entries.firstOrNull { it.name == saved } ?: IslandOutlineMode.ON },
-    )
+    private val tintIslandOutlinePref = BooleanPref(KEY_TINT_ISLAND_OUTLINE, false)
+    private val islandOutlineModePref = enumByNamePref(KEY_ISLAND_OUTLINE_MODE, IslandOutlineMode.ON)
     private val islandSpacingDpPref = FloatPref(KEY_ISLAND_SPACING_DP, DEFAULT_ISLAND_SPACING_DP, 0f, 24f)
-    private val smallerBubblesModePref = EnumPref(
-        KEY_SMALLER_BUBBLES_MODE,
-        SmallerBubblesMode.OFF,
-        parse = { saved -> SmallerBubblesMode.entries.firstOrNull { it.name == saved } ?: SmallerBubblesMode.OFF },
-    )
-    private val minimizedMusicLeftSidePref = EnumPref(
-        "minimized_music_left_side",
-        MinimizedMusicSideContent.ALBUM_ART,
-        parse = { saved -> MinimizedMusicSideContent.entries.firstOrNull { it.name == saved } ?: MinimizedMusicSideContent.ALBUM_ART },
-    )
-    private val minimizedMusicRightSidePref = EnumPref(
-        "minimized_music_right_side",
-        MinimizedMusicSideContent.VISUALIZER,
-        parse = { saved -> MinimizedMusicSideContent.entries.firstOrNull { it.name == saved } ?: MinimizedMusicSideContent.VISUALIZER },
-    )
+    private val smallerBubblesModePref = enumByNamePref(KEY_SMALLER_BUBBLES_MODE, SmallerBubblesMode.OFF)
+    private val minimizedMusicLeftSidePref = enumByNamePref("minimized_music_left_side", MinimizedMusicSideContent.ALBUM_ART)
+    private val minimizedMusicRightSidePref = enumByNamePref("minimized_music_right_side", MinimizedMusicSideContent.VISUALIZER)
     private val _songChangeAlertModeFlow = MutableStateFlow(AutoAlertMode.ANNOUNCE)
     val songChangeAlertModeFlow: StateFlow<AutoAlertMode> = _songChangeAlertModeFlow.asStateFlow()
     private var isSongChangeAlertModeInitialized = false
@@ -436,22 +504,25 @@ object OverlayPreferences {
     )
     private val showExpandedAlbumArtPref = BooleanPref(KEY_SHOW_EXPANDED_ALBUM_ART, true)
     private val albumArtGlowPref = BooleanPref(KEY_ALBUM_ART_GLOW, false)
-    private val audioOutputStylePref = EnumPref(
-        "music_audio_output_style", AudioOutputStyle.CHIP,
-        parse = { saved -> AudioOutputStyle.entries.firstOrNull { it.name == saved } ?: AudioOutputStyle.CHIP },
-    )
-    private val expandedPlayerLayoutPref = EnumPref(
-        KEY_EXPANDED_PLAYER_LAYOUT,
-        ExpandedPlayerLayout.ANDROID_MEDIA_CONTROLS,
-        parse = { saved -> ExpandedPlayerLayout.entries.firstOrNull { it.name == saved } ?: ExpandedPlayerLayout.ANDROID_MEDIA_CONTROLS },
-    )
+    private val audioOutputStylePref = enumByNamePref("music_audio_output_style", AudioOutputStyle.CHIP)
+    private val audioOutputBackgroundPref = BooleanPref("music_audio_output_background", true)
+    private val bpmChipBackgroundPref = BooleanPref("music_bpm_chip_background", true)
+
+    private val expandedAudioOutputPositionPref = enumByNamePref("expanded_audio_output_position", ExpandedAudioOutputPosition.BESIDE_ARTIST)
+    private val expandedPlayerWidthPref = enumByNamePref(KEY_EXPANDED_PLAYER_WIDTH, ExpandedPlayerWidth.FULL)
+    private val expandedArtworkPositionPref = enumByNamePref(KEY_EXPANDED_ARTWORK_POSITION, ExpandedArtworkPosition.BESIDE)
+    private val expandedAppActionsPositionPref = enumByNamePref(KEY_EXPANDED_APP_ACTIONS_POSITION, ExpandedAppActionsPosition.BESIDE_PROGRESS)
+    private val expandedArtworkSizePref = enumByNamePref("expanded_artwork_size", ExpandedArtworkSize.SMALL)
+    private val expandedPlayPausePositionPref = enumByNamePref("expanded_play_pause_position", ExpandedPlayPausePosition.HEADER)
+    private val expandedSkipPositionPref = enumByNamePref("expanded_skip_position", ExpandedSkipPosition.BESIDE_PROGRESS)
+    private val expandedBpmPositionPref = enumByNamePref("expanded_bpm_position", ExpandedBpmPosition.TOP_RIGHT)
+    private val expandedTrackTextSizePref = enumByNamePref("expanded_track_text_size", ExpandedTrackTextSize.LARGE)
+    private val expandedVisualizerStylePref = enumByNamePref("expanded_visualizer_style", ExpandedVisualizerStyle.ROUNDED)
     private val showProgressSquigglesPref = BooleanPref(KEY_SHOW_PROGRESS_SQUIGGLES, true)
-    private val progressBarAccentColorPref = BooleanPref(KEY_PROGRESS_BAR_ACCENT_COLOR, true)
-    private val progressTimestampPlacementPref = EnumPref(
-        KEY_PROGRESS_TIMESTAMP_PLACEMENT,
-        ProgressTimestampPlacement.HIDDEN,
-        parse = { saved -> ProgressTimestampPlacement.entries.firstOrNull { it.name == saved } ?: ProgressTimestampPlacement.HIDDEN },
-    )
+    private val progressBarColorModePref = enumByNamePref(KEY_PROGRESS_BAR_COLOR_MODE, MusicColorMode.SOLID)
+    private val playPauseColorModePref = enumByNamePref(KEY_PLAY_PAUSE_COLOR_MODE, MusicColorMode.WHITE)
+    private val visualizerColorModePref = enumByNamePref("visualizer_color_mode", MusicColorMode.GRADIENT)
+    private val progressTimestampPlacementPref = enumByNamePref(KEY_PROGRESS_TIMESTAMP_PLACEMENT, ProgressTimestampPlacement.HIDDEN)
     private val minimizedAlbumArtShapePref = EnumPref(
         KEY_MINIMIZED_ALBUM_ART_SHAPE,
         NestedAlbumArtShape.ROUNDED_SQUARE,
@@ -475,7 +546,22 @@ object OverlayPreferences {
     private val cameraCoverStylePref = EnumPref(
         KEY_CAMERA_COVER_STYLE,
         CameraCoverStyle.GRADIENT,
-        parse = { saved -> CameraCoverStyle.entries.firstOrNull { it.name == saved } ?: CameraCoverStyle.GRADIENT },
+        parse = { saved ->
+            if (saved == "CANOPY") CameraCoverStyle.RADIAL
+            else CameraCoverStyle.entries.firstOrNull { it.name == saved } ?: CameraCoverStyle.GRADIENT
+        },
+    )
+    private val cameraCoverGradientEndPref = FloatPref(
+        KEY_CAMERA_COVER_GRADIENT_END,
+        DEFAULT_CAMERA_COVER_GRADIENT_END,
+        0.25f,
+        1.0f,
+    )
+    private val cameraCoverSoftnessPref = FloatPref(
+        KEY_CAMERA_COVER_SOFTNESS,
+        DEFAULT_CAMERA_COVER_SOFTNESS,
+        0.0f,
+        1.0f,
     )
     private val isDebugModePref = BooleanPref(KEY_DEBUG_MODE, false)
     private val hideWhenScreenOffPref = BooleanPref(KEY_HIDE_WHEN_SCREEN_OFF, true)
@@ -501,6 +587,7 @@ object OverlayPreferences {
         5,
         60,
     )
+    private val showMusicIslandPref = BooleanPref(KEY_SHOW_MUSIC_ISLAND, true)
     private val musicSecondaryBubbleSwipeControlPref = BooleanPref(KEY_MUSIC_SECONDARY_BUBBLE_SWIPE_CONTROL, false)
     private val musicAlwaysShowSecondaryInfoPref = BooleanPref(KEY_MUSIC_ALWAYS_SHOW_SECONDARY_INFO, false)
     private val musicCollapseRightWingPref = BooleanPref(KEY_MUSIC_COLLAPSE_RIGHT_WING, false)
@@ -533,7 +620,7 @@ object OverlayPreferences {
         parse = { saved -> IslandCutoutMode.entries.firstOrNull { it.name == saved } ?: IslandCutoutMode.AUTO },
     )
     private val attachSecondaryBubblesPref = BooleanPref("attach_secondary_bubbles", false)
-    private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, 36f)
+    private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, MAX_COMPACT_CORNER_RADIUS)
     private val islandCornerRadiusPref = FloatPref("island_corner_radius", AUTO_ISLAND_CORNER_RADIUS, AUTO_ISLAND_CORNER_RADIUS, 100f)
     private val islandSquircleEnabledPref = BooleanPref("island_squircle_enabled", true)
 
@@ -546,6 +633,7 @@ object OverlayPreferences {
     val swipeDownSensitivityFlow: StateFlow<ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity> =
         swipeDownSensitivityPref.flow
     val animationSpeedFlow: StateFlow<AnimationSpeed> = animationSpeedPref.flow
+    val tintIslandOutlineFlow: StateFlow<Boolean> = tintIslandOutlinePref.flow
     val islandOutlineModeFlow: StateFlow<IslandOutlineMode> = islandOutlineModePref.flow
     val smallerBubblesModeFlow: StateFlow<SmallerBubblesMode> = smallerBubblesModePref.flow
     val islandSpacingDpFlow: StateFlow<Float> = islandSpacingDpPref.flow
@@ -557,9 +645,22 @@ object OverlayPreferences {
     val showExpandedAlbumArtFlow: StateFlow<Boolean> = showExpandedAlbumArtPref.flow
     val albumArtGlowFlow: StateFlow<Boolean> = albumArtGlowPref.flow
     val audioOutputStyleFlow: StateFlow<AudioOutputStyle> = audioOutputStylePref.flow
-    val expandedPlayerLayoutFlow: StateFlow<ExpandedPlayerLayout> = expandedPlayerLayoutPref.flow
+    val audioOutputBackgroundFlow: StateFlow<Boolean> = audioOutputBackgroundPref.flow
+    val bpmChipBackgroundFlow: StateFlow<Boolean> = bpmChipBackgroundPref.flow
+    val expandedAudioOutputPositionFlow: StateFlow<ExpandedAudioOutputPosition> = expandedAudioOutputPositionPref.flow
+    val expandedPlayerWidthFlow: StateFlow<ExpandedPlayerWidth> = expandedPlayerWidthPref.flow
+    val expandedArtworkPositionFlow: StateFlow<ExpandedArtworkPosition> = expandedArtworkPositionPref.flow
+    val expandedAppActionsPositionFlow: StateFlow<ExpandedAppActionsPosition> = expandedAppActionsPositionPref.flow
+    val expandedArtworkSizeFlow: StateFlow<ExpandedArtworkSize> = expandedArtworkSizePref.flow
+    val expandedPlayPausePositionFlow: StateFlow<ExpandedPlayPausePosition> = expandedPlayPausePositionPref.flow
+    val expandedSkipPositionFlow: StateFlow<ExpandedSkipPosition> = expandedSkipPositionPref.flow
+    val expandedBpmPositionFlow: StateFlow<ExpandedBpmPosition> = expandedBpmPositionPref.flow
+    val expandedTrackTextSizeFlow: StateFlow<ExpandedTrackTextSize> = expandedTrackTextSizePref.flow
+    val expandedVisualizerStyleFlow: StateFlow<ExpandedVisualizerStyle> = expandedVisualizerStylePref.flow
     val showProgressSquigglesFlow: StateFlow<Boolean> = showProgressSquigglesPref.flow
-    val progressBarAccentColorFlow: StateFlow<Boolean> = progressBarAccentColorPref.flow
+    val progressBarColorModeFlow: StateFlow<MusicColorMode> = progressBarColorModePref.flow
+    val playPauseColorModeFlow: StateFlow<MusicColorMode> = playPauseColorModePref.flow
+    val visualizerColorModeFlow: StateFlow<MusicColorMode> = visualizerColorModePref.flow
     val progressTimestampPlacementFlow: StateFlow<ProgressTimestampPlacement> = progressTimestampPlacementPref.flow
     val minimizedAlbumArtShapeFlow: StateFlow<NestedAlbumArtShape> = minimizedAlbumArtShapePref.flow
     val expandedAlbumArtShapeFlow: StateFlow<NestedAlbumArtShape> = expandedAlbumArtShapePref.flow
@@ -574,6 +675,8 @@ object OverlayPreferences {
     val pulseEntireIslandEnabledFlow: StateFlow<Boolean> = pulseEntireIslandEnabledPref.flow
     val pulseAmountFlow: StateFlow<Float> = pulseAmountPref.flow
     val cameraCoverStyleFlow: StateFlow<CameraCoverStyle> = cameraCoverStylePref.flow
+    val cameraCoverGradientEndFlow: StateFlow<Float> = cameraCoverGradientEndPref.flow
+    val cameraCoverSoftnessFlow: StateFlow<Float> = cameraCoverSoftnessPref.flow
     val isDebugModeFlow: StateFlow<Boolean> = isDebugModePref.flow
     val hideWhenScreenOffFlow: StateFlow<Boolean> = hideWhenScreenOffPref.flow
     val hideOnLockScreenFlow: StateFlow<Boolean> = hideOnLockScreenPref.flow
@@ -588,6 +691,7 @@ object OverlayPreferences {
     val wakeOnProximityBlackoutFlow: StateFlow<Boolean> = wakeOnProximityBlackoutPref.flow
     val musicPauseTimeoutSecondsFlow: StateFlow<Int> = musicPauseTimeoutSecondsPref.flow
     val musicQuickSeekSecondsFlow: StateFlow<Int> = musicQuickSeekSecondsPref.flow
+    val showMusicIslandFlow: StateFlow<Boolean> = showMusicIslandPref.flow
     val musicSecondaryBubbleSwipeControlFlow: StateFlow<Boolean> = musicSecondaryBubbleSwipeControlPref.flow
     val musicAlwaysShowSecondaryInfoFlow: StateFlow<Boolean> = musicAlwaysShowSecondaryInfoPref.flow
     val musicCollapseRightWingFlow: StateFlow<Boolean> = musicCollapseRightWingPref.flow
@@ -636,12 +740,12 @@ object OverlayPreferences {
     val minimizedFlashlightLeftSideFlow: StateFlow<MinimizedFlashlightSideContent> get() = FlashlightPrefsStore.minimizedLeftSideFlow
     val minimizedFlashlightRightSideFlow: StateFlow<MinimizedFlashlightSideContent> get() = FlashlightPrefsStore.minimizedRightSideFlow
     val showExpandedFlashlightOutlineFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.showExpandedFlashlightOutlineFlow
+    val showFlashlightStepDotsFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.showFlashlightStepDotsFlow
     val flashlightAlwaysShowSecondaryInfoFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.alwaysShowSecondaryInfoFlow
     val flashlightCollapseRightWingFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.collapseRightWingFlow
     val flashlightBoostFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.flashlightBoostFlow
-    val flashlightExpandedStyleFlow: StateFlow<FlashlightExpandedStyle> get() = FlashlightPrefsStore.flashlightExpandedStyleFlow
-    val flashlightBeamBlurFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.flashlightBeamBlurFlow
-    val flashlightBeamAccentColorFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.flashlightBeamAccentColorFlow
+    val flashlightBeamStyleFlow: StateFlow<FlashlightBeamStyle> get() = FlashlightPrefsStore.flashlightBeamStyleFlow
+    val flashlightOrientationFlow: StateFlow<FlashlightOrientation> get() = FlashlightPrefsStore.flashlightOrientationFlow
 
     val appBlacklistEnabledFlow: StateFlow<Boolean> get() = ActivityAndBlacklistPrefsStore.appBlacklistEnabledFlow
     val blacklistedPackagesFlow: StateFlow<Set<String>> get() = ActivityAndBlacklistPrefsStore.blacklistedPackagesFlow
@@ -659,6 +763,7 @@ object OverlayPreferences {
         compactCornerRadiusPref.reload(prefs)
         islandCornerRadiusPref.reload(prefs)
         islandSquircleEnabledPref.reload(prefs)
+        tintIslandOutlinePref.reload(prefs)
         islandOutlineModePref.reload(prefs)
         islandBackgroundColorRgbPref.reload(prefs)
         islandBackgroundColorMaterialYouPref.reload(prefs)
@@ -681,6 +786,7 @@ object OverlayPreferences {
     fun initializeMusicSettings(context: Context) {
         val prefs = getPrefs(context)
         loadIslandAppearance(context)
+        isShowMusicIslandEnabled(context)
         isShowMinimizedProgressOutlineEnabled(context)
         isShowExpandedProgressOutlineEnabled(context)
         getMinimizedMusicLeftSide(context)
@@ -695,18 +801,18 @@ object OverlayPreferences {
         isMusicCollapseRightWingEnabled(context)
         isFlashlightAlwaysShowSecondaryInfoEnabled(context)
         isFlashlightCollapseRightWingEnabled(context)
-        getFlashlightExpandedStyle(context)
-        isFlashlightBeamBlurEnabled(context)
-        isFlashlightBeamAccentColorEnabled(context)
+        getFlashlightBeamStyle(context)
+        getFlashlightOrientation(context)
+        isShowFlashlightStepDotsEnabled(context)
         getPulseAmount(context)
         getMinimizedAlbumArtStyle(context)
         getExpandedAlbumArtStyle(context)
         isShowExpandedAlbumArtEnabled(context)
         albumArtGlowPref.reload(prefs)
-        getExpandedPlayerLayout(context)
         getAudioOutputStyle(context)
+        isAudioOutputBackgroundEnabled(context)
+        isBpmChipBackgroundEnabled(context)
         isShowProgressSquigglesEnabled(context)
-        isProgressBarAccentColorEnabled(context)
         getProgressTimestampPlacement(context)
         getPlaybackControlsStyle(context)
         getTrackInfoStyle(context)
@@ -722,6 +828,8 @@ object OverlayPreferences {
         isExpandedBpmPulseEnabled(context)
         isPulseEntireIslandEnabled(context)
         getCameraCoverStyle(context)
+        getCameraCoverGradientEnd(context)
+        getCameraCoverSoftness(context)
         getWaveformBandCount(context)
         getWaveformBarWidth(context)
         getWaveformBarSpacing(context)
@@ -752,6 +860,9 @@ object OverlayPreferences {
 
     fun getAnimationSpeed(context: Context): AnimationSpeed = animationSpeedPref.get(getPrefs(context))
     fun setAnimationSpeed(context: Context, speed: AnimationSpeed) = animationSpeedPref.set(getPrefs(context), speed)
+
+    fun isTintIslandOutlineEnabled(context: Context): Boolean = tintIslandOutlinePref.get(getPrefs(context))
+    fun setTintIslandOutlineEnabled(context: Context, enabled: Boolean) = tintIslandOutlinePref.set(getPrefs(context), enabled)
 
     fun getIslandOutlineMode(context: Context): IslandOutlineMode = islandOutlineModePref.get(getPrefs(context))
     fun setIslandOutlineMode(context: Context, mode: IslandOutlineMode) = islandOutlineModePref.set(getPrefs(context), mode)
@@ -822,15 +933,98 @@ object OverlayPreferences {
 
     fun getAudioOutputStyle(context: Context): AudioOutputStyle = audioOutputStylePref.get(getPrefs(context))
     fun setAudioOutputStyle(context: Context, style: AudioOutputStyle) = audioOutputStylePref.set(getPrefs(context), style)
+    fun isAudioOutputBackgroundEnabled(context: Context): Boolean = audioOutputBackgroundPref.get(getPrefs(context))
+    fun setAudioOutputBackgroundEnabled(context: Context, enabled: Boolean) = audioOutputBackgroundPref.set(getPrefs(context), enabled)
+    fun isBpmChipBackgroundEnabled(context: Context): Boolean = bpmChipBackgroundPref.get(getPrefs(context))
+    fun setBpmChipBackgroundEnabled(context: Context, enabled: Boolean) = bpmChipBackgroundPref.set(getPrefs(context), enabled)
 
-    fun getExpandedPlayerLayout(context: Context): ExpandedPlayerLayout = expandedPlayerLayoutPref.get(getPrefs(context))
-    fun setExpandedPlayerLayout(context: Context, layout: ExpandedPlayerLayout) = expandedPlayerLayoutPref.set(getPrefs(context), layout)
+    internal fun initializeExpandedPlayerOptions(context: Context) {
+        val prefs = getPrefs(context)
+        migrateExpandedPlayerLayout(prefs)
+        expandedAudioOutputPositionPref.reload(prefs)
+        audioOutputBackgroundPref.reload(prefs)
+        bpmChipBackgroundPref.reload(prefs)
+        expandedPlayerWidthPref.reload(prefs)
+        expandedArtworkPositionPref.reload(prefs)
+        expandedAppActionsPositionPref.reload(prefs)
+        expandedArtworkSizePref.reload(prefs)
+        expandedPlayPausePositionPref.reload(prefs)
+        expandedSkipPositionPref.reload(prefs)
+        expandedBpmPositionPref.reload(prefs)
+        expandedTrackTextSizePref.reload(prefs)
+        expandedVisualizerStylePref.reload(prefs)
+    }
+
+    private fun migrateExpandedPlayerLayout(prefs: SharedPreferences) {
+        val layout = prefs.getString(LEGACY_EXPANDED_PLAYER_LAYOUT_KEY, null) ?: return
+        val legacy = legacyExpandedPlayerOptions(layout)
+        prefs.edit {
+            if (legacy != null) {
+                if (!legacy.usedSavedPositions || !prefs.contains(KEY_EXPANDED_PLAYER_WIDTH)) {
+                    putString(KEY_EXPANDED_PLAYER_WIDTH, legacy.width.name)
+                }
+                if (!legacy.usedSavedPositions || !prefs.contains(KEY_EXPANDED_ARTWORK_POSITION)) {
+                    putString(KEY_EXPANDED_ARTWORK_POSITION, legacy.artworkPosition.name)
+                }
+                if (!legacy.usedSavedPositions || !prefs.contains(KEY_EXPANDED_APP_ACTIONS_POSITION)) {
+                    putString(KEY_EXPANDED_APP_ACTIONS_POSITION, legacy.actionsPosition.name)
+                }
+                if (!prefs.contains("expanded_artwork_size")) putString("expanded_artwork_size", legacy.artworkSize.name)
+                if (!prefs.contains("expanded_play_pause_position")) putString("expanded_play_pause_position", legacy.playPausePosition.name)
+                if (!prefs.contains("expanded_skip_position")) putString("expanded_skip_position", legacy.skipPosition.name)
+                if (!prefs.contains("expanded_bpm_position")) putString("expanded_bpm_position", legacy.bpmPosition.name)
+                if (!prefs.contains("expanded_track_text_size")) putString("expanded_track_text_size", legacy.trackTextSize.name)
+                if (!prefs.contains("expanded_visualizer_style")) putString("expanded_visualizer_style", legacy.visualizerStyle.name)
+            }
+            remove(LEGACY_EXPANDED_PLAYER_LAYOUT_KEY)
+        }
+    }
+
+    fun getExpandedAudioOutputPosition(context: Context): ExpandedAudioOutputPosition = expandedAudioOutputPositionPref.get(getPrefs(context))
+    fun setExpandedAudioOutputPosition(context: Context, value: ExpandedAudioOutputPosition) = expandedAudioOutputPositionPref.set(getPrefs(context), value)
+    fun getExpandedPlayerWidth(context: Context): ExpandedPlayerWidth = expandedPlayerWidthPref.get(getPrefs(context))
+    fun setExpandedPlayerWidth(context: Context, value: ExpandedPlayerWidth) = expandedPlayerWidthPref.set(getPrefs(context), value)
+    fun getExpandedArtworkPosition(context: Context): ExpandedArtworkPosition = expandedArtworkPositionPref.get(getPrefs(context))
+    fun setExpandedArtworkPosition(context: Context, value: ExpandedArtworkPosition) = expandedArtworkPositionPref.set(getPrefs(context), value)
+    fun getExpandedAppActionsPosition(context: Context): ExpandedAppActionsPosition = expandedAppActionsPositionPref.get(getPrefs(context))
+    fun setExpandedAppActionsPosition(context: Context, value: ExpandedAppActionsPosition) = expandedAppActionsPositionPref.set(getPrefs(context), value)
+    fun getExpandedArtworkSize(context: Context): ExpandedArtworkSize = expandedArtworkSizePref.get(getPrefs(context))
+    fun setExpandedArtworkSize(context: Context, value: ExpandedArtworkSize) = expandedArtworkSizePref.set(getPrefs(context), value)
+    fun getExpandedPlayPausePosition(context: Context): ExpandedPlayPausePosition = expandedPlayPausePositionPref.get(getPrefs(context))
+    fun setExpandedPlayPausePosition(context: Context, value: ExpandedPlayPausePosition) = expandedPlayPausePositionPref.set(getPrefs(context), value)
+    fun getExpandedSkipPosition(context: Context): ExpandedSkipPosition = expandedSkipPositionPref.get(getPrefs(context))
+    fun setExpandedSkipPosition(context: Context, value: ExpandedSkipPosition) = expandedSkipPositionPref.set(getPrefs(context), value)
+    fun getExpandedBpmPosition(context: Context): ExpandedBpmPosition = expandedBpmPositionPref.get(getPrefs(context))
+    fun setExpandedBpmPosition(context: Context, value: ExpandedBpmPosition) = expandedBpmPositionPref.set(getPrefs(context), value)
+    fun getExpandedTrackTextSize(context: Context): ExpandedTrackTextSize = expandedTrackTextSizePref.get(getPrefs(context))
+    fun setExpandedTrackTextSize(context: Context, value: ExpandedTrackTextSize) = expandedTrackTextSizePref.set(getPrefs(context), value)
+    fun getExpandedVisualizerStyle(context: Context): ExpandedVisualizerStyle = expandedVisualizerStylePref.get(getPrefs(context))
+    fun setExpandedVisualizerStyle(context: Context, value: ExpandedVisualizerStyle) = expandedVisualizerStylePref.set(getPrefs(context), value)
 
     fun isShowProgressSquigglesEnabled(context: Context): Boolean = showProgressSquigglesPref.get(getPrefs(context))
     fun setShowProgressSquigglesEnabled(context: Context, enabled: Boolean) = showProgressSquigglesPref.set(getPrefs(context), enabled)
 
-    fun isProgressBarAccentColorEnabled(context: Context): Boolean = progressBarAccentColorPref.get(getPrefs(context))
-    fun setProgressBarAccentColorEnabled(context: Context, enabled: Boolean) = progressBarAccentColorPref.set(getPrefs(context), enabled)
+    internal fun initializeMusicColors(context: Context) {
+        val prefs = getPrefs(context)
+        if (!prefs.contains(KEY_PROGRESS_BAR_COLOR_MODE)) {
+            progressBarColorModePref.set(prefs, MusicColorMode.fromAccent(prefs.getBoolean(KEY_PROGRESS_BAR_ACCENT_COLOR, true)))
+        } else {
+            progressBarColorModePref.reload(prefs)
+        }
+        if (!prefs.contains(KEY_PLAY_PAUSE_COLOR_MODE)) {
+            playPauseColorModePref.set(prefs, MusicColorMode.fromAccent(prefs.getBoolean(KEY_PLAYBACK_PLAY_PAUSE_ACCENT, false)))
+        } else {
+            playPauseColorModePref.reload(prefs)
+        }
+        visualizerColorModePref.reload(prefs)
+    }
+
+    fun getProgressBarColorMode(context: Context): MusicColorMode = progressBarColorModePref.get(getPrefs(context))
+    fun setProgressBarColorMode(context: Context, mode: MusicColorMode) = progressBarColorModePref.set(getPrefs(context), mode)
+    fun getPlayPauseColorMode(context: Context): MusicColorMode = playPauseColorModePref.get(getPrefs(context))
+    fun setPlayPauseColorMode(context: Context, mode: MusicColorMode) = playPauseColorModePref.set(getPrefs(context), mode)
+    fun getVisualizerColorMode(context: Context): MusicColorMode = visualizerColorModePref.get(getPrefs(context))
+    fun setVisualizerColorMode(context: Context, mode: MusicColorMode) = visualizerColorModePref.set(getPrefs(context), mode)
 
     fun getProgressTimestampPlacement(context: Context): ProgressTimestampPlacement =
         progressTimestampPlacementPref.get(getPrefs(context))
@@ -876,6 +1070,12 @@ object OverlayPreferences {
 
     fun getCameraCoverStyle(context: Context): CameraCoverStyle = cameraCoverStylePref.get(getPrefs(context))
     fun setCameraCoverStyle(context: Context, style: CameraCoverStyle) = cameraCoverStylePref.set(getPrefs(context), style)
+
+    fun getCameraCoverGradientEnd(context: Context): Float = cameraCoverGradientEndPref.get(getPrefs(context))
+    fun setCameraCoverGradientEnd(context: Context, fraction: Float) = cameraCoverGradientEndPref.set(getPrefs(context), fraction)
+
+    fun getCameraCoverSoftness(context: Context): Float = cameraCoverSoftnessPref.get(getPrefs(context))
+    fun setCameraCoverSoftness(context: Context, softness: Float) = cameraCoverSoftnessPref.set(getPrefs(context), softness)
 
     fun isDebugModeEnabled(context: Context): Boolean = isDebugModePref.get(getPrefs(context))
     fun setDebugModeEnabled(context: Context, enabled: Boolean) = isDebugModePref.set(getPrefs(context), enabled)
@@ -930,6 +1130,11 @@ object OverlayPreferences {
         musicAlwaysShowSecondaryInfoPref.get(getPrefs(context))
     fun setMusicAlwaysShowSecondaryInfoEnabled(context: Context, enabled: Boolean) =
         musicAlwaysShowSecondaryInfoPref.set(getPrefs(context), enabled)
+
+    fun isShowMusicIslandEnabled(context: Context): Boolean =
+        showMusicIslandPref.get(getPrefs(context))
+    fun setShowMusicIslandEnabled(context: Context, enabled: Boolean) =
+        showMusicIslandPref.set(getPrefs(context), enabled)
 
     fun isMusicCollapseRightWingEnabled(context: Context): Boolean =
         musicCollapseRightWingPref.get(getPrefs(context))
@@ -1038,7 +1243,9 @@ object OverlayPreferences {
                 showArtist = prefs.getBoolean(KEY_TRACK_INFO_SHOW_ARTIST, true),
                 showAlbum = prefs.getBoolean(KEY_TRACK_INFO_SHOW_ALBUM, false),
                 albumBesideArtist = prefs.getBoolean(KEY_TRACK_INFO_ALBUM_BESIDE_ARTIST, false),
-                titleAccentColor = prefs.getBoolean(KEY_TRACK_INFO_TITLE_ACCENT, false),
+                titleColorMode = MusicColorMode.fromName(prefs.getString(KEY_TITLE_COLOR_MODE, null))
+                    ?: MusicColorMode.fromAccent(prefs.getBoolean(KEY_TRACK_INFO_TITLE_ACCENT, false)),
+                detailsColorMode = MusicColorMode.fromName(prefs.getString(KEY_TRACK_DETAILS_COLOR_MODE, null)) ?: MusicColorMode.WHITE,
             )
             isTrackInfoStyleInitialized = true
         }
@@ -1051,7 +1258,8 @@ object OverlayPreferences {
             putBoolean(KEY_TRACK_INFO_SHOW_ARTIST, style.showArtist)
             putBoolean(KEY_TRACK_INFO_SHOW_ALBUM, style.showAlbum)
             putBoolean(KEY_TRACK_INFO_ALBUM_BESIDE_ARTIST, style.albumBesideArtist)
-            putBoolean(KEY_TRACK_INFO_TITLE_ACCENT, style.titleAccentColor)
+            putString(KEY_TITLE_COLOR_MODE, style.titleColorMode.name)
+            putString(KEY_TRACK_DETAILS_COLOR_MODE, style.detailsColorMode.name)
         }
         _trackInfoStyleFlow.value = style
         isTrackInfoStyleInitialized = true
@@ -1064,9 +1272,15 @@ object OverlayPreferences {
                 trackInfo = prefs.getBoolean(KEY_SHOW_EXPANDED_TRACK_INFO, true),
                 progress = prefs.getBoolean(KEY_SHOW_EXPANDED_PROGRESS, true),
                 mainControls = prefs.getBoolean(KEY_SHOW_EXPANDED_MAIN_CONTROLS, true),
+                skipPrevious = prefs.getBoolean(KEY_SHOW_EXPANDED_SKIP_PREVIOUS, true),
+                playPause = prefs.getBoolean(KEY_SHOW_EXPANDED_PLAY_PAUSE, true),
+                skipNext = prefs.getBoolean(KEY_SHOW_EXPANDED_SKIP_NEXT, true),
                 appActions = prefs.getBoolean(KEY_SHOW_EXPANDED_APP_ACTIONS, true),
                 visualizer = prefs.getBoolean(KEY_SHOW_EXPANDED_VISUALIZER, true),
                 bpm = prefs.getBoolean(KEY_SHOW_EXPANDED_BPM, true),
+                playbackSpeed = prefs.getBoolean(KEY_SHOW_EXPANDED_PLAYBACK_SPEED, true),
+                sessionSwitcher = prefs.getBoolean(KEY_SHOW_EXPANDED_SESSION_SWITCHER, true),
+                upNext = prefs.getBoolean(KEY_SHOW_EXPANDED_UP_NEXT, true),
             )
             isExpandedElementVisibilityInitialized = true
         }
@@ -1078,9 +1292,15 @@ object OverlayPreferences {
             putBoolean(KEY_SHOW_EXPANDED_TRACK_INFO, visibility.trackInfo)
             putBoolean(KEY_SHOW_EXPANDED_PROGRESS, visibility.progress)
             putBoolean(KEY_SHOW_EXPANDED_MAIN_CONTROLS, visibility.mainControls)
+            putBoolean(KEY_SHOW_EXPANDED_SKIP_PREVIOUS, visibility.skipPrevious)
+            putBoolean(KEY_SHOW_EXPANDED_PLAY_PAUSE, visibility.playPause)
+            putBoolean(KEY_SHOW_EXPANDED_SKIP_NEXT, visibility.skipNext)
             putBoolean(KEY_SHOW_EXPANDED_APP_ACTIONS, visibility.appActions)
             putBoolean(KEY_SHOW_EXPANDED_VISUALIZER, visibility.visualizer)
             putBoolean(KEY_SHOW_EXPANDED_BPM, visibility.bpm)
+            putBoolean(KEY_SHOW_EXPANDED_PLAYBACK_SPEED, visibility.playbackSpeed)
+            putBoolean(KEY_SHOW_EXPANDED_SESSION_SWITCHER, visibility.sessionSwitcher)
+            putBoolean(KEY_SHOW_EXPANDED_UP_NEXT, visibility.upNext)
         }
         _expandedElementVisibilityFlow.value = visibility
         isExpandedElementVisibilityInitialized = true
@@ -1112,10 +1332,14 @@ object OverlayPreferences {
     }
 
     // ---- Delegated Store Accessors (Flashlight, Blacklist, Live Activities, Priority) ----
-    fun getFlashlightExpandedStyle(context: Context): FlashlightExpandedStyle =
-        FlashlightPrefsStore.getFlashlightExpandedStyle(getPrefs(context))
-    fun setFlashlightExpandedStyle(context: Context, style: FlashlightExpandedStyle) =
-        FlashlightPrefsStore.setFlashlightExpandedStyle(getPrefs(context), style)
+    fun getFlashlightBeamStyle(context: Context): FlashlightBeamStyle =
+        FlashlightPrefsStore.getFlashlightBeamStyle(getPrefs(context))
+    fun setFlashlightBeamStyle(context: Context, style: FlashlightBeamStyle) =
+        FlashlightPrefsStore.setFlashlightBeamStyle(getPrefs(context), style)
+    fun getFlashlightOrientation(context: Context): FlashlightOrientation =
+        FlashlightPrefsStore.getFlashlightOrientation(getPrefs(context))
+    fun setFlashlightOrientation(context: Context, orientation: FlashlightOrientation) =
+        FlashlightPrefsStore.setFlashlightOrientation(getPrefs(context), orientation)
     fun getMinimizedFlashlightLeftSide(context: Context): MinimizedFlashlightSideContent =
         FlashlightPrefsStore.getMinimizedLeftSide(getPrefs(context))
     fun setMinimizedFlashlightLeftSide(context: Context, value: MinimizedFlashlightSideContent) =
@@ -1124,14 +1348,6 @@ object OverlayPreferences {
         FlashlightPrefsStore.getMinimizedRightSide(getPrefs(context))
     fun setMinimizedFlashlightRightSide(context: Context, value: MinimizedFlashlightSideContent) =
         FlashlightPrefsStore.setMinimizedRightSide(getPrefs(context), value)
-    fun isFlashlightBeamBlurEnabled(context: Context): Boolean =
-        FlashlightPrefsStore.isFlashlightBeamBlurEnabled(getPrefs(context))
-    fun setFlashlightBeamBlurEnabled(context: Context, enabled: Boolean) =
-        FlashlightPrefsStore.setFlashlightBeamBlurEnabled(getPrefs(context), enabled)
-    fun isFlashlightBeamAccentColorEnabled(context: Context): Boolean =
-        FlashlightPrefsStore.isFlashlightBeamAccentColorEnabled(getPrefs(context))
-    fun setFlashlightBeamAccentColorEnabled(context: Context, enabled: Boolean) =
-        FlashlightPrefsStore.setFlashlightBeamAccentColorEnabled(getPrefs(context), enabled)
     fun isShowFlashlightIslandEnabled(context: Context): Boolean =
         FlashlightPrefsStore.isShowFlashlightIslandEnabled(getPrefs(context))
     fun setShowFlashlightIslandEnabled(context: Context, enabled: Boolean) =
@@ -1140,6 +1356,10 @@ object OverlayPreferences {
         FlashlightPrefsStore.isShowExpandedFlashlightOutlineEnabled(getPrefs(context))
     fun setShowExpandedFlashlightOutlineEnabled(context: Context, enabled: Boolean) =
         FlashlightPrefsStore.setShowExpandedFlashlightOutlineEnabled(getPrefs(context), enabled)
+    fun isShowFlashlightStepDotsEnabled(context: Context): Boolean =
+        FlashlightPrefsStore.isShowFlashlightStepDotsEnabled(getPrefs(context))
+    fun setShowFlashlightStepDotsEnabled(context: Context, enabled: Boolean) =
+        FlashlightPrefsStore.setShowFlashlightStepDotsEnabled(getPrefs(context), enabled)
     fun isFlashlightAlwaysShowSecondaryInfoEnabled(context: Context): Boolean =
         FlashlightPrefsStore.isAlwaysShowSecondaryInfoEnabled(getPrefs(context))
     fun setFlashlightAlwaysShowSecondaryInfoEnabled(context: Context, enabled: Boolean) =
@@ -1160,6 +1380,12 @@ object OverlayPreferences {
         ActivityAndBlacklistPrefsStore.getNotificationActivitySettings(getPrefs(context))
     fun setNotificationActivitySettings(context: Context, settings: NotificationActivitySettings) =
         ActivityAndBlacklistPrefsStore.setNotificationActivitySettings(context, getPrefs(context), settings)
+
+    fun isPackageBlacklisted(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        if (!appBlacklistEnabledFlow.value) return false
+        return blacklistedPackagesFlow.value.contains(packageName)
+    }
 
     fun isAppBlacklistEnabled(context: Context): Boolean =
         ActivityAndBlacklistPrefsStore.isAppBlacklistEnabled(getPrefs(context))

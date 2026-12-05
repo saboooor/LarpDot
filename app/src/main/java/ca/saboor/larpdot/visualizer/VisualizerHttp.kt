@@ -10,19 +10,27 @@ import java.net.URL
 internal object VisualizerHttp {
     private const val DEFAULT_USER_AGENT = "LarpDot/1.0 (Android)"
 
+    private fun openGetConnection(
+        urlString: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        userAgent: String,
+    ): HttpURLConnection = (URL(urlString).openConnection() as HttpURLConnection).apply {
+        connectTimeout = connectTimeoutMs
+        readTimeout = readTimeoutMs
+        requestMethod = "GET"
+        setRequestProperty("User-Agent", userAgent)
+        instanceFollowRedirects = true
+    }
+
     fun fetchText(
         urlString: String,
         connectTimeoutMs: Int = 5_000,
         readTimeoutMs: Int = 5_000,
         userAgent: String = DEFAULT_USER_AGENT,
     ): String {
-        val connection = URL(urlString).openConnection() as HttpURLConnection
+        val connection = openGetConnection(urlString, connectTimeoutMs, readTimeoutMs, userAgent)
         return try {
-            connection.connectTimeout = connectTimeoutMs
-            connection.readTimeout = readTimeoutMs
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("User-Agent", userAgent)
-            connection.instanceFollowRedirects = true
             connection.inputStream.bufferedReader().use { it.readText() }
         } finally {
             connection.disconnect()
@@ -36,15 +44,10 @@ internal object VisualizerHttp {
         readTimeoutMs: Int = 10_000,
         userAgent: String = DEFAULT_USER_AGENT,
     ) {
-        val connection = URL(urlString).openConnection() as HttpURLConnection
-        connection.connectTimeout = connectTimeoutMs
-        connection.readTimeout = readTimeoutMs
-        connection.requestMethod = "GET"
-        connection.setRequestProperty("User-Agent", userAgent)
-        connection.instanceFollowRedirects = true
-
         val partial = File(destination.parentFile, "${destination.name}.partial")
+        var connection: HttpURLConnection? = null
         try {
+            connection = openGetConnection(urlString, connectTimeoutMs, readTimeoutMs, userAgent)
             connection.inputStream.use { input ->
                 FileOutputStream(partial).use { output ->
                     val buffer = ByteArray(8192)
@@ -59,7 +62,7 @@ internal object VisualizerHttp {
             currentCoroutineContext().ensureActive()
             if (!partial.renameTo(destination)) error("Could not save downloaded file")
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
             partial.delete()
         }
     }

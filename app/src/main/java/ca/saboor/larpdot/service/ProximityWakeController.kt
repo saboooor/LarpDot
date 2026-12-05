@@ -7,6 +7,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -21,14 +22,19 @@ import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
+import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.notification.NotificationActivityState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.lsposed.hiddenapibypass.HiddenApiBypass
@@ -47,10 +53,7 @@ internal fun shouldTriggerProximityWake(
     isInteractive: Boolean,
     isProximityNear: Boolean,
     msSinceProximityNear: Long,
-    msSinceLastWake: Long,
-    alreadyWokeForCurrentCover: Boolean,
     msSinceDisplayOff: Long = Long.MAX_VALUE,
-    cooldownMs: Long = ProximityWakeController.WAKE_COOLDOWN_MS,
     recentNearWindowMs: Long = ProximityWakeController.RECENT_NEAR_WINDOW_MS,
 ): Boolean {
     if (currentDisplayState != Display.STATE_OFF) return false
@@ -61,21 +64,40 @@ internal fun shouldTriggerProximityWake(
     if (!isInteractive) return false
     val proximityCovered = isProximityNear || (msSinceProximityNear in 0..recentNearWindowMs)
     if (!proximityCovered) return false
-    if (alreadyWokeForCurrentCover) return false
-    if (msSinceLastWake in 0 until cooldownMs) return false
     return true
 }
 
 /**
- * Monitors proximity sensor + display state while unlocked and immediately wakes the display
+ * Pure decision helper determining whether the proximity sensor listener should be registered.
+ * Only arms when a proximity blackout can occur (in a voice/VoIP call, ringing, or active call activity)
+ * to avoid draining battery with continuous `SENSOR_DELAY_FASTEST` proximity polling while idle.
+ */
+internal fun shouldMonitorProximitySensor(
+    enabled: Boolean,
+    screenOn: Boolean,
+    locked: Boolean,
+    audioMode: Int,
+    hasActiveCallActivity: Boolean,
+): Boolean {
+    if (!enabled || !screenOn || locked) return false
+    val inCallOrComm = audioMode == AudioManager.MODE_IN_CALL ||
+        audioMode == AudioManager.MODE_IN_COMMUNICATION ||
+        audioMode == AudioManager.MODE_RINGTONE ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            audioMode == AudioManager.MODE_CALL_SCREENING)
+    return inCallOrComm || hasActiveCallActivity
+}
+
+/**
+ * Monitors proximity sensor + display state while unlocked during calls and immediately wakes the display
  * via Shizuku if Android's `PROXIMITY_SCREEN_OFF_WAKE_LOCK` blanks the screen (e.g. during calls
  * when reaching toward the Dynamic Island).
  */
 object ProximityWakeController {
     private const val TAG = "ProximityWake"
-    internal const val WAKE_COOLDOWN_MS = 1_500L
     internal const val RECENT_NEAR_WINDOW_MS = 1_200L
-    private const val POWER_FALLBACK_DELAY_MS = 130L
+    private const val POWER_FALLBACK_DELAY_MS = 85L
+    private const val LEGACY_AUDIO_MODE_POLL_MS = 2_000L
     private const val INCALL_POWER_BUTTON_BEHAVIOR_HANGUP = 2
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -84,6 +106,7 @@ object ProximityWakeController {
     @Volatile private var appContext: Context? = null
     @Volatile private var initialized = false
     private var monitoring = false
+    private val audioModeFlow = MutableStateFlow(AudioManager.MODE_NORMAL)
 
     private var sensorManager: SensorManager? = null
     private var proximitySensor: Sensor? = null
@@ -93,9 +116,7 @@ object ProximityWakeController {
     private var isProximityNear = false
     private var lastProximityNearElapsedMs = -1L
     private var lastDisplayState = Display.STATE_ON
-    private var lastDisplayOffElapsedMs = -1L
-    private var lastWakeElapsedMs = -1L
-    private var alreadyWokeForCurrentCover = false
+    private var pendingDisplayOffElapsedMs = -1L
     private var wakeJob: Job? = null
 
     private val sensorListener = object : SensorEventListener {
@@ -106,16 +127,12 @@ object ProximityWakeController {
             val near = distance < maxRange && distance < 5f
             val now = SystemClock.elapsedRealtime()
             if (near) {
-                if (!isProximityNear) {
-                    alreadyWokeForCurrentCover = false
-                }
                 isProximityNear = true
                 lastProximityNearElapsedMs = now
                 // If the display already blanked slightly before the sensor callback arrived, check now.
                 checkAndWakeIfBlackedOut(now)
             } else {
                 isProximityNear = false
-                alreadyWokeForCurrentCover = false
             }
         }
 
@@ -135,13 +152,44 @@ object ProximityWakeController {
         appContext = context.applicationContext
         if (initialized) return
         initialized = true
+        val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (am != null) {
+            audioModeFlow.value = runCatching { am.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    am.addOnModeChangedListener(appContext!!.mainExecutor) { mode ->
+                        audioModeFlow.value = mode
+                    }
+                }
+            } else {
+                scope.launch {
+                    while (true) {
+                        if (OverlayPreferences.wakeOnProximityBlackoutFlow.value && ScreenStateTracker.isScreenOn.value) {
+                            audioModeFlow.value = runCatching { am.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+                        }
+                        delay(LEGACY_AUDIO_MODE_POLL_MS)
+                    }
+                }
+            }
+        }
+        val hasActiveCallFlow = NotificationActivityState.eligibleActivities
+            .map { list -> list.any { it.kind == NotificationActivityKind.CALL } }
+            .distinctUntilChanged()
         scope.launch {
             combine(
                 OverlayPreferences.wakeOnProximityBlackoutFlow,
                 ScreenStateTracker.isScreenOn,
                 ScreenStateTracker.isDeviceLocked,
-            ) { enabled, screenOn, locked ->
-                enabled && screenOn && !locked
+                audioModeFlow,
+                hasActiveCallFlow,
+            ) { enabled, screenOn, locked, audioMode, hasActiveCall ->
+                shouldMonitorProximitySensor(
+                    enabled = enabled,
+                    screenOn = screenOn,
+                    locked = locked,
+                    audioMode = audioMode,
+                    hasActiveCallActivity = hasActiveCall,
+                )
             }.distinctUntilChanged().collectLatest { shouldMonitor ->
                 if (shouldMonitor) startMonitoring() else stopMonitoring()
             }
@@ -161,14 +209,14 @@ object ProximityWakeController {
         displayManager = dm
         powerManager = pm
         isProximityNear = false
-        alreadyWokeForCurrentCover = false
-        lastDisplayOffElapsedMs = -1L
+        lastProximityNearElapsedMs = -1L
+        pendingDisplayOffElapsedMs = -1L
         lastDisplayState = dm.getDisplay(Display.DEFAULT_DISPLAY)?.state ?: Display.STATE_ON
 
+        monitoring = true
         runCatching {
-            sm.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_UI, mainHandler)
+            check(sm.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_FASTEST, mainHandler))
             dm.registerDisplayListener(displayListener, mainHandler)
-            monitoring = true
         }.onFailure {
             Log.w(TAG, "Failed to register proximity wake listeners", it)
             stopMonitoring()
@@ -184,7 +232,6 @@ object ProximityWakeController {
         }
         monitoring = false
         isProximityNear = false
-        alreadyWokeForCurrentCover = false
     }
 
     private fun checkAndWakeIfBlackedOut(nowElapsedMs: Long) {
@@ -195,55 +242,56 @@ object ProximityWakeController {
         lastDisplayState = currentDisplayState
 
         if (currentDisplayState == Display.STATE_ON) {
-            // Display came back on cleanly.
-            lastDisplayOffElapsedMs = -1L
+            wakeJob?.cancel()
+            wakeJob = null
+            pendingDisplayOffElapsedMs = -1L
             return
         }
         if (currentDisplayState == Display.STATE_OFF && prevState != Display.STATE_OFF) {
-            lastDisplayOffElapsedMs = nowElapsedMs
+            pendingDisplayOffElapsedMs = nowElapsedMs
         }
 
         val msSinceNear = if (lastProximityNearElapsedMs > 0L) nowElapsedMs - lastProximityNearElapsedMs else Long.MAX_VALUE
-        val msSinceDisplayOff = if (lastDisplayOffElapsedMs > 0L) nowElapsedMs - lastDisplayOffElapsedMs else Long.MAX_VALUE
-        val msSinceWake = if (lastWakeElapsedMs > 0L) nowElapsedMs - lastWakeElapsedMs else Long.MAX_VALUE
+        val msSinceDisplayOff = if (pendingDisplayOffElapsedMs > 0L) nowElapsedMs - pendingDisplayOffElapsedMs else Long.MAX_VALUE
         val shouldWake = shouldTriggerProximityWake(
             previousDisplayState = prevState,
             currentDisplayState = currentDisplayState,
             isInteractive = pm.isInteractive,
             isProximityNear = isProximityNear,
             msSinceProximityNear = msSinceNear,
-            msSinceLastWake = msSinceWake,
-            alreadyWokeForCurrentCover = alreadyWokeForCurrentCover,
             msSinceDisplayOff = msSinceDisplayOff,
         )
         if (!shouldWake) return
 
-        alreadyWokeForCurrentCover = true
-        lastWakeElapsedMs = nowElapsedMs
+        // Consume this transition so duplicate callbacks don't restart the wake in flight.
+        pendingDisplayOffElapsedMs = -1L
         triggerShizukuWake()
     }
 
     private fun triggerShizukuWake() {
         val ctx = appContext ?: return
+        val dm = displayManager ?: return
+        val pm = powerManager ?: return
         wakeJob?.cancel()
         wakeJob = scope.launch(Dispatchers.IO) {
             if (!ShizukuWakeApi.isReady()) return@launch
+            val fallbackAt = SystemClock.elapsedRealtime() + POWER_FALLBACK_DELAY_MS
             // 1. Safe wake first: IPowerManager.wakeUp + KEYCODE_WAKEUP (never sleeps an awake screen).
             ShizukuWakeApi.wakeUpPowerManager()
+            ensureActive()
             ShizukuWakeApi.injectKeyEvent(KeyEvent.KEYCODE_WAKEUP)
 
             // 2. Some devices require KEYCODE_POWER to override an active PROXIMITY_SCREEN_OFF_WAKE_LOCK.
             // Re-verify the display is still off & interactive, and never send power if "Power button ends call" is set.
-            delay(POWER_FALLBACK_DELAY_MS)
-            val dm = displayManager ?: return@launch
-            val pm = powerManager ?: return@launch
-            val stillBlanked = dm.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_OFF && pm.isInteractive
-            if (!stillBlanked) return@launch
-            val powerEndsCall = runCatching {
-                Settings.Secure.getInt(ctx.contentResolver, "incall_power_button_behavior", 1) ==
+            delay((fallbackAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            val canUsePower = runCatching {
+                Settings.Secure.getInt(ctx.contentResolver, "incall_power_button_behavior", 1) !=
                     INCALL_POWER_BUTTON_BEHAVIOR_HANGUP
             }.getOrDefault(false)
-            if (!powerEndsCall) {
+            ensureActive()
+            if (canUsePower && !ScreenStateTracker.isDeviceLocked.value && pm.isInteractive &&
+                dm.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_OFF
+            ) {
                 ShizukuWakeApi.injectKeyEvent(KeyEvent.KEYCODE_POWER)
             }
         }

@@ -39,9 +39,11 @@ internal fun attachedIslandShape(
         val bodyDepth = if (horizontal) size.height else size.width
         val extension = extensionPx * attachment
         val depth = bodyDepth + extension
-        val radius = radiusPx.coerceIn(0f, minOf(span / 2f, bodyDepth / 2f))
+        val radiusLimit = islandBodyCornerLimit(span, bodyDepth, teardrop = false)
+        val attachedRadiusLimit = islandBodyCornerLimit(span, bodyDepth, teardrop)
+        val radius = radiusPx.coerceIn(0f, lerp(radiusLimit, attachedRadiusLimit, attachment))
         val capDepth = minOf(bodyDepth, compactDepthPx ?: bodyDepth)
-        val capRadius = compactRadiusPx.coerceIn(0f, minOf(span / 2f, capDepth / 2f))
+        val capRadius = compactRadiusPx.coerceIn(0f, islandBodyCornerLimit(span, capDepth, teardrop))
         val shoulder = if (teardrop) maxOf(capRadius, capDepth * 0.55f) else capRadius * 0.65f
         val startShoulder = minOf(shoulder, shoulderLimitPx)
         val endShoulder = minOf(shoulder, endShoulderLimitPx)

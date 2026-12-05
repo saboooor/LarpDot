@@ -23,10 +23,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.media.MediaPlaybackState
+import ca.saboor.larpdot.ui.overlay.formatTime
+import ca.saboor.larpdot.ui.overlay.forMusicElement
+import ca.saboor.larpdot.ui.overlay.musicArtworkColors
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -50,28 +56,35 @@ internal fun VisualizerSettingsContent(
     previewSource: OverlayPreferences.PreviewAudioSource,
     extractionState: ExtractionState,
     isPreviewPlaying: Boolean,
-    previewPositionMs: Long,
-    previewDurationMs: Long,
     currentBpm: Float?,
     isBpmResolved: Boolean,
     isBpmDetecting: Boolean,
     detectedBpmTrack: String?,
-    detectedSource: String?,
     isLiveCapturing: Boolean,
-    liveAmplitudes: FloatArray?,
     liveErrorMessage: String?,
     mediaProjectionManager: MediaProjectionManager?,
     screenCaptureLauncher: ActivityResultLauncher<Intent>,
     onRequestAudioPreviewWarning: () -> Unit,
 ) {
+    val colorMode by OverlayPreferences.visualizerColorModeFlow.collectAsState()
     val requestLiveAudioCapture: () -> Unit = {
         mediaProjectionManager?.createScreenCaptureIntent()?.let(screenCaptureLauncher::launch)
+    }
+    val selectDeviceAudio: () -> Unit = {
+        if (!isLiveCapturing) {
+            requestLiveAudioCapture()
+        } else {
+            OverlayPreferences.setVisualizerMode(context, OverlayPreferences.VisualizerMode.DEVICE_AUDIO)
+            PreviewAudioPlayer.stop()
+        }
     }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        MusicColorOptions("Visualizer color", colorMode) { OverlayPreferences.setVisualizerColorMode(context, it) }
+
         LarpSliderRow(
             title = "Waveform Bands",
             valueLabel = if (waveformBandCount == 0) "Off" else "$waveformBandCount",
@@ -105,6 +118,12 @@ internal fun VisualizerSettingsContent(
             options = OverlayPreferences.VisualizerMode.entries.map { mode ->
                 LarpButtonOption(
                     checked = visualizerMode == mode,
+                    icon = when (mode) {
+                        OverlayPreferences.VisualizerMode.SIMULATED -> LarpIcons.GraphicEq
+                        OverlayPreferences.VisualizerMode.BPM -> LarpIcons.Vibration
+                        OverlayPreferences.VisualizerMode.DEVICE_AUDIO -> LarpIcons.VolumeUp
+                        OverlayPreferences.VisualizerMode.AUDIO_PREVIEW -> LarpIcons.MusicNote
+                    },
                     label = when (mode) {
                         OverlayPreferences.VisualizerMode.SIMULATED -> "Simulated"
                         OverlayPreferences.VisualizerMode.BPM -> "BPM"
@@ -116,14 +135,7 @@ internal fun VisualizerSettingsContent(
                             OverlayPreferences.VisualizerMode.AUDIO_PREVIEW -> {
                                 if (visualizerMode != mode) onRequestAudioPreviewWarning()
                             }
-                            OverlayPreferences.VisualizerMode.DEVICE_AUDIO -> {
-                                if (!isLiveCapturing) {
-                                    requestLiveAudioCapture()
-                                } else {
-                                    OverlayPreferences.setVisualizerMode(context, mode)
-                                    PreviewAudioPlayer.stop()
-                                }
-                            }
+                            OverlayPreferences.VisualizerMode.DEVICE_AUDIO -> selectDeviceAudio()
                             else -> {
                                 OverlayPreferences.setVisualizerMode(context, mode)
                                 PreviewAudioPlayer.stop()
@@ -145,7 +157,6 @@ internal fun VisualizerSettingsContent(
                 isBpmResolved = isBpmResolved,
                 isBpmDetecting = isBpmDetecting,
                 detectedBpmTrack = detectedBpmTrack,
-                detectedSource = detectedSource,
             )
         }
 
@@ -157,9 +168,9 @@ internal fun VisualizerSettingsContent(
             DeviceAudioCaptureCard(
                 context = context,
                 isLiveCapturing = isLiveCapturing,
-                liveAmplitudes = liveAmplitudes,
                 liveErrorMessage = liveErrorMessage,
                 waveformBandCount = waveformBandCount,
+                colorMode = colorMode,
                 onStartCapture = requestLiveAudioCapture,
             )
         }
@@ -174,10 +185,7 @@ internal fun VisualizerSettingsContent(
                 previewSource = previewSource,
                 extractionState = extractionState,
                 isPreviewPlaying = isPreviewPlaying,
-                previewPositionMs = previewPositionMs,
-                previewDurationMs = previewDurationMs,
-                isLiveCapturing = isLiveCapturing,
-                onRequestLiveCapture = requestLiveAudioCapture,
+                onSelectDeviceAudio = selectDeviceAudio,
             )
         }
     }
@@ -189,9 +197,7 @@ private fun VisualizerModeInfoCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp)),
+        modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(12.dp),
     ) {
@@ -209,7 +215,6 @@ private fun BpmVisualizerStatusCard(
     isBpmResolved: Boolean,
     isBpmDetecting: Boolean,
     detectedBpmTrack: String?,
-    @Suppress("UNUSED_PARAMETER") detectedSource: String?,
 ) {
     VisualizerModeInfoCard(verticalSpacing = 8.dp) {
         Row(
@@ -252,9 +257,9 @@ private fun BpmVisualizerStatusCard(
 private fun DeviceAudioCaptureCard(
     context: Context,
     isLiveCapturing: Boolean,
-    liveAmplitudes: FloatArray?,
     liveErrorMessage: String?,
     waveformBandCount: Int,
+    colorMode: OverlayPreferences.MusicColorMode,
     onStartCapture: () -> Unit,
 ) {
     VisualizerModeInfoCard(verticalSpacing = 10.dp) {
@@ -281,10 +286,13 @@ private fun DeviceAudioCaptureCard(
                 )
             }
             if (isLiveCapturing) {
+                val media by MediaPlaybackState.currentTrack.collectAsState()
+                val colors = musicArtworkColors(media).forMusicElement(colorMode)
                 LiveTrackVisualizer(
-                    amplitudes = liveAmplitudes,
+                    amplitudesProvider = { LiveAudioVisualizer.liveAmplitudes.value },
                     isPlaying = true,
-                    accentColor = MaterialTheme.colorScheme.primary,
+                    accentColor = colors.primary,
+                    secondaryColor = colors.secondary,
                     modifier = Modifier.size(width = 44.dp, height = 24.dp),
                     barCount = waveformBandCount,
                 )
@@ -321,10 +329,7 @@ private fun AudioPreviewStatusCard(
     previewSource: OverlayPreferences.PreviewAudioSource,
     extractionState: ExtractionState,
     isPreviewPlaying: Boolean,
-    previewPositionMs: Long,
-    previewDurationMs: Long,
-    isLiveCapturing: Boolean,
-    onRequestLiveCapture: () -> Unit,
+    onSelectDeviceAudio: () -> Unit,
 ) {
     VisualizerModeInfoCard(verticalSpacing = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -340,12 +345,7 @@ private fun AudioPreviewStatusCard(
                         label = source.title,
                         onCheckedChange = {
                             if (source == OverlayPreferences.PreviewAudioSource.DEVICE) {
-                                if (!isLiveCapturing) {
-                                    onRequestLiveCapture()
-                                } else {
-                                    OverlayPreferences.setVisualizerMode(context, OverlayPreferences.VisualizerMode.DEVICE_AUDIO)
-                                    PreviewAudioPlayer.stop()
-                                }
+                                onSelectDeviceAudio()
                             } else {
                                 OverlayPreferences.setPreviewAudioSource(context, source)
                                 PreviewAudioPlayer.stop()
@@ -427,55 +427,10 @@ private fun AudioPreviewStatusCard(
                 val audioSource = extractionState.audioFilePath ?: extractionState.previewUrl
                 if (audioSource != null) {
                     LarpDivider()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = { PreviewAudioPlayer.togglePlayback(context, audioSource) },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (isPreviewPlaying) LarpIcons.Pause else LarpIcons.PlayArrow,
-                                    contentDescription = if (isPreviewPlaying) "Pause Preview" else "Play Preview",
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = "Audio Preview",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Text(
-                                    text = "${formatPreviewTime(previewPositionMs)} / ${formatPreviewTime(previewDurationMs)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = LarpIcons.VolumeUp,
-                            contentDescription = null,
-                            tint = if (isPreviewPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    LinearProgressIndicator(
-                        progress = {
-                            if (previewDurationMs > 0) (previewPositionMs.toFloat() / previewDurationMs).coerceIn(0f, 1f) else 0f
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                    AudioPreviewPlaybackBar(
+                        context = context,
+                        audioSource = audioSource,
+                        isPreviewPlaying = isPreviewPlaying,
                     )
                 }
             }
@@ -507,9 +462,62 @@ private fun AudioPreviewStatusCard(
     }
 }
 
-private fun formatPreviewTime(ms: Long): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0)
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return String.format(java.util.Locale.US, "%d:%02d", minutes, seconds)
+@Composable
+private fun AudioPreviewPlaybackBar(
+    context: Context,
+    audioSource: String,
+    isPreviewPlaying: Boolean,
+) {
+    val previewPositionMs by PreviewAudioPlayer.currentPositionMs.collectAsState()
+    val previewDurationMs by PreviewAudioPlayer.durationMs.collectAsState()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+        ) {
+            FilledTonalIconButton(
+                onClick = { PreviewAudioPlayer.togglePlayback(context, audioSource) },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = if (isPreviewPlaying) LarpIcons.Pause else LarpIcons.PlayArrow,
+                    contentDescription = if (isPreviewPlaying) "Pause Preview" else "Play Preview",
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column {
+                Text(
+                    text = "Audio Preview",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "${formatTime(previewPositionMs)} / ${formatTime(previewDurationMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Icon(
+            imageVector = LarpIcons.VolumeUp,
+            contentDescription = null,
+            tint = if (isPreviewPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.size(20.dp),
+        )
+    }
+
+    LinearProgressIndicator(
+        progress = {
+            if (previewDurationMs > 0) (previewPositionMs.toFloat() / previewDurationMs).coerceIn(0f, 1f) else 0f
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(2.dp)),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+    )
 }

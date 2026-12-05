@@ -15,7 +15,9 @@ import android.util.SizeF
 import android.view.MotionEvent
 import android.widget.RemoteViews
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
 import ca.saboor.larpdot.ui.WidgetColorKeyRenderer
+import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 internal object CustomIslandWidgets {
@@ -27,9 +29,27 @@ internal object CustomIslandWidgets {
     private lateinit var host: IslandWidgetHost
     private var manager: AppWidgetManager? = null
     private var activeViews = 0
+    private var bindLauncherOwner: WeakReference<Activity>? = null
+    private var bindLauncher: ActivityResultLauncher<Intent>? = null
     private val mountedViews = mutableMapOf<Int, MutableList<CustomIslandWidgetView>>()
 
+    fun registerBindLauncher(activity: Activity, launcher: ActivityResultLauncher<Intent>) {
+        bindLauncherOwner = WeakReference(activity)
+        bindLauncher = launcher
+    }
+
+    fun unregisterBindLauncher(activity: Activity) {
+        if (bindLauncherOwner?.get() === activity) {
+            bindLauncherOwner = null
+            bindLauncher = null
+        }
+    }
+    private val widgetInfoCache = java.util.concurrent.ConcurrentHashMap<Int, AppWidgetProviderInfo>()
+    private val missingWidgetIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
     fun initialize(context: Context, settingsLoaded: Boolean) {
+        widgetInfoCache.clear()
+        missingWidgetIds.clear()
         manager = AppWidgetManager.getInstance(context.applicationContext)
         host = IslandWidgetHost(context.applicationContext)
         if (!settingsLoaded) return
@@ -47,21 +67,34 @@ internal object CustomIslandWidgets {
         manager?.getInstalledProvidersForProfile(Process.myUserHandle()).orEmpty()
     }.getOrDefault(emptyList())
 
-    fun info(widgetId: Int): AppWidgetProviderInfo? =
-        runCatching { manager?.getAppWidgetInfo(widgetId) }.getOrNull()
+    fun info(widgetId: Int): AppWidgetProviderInfo? {
+        widgetInfoCache[widgetId]?.let { return it }
+        if (widgetId in missingWidgetIds) return null
+        val loaded = runCatching { manager?.getAppWidgetInfo(widgetId) }.getOrNull()
+        if (loaded != null) {
+            widgetInfoCache[widgetId] = loaded
+        } else if (manager != null) {
+            missingWidgetIds.add(widgetId)
+        }
+        return loaded
+    }
+
+    private fun invalidateInfo(widgetId: Int) {
+        widgetInfoCache.remove(widgetId)
+        missingWidgetIds.remove(widgetId)
+    }
 
     fun widgetLabels(context: Context, widgetId: Int): CustomIslandWidgetLabels? {
         val provider = info(widgetId) ?: return null
         val packages = context.packageManager
         val packageName = provider.provider.packageName
-        val appName = runCatching {
-            packages.getApplicationLabel(packages.getApplicationInfo(packageName, 0)).toString()
-        }.getOrNull()?.takeIf { it.isNotBlank() }
+        val appName = ca.saboor.larpdot.notification.NotificationActivityState
+            .getOrLoadAppLabel(context, packageName)
+            .takeIf { it.isNotBlank() }
         val label = provider.loadLabel(packages)?.takeIf { it.isNotBlank() } ?: appName ?: "Widget"
         return CustomIslandWidgetLabels(label = label, appName = appName)
     }
 
-    @Suppress("DEPRECATION")
     fun bind(activity: Activity, islandId: String, position: CustomIslandPosition, provider: AppWidgetProviderInfo) {
         val manager = manager ?: return showSetupError(activity)
         val settings = CustomIslandStore.settings.value
@@ -78,6 +111,7 @@ internal object CustomIslandWidgets {
             delete(previousPending?.widgetId)
             val options = sizeOptions(slot.width, slot.height)
             if (manager.bindAppWidgetIdIfAllowed(widgetId, provider.profile, provider.provider, options)) {
+                invalidateInfo(widgetId)
                 configureOrSave(activity, pending)
             } else {
                 val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
@@ -85,7 +119,13 @@ internal object CustomIslandWidgets {
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, provider.profile)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
-                activity.startActivityForResult(intent, widgetRequestCode(REQUEST_BIND, widgetId))
+                val launcher = bindLauncher?.takeIf { bindLauncherOwner?.get() === activity }
+                if (launcher != null) {
+                    launcher.launch(intent)
+                } else {
+                    cancel(pending)
+                    showSetupError(activity)
+                }
             }
         } catch (exception: Exception) {
             Log.w("CustomIslands", "Could not bind widget", exception)
@@ -94,6 +134,18 @@ internal object CustomIslandWidgets {
             else delete(newId)
             showSetupError(activity)
         }
+    }
+
+    fun onBindResult(activity: Activity, resultCode: Int, data: Intent?) {
+        val pending = CustomIslandStore.settings.value.pending ?: return
+        val returnedId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pending.widgetId) ?: pending.widgetId
+        if (returnedId > 0 && returnedId != pending.widgetId) return
+        if (resultCode != Activity.RESULT_OK) {
+            cancel(pending)
+            return
+        }
+        invalidateInfo(pending.widgetId)
+        configureOrSave(activity, pending)
     }
 
     fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?): Boolean {
@@ -108,6 +160,7 @@ internal object CustomIslandWidgets {
             cancel(pending)
             return true
         }
+        invalidateInfo(pending.widgetId)
         if (request == REQUEST_BIND) configureOrSave(activity, pending)
         else saveWidget(activity, pending)
         return true
@@ -173,6 +226,7 @@ internal object CustomIslandWidgets {
 
     fun delete(widgetId: Int?) {
         if (widgetId != null) {
+            invalidateInfo(widgetId)
             runCatching { host.deleteAppWidgetId(widgetId) }
                 .onFailure { Log.w("CustomIslands", "Could not release widget", it) }
         }

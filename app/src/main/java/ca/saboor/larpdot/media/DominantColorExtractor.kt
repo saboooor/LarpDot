@@ -23,20 +23,20 @@ object DominantColorExtractor {
 
     fun extractArtworkColors(bitmap: Bitmap): ArtworkColors {
         val size = 48
-        val scaled = if (bitmap.width != size || bitmap.height != size) {
-            runCatching { bitmap.scale(size, size) }.getOrDefault(bitmap)
+        val readable = if (bitmap.config == Bitmap.Config.HARDWARE) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return defaultColors
         } else bitmap
-        val readable = if (scaled.config == Bitmap.Config.HARDWARE) {
-            scaled.copy(Bitmap.Config.ARGB_8888, false) ?: return defaultColors
-        } else scaled
+        val scaled = if (readable.width != size || readable.height != size) {
+            runCatching { readable.scale(size, size) }.getOrDefault(readable)
+        } else readable
 
-        val pixels = IntArray(readable.width * readable.height)
-        readable.getPixels(pixels, 0, readable.width, 0, 0, readable.width, readable.height)
-        if (readable !== scaled && readable !== bitmap && !readable.isRecycled) {
-            readable.recycle()
-        }
-        if (scaled !== bitmap && !scaled.isRecycled) {
+        val pixels = IntArray(scaled.width * scaled.height)
+        scaled.getPixels(pixels, 0, scaled.width, 0, 0, scaled.width, scaled.height)
+        if (scaled !== readable && scaled !== bitmap && !scaled.isRecycled) {
             scaled.recycle()
+        }
+        if (readable !== bitmap && !readable.isRecycled) {
+            readable.recycle()
         }
         return artworkColorsFromPixels(pixels)
     }
@@ -53,14 +53,30 @@ object DominantColorExtractor {
 
     private data class ColorCandidate(val color: Int, val count: Int)
 
-    private fun extractColorsFromPixels(pixels: IntArray): List<Color> {
-        if (pixels.isEmpty()) return emptyList()
-
-        // 15-bit color quantization: 5 bits per channel (32 x 32 x 32 = 32,768 bins)
+    private class QuantizationScratch {
         val histogram = IntArray(32768)
         val sumR = IntArray(32768)
         val sumG = IntArray(32768)
         val sumB = IntArray(32768)
+        var touchedBins = IntArray(2304)
+        val hsv = FloatArray(3)
+    }
+
+    private val scratchLocal = object : ThreadLocal<QuantizationScratch>() {
+        override fun initialValue(): QuantizationScratch = QuantizationScratch()
+    }
+
+    private fun extractColorsFromPixels(pixels: IntArray): List<Color> {
+        if (pixels.isEmpty()) return emptyList()
+
+        // 15-bit color quantization: 5 bits per channel (32 x 32 x 32 = 32,768 bins)
+        val scratch = scratchLocal.get()!!
+        val histogram = scratch.histogram
+        val sumR = scratch.sumR
+        val sumG = scratch.sumG
+        val sumB = scratch.sumB
+        var touchedBins = scratch.touchedBins
+        var touchedCount = 0
 
         var validPixels = 0
         for (pixel in pixels) {
@@ -72,6 +88,13 @@ object DominantColorExtractor {
             val b = pixel and 0xFF
 
             val bin = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
+            if (histogram[bin] == 0) {
+                if (touchedCount == touchedBins.size) {
+                    touchedBins = touchedBins.copyOf(touchedBins.size * 2)
+                    scratch.touchedBins = touchedBins
+                }
+                touchedBins[touchedCount++] = bin
+            }
             histogram[bin]++
             sumR[bin] += r
             sumG[bin] += g
@@ -81,16 +104,22 @@ object DominantColorExtractor {
 
         if (validPixels == 0) return emptyList()
 
-        // Score each bin by frequency × saturation × brightness — this down-weights dark
+        // Score each touched bin by frequency × saturation × brightness — this down-weights dark
         // backgrounds and washed-out areas so the winning color is genuinely chromatic.
-        val candidates = ArrayList<ColorCandidate>()
-        val hsv = FloatArray(3)
-        for (bin in 0 until 32768) {
+        val candidates = ArrayList<ColorCandidate>(touchedCount)
+        val hsv = scratch.hsv
+        for (i in 0 until touchedCount) {
+            val bin = touchedBins[i]
             val count = histogram[bin]
-            if (count == 0) continue
             val r = sumR[bin] / count
             val g = sumG[bin] / count
             val b = sumB[bin] / count
+            // Clear touched slot immediately so scratch buffers stay zeroed for the next call
+            histogram[bin] = 0
+            sumR[bin] = 0
+            sumG[bin] = 0
+            sumB[bin] = 0
+
             val c = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
 
             // Compute HSV saturation and value for weighting
@@ -108,7 +137,7 @@ object DominantColorExtractor {
         candidates.sortByDescending { it.count }
 
         // Filter for perceptual color diversity — higher threshold keeps palette tighter
-        val distinctColors = ArrayList<Int>()
+        val distinctColors = ArrayList<Int>(6)
         val minDistanceSq = 3200 // ~57 distance in weighted RGB space
 
         for (cand in candidates) {
@@ -142,7 +171,7 @@ object DominantColorExtractor {
             distinctColors.add(candidates.first().color)
         }
 
-        return distinctColors.map { Color(ensureColorVisible(it)) }
+        return distinctColors.map { Color(ensureColorVisible(it, hsv)) }
     }
 
 
@@ -155,7 +184,9 @@ object DominantColorExtractor {
      * - Fully chromatic: keep V clamped to 0.55–0.90 and S clamped to 0.45–0.72
      *   (0.72 max saturation avoids neon while still being clearly coloured)
      */
-    fun ensureColorVisible(color: Int): Int {
+    fun ensureColorVisible(color: Int): Int = ensureColorVisible(color, scratchLocal.get()!!.hsv)
+
+    private fun ensureColorVisible(color: Int, hsv: FloatArray): Int {
         val r = (color ushr 16) and 0xFF
         val g = (color ushr 8) and 0xFF
         val b = color and 0xFF
@@ -163,7 +194,6 @@ object DominantColorExtractor {
 
         if (maxChannel == 0) return (0xFF shl 24) or (220 shl 16) or (220 shl 8) or 220
 
-        val hsv = FloatArray(3)
         colorToHsv(color, hsv)
         val h = hsv[0]
         val s = hsv[1]
@@ -204,13 +234,16 @@ object DominantColorExtractor {
         val c = v * s
         val x = c * (1 - abs((h / 60f) % 2 - 1))
         val m = v - c
-        val (r, g, b) = when (((h / 60f).toInt()) % 6) {
-            0 -> Triple(c, x, 0f)
-            1 -> Triple(x, c, 0f)
-            2 -> Triple(0f, c, x)
-            3 -> Triple(0f, x, c)
-            4 -> Triple(x, 0f, c)
-            else -> Triple(c, 0f, x)
+        val r: Float
+        val g: Float
+        val b: Float
+        when (((h / 60f).toInt()) % 6) {
+            0 -> { r = c; g = x; b = 0f }
+            1 -> { r = x; g = c; b = 0f }
+            2 -> { r = 0f; g = c; b = x }
+            3 -> { r = 0f; g = x; b = c }
+            4 -> { r = x; g = 0f; b = c }
+            else -> { r = c; g = 0f; b = x }
         }
         return (0xFF shl 24) or
             (((r + m) * 255f).toInt().coerceIn(0, 255) shl 16) or

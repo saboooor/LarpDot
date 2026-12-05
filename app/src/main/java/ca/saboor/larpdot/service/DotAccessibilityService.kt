@@ -14,11 +14,13 @@ import android.provider.Settings
 import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.accessibility.AccessibilityManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,19 +47,39 @@ class DotAccessibilityService : AccessibilityService() {
     private var shadeRecheckJob: Job? = null
     private var pendingFullscreenPackage: String? = null
     private var lastFullscreenCheckMs: Long = 0L
+    private var lastShadeCheckMs: Long = 0L
+    private val shadeRect = android.graphics.Rect()
+    private val windowManager: WindowManager? by lazy(LazyThreadSafetyMode.NONE) {
+        getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         ForegroundAppTracker.updateFromAccessibility(event)
+        val nowMs = SystemClock.elapsedRealtime()
+        var cachedWindows: List<AccessibilityWindowInfo>? = null
+        var windowsQueried = false
+        fun activeWindows(): List<AccessibilityWindowInfo>? {
+            if (!windowsQueried) {
+                windowsQueried = true
+                cachedWindows = runCatching { windows }.getOrNull()
+            }
+            return cachedWindows
+        }
+
         if (OverlayPreferences.hideInFullscreenFlow.value) {
-            scheduleFullscreenCheck(event.packageName?.toString())
+            scheduleFullscreenCheck(event.packageName?.toString(), nowMs, ::activeWindows)
         }
         if (OverlayPreferences.rightSwipeFullShadeEnabledFlow.value) {
-            updateNotificationShadeState()
+            if (nowMs - lastShadeCheckMs >= SHADE_CHECK_MIN_INTERVAL_MS) {
+                updateNotificationShadeState(nowMs, activeWindows())
+            } else {
+                scheduleNotificationShadeRecheck(SHADE_CHECK_MIN_INTERVAL_MS - (nowMs - lastShadeCheckMs))
+            }
             if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                 event.packageName?.toString() == "com.android.systemui"
             ) {
-                scheduleNotificationShadeRecheck()
+                scheduleNotificationShadeRecheck(SHADE_RECHECK_MS)
             }
         } else {
             shadeRecheckJob?.cancel()
@@ -71,10 +93,10 @@ class DotAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun scheduleNotificationShadeRecheck() {
+    private fun scheduleNotificationShadeRecheck(delayMs: Long = SHADE_RECHECK_MS) {
         shadeRecheckJob?.cancel()
         shadeRecheckJob = serviceScope.launch {
-            delay(SHADE_RECHECK_MS)
+            delay(delayMs)
             shadeRecheckJob = null
             if (OverlayPreferences.rightSwipeFullShadeEnabledFlow.value) {
                 updateNotificationShadeState()
@@ -82,28 +104,27 @@ class DotAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun updateNotificationShadeState() {
-        val activeWindows = runCatching { windows }.getOrNull() ?: return
-        val (screenW, screenH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.currentWindowMetrics?.bounds
-            if (bounds != null) bounds.width() to bounds.height()
-            else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
-        } else {
-            resources.displayMetrics.let { it.widthPixels to it.heightPixels }
-        }
-        val rect = android.graphics.Rect()
+    private fun updateNotificationShadeState(
+        nowMs: Long = SystemClock.elapsedRealtime(),
+        preloadedWindows: List<AccessibilityWindowInfo>? = null,
+    ) {
+        lastShadeCheckMs = nowMs
+        val activeWindows = preloadedWindows ?: runCatching { windows }.getOrNull() ?: return
+        val (screenW, screenH) = FullscreenStateTracker.screenDimensions(this)
         val shadeOpen = activeWindows.any { win ->
+            // Guard on cheap window type before doing cross-process AccessibilityNodeInfo IPC.
+            if (win.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
             val pkg = runCatching { win.root?.packageName?.toString() }.getOrNull()
             val title = runCatching { win.title?.toString() }.getOrNull()
-            win.getBoundsInScreen(rect)
+            win.getBoundsInScreen(shadeRect)
             isNotificationShadeWindow(
                 type = win.type,
                 packageName = pkg,
                 title = title,
-                left = rect.left,
-                top = rect.top,
-                right = rect.right,
-                bottom = rect.bottom,
+                left = shadeRect.left,
+                top = shadeRect.top,
+                right = shadeRect.right,
+                bottom = shadeRect.bottom,
                 screenWidth = screenW,
                 screenHeight = screenH,
             )
@@ -111,14 +132,17 @@ class DotAccessibilityService : AccessibilityService() {
         _isNotificationShadeOpen.value = shadeOpen
     }
 
-    private fun scheduleFullscreenCheck(foregroundPackage: String?) {
+    private fun scheduleFullscreenCheck(
+        foregroundPackage: String?,
+        nowMs: Long = SystemClock.elapsedRealtime(),
+        windowsProvider: (() -> List<AccessibilityWindowInfo>?)? = null,
+    ) {
         pendingFullscreenPackage = foregroundPackage
-        val nowMs = SystemClock.elapsedRealtime()
         val delayMs = fullscreenCheckDelayMs(nowMs = nowMs, lastRunMs = lastFullscreenCheckMs)
         if (delayMs == 0L) {
             fullscreenCheckJob?.cancel()
             fullscreenCheckJob = null
-            runFullscreenCheck(nowMs)
+            runFullscreenCheck(nowMs, windowsProvider?.invoke())
             return
         }
         if (fullscreenCheckJob?.isActive == true) return
@@ -131,9 +155,12 @@ class DotAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun runFullscreenCheck(nowMs: Long) {
+    private fun runFullscreenCheck(
+        nowMs: Long,
+        preloadedWindows: List<AccessibilityWindowInfo>? = null,
+    ) {
         lastFullscreenCheckMs = nowMs
-        val isFullscreen = detectFullscreen() ?: return
+        val isFullscreen = detectFullscreen(preloadedWindows) ?: return
         if (!isFullscreen) {
             fullscreenConfirmationJob?.cancel()
             fullscreenConfirmationJob = null
@@ -152,10 +179,10 @@ class DotAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun detectFullscreen(): Boolean? =
+    private fun detectFullscreen(preloadedWindows: List<AccessibilityWindowInfo>? = null): Boolean? =
         FullscreenStateTracker.detectFullscreen(
             context = this,
-            windows = runCatching { windows }.getOrNull(),
+            windows = preloadedWindows ?: runCatching { windows }.getOrNull(),
             foregroundPackage = pendingFullscreenPackage,
         )
 
@@ -256,7 +283,7 @@ class DotAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onUnbind(intent: Intent?): Boolean {
+    private fun cleanup() {
         fullscreenCheckJob?.cancel()
         fullscreenCheckJob = null
         fullscreenConfirmationJob?.cancel()
@@ -276,34 +303,22 @@ class DotAccessibilityService : AccessibilityService() {
         breadcrumbController = null
         overlayController?.destroy()
         overlayController = null
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        cleanup()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        fullscreenCheckJob?.cancel()
-        fullscreenCheckJob = null
-        fullscreenConfirmationJob?.cancel()
-        fullscreenConfirmationJob = null
-        shadeRecheckJob?.cancel()
-        shadeRecheckJob = null
-        if (instance == this) instance = null
-        _isServiceConnected.value = false
-        _isNotificationShadeOpen.value = false
-        IslandBackdropLuminanceTracker.reset()
-        flashlightBroadcast.unregister(this)
-        serviceJob.cancel()
-        quickShadeSwipeController?.destroy()
-        quickShadeSwipeController = null
-        breadcrumbController?.destroy()
-        breadcrumbController = null
-        overlayController?.destroy()
-        overlayController = null
+        cleanup()
         super.onDestroy()
     }
 
     companion object {
         internal const val FULLSCREEN_CHECK_MIN_INTERVAL_MS = 120L
         private const val FULLSCREEN_CONFIRMATION_MS = 300L
+        private const val SHADE_CHECK_MIN_INTERVAL_MS = 60L
         private const val SHADE_RECHECK_MS = 250L
 
         internal fun isNotificationShadeWindow(
@@ -354,21 +369,16 @@ class DotAccessibilityService : AccessibilityService() {
         private val _isNotificationShadeOpen = MutableStateFlow(false)
         val isNotificationShadeOpenFlow: StateFlow<Boolean> = _isNotificationShadeOpen.asStateFlow()
 
-        /**
-         * Triggers opening the Android Notification Shade using Accessibility action,
-         * or fallback via StatusBarManager reflection.
-         */
-        fun openNotificationShade(context: Context): Boolean {
+        private fun expandStatusBarPanel(context: Context, globalAction: Int, reflectionMethod: String): Boolean {
             val service = instance
-            if (service != null && service.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)) {
+            if (service != null && service.performGlobalAction(globalAction)) {
                 return true
             }
             return try {
                 @android.annotation.SuppressLint("WrongConstant")
                 val statusBarService = context.getSystemService("statusbar")
                 val statusBarManager = Class.forName("android.app.StatusBarManager")
-                val expandMethod = statusBarManager.getMethod("expandNotificationsPanel")
-                expandMethod.invoke(statusBarService)
+                statusBarManager.getMethod(reflectionMethod).invoke(statusBarService)
                 true
             } catch (_: Exception) {
                 false
@@ -376,24 +386,17 @@ class DotAccessibilityService : AccessibilityService() {
         }
 
         /**
+         * Triggers opening the Android Notification Shade using Accessibility action,
+         * or fallback via StatusBarManager reflection.
+         */
+        fun openNotificationShade(context: Context): Boolean =
+            expandStatusBarPanel(context, GLOBAL_ACTION_NOTIFICATIONS, "expandNotificationsPanel")
+
+        /**
          * Opens the full Quick Settings / expanded notification shade in a single action.
          */
-        fun openQuickSettings(context: Context): Boolean {
-            val service = instance
-            if (service != null && service.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)) {
-                return true
-            }
-            return try {
-                @android.annotation.SuppressLint("WrongConstant")
-                val statusBarService = context.getSystemService("statusbar")
-                val statusBarManager = Class.forName("android.app.StatusBarManager")
-                val expandMethod = statusBarManager.getMethod("expandSettingsPanel")
-                expandMethod.invoke(statusBarService)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
+        fun openQuickSettings(context: Context): Boolean =
+            expandStatusBarPanel(context, GLOBAL_ACTION_QUICK_SETTINGS, "expandSettingsPanel")
 
         fun dismissNotificationShade(): Boolean {
             val service = instance ?: return false
@@ -439,7 +442,7 @@ class DotAccessibilityService : AccessibilityService() {
             runCatching {
                 service.takeScreenshot(
                     Display.DEFAULT_DISPLAY,
-                    service.mainExecutor,
+                    Dispatchers.Default.asExecutor(),
                     object : TakeScreenshotCallback {
                         override fun onSuccess(screenshot: ScreenshotResult) {
                             val buffer = screenshot.hardwareBuffer
@@ -453,11 +456,11 @@ class DotAccessibilityService : AccessibilityService() {
                             } finally {
                                 buffer.close()
                             }
-                            onResult(bitmap)
+                            service.mainExecutor.execute { onResult(bitmap) }
                         }
 
                         override fun onFailure(errorCode: Int) {
-                            onResult(null)
+                            service.mainExecutor.execute { onResult(null) }
                         }
                     },
                 )
@@ -478,7 +481,7 @@ class DotAccessibilityService : AccessibilityService() {
         }
 
         fun isAccessibilityEnabled(context: Context): Boolean {
-            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return false
+            if (context.getSystemService(Context.ACCESSIBILITY_SERVICE) !is AccessibilityManager) return false
             val enabledServices = Settings.Secure.getString(
                 context.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES

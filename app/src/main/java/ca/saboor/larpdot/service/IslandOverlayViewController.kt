@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.Canvas
@@ -53,13 +54,19 @@ import ca.saboor.larpdot.ui.overlay.islandTouchRegion
 import ca.saboor.larpdot.ui.overlay.shouldCommitSwipeDownPull
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.IslandSurfaceOverlay
+import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.notification.NotificationActivityState
+import ca.saboor.larpdot.ui.overlay.IslandLaunchOverlayController
+import ca.saboor.larpdot.ui.overlay.IslandLaunchRequest
+import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
 import ca.saboor.larpdot.ui.overlay.IslandSlot
 import ca.saboor.larpdot.ui.overlay.builtInIslandSlots
 import ca.saboor.larpdot.ui.overlay.IslandStack
+import ca.saboor.larpdot.ui.overlay.resolveIslandSlotActivity
+import ca.saboor.larpdot.ui.overlay.shouldTriggerRightShadeSwipe
 import ca.saboor.larpdot.ui.theme.LarpDotTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -207,15 +214,29 @@ class IslandOverlayViewController(
         val stack: IslandStack<IslandSlot>,
     )
 
+    private fun pruneDismissedActivities(
+        primaryActivity: NotificationActivityInfo?,
+        shortTerms: List<NotificationActivityInfo>,
+        eligibleActivities: List<NotificationActivityInfo>,
+    ) {
+        val activeKeys = buildSet {
+            primaryActivity?.key?.let(::add)
+            shortTerms.forEach { add(it.key) }
+            eligibleActivities.forEach { add(it.key) }
+        }
+        dismissalTracker.pruneActivities(activeKeys)
+    }
+
     private fun resolveVisibleSnapshot(
         track: MediaTrackInfo,
         musicEnabled: Boolean,
+        showMusic: Boolean = OverlayPreferences.showMusicIslandFlow.value,
         hideMedia: Boolean,
         flashlightOn: Boolean,
         showFlashlight: Boolean,
         primaryActivity: NotificationActivityInfo?,
         shortTerms: List<NotificationActivityInfo>,
-        priorityOrder: List<ca.saboor.larpdot.ui.overlay.IslandPriorityItem>,
+        priorityOrder: List<IslandPriorityItem>,
         customIslands: List<CustomIsland>,
         eligibleActivities: List<NotificationActivityInfo> = NotificationActivityState.eligibleActivities.value,
         customNotifications: Collection<CustomNotification> = CustomIslandNotifications.active.value.values,
@@ -223,13 +244,11 @@ class IslandOverlayViewController(
         lockScreenPolicy: LockScreenNotificationPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value,
         foregroundPackage: String? = ForegroundAppTracker.foregroundPackage.value,
         hideInRelatedApp: Boolean = OverlayPreferences.hideInRelatedAppFlow.value,
+        pruneDismissals: Boolean = true,
     ): VisibleOverlaySnapshot {
-        val activeKeys = buildSet {
-            primaryActivity?.key?.let(::add)
-            shortTerms.forEach { add(it.key) }
-            eligibleActivities.forEach { add(it.key) }
+        if (pruneDismissals) {
+            pruneDismissedActivities(primaryActivity, shortTerms, eligibleActivities)
         }
-        dismissalTracker.pruneActivities(activeKeys)
         val isMusicAllowed = !dismissalTracker.isMediaDismissed(mediaDismissToken(track))
         val isFlashlightVisible = flashlightOn && showFlashlight &&
             !dismissalTracker.isFlashlightDismissed(flashlightOn, FlashlightController.lastFlashlightOnTime)
@@ -259,7 +278,7 @@ class IslandOverlayViewController(
             lockScreenPolicy = lockScreenPolicy,
         )
         val stack = builtInIslandSlots(
-            music = musicEnabled && track.hasMedia && !hideMedia && isMusicAllowed,
+            music = musicEnabled && showMusic && track.hasMedia && !hideMedia && isMusicAllowed,
             flashlight = isFlashlightVisible,
             activity = currentActivity,
             shortTerms = visibleShortTerms,
@@ -267,6 +286,9 @@ class IslandOverlayViewController(
             eligibleActivities = filteredEligible.filterNot { dismissalTracker.isActivityDismissed(it.key) },
             customIslands = visibleCustomIslands,
             matchingNotificationIds = matchingNotificationIds,
+            activeNotifications = customNotifications,
+            deviceLocked = deviceLocked,
+            lockScreenPolicy = lockScreenPolicy,
         )
         return VisibleOverlaySnapshot(
             currentActivity = currentActivity,
@@ -280,6 +302,7 @@ class IslandOverlayViewController(
     private fun currentStack(): IslandStack<IslandSlot> = resolveVisibleSnapshot(
         track = MediaPlaybackState.currentTrack.value,
         musicEnabled = MediaPlaybackState.isMusicActive.value,
+        showMusic = OverlayPreferences.showMusicIslandFlow.value,
         hideMedia = ForegroundAppTracker.shouldHideMedia.value,
         flashlightOn = FlashlightController.isFlashlightOn.value,
         showFlashlight = OverlayPreferences.showFlashlightIslandFlow.value,
@@ -291,7 +314,7 @@ class IslandOverlayViewController(
 
     private val _expandedType = MutableStateFlow(IslandType.MEDIA)
     val expandedType: StateFlow<IslandType> = _expandedType.asStateFlow()
-    private val launchOverlayController = ca.saboor.larpdot.ui.overlay.IslandLaunchOverlayController(context, windowType)
+    private val launchOverlayController = IslandLaunchOverlayController(context, windowType)
     private val _isExpandedOrMorphing = MutableStateFlow(false)
     val isExpandedOrMorphingFlow: StateFlow<Boolean> = _isExpandedOrMorphing.asStateFlow()
 
@@ -335,7 +358,9 @@ class IslandOverlayViewController(
 
         islandLifecycle.update(
             VisibilityKey.MUSIC,
-            MediaPlaybackState.isMusicActive.value && !ForegroundAppTracker.shouldHideMedia.value,
+            MediaPlaybackState.isMusicActive.value &&
+                OverlayPreferences.isShowMusicIslandEnabled(context) &&
+                !ForegroundAppTracker.shouldHideMedia.value,
         )
         islandLifecycle.update(
             VisibilityKey.FLASHLIGHT,
@@ -528,7 +553,7 @@ class IslandOverlayViewController(
                         if (trackingRightShadeSwipe && !rightShadeTriggered) {
                             velocityTracker?.computeCurrentVelocity(1000)
                             val vy = velocityTracker?.yVelocity ?: 0f
-                            if (ca.saboor.larpdot.ui.overlay.shouldTriggerRightShadeSwipe(
+                            if (shouldTriggerRightShadeSwipe(
                                     dxPx = dx,
                                     dyPx = dy,
                                     density = density,
@@ -598,7 +623,7 @@ class IslandOverlayViewController(
                             if (flushPendingTouchLayout) scheduleTouchLayout()
                             return@setOnTouchListener true
                         }
-                        if (wasTrackingRightShade && ca.saboor.larpdot.ui.overlay.shouldTriggerRightShadeSwipe(
+                        if (wasTrackingRightShade && shouldTriggerRightShadeSwipe(
                                 dxPx = dx,
                                 dyPx = dy,
                                 density = density,
@@ -665,6 +690,7 @@ class IslandOverlayViewController(
             lastDisplayRotation = rotationDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
             rotationDisplayManager?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
             OverlayPreferences.isDebugModeEnabled(context)
+            OverlayPreferences.isShowMusicIslandEnabled(context)
             OverlayPreferences.isShowFlashlightIslandEnabled(context)
             OverlayPreferences.getNotificationActivitySettings(context)
             OverlayPreferences.getIslandPriorityOrder(context)
@@ -719,6 +745,7 @@ class IslandOverlayViewController(
         LarpDotTheme(darkTheme = true) {
             val mediaTrack by MediaPlaybackState.currentTrack.collectAsState()
             val isMusicActiveNow by MediaPlaybackState.isMusicActive.collectAsState()
+            val showMusicIsland by OverlayPreferences.showMusicIslandFlow.collectAsState()
             val hideMedia by ForegroundAppTracker.shouldHideMedia.collectAsState()
             val isFlashlightOn by FlashlightController.isFlashlightOn.collectAsState()
             val showFlashlightIsland by OverlayPreferences.showFlashlightIslandFlow.collectAsState()
@@ -736,28 +763,52 @@ class IslandOverlayViewController(
             val foregroundPackage by ForegroundAppTracker.foregroundPackage.collectAsState()
             val hideInRelatedApp by OverlayPreferences.hideInRelatedAppFlow.collectAsState()
             val activeExpandedType by expandedType.collectAsState()
-            @Suppress("UNUSED_VARIABLE")
             val rev = dismissalRevision
+            LaunchedEffect(primaryActivity, shortTermActivities, eligibleActivities) {
+                pruneDismissedActivities(primaryActivity, shortTermActivities, eligibleActivities)
+            }
 
-            val snapshot = resolveVisibleSnapshot(
-                track = mediaTrack,
-                musicEnabled = isMusicActiveNow,
-                hideMedia = hideMedia,
-                flashlightOn = isFlashlightOn,
-                showFlashlight = showFlashlightIsland,
-                primaryActivity = primaryActivity,
-                shortTerms = shortTermActivities,
-                priorityOrder = priorityOrder,
-                customIslands = customIslands,
-                eligibleActivities = eligibleActivities,
-                customNotifications = customNotifications.values,
-                deviceLocked = deviceLocked,
-                lockScreenPolicy = lockScreenPolicy,
-                foregroundPackage = foregroundPackage,
-                hideInRelatedApp = hideInRelatedApp,
-            )
+            val snapshot = remember(
+                mediaTrack,
+                isMusicActiveNow,
+                showMusicIsland,
+                hideMedia,
+                isFlashlightOn,
+                showFlashlightIsland,
+                primaryActivity,
+                shortTermActivities,
+                priorityOrder,
+                customIslands,
+                eligibleActivities,
+                customNotifications,
+                deviceLocked,
+                lockScreenPolicy,
+                foregroundPackage,
+                hideInRelatedApp,
+                rev,
+            ) {
+                resolveVisibleSnapshot(
+                    track = mediaTrack,
+                    musicEnabled = isMusicActiveNow,
+                    showMusic = showMusicIsland,
+                    hideMedia = hideMedia,
+                    flashlightOn = isFlashlightOn,
+                    showFlashlight = showFlashlightIsland,
+                    primaryActivity = primaryActivity,
+                    shortTerms = shortTermActivities,
+                    priorityOrder = priorityOrder,
+                    customIslands = customIslands,
+                    eligibleActivities = eligibleActivities,
+                    customNotifications = customNotifications.values,
+                    deviceLocked = deviceLocked,
+                    lockScreenPolicy = lockScreenPolicy,
+                    foregroundPackage = foregroundPackage,
+                    hideInRelatedApp = hideInRelatedApp,
+                    pruneDismissals = false,
+                )
+            }
             val compactSlot = snapshot.stack.primary?.content
-            val secondaryTypes = snapshot.stack.secondary.map { it.content }
+            val secondaryTypes = remember(snapshot.stack) { snapshot.stack.secondary.map { it.content } }
             val expandedOwner = IslandSlot(
                 type = activeExpandedType,
                 activityKey = retainedExpandedActivity?.key.takeIf { activeExpandedType == IslandType.NOTIFICATION_ACTIVITY },
@@ -842,7 +893,7 @@ class IslandOverlayViewController(
                     }
                     val expandedActivityKey = retainedExpandedActivity?.key
                     val expandedNotificationActivity = expandedActivityKey?.let { key ->
-                        ca.saboor.larpdot.ui.overlay.resolveIslandSlotActivity(
+                        resolveIslandSlotActivity(
                             slot = IslandSlot(IslandType.NOTIFICATION_ACTIVITY, activityKey = key),
                             primaryActivity = snapshot.currentActivity,
                             shortTerms = snapshot.visibleShortTerms,
@@ -1081,43 +1132,34 @@ class IslandOverlayViewController(
     }
 
     private fun autoExpandMusic() {
-        if (!isOverlayAdded || isHiding || swipeDownPullProgress != null) return
-        if (!ScreenStateTracker.isScreenOn.value) return
+        if (!OverlayPreferences.showMusicIslandFlow.value) return
         if (ForegroundAppTracker.shouldHideMedia.value) return
         val track = MediaPlaybackState.currentTrack.value
         if (!track.hasMedia || dismissalTracker.isMediaDismissed(mediaDismissToken(track))) return
-        val cutout = currentCutoutInfo ?: return
-        if (isIslandExpanded && autoExpandedActivityKey == null) return
-
-        if (isIslandExpanded && autoExpandedActivityKey == AUTO_EXPAND_MUSIC_KEY) {
-            scheduleAutoExpandCollapseTimer(AUTO_EXPAND_MUSIC_KEY)
-            return
-        }
-        if (isIslandExpanded || isOverlayMorphing) return
-
-        autoCollapseJob?.cancel()
-        autoCollapseJob = null
-        cancelExpandedAutoCollapse()
-        autoExpandedHasOwnTimer = true
-        expandOverlayInternal(
-            type = IslandType.MEDIA,
-            slot = null,
-            source = compactSurfaceFrame ?: cutoutOriginFrame(cutout),
-            autoExpandedKey = AUTO_EXPAND_MUSIC_KEY,
-            initialActivity = null,
-        )
-        scheduleAutoExpandCollapseTimer(AUTO_EXPAND_MUSIC_KEY)
+        autoExpandTemporary(type = IslandType.MEDIA, key = AUTO_EXPAND_MUSIC_KEY)
     }
 
     private fun autoExpandCustomIsland(island: CustomIsland) {
+        if (!island.hasExpandedContent) return
+        autoExpandTemporary(
+            type = IslandType.CUSTOM,
+            key = "$AUTO_EXPAND_CUSTOM_PREFIX${island.id}",
+            customOverride = island,
+        )
+    }
+
+    private fun autoExpandTemporary(
+        type: IslandType,
+        key: String,
+        customOverride: CustomIsland? = null,
+    ) {
         if (!isOverlayAdded || isHiding || swipeDownPullProgress != null) return
-        if (!ScreenStateTracker.isScreenOn.value || !island.hasExpandedContent) return
+        if (!ScreenStateTracker.isScreenOn.value) return
         val cutout = currentCutoutInfo ?: return
         if (isIslandExpanded && autoExpandedActivityKey == null) return
 
-        val key = "$AUTO_EXPAND_CUSTOM_PREFIX${island.id}"
         if (isIslandExpanded && autoExpandedActivityKey == key) {
-            expandedCustomIsland = island
+            if (customOverride != null) expandedCustomIsland = customOverride
             scheduleAutoExpandCollapseTimer(key)
             return
         }
@@ -1128,12 +1170,12 @@ class IslandOverlayViewController(
         cancelExpandedAutoCollapse()
         autoExpandedHasOwnTimer = true
         expandOverlayInternal(
-            type = IslandType.CUSTOM,
+            type = type,
             slot = null,
             source = compactSurfaceFrame ?: cutoutOriginFrame(cutout),
             autoExpandedKey = key,
             initialActivity = null,
-            customOverride = island,
+            customOverride = customOverride,
         )
         scheduleAutoExpandCollapseTimer(key)
     }
@@ -1229,16 +1271,17 @@ class IslandOverlayViewController(
         expandedCardBounds = null
         expansionSourceScale = 1f
         expansionSourceStretch = 0f
-        if (currentStack().ordered.isNotEmpty() || CustomIslandStore.settings.value.swipeDownIsland != null) {
-            layoutTouchWindow()
+        val stack = currentStack()
+        if (stack.ordered.isNotEmpty() || CustomIslandStore.settings.value.swipeDownIsland != null) {
+            layoutTouchWindow(precomputedStack = stack)
         } else {
             removeTouchWindow()
         }
-        syncDrawWindowVisibility()
+        syncDrawWindowVisibility(precomputedStack = stack)
         scheduleNextQueuedAutoExpand()
     }
 
-    private fun handleAppLaunch(request: ca.saboor.larpdot.ui.overlay.IslandLaunchRequest) {
+    private fun handleAppLaunch(request: IslandLaunchRequest) {
         val cutout = currentCutoutInfo ?: return
         if (request.fromExpanded && (isIslandExpanded || isOverlayMorphing)) {
             isIslandExpanded = false
@@ -1254,13 +1297,14 @@ class IslandOverlayViewController(
     }
 
     /** Hide the translucent draw surface when completely idle so SurfaceFlinger skips compositing it. */
-    private fun syncDrawWindowVisibility() {
+    private fun syncDrawWindowVisibility(precomputedStack: IslandStack<IslandSlot>? = null) {
         _isExpandedOrMorphing.value = isIslandExpanded ||
             isOverlayMorphing ||
             swipeDownPullProgress != null ||
             launchOverlayController.isAnimatingFlow.value
         val view = compactView ?: return
-        val active = isHiding || currentStack().ordered.isNotEmpty() ||
+        val stack = precomputedStack ?: currentStack()
+        val active = isHiding || stack.ordered.isNotEmpty() ||
             isIslandExpanded ||
             isOverlayMorphing ||
             OverlayPreferences.isDebugModeFlow.value
@@ -1314,18 +1358,27 @@ class IslandOverlayViewController(
         return maxOf(statusTop, gestureTop, cutoutTop).toFloat()
     }
 
+    private val statusBarHeightResId: Int by lazy(LazyThreadSafetyMode.NONE) {
+        resolveStatusBarHeightResId()
+    }
+
     @SuppressLint("DiscouragedApi", "InternalInsetResource")
+    private fun resolveStatusBarHeightResId(): Int =
+        context.resources.getIdentifier("status_bar_height", "dimen", "android")
+
     private fun topStatusBarGestureBottomPx(density: Float): Float {
         val metricsInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val wm = windowManager ?: context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             wm?.currentWindowMetrics?.windowInsets?.let(::extractTopSystemGestureInsetPx) ?: 0f
         } else 0f
-        val resId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-        val dimenInset = if (resId > 0) context.resources.getDimensionPixelSize(resId).toFloat() else 0f
+        val dimenInset = if (statusBarHeightResId > 0) context.resources.getDimensionPixelSize(statusBarHeightResId).toFloat() else 0f
         return maxOf(liveTopSystemGestureInsetPx, metricsInset, dimenInset).coerceIn(0f, 80f * density)
     }
 
-    private fun currentSwipeDownZone(padded: Boolean = false): Rect? {
+    private fun currentSwipeDownZone(
+        padded: Boolean = false,
+        hasPrimary: Boolean = currentStack().primary != null,
+    ): Rect? {
         if (CustomIslandStore.settings.value.swipeDownIsland == null) return null
         val cutout = currentCutoutInfo ?: return null
         val dm = context.resources.displayMetrics
@@ -1343,7 +1396,7 @@ class IslandOverlayViewController(
             sensitivity = OverlayPreferences.swipeDownSensitivityFlow.value,
             statusBarBottomPx = statusBarBottomPx,
         )
-        val compactBounds = if (currentStack().primary != null) compactSurfaceFrame?.bounds else null
+        val compactBounds = if (hasPrimary) compactSurfaceFrame?.bounds else null
         val combined = if (compactBounds != null) {
             Rect(
                 left = minOf(base.left, compactBounds.left),
@@ -1363,7 +1416,7 @@ class IslandOverlayViewController(
     }
 
     @android.annotation.SuppressLint("RtlHardcoded")
-    private fun layoutTouchWindow() {
+    private fun layoutTouchWindow(precomputedStack: IslandStack<IslandSlot>? = null) {
         if (isHiding) {
             IslandBackdropLuminanceTracker.updateIslandRegion(null)
             removeTouchWindow()
@@ -1380,9 +1433,11 @@ class IslandOverlayViewController(
         // One shared touch-region path for both compact and expanded islands.
         // Expanded mode sizes touchView strictly to the expanded card and uses
         // FLAG_WATCH_OUTSIDE_TOUCH so taps outside the card both collapse it and pass through.
-        val stack = currentStack()
+        val stack = precomputedStack ?: currentStack()
         val secondaryBounds = stack.secondary.mapNotNull { secondarySurfaceFrames[it.content]?.bounds }
-        val swipeDownBounds = if (!isIslandExpanded) currentSwipeDownZone(padded = false) else null
+        val swipeDownBounds = if (!isIslandExpanded) {
+            currentSwipeDownZone(padded = false, hasPrimary = stack.primary != null)
+        } else null
         val compactBounds = if (stack.primary != null) compactSurfaceFrame?.bounds else null
         val bounds = activeIslandTouchBounds(
             isExpanded = isIslandExpanded,
@@ -1421,7 +1476,10 @@ class IslandOverlayViewController(
             removeTouchWindow()
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val exclusionSizeChanged = !touchAdded ||
+            touchWindowParams?.width != region.width ||
+            touchWindowParams?.height != region.height
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && exclusionSizeChanged) {
             view.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, region.width, region.height))
         }
         val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -1473,7 +1531,7 @@ class IslandOverlayViewController(
         val dm = context.resources.displayMetrics
         val density = dm.density
         val displayBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            val wm = windowManager ?: context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             wm?.currentWindowMetrics?.bounds
         } else null
         val targetWidth = displayBounds?.width() ?: dm.widthPixels
@@ -1542,31 +1600,39 @@ class IslandOverlayViewController(
         val hasSwipeDownTarget = CustomIslandStore.settings.value.swipeDownIsland != null && currentCutoutInfo != null
         val shouldShowTouch = (hasVisibleIsland || hasSwipeDownTarget || isIslandExpanded) && isOverlayAdded
         if (shouldShowTouch) {
-            layoutTouchWindow()
+            layoutTouchWindow(precomputedStack = stack)
         } else {
             removeTouchWindow()
         }
-        syncDrawWindowVisibility()
+        syncDrawWindowVisibility(precomputedStack = stack)
     }
 
     private fun observeMediaState() {
         controllerScope.launch {
-            combine(MediaPlaybackState.isMusicActive, MediaPlaybackState.currentTrack, ForegroundAppTracker.shouldHideMedia) { active, track, hidden ->
-                active && track.hasMedia && !hidden
-            }.collectLatest { updateVisibility(VisibilityKey.MUSIC, it) }
+            combine(
+                MediaPlaybackState.isMusicActive,
+                OverlayPreferences.showMusicIslandFlow,
+                MediaPlaybackState.currentTrack,
+                ForegroundAppTracker.shouldHideMedia,
+            ) { active, showMusic, track, hidden ->
+                active && showMusic && track.hasMedia && !hidden
+            }.distinctUntilChanged().collectLatest { updateVisibility(VisibilityKey.MUSIC, it) }
         }
         controllerScope.launch {
             combine(
                 MediaPlaybackState.isSongAnnouncementActive,
+                OverlayPreferences.showMusicIslandFlow,
                 OverlayPreferences.songChangeAlertModeFlow,
-            ) { active, mode -> active to mode }.collectLatest { (active, mode) ->
+            ) { active, showMusic, mode -> Triple(active, showMusic, mode) }
+                .distinctUntilChanged()
+                .collectLatest { (active, showMusic, mode) ->
                 updateVisibility(
                     VisibilityKey.ANNOUNCEMENT,
-                    active && mode == ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE,
+                    active && showMusic && mode == AutoAlertMode.ANNOUNCE,
                     350L,
                 )
                 updateOverlayLayout()
-                if (active && mode == ca.saboor.larpdot.notification.AutoAlertMode.EXPAND) {
+                if (active && showMusic && mode == AutoAlertMode.EXPAND) {
                     autoExpandMusic()
                 }
             }
@@ -1721,11 +1787,7 @@ class IslandOverlayViewController(
                 }
                 val deviceLocked = ScreenStateTracker.isDeviceLocked.value
                 val lockPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value
-                val visibleNotifications = if (deviceLocked) {
-                    notifications.values.filter { it.isVisibleOnLockScreen(lockPolicy) }
-                } else {
-                    notifications.values
-                }
+                val visibleNotifications = notifications.values.visibleForLockState(deviceLocked, lockPolicy)
                 var expandTarget: CustomIsland? = null
                 var announceTarget: CustomNotification? = null
                 for (island in visibleCustomIslands) {
@@ -1733,19 +1795,19 @@ class IslandOverlayViewController(
                         island.condition != CustomIslandCondition.NOTIFICATION
                     ) continue
                     val mode = island.effectiveAlertMode
-                    if (mode == ca.saboor.larpdot.notification.AutoAlertMode.OFF) continue
+                    if (mode == AutoAlertMode.OFF) continue
                     val matched = island.matchingNotification(visibleNotifications) ?: continue
                     val signature = customNotificationAnnouncementSignature(matched)
                     val previous = seenCustomNotifSignatures[matched.key]
                     if (previous != signature) {
                         when (mode) {
-                            ca.saboor.larpdot.notification.AutoAlertMode.EXPAND -> {
+                            AutoAlertMode.EXPAND -> {
                                 if (island.hasExpandedContent) expandTarget = island
                             }
-                            ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE -> {
+                            AutoAlertMode.ANNOUNCE -> {
                                 announceTarget = matched
                             }
-                            ca.saboor.larpdot.notification.AutoAlertMode.OFF -> Unit
+                            AutoAlertMode.OFF -> Unit
                         }
                     }
                 }
@@ -1768,7 +1830,7 @@ class IslandOverlayViewController(
         controllerScope.launch {
             combine(FlashlightController.isFlashlightOn, OverlayPreferences.showFlashlightIslandFlow) { on, enabled ->
                 on && enabled
-            }.collectLatest { updateVisibility(VisibilityKey.FLASHLIGHT, it, 350L) }
+            }.distinctUntilChanged().collectLatest { updateVisibility(VisibilityKey.FLASHLIGHT, it, 350L) }
         }
     }
 
@@ -1982,41 +2044,46 @@ internal fun autoExpandActivitySignature(info: NotificationActivityInfo): String
         info.title
     }
 
-internal fun selectAutoExpandActivities(
+private fun selectPendingAlertActivities(
     activities: List<NotificationActivityInfo>,
     seenSignatures: Map<String, String>,
-    settings: NotificationActivitySettings,
     isDismissed: (String) -> Boolean,
+    shouldStart: (NotificationActivityInfo) -> Boolean,
+    shouldUpdate: (NotificationActivityInfo) -> Boolean,
 ): List<NotificationActivityInfo> = activities
     .filter { !isDismissed(it.key) }
     .filter { info ->
         val previous = seenSignatures[info.key]
         val current = autoExpandActivitySignature(info)
-        if (previous == null) {
-            settings.shouldAutoExpandOnStart(info)
-        } else {
-            previous != current && settings.shouldAutoExpandOnUpdate(info)
-        }
+        if (previous == null) shouldStart(info) else previous != current && shouldUpdate(info)
     }
     .sortedWith(compareBy({ it.postedAtMillis }, { it.key }))
+
+internal fun selectAutoExpandActivities(
+    activities: List<NotificationActivityInfo>,
+    seenSignatures: Map<String, String>,
+    settings: NotificationActivitySettings,
+    isDismissed: (String) -> Boolean,
+): List<NotificationActivityInfo> = selectPendingAlertActivities(
+    activities = activities,
+    seenSignatures = seenSignatures,
+    isDismissed = isDismissed,
+    shouldStart = settings::shouldAutoExpandOnStart,
+    shouldUpdate = settings::shouldAutoExpandOnUpdate,
+)
 
 internal fun selectAutoAnnounceActivities(
     activities: List<NotificationActivityInfo>,
     seenSignatures: Map<String, String>,
     settings: NotificationActivitySettings,
     isDismissed: (String) -> Boolean,
-): List<NotificationActivityInfo> = activities
-    .filter { !isDismissed(it.key) }
-    .filter { info ->
-        val previous = seenSignatures[info.key]
-        val current = autoExpandActivitySignature(info)
-        if (previous == null) {
-            settings.shouldAnnounceOnStart(info)
-        } else {
-            previous != current && settings.shouldAnnounceOnUpdate(info)
-        }
-    }
-    .sortedWith(compareBy({ it.postedAtMillis }, { it.key }))
+): List<NotificationActivityInfo> = selectPendingAlertActivities(
+    activities = activities,
+    seenSignatures = seenSignatures,
+    isDismissed = isDismissed,
+    shouldStart = settings::shouldAnnounceOnStart,
+    shouldUpdate = settings::shouldAnnounceOnUpdate,
+)
 
 internal fun selectAutoExpandActivity(
     activities: List<NotificationActivityInfo>,
@@ -2038,9 +2105,11 @@ internal fun isPermanentShortTermAlert(
     NotificationActivityKind.BATTERY_LOW -> settings.permanentLowBattery
     NotificationActivityKind.SOUND_MODE -> settings.permanentSoundMode
     NotificationActivityKind.DND -> settings.permanentDnd &&
-        !info.title.contains("Off", ignoreCase = true)
+        !isDndOffTitle(info.title)
     NotificationActivityKind.BLUETOOTH -> settings.permanentBluetooth &&
         info.text?.contains("Disconnected", ignoreCase = true) != true
     NotificationActivityKind.AUDIO_OUTPUT -> settings.permanentAudioOutput
+    NotificationActivityKind.SYSTEM_STATUS -> (settings.permanentSystemStatus || info.key == SystemEventManager.SYSTEM_STATUS_THERMAL_KEY) &&
+        !isSystemStatusInactiveTitle(info.title)
     else -> false
 }

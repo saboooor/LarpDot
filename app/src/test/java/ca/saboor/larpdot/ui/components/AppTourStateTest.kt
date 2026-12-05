@@ -10,15 +10,17 @@ class AppTourStateTest {
         val tour = AppTourState()
         val opened = mutableListOf<Destination>()
         tour.start()
-        tour.activate(AppTourStep.MUSIC)
+        tour.activate(AppTourStep.ISLANDS)
         assertEquals(AppTourStep.SETUP, tour.step)
         tour.activate(AppTourStep.SETUP)
         tour.activate(AppTourStep.ENABLE)
         tour.next { opened.add(it) }
-        assertEquals(listOf(Destination.Music), opened)
-        assertEquals(AppTourStep.MUSIC_LAYOUT, tour.step)
+        assertEquals(listOf(Destination.Islands), opened)
+        assertEquals(AppTourStep.MUSIC, tour.step)
 
-        tour.activate(AppTourStep.MUSIC_LAYOUT)
+        tour.activate(AppTourStep.MUSIC)
+        assertEquals(AppTourStep.MUSIC_WIDTH, tour.step)
+        tour.activate(AppTourStep.MUSIC_WIDTH)
         tour.activate(AppTourStep.MUSIC_WING_PREVIEW)
         assertEquals(AppTourStep.MUSIC_WING_SETTINGS, tour.step)
         tour.activate(AppTourStep.MUSIC_WING_SETTINGS)
@@ -38,9 +40,8 @@ class AppTourStateTest {
         tour.next { error("Skip preview should stay on the current tab") }
         assertEquals(AppTourStep.MUSIC_PLAYBACK_PREVIEW, tour.step)
         tour.next { error("Skip preview should stay on the current tab") }
-        assertEquals(AppTourStep.CUSTOM, tour.step)
+        assertEquals(AppTourStep.NEW_ISLAND, tour.step)
 
-        tour.activate(AppTourStep.CUSTOM)
         tour.next { error("Finishing should stay on the current tab") }
         assertNull(tour.step)
     }

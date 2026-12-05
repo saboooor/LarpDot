@@ -1,10 +1,41 @@
 package ca.saboor.larpdot.service
 
+import android.os.BatteryManager
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Pure formatting and classification helpers for smart charging & battery alerts. */
 object BatteryStatusFormatter {
+    private const val BATTERY_PLUGGED_DOCK_COMPAT = 8
+
+    enum class ChargingSource {
+        AC,
+        USB,
+        WIRELESS,
+        DOCK,
+        UNKNOWN,
+    }
+
+    enum class ChargingState {
+        CHARGING,
+        FULL,
+        PAUSED,
+    }
+
+    fun classifyChargingSource(plugged: Int): ChargingSource = when {
+        (plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0 -> ChargingSource.WIRELESS
+        (plugged and BATTERY_PLUGGED_DOCK_COMPAT) != 0 -> ChargingSource.DOCK
+        (plugged and BatteryManager.BATTERY_PLUGGED_USB) != 0 -> ChargingSource.USB
+        (plugged and BatteryManager.BATTERY_PLUGGED_AC) != 0 -> ChargingSource.AC
+        else -> ChargingSource.UNKNOWN
+    }
+
+    fun classifyChargingState(status: Int, plugged: Int, percent: Int): ChargingState = when {
+        status == BatteryManager.BATTERY_STATUS_FULL || (plugged > 0 && percent >= 100) -> ChargingState.FULL
+        plugged > 0 && (status == BatteryManager.BATTERY_STATUS_NOT_CHARGING || status == BatteryManager.BATTERY_STATUS_DISCHARGING) ->
+            ChargingState.PAUSED
+        else -> ChargingState.CHARGING
+    }
 
     /**
      * Estimates charging power in Watts from [BatteryManager.BATTERY_PROPERTY_CURRENT_NOW]
@@ -21,10 +52,34 @@ object BatteryStatusFormatter {
         return watts.takeIf { it in 1.0f..240.0f }
     }
 
-    fun classifyChargingTitle(watts: Float?): String = when {
-        watts != null && watts >= 25f -> "Super Fast Charging"
-        watts != null && watts >= 14f -> "Fast Charging"
-        else -> "Charging"
+    fun classifyChargingTitle(
+        watts: Float?,
+        source: ChargingSource = ChargingSource.AC,
+        state: ChargingState = ChargingState.CHARGING,
+    ): String = when (state) {
+        ChargingState.FULL -> "Fully Charged"
+        ChargingState.PAUSED -> "Charging Paused"
+        ChargingState.CHARGING -> when (source) {
+            ChargingSource.WIRELESS -> when {
+                watts != null && watts >= 12f -> "Fast Wireless Charging"
+                else -> "Wireless Charging"
+            }
+            ChargingSource.USB -> when {
+                watts != null && watts >= 25f -> "Super Fast Charging"
+                watts != null && watts >= 14f -> "Fast Charging"
+                else -> "USB Charging"
+            }
+            ChargingSource.DOCK -> when {
+                watts != null && watts >= 25f -> "Super Fast Charging"
+                watts != null && watts >= 14f -> "Fast Charging"
+                else -> "Dock Charging"
+            }
+            ChargingSource.AC, ChargingSource.UNKNOWN -> when {
+                watts != null && watts >= 25f -> "Super Fast Charging"
+                watts != null && watts >= 14f -> "Fast Charging"
+                else -> "Charging"
+            }
+        }
     }
 
     fun formatTimeRemaining(millis: Long): String? {
@@ -61,14 +116,28 @@ object BatteryStatusFormatter {
         watts: Float?,
         timeRemainingMs: Long,
         temperatureCelsius: Float? = null,
+        state: ChargingState = ChargingState.CHARGING,
     ): String {
         val parts = buildList {
             if (percent > 0) add("$percent%")
-            if (watts != null) add("${watts.roundToInt()}W")
-            formatTimeRemaining(timeRemainingMs)?.let(::add)
+            when (state) {
+                ChargingState.FULL -> add("Ready to unplug")
+                ChargingState.PAUSED -> add("Holding charge")
+                ChargingState.CHARGING -> {
+                    if (watts != null) add("${watts.roundToInt()}W")
+                    formatTimeRemaining(timeRemainingMs)?.let(::add)
+                }
+            }
             formatTemperatureCelsius(temperatureCelsius)?.let(::add)
         }
         return if (parts.isEmpty()) "Connected to power" else parts.joinToString(" • ")
+    }
+
+    fun buildLowBatterySubtitle(percent: Int, isPowerSaveMode: Boolean): String = when {
+        percent > 0 && isPowerSaveMode -> "$percent% remaining • Battery Saver on"
+        percent > 0 -> "$percent% remaining • Connect charger"
+        isPowerSaveMode -> "Battery Saver is active"
+        else -> "Battery is running low"
     }
 
     fun shouldTriggerChargeLimit(

@@ -11,7 +11,6 @@ import android.provider.Settings
 import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.ShizukuBatteryStatus
@@ -20,9 +19,11 @@ import ca.saboor.larpdot.service.SystemEventManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -122,7 +123,6 @@ internal fun buildSystemHealthSummary(
 @Composable
 fun PermissionsSetupDialog(
     onDismiss: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") cutoutInfo: CutoutInfo? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -329,9 +329,11 @@ private fun PermissionDisclosureDialog(
 @Composable
 private fun ShizukuPermissionSetupCard(status: ShizukuBatteryStatus) {
     val context = LocalContext.current
-    val launchIntent = if (
-        status == ShizukuBatteryStatus.NOT_RUNNING || status == ShizukuBatteryStatus.PERMISSION_DENIED
-    ) ShizukuEarbudBattery.managerLaunchIntent(context) else null
+    val launchIntent = remember(context, status) {
+        if (status == ShizukuBatteryStatus.NOT_RUNNING || status == ShizukuBatteryStatus.PERMISSION_DENIED) {
+            ShizukuEarbudBattery.managerLaunchIntent(context)
+        } else null
+    }
     val requestPermission = status == ShizukuBatteryStatus.NEEDS_PERMISSION
     PermissionSetupCard(
         title = "Shizuku",
@@ -427,6 +429,8 @@ private fun PermissionSetupCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small,
                 ) {
+                    Icon(LarpIcons.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(grantLabel, style = MaterialTheme.typography.labelMedium)
                 }
             }

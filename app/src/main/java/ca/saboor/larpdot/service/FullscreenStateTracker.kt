@@ -46,10 +46,12 @@ object FullscreenStateTracker {
             window.getBoundsInScreen(rect)
             when (window.type) {
                 AccessibilityWindowInfo.TYPE_SYSTEM -> {
-                    val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
                     val isTopBar = rect.top <= 4 && rect.height() in 1..(screenH / 6) && rect.width() >= (screenW * 0.8f).toInt()
-                    if (isTopBar && (pkg == null || pkg == "com.android.systemui")) {
-                        statusBarVisible = true
+                    if (isTopBar) {
+                        val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+                        if (pkg == null || pkg == "com.android.systemui") {
+                            statusBarVisible = true
+                        }
                     }
                 }
                 AccessibilityWindowInfo.TYPE_APPLICATION -> {
@@ -103,7 +105,7 @@ object FullscreenStateTracker {
     private fun isGamePackage(context: Context, packageName: String): Boolean {
         gameCache[packageName]?.let { return it }
         val result = runCatching {
-            val info = context.packageManager.getApplicationInfo(packageName, 0)
+            val info = context.packageManager.getApplicationInfoCompat(packageName)
             info.category == ApplicationInfo.CATEGORY_GAME
         }.getOrDefault(false)
         if (gameCache.size > 200) gameCache.clear()
@@ -111,7 +113,7 @@ object FullscreenStateTracker {
         return result
     }
 
-    private fun screenDimensions(context: Context): Pair<Int, Int> {
+    internal fun screenDimensions(context: Context): Pair<Int, Int> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             val bounds = wm?.currentWindowMetrics?.bounds

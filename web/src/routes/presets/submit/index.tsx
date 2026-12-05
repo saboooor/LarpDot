@@ -8,12 +8,12 @@ import {
 } from '@qwik.dev/router';
 import AlertCircle from 'lucide-icons-qwik/icons/AlertCircle';
 import CheckCircle2 from 'lucide-icons-qwik/icons/CheckCircle2';
-import ChevronLeft from 'lucide-icons-qwik/icons/ChevronLeft';
 import FileUp from 'lucide-icons-qwik/icons/FileUp';
 import Package from 'lucide-icons-qwik/icons/Package';
 import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import { IslandPreview } from '~/components/IslandPreview';
+import { BackToCatalogLink } from '~/components/PresetShared';
 import { getDB, presets } from '~/util/db';
 import {
   applyMetadataToEnvelope,
@@ -130,9 +130,11 @@ export default component$(() => {
   const description = useSignal(prefilled.decoded?.description ?? '');
   const author = useSignal('');
   const appName = useSignal(prefilled.decoded?.appName ?? '');
+  const requestId = useSignal(0);
 
   const handleDecode = $(async (raw: string) => {
     shareInput.value = raw;
+    const currentId = ++requestId.value;
     if (!raw.trim()) {
       decoded.value = null;
       parseError.value = null;
@@ -140,6 +142,7 @@ export default component$(() => {
     }
 
     const result = await decodeShareInput(raw);
+    if (requestId.value !== currentId) return;
     if (!result) {
       decoded.value = null;
       parseError.value =
@@ -157,13 +160,7 @@ export default component$(() => {
   return (
     <section class="mx-auto max-w-4xl px-4 pt-10 pb-16 sm:px-6">
       <div class="mb-6">
-        <Link
-          href="/presets"
-          class="lum-btn lum-bg-transparent text-lum-text-secondary -ml-2 mb-3 text-xs hover:text-lum-text"
-        >
-          <ChevronLeft size={16} />
-          Back to Preset Catalog
-        </Link>
+        <BackToCatalogLink class="mb-3" />
 
         <h1 class="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
           <Upload size={26} class="text-lum-accent" />

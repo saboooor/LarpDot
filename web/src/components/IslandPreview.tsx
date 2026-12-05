@@ -533,6 +533,75 @@ const WAVE_BARS = [
   { height: 15, delay: '-290ms' },
 ];
 
+const HERO_MODES: ReadonlyArray<{ id: HeroMode; label: string }> = [
+  { id: 'music', label: 'Music' },
+  { id: 'live', label: 'Live Activity' },
+  { id: 'flashlight', label: 'Flashlight' },
+  { id: 'custom', label: 'Custom Island' },
+];
+
+const HeroWaveBars = component$<{ paused: boolean }>(({ paused }) => (
+  <span
+    class={{
+      'hero-wave': true,
+      'hero-wave-paused': paused,
+    }}
+    aria-hidden="true"
+  >
+    {WAVE_BARS.map((bar, i) => (
+      <span
+        key={i}
+        style={{
+          height: bar.height + 'px',
+          animationDelay: bar.delay,
+        }}
+      />
+    ))}
+  </span>
+));
+
+const TorchProgressRing = component$<{
+  size: number;
+  radius: number;
+  strokeWidth: number;
+  trackColor: string;
+  fraction: number;
+  class?: string;
+}>(({ size, radius, strokeWidth, trackColor, fraction, class: className }) => {
+  const center = size / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - fraction);
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      class={['-rotate-90', className]}
+      aria-hidden="true"
+    >
+      <circle
+        cx={center}
+        cy={center}
+        r={radius}
+        fill="none"
+        stroke={trackColor}
+        stroke-width={strokeWidth}
+      />
+      <circle
+        cx={center}
+        cy={center}
+        r={radius}
+        fill="none"
+        stroke="#ffffff"
+        stroke-width={strokeWidth}
+        stroke-linecap="round"
+        stroke-dasharray={`${circumference}`}
+        stroke-dashoffset={`${dashOffset}`}
+      />
+    </svg>
+  );
+});
+
 export const HeroIslandDemo = component$(() => {
   const activeMode = useSignal<HeroMode>('music');
   const expanded = useSignal(true);
@@ -543,23 +612,8 @@ export const HeroIslandDemo = component$(() => {
   const navEnded = useSignal(false);
   const customAck = useSignal(false);
 
-  const modes: Array<{ id: HeroMode; label: string }> = [
-    { id: 'music', label: 'Music' },
-    { id: 'live', label: 'Live Activity' },
-    { id: 'flashlight', label: 'Flashlight' },
-    { id: 'custom', label: 'Custom Island' },
-  ];
-
   const track = DEMO_TRACKS[trackIndex.value];
   const torchFraction = torchOn.value ? torchBrightness.value / 100 : 0;
-  const ringRadius = 9.5;
-  const ringCircumference = 2 * Math.PI * ringRadius;
-  const torchDashOffset = ringCircumference * (1 - torchFraction);
-
-  const expandedRingRadius = 18;
-  const expandedRingCircumference = 2 * Math.PI * expandedRingRadius;
-  const expandedTorchDashOffset =
-    expandedRingCircumference * (1 - torchFraction);
 
   const beamTravel = (torchBrightness.value - 10) / 90;
   const handleTopPct = 14 + (1 - beamTravel) * 52;
@@ -664,23 +718,7 @@ export const HeroIslandDemo = component$(() => {
                     <div class="pointer-events-none relative z-10 flex h-full w-full items-center justify-between">
                       <span class="hero-compact-art-blended" />
                       <span class="hero-compact-wave-wing">
-                        <span
-                          class={{
-                            'hero-wave': true,
-                            'hero-wave-paused': !isPlaying.value,
-                          }}
-                          aria-hidden="true"
-                        >
-                          {WAVE_BARS.map((bar, i) => (
-                            <span
-                              key={i}
-                              style={{
-                                height: bar.height + 'px',
-                                animationDelay: bar.delay,
-                              }}
-                            />
-                          ))}
-                        </span>
+                        <HeroWaveBars paused={!isPlaying.value} />
                       </span>
                     </div>
                   ) : (
@@ -724,23 +762,7 @@ export const HeroIslandDemo = component$(() => {
                         </div>
 
                         <div class="flex shrink-0 flex-col items-center gap-2">
-                          <span
-                            class={{
-                              'hero-wave': true,
-                              'hero-wave-paused': !isPlaying.value,
-                            }}
-                            aria-hidden="true"
-                          >
-                            {WAVE_BARS.map((bar, i) => (
-                              <span
-                                key={i}
-                                style={{
-                                  height: bar.height + 'px',
-                                  animationDelay: bar.delay,
-                                }}
-                              />
-                            ))}
-                          </span>
+                          <HeroWaveBars paused={!isPlaying.value} />
 
                           <button
                             type="button"
@@ -900,33 +922,13 @@ export const HeroIslandDemo = component$(() => {
                         <Flashlight size={15} />
                       </span>
                       <span class="relative flex h-[22px] w-[22px] items-center justify-center">
-                        <svg
-                          width="22"
-                          height="22"
-                          viewBox="0 0 22 22"
-                          class="-rotate-90"
-                          aria-hidden="true"
-                        >
-                          <circle
-                            cx="11"
-                            cy="11"
-                            r={ringRadius}
-                            fill="none"
-                            stroke="rgba(255,255,255,0.24)"
-                            stroke-width="2"
-                          />
-                          <circle
-                            cx="11"
-                            cy="11"
-                            r={ringRadius}
-                            fill="none"
-                            stroke="#ffffff"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-dasharray={`${ringCircumference}`}
-                            stroke-dashoffset={`${torchDashOffset}`}
-                          />
-                        </svg>
+                        <TorchProgressRing
+                          size={22}
+                          radius={9.5}
+                          strokeWidth={2}
+                          trackColor="rgba(255,255,255,0.24)"
+                          fraction={torchFraction}
+                        />
                         <span class="absolute text-[8.5px] font-bold text-white">
                           {torchOn.value ? torchBrightness.value : 0}
                         </span>
@@ -1001,33 +1003,14 @@ export const HeroIslandDemo = component$(() => {
                         }}
                         class="pointer-events-auto relative mt-1 flex h-[44px] w-[44px] cursor-pointer items-center justify-center rounded-full transition-transform active:scale-92"
                       >
-                        <svg
-                          width="42"
-                          height="42"
-                          viewBox="0 0 42 42"
-                          class="absolute inset-0 m-auto -rotate-90"
-                          aria-hidden="true"
-                        >
-                          <circle
-                            cx="21"
-                            cy="21"
-                            r={expandedRingRadius}
-                            fill="none"
-                            stroke="rgba(255,255,255,0.22)"
-                            stroke-width="3"
-                          />
-                          <circle
-                            cx="21"
-                            cy="21"
-                            r={expandedRingRadius}
-                            fill="none"
-                            stroke="#ffffff"
-                            stroke-width="3"
-                            stroke-linecap="round"
-                            stroke-dasharray={`${expandedRingCircumference}`}
-                            stroke-dashoffset={`${expandedTorchDashOffset}`}
-                          />
-                        </svg>
+                        <TorchProgressRing
+                          size={42}
+                          radius={18}
+                          strokeWidth={3}
+                          trackColor="rgba(255,255,255,0.22)"
+                          fraction={torchFraction}
+                          class="absolute inset-0 m-auto"
+                        />
                         <Flashlight
                           size={20}
                           class={torchOn.value ? 'text-white' : 'text-white/40'}
@@ -1128,7 +1111,7 @@ export const HeroIslandDemo = component$(() => {
       </div>
 
       <div class="flex flex-wrap justify-center gap-1.5">
-        {modes.map((m) => (
+        {HERO_MODES.map((m) => (
           <button
             key={m.id}
             aria-pressed={activeMode.value === m.id}

@@ -39,17 +39,22 @@ internal fun compactVisualizerWidthDp(
 
 /** Shared width and viewport limits for the live player and its settings preview. */
 internal fun expandedMediaCardWidth(
-    playerLayout: OverlayPreferences.ExpandedPlayerLayout,
+    width: OverlayPreferences.ExpandedPlayerWidth,
     screenWidthDp: Dp,
     horizontalMarginDp: Dp,
     drawWindowWidthDp: Dp = screenWidthDp,
     isLandscape: Boolean = false,
     portraitHorizontalPadding: Dp = horizontalMarginDp * 2,
-): Dp = when {
-    playerLayout == OverlayPreferences.ExpandedPlayerLayout.MATERIAL_3_EXPRESSIVE ->
-        minOf(screenWidthDp - 88.dp, 248.dp)
-    isLandscape -> minOf(drawWindowWidthDp - horizontalMarginDp - 14.dp, 420.dp)
-    else -> screenWidthDp - portraitHorizontalPadding
+): Dp {
+    val availableWidth = if (isLandscape) minOf(drawWindowWidthDp - horizontalMarginDp - 14.dp, 420.dp)
+        else screenWidthDp - portraitHorizontalPadding
+    return when (width) {
+        OverlayPreferences.ExpandedPlayerWidth.COMPACT -> {
+            val compactWidth = maxOf(screenWidthDp - 88.dp, minOf(screenWidthDp - 32.dp, 232.dp))
+            minOf(availableWidth, compactWidth, 248.dp)
+        }
+        OverlayPreferences.ExpandedPlayerWidth.FULL -> availableWidth
+    }.coerceAtLeast(1.dp)
 }
 
 internal fun expandedMediaCardMaxHeight(screenHeight: Dp, isLandscape: Boolean = false): Dp =
@@ -59,9 +64,6 @@ internal fun expandedMediaCardMaxHeight(screenHeight: Dp, isLandscape: Boolean =
 data class IslandPresentation(
     val status: String = "",
     val accent: Color = Color.White,
-    val progress: Float = 0f,
-    val compactOutline: Boolean = false,
-    val expandedOutline: Boolean = false,
     val compactExtra: Dp = 0.dp,
     val landscapeExtra: Dp = compactExtra,
     val hasLeftWingContent: Boolean = true,
@@ -82,7 +84,6 @@ internal fun rememberIslandPresentations(
     activity: NotificationActivityInfo?,
     activityStatus: String?,
     flashlightStatus: String,
-    flashlightProgress: Float,
     thickness: Dp,
     cutoutDiameter: Dp,
     announcing: Boolean,
@@ -94,12 +95,10 @@ internal fun rememberIslandPresentations(
     val showTitle = musicLeftSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE ||
         musicRightSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE
     val compactMediaOutline by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
-    val expandedMediaOutline by OverlayPreferences.showExpandedProgressOutlineFlow.collectAsState()
     val flashlightLeftSide by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
     val flashlightRightSide by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
     val compactFlashOutline = flashlightLeftSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS ||
         flashlightRightSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS
-    val expandedFlashOutline by OverlayPreferences.showExpandedFlashlightOutlineFlow.collectAsState()
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
     val waveformBandCount by OverlayPreferences.waveformBandCountFlow.collectAsState()
     val radialGaugeExtra = compactRadialGaugeExtraDp(thickness)
@@ -120,10 +119,8 @@ internal fun rememberIslandPresentations(
         compactActivityIconWing
     }
     val customCollapsedLeading = rememberCustomIslandCompactLeadingWing(customIsland, cutoutDiameter)
-    val activityProgress = activity?.progressFraction
     val activityAccent = rememberActivityAccentColor(activity)
-    val showActivityOutline = activitySettings.progressOutline && activityProgress != null
-    val hasMediaLeftWing = announcing || when (musicLeftSide) {
+    fun hasMediaWing(side: OverlayPreferences.MinimizedMusicSideContent): Boolean = announcing || when (side) {
         OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART -> true
         OverlayPreferences.MinimizedMusicSideContent.VISUALIZER -> waveformBandCount > 0
         OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE -> media.title.isNotBlank()
@@ -131,71 +128,78 @@ internal fun rememberIslandPresentations(
         OverlayPreferences.MinimizedMusicSideContent.TIME_ELAPSED,
         -> media.durationMs > 0L
     }
-    val hasMediaRightWing = announcing || when (musicRightSide) {
-        OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART -> true
-        OverlayPreferences.MinimizedMusicSideContent.VISUALIZER -> waveformBandCount > 0
-        OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE -> media.title.isNotBlank()
-        OverlayPreferences.MinimizedMusicSideContent.TIME_LEFT,
-        OverlayPreferences.MinimizedMusicSideContent.TIME_ELAPSED,
-        -> media.durationMs > 0L
-    }
-    val hasFlashlightLeftWing = when (flashlightLeftSide) {
+    fun hasFlashlightWing(side: OverlayPreferences.MinimizedFlashlightSideContent): Boolean = when (side) {
         OverlayPreferences.MinimizedFlashlightSideContent.ICON -> true
         OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS ->
             flashlightStatus.removeSuffix("%").trim().isNotEmpty()
         OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE -> flashlightStatus.isNotEmpty()
     }
-    val hasFlashlightRightWing = when (flashlightRightSide) {
-        OverlayPreferences.MinimizedFlashlightSideContent.ICON -> true
-        OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS ->
-            flashlightStatus.removeSuffix("%").trim().isNotEmpty()
-        OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE -> flashlightStatus.isNotEmpty()
-    }
+    val primaryColor = MaterialTheme.colorScheme.primary
     val hasActivityRightWing = activity?.pairedEarbudBatteryLevels != null ||
-        activityRadialProgress(activity, activitySettings.progressOutline, MaterialTheme.colorScheme.primary) != null ||
+        activityRadialProgress(activity, activitySettings.progressOutline, primaryColor) != null ||
         !activityStatus.isNullOrEmpty()
-    return mapOf(
-        IslandType.CUSTOM to IslandPresentation(
-            compactExtra = rememberCustomIslandCompactExtra(customIsland, cutoutDiameter),
-            hasLeftWingContent = customIsland?.left?.hasContent == true || customIsland?.right?.hasContent != true,
-            hasRightWingContent = customIsland?.right?.hasContent == true,
-            collapsedLeadingExtra = customCollapsedLeading,
-        ),
-        IslandType.MEDIA to run {
-            val base = compactMediaBaseExtraDp(artStyle, thickness, compactMediaOutline, radialGaugeExtra)
-            val extra = maxOf(base, if (showTitle) 180.dp else 0.dp, if (announcing) 210.dp else 0.dp)
-            IslandPresentation(
+    val customCompactExtra = rememberCustomIslandCompactExtra(customIsland, cutoutDiameter)
+    val customHasLeftWing = customIsland?.left?.hasContent == true || customIsland?.right?.hasContent != true
+    val customHasRightWing = customIsland?.right?.hasContent == true
+    val mediaAccent = if (media.albumArt == null) primaryColor else media.dominantColor
+    val mediaHasLeft = hasMediaWing(musicLeftSide)
+    val mediaHasRight = hasMediaWing(musicRightSide)
+    val flashHasLeft = hasFlashlightWing(flashlightLeftSide)
+    val flashHasRight = hasFlashlightWing(flashlightRightSide)
+    val mediaBase = compactMediaBaseExtraDp(artStyle, thickness, compactMediaOutline, radialGaugeExtra)
+    return androidx.compose.runtime.remember(
+        customCompactExtra,
+        customHasLeftWing,
+        customHasRightWing,
+        customCollapsedLeading,
+        media.artist,
+        mediaAccent,
+        mediaBase,
+        showTitle,
+        announcing,
+        mediaHasLeft,
+        mediaHasRight,
+        flashlightStatus,
+        flashlightExtra,
+        flashHasLeft,
+        flashHasRight,
+        flashlightCollapsedLeading,
+        activityStatus,
+        activityAccent,
+        activityExtra,
+        hasActivityRightWing,
+        activityCollapsedLeading,
+    ) {
+        mapOf(
+            IslandType.CUSTOM to IslandPresentation(
+                compactExtra = customCompactExtra,
+                hasLeftWingContent = customHasLeftWing,
+                hasRightWingContent = customHasRightWing,
+                collapsedLeadingExtra = customCollapsedLeading,
+            ),
+            IslandType.MEDIA to IslandPresentation(
                 status = media.artist,
-                accent = if (media.albumArt == null) MaterialTheme.colorScheme.primary else media.dominantColor,
-                progress = if (media.durationMs > 0) (media.positionMs.toFloat() / media.durationMs).coerceIn(0f, 1f) else 0f,
-                compactOutline = compactMediaOutline && media.hasMedia,
-                expandedOutline = expandedMediaOutline && media.hasMedia,
-                compactExtra = extra,
-                landscapeExtra = maxOf(base, if (announcing) 140.dp else 0.dp),
-                hasLeftWingContent = hasMediaLeftWing,
-                hasRightWingContent = hasMediaRightWing,
-            )
-        },
-        IslandType.FLASHLIGHT to IslandPresentation(
-            status = flashlightStatus,
-            accent = FlashlightWhite,
-            progress = flashlightProgress,
-            compactOutline = compactFlashOutline,
-            expandedOutline = expandedFlashOutline,
-            compactExtra = flashlightExtra,
-            hasLeftWingContent = hasFlashlightLeftWing,
-            hasRightWingContent = hasFlashlightRightWing,
-            collapsedLeadingExtra = flashlightCollapsedLeading,
-        ),
-        IslandType.NOTIFICATION_ACTIVITY to IslandPresentation(
-            status = activityStatus.orEmpty(),
-            accent = activityAccent,
-            progress = activityProgress ?: 0f,
-            compactOutline = showActivityOutline,
-            expandedOutline = showActivityOutline,
-            compactExtra = activityExtra,
-            hasRightWingContent = hasActivityRightWing,
-            collapsedLeadingExtra = activityCollapsedLeading,
-        ),
-    )
+                accent = mediaAccent,
+                compactExtra = maxOf(mediaBase, if (showTitle) 180.dp else 0.dp, if (announcing) 210.dp else 0.dp),
+                landscapeExtra = maxOf(mediaBase, if (announcing) 140.dp else 0.dp),
+                hasLeftWingContent = mediaHasLeft,
+                hasRightWingContent = mediaHasRight,
+            ),
+            IslandType.FLASHLIGHT to IslandPresentation(
+                status = flashlightStatus,
+                accent = FlashlightWhite,
+                compactExtra = flashlightExtra,
+                hasLeftWingContent = flashHasLeft,
+                hasRightWingContent = flashHasRight,
+                collapsedLeadingExtra = flashlightCollapsedLeading,
+            ),
+            IslandType.NOTIFICATION_ACTIVITY to IslandPresentation(
+                status = activityStatus.orEmpty(),
+                accent = activityAccent,
+                compactExtra = activityExtra,
+                hasRightWingContent = hasActivityRightWing,
+                collapsedLeadingExtra = activityCollapsedLeading,
+            ),
+        )
+    }
 }

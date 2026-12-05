@@ -1,15 +1,26 @@
 package ca.saboor.larpdot.ui.overlay
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.requiredWidth
@@ -37,23 +48,29 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.flashlight.FlashlightController
+import ca.saboor.larpdot.media.AdjacentMediaSession
+import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.service.CustomIsland
@@ -99,7 +116,12 @@ internal fun rememberExpandedIslandColor(
     val sourceColor = if (override.mode == OverlayPreferences.IslandBackgroundColorMode.DOMINANT) {
         when (type) {
             IslandType.MEDIA -> media?.takeIf { it.albumArt != null }?.dominantColor
-            IslandType.NOTIFICATION_ACTIVITY -> rememberAppDominantColor(activity?.packageName, activity?.appIcon)
+            IslandType.NOTIFICATION_ACTIVITY -> activity?.let { act ->
+                val appDominant = if (act.notificationColor == null) {
+                    rememberAppDominantColor(act.packageName, act.appIcon)
+                } else null
+                resolveActivityAppColor(act, appDominant)
+            }
             IslandType.FLASHLIGHT -> null
             IslandType.CUSTOM -> custom?.let { island ->
                 val sources = customIslandSources(island)
@@ -137,7 +159,10 @@ internal fun IslandSurfaceOverlay(
     interactiveProgress: Float? = null,
     onAppLaunch: (IslandLaunchRequest) -> Unit = {},
 ) {
-    val statusArrivalOffset = rememberStatusArrivalOffset(notificationActivity, !isExpanded && expandedType == IslandType.NOTIFICATION_ACTIVITY)
+    val statusArrivalOffsetState = rememberStatusArrivalOffset(notificationActivity, !isExpanded && expandedType == IslandType.NOTIFICATION_ACTIVITY)
+    val cutoutMode = islandCutoutMode(cutoutInfo)
+    val attachedEdge = cutoutInfo.edge.takeIf { cutoutMode.attachesToEdge }
+    val teardrop = cutoutMode == IslandCutoutMode.TEARDROP
     val morphProgress = remember { Animatable(0f) }
     val contentProgress = remember { Animatable(0f) }
     val minimizeStretch = remember { Animatable(0f) }
@@ -195,7 +220,7 @@ internal fun IslandSurfaceOverlay(
                 animationSpec = LarpMotion.islandVisibility(durationMillis = contentDuration),
             )
         }
-        val stretchAnimation = if (!isExpanded && currentClamped > 0.6f) launch {
+        val stretchAnimation = if (!isExpanded && attachedEdge == null && currentClamped > 0.6f) launch {
             minimizeStretch.animateTo(0f, animationSpec = islandMinimizeStretch(speedMultiplier))
         } else null
         val shellSpring = if (isExpanded) {
@@ -240,10 +265,11 @@ internal fun IslandSurfaceOverlay(
     val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
     val cutoutDiameterDp = cameraGeometry.diameter.dp
     val compactPillThickness = cameraGeometry.thickness.dp
+    val tintIslandOutline by OverlayPreferences.tintIslandOutlineFlow.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val isBackgroundPitchBlack by ca.saboor.larpdot.service.IslandBackdropLuminanceTracker.isBackgroundPitchBlack.collectAsState()
-    val outlineVisibility by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (ca.saboor.larpdot.service.resolveIslandOutlineVisible(islandOutlineMode, isBackgroundPitchBlack)) 1f else 0f,
+    val dynamicOutlineStrength by ca.saboor.larpdot.service.IslandBackdropLuminanceTracker.outlineStrength.collectAsState()
+    val outlineVisibilityState = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = ca.saboor.larpdot.service.resolveIslandOutlineStrength(islandOutlineMode, dynamicOutlineStrength),
         animationSpec = LarpMotion.fade(220),
         label = "expanded_outline_visibility",
     )
@@ -253,14 +279,14 @@ internal fun IslandSurfaceOverlay(
         compactFrame.smallerSecondary || smallerBubblesMode == OverlayPreferences.SmallerBubblesMode.ALWAYS,
     ).dp
     val cutoutCenterYDp = with(density) { cutoutInfo.centerY.toDp() }
-    val cutoutMode = islandCutoutMode(cutoutInfo)
-    val attachedEdge = cutoutInfo.edge.takeIf { cutoutMode.attachesToEdge }
     val flushSide = cutoutInfo.boundingRect?.takeIf { attachedEdge != null }?.let {
         expandedCutoutFlushSide(drawWindowWidthPx, it.left, it.right)
     }
-    val attachSecondaryBubbles by OverlayPreferences.attachSecondaryBubblesFlow.collectAsState()
-    val secondaryShell = if (isExpanded) fromTinyDot else returnFrame?.isSecondary ?: fromTinyDot
-    val attachment = if (secondaryShell && !attachSecondaryBubbles) motionFraction(expansion, 0f, 0.55f) else 1f
+    fun compactAttachment(frame: CompactIslandFrame): Float =
+        if (frame.isSecondary && frame.attachedBounds == null) 0f else 1f
+    val sourceAttachment = compactAttachment(sourceFrame)
+    val returnAttachment = returnFrame?.let(::compactAttachment) ?: sourceAttachment
+    val attachment = lerp(lerp(sourceAttachment, returnAttachment, handoff), 1f, motionFraction(expansion, 0f, 0.55f))
     val surfaceEdge = attachedEdge.takeIf { attachment > 0f }
     val notchBounds = cutoutInfo.boundingRect.takeIf { cutoutMode.attachesToEdge && !isLandscape }
     val cutoutDepth = notchBounds?.let { with(density) { it.height().toDp() } }
@@ -275,20 +301,19 @@ internal fun IslandSurfaceOverlay(
 
     val musicLeftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
     val musicRightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()
-    val showMinimizedTitle = musicLeftSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE ||
-        musicRightSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE
     val notificationActivityStatus = notificationActivity?.let { rememberCompactActivityStatus(it) }
     val flashlightStatus = rememberCompactFlashlightStatus()
     val announcementActive = compactFrame.announcing
     val presentations = rememberIslandPresentations(
         mediaInfo, notificationActivity, notificationActivityStatus, flashlightStatus,
-        getFlashlightStrengthFraction(
-            FlashlightController.torchStrength.collectAsState().value,
-            FlashlightController.maxStrength.collectAsState().value,
-        ),
         compactPillThickness, cutoutDiameterDp, announcementActive,
     )
-    val expandedPlayerLayout by OverlayPreferences.expandedPlayerLayoutFlow.collectAsState()
+    val outlineColor = when {
+        !tintIslandOutline || attachedEdge != null -> Color.White
+        expandedType == IslandType.CUSTOM -> rememberCustomIslandOutlineAccent(customIsland)
+        else -> presentations.getValue(expandedType).accent
+    }
+    val expandedPlayerWidth by OverlayPreferences.expandedPlayerWidthFlow.collectAsState()
     val showExpandedAlbumArt by OverlayPreferences.showExpandedAlbumArtFlow.collectAsState()
     val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
     val timestampPlacement by OverlayPreferences.progressTimestampPlacementFlow.collectAsState()
@@ -302,35 +327,49 @@ internal fun IslandSurfaceOverlay(
         else -> topMarginDp.coerceAtLeast(MIN_EXPANDED_SIDE_PADDING_DP.dp)
     }
     val portraitMargins = if (flushSide != null) 1 else 2
-    val portraitPanelSpace = if (flushSide != null) drawWindowWidthDp else screenWidthDp
+    val portraitPanelSpace = if (flushSide != null) drawWindowWidthDp else minOf(drawWindowWidthDp, screenWidthDp)
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
-    val flashlightExpandedStyle by OverlayPreferences.flashlightExpandedStyleFlow.collectAsState()
-    val wideFlashlight = flashlightExpandedStyle == OverlayPreferences.FlashlightExpandedStyle.SLIDER
+    val flashlightBeamStyle by OverlayPreferences.flashlightBeamStyleFlow.collectAsState()
+    val flashlightOrientation by OverlayPreferences.flashlightOrientationFlow.collectAsState()
+    val horizontalFlashlight = flashlightOrientation == OverlayPreferences.FlashlightOrientation.HORIZONTAL
     val spanActivityIconLeftOfCutout = shouldSpanActivityIconLeftOfCutout(
         isLandscape = isLandscape,
         topInsetDp = expandedCutoutClearanceDp.value,
         cutoutCenterXDp = cutoutCenterXDp.value,
         cutoutDiameterDp = expandedCutoutSpan.value,
     )
-    val activitySize = expandedActivitySize(
-        notificationActivity,
-        maxWidth = (
-            if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp
-            else portraitPanelSpace - 16.dp * portraitMargins
-        ).coerceAtLeast(80.dp),
-        maxHeight = (screenHeightDp - 36.dp).coerceAtLeast(80.dp),
-        topInset = expandedCutoutClearanceDp,
-        cutoutDiameterDp = cutoutDiameterDp,
-        spanIconLeftOfCutout = spanActivityIconLeftOfCutout,
-    )
+    val activitySize = if (expandedType == IslandType.NOTIFICATION_ACTIVITY) {
+        expandedActivitySize(
+            notificationActivity,
+            maxWidth = (
+                if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp
+                else portraitPanelSpace - 16.dp * portraitMargins
+            ).coerceAtLeast(80.dp),
+            maxHeight = (screenHeightDp - 36.dp).coerceAtLeast(80.dp),
+            topInset = expandedCutoutClearanceDp,
+            cutoutDiameterDp = cutoutDiameterDp,
+            spanIconLeftOfCutout = spanActivityIconLeftOfCutout,
+        )
+    } else null
     val mediaCardWidth = expandedMediaCardWidth(
-        playerLayout = expandedPlayerLayout,
+        width = expandedPlayerWidth,
         screenWidthDp = portraitPanelSpace,
         horizontalMarginDp = horizontalMarginDp,
         drawWindowWidthDp = drawWindowWidthDp,
         isLandscape = isLandscape,
         portraitHorizontalPadding = horizontalMarginDp * portraitMargins,
     )
+    val showSideSessions = expandedType == IslandType.MEDIA &&
+        expandedElementVisibility.sessionSwitcher &&
+        (mediaInfo.previousSession != null || mediaInfo.nextSession != null)
+    val leftSideSession = if (showSideSessions) mediaInfo.previousSession else null
+    val rightSideSession = if (showSideSessions) mediaInfo.nextSession else null
+    val sessionPeekLayout = computeSessionPeekLayout(
+        totalWidthDp = mediaCardWidth.value,
+        hasLeftPeek = leftSideSession != null,
+        hasRightPeek = rightSideSession != null,
+    )
+    val mainMediaCardWidth = sessionPeekLayout.mainWidthDp.dp
     val minimumSidePadding = MIN_EXPANDED_SIDE_PADDING_DP.dp
     val customWidthLimit = (
         if (isLandscape) drawWindowWidthDp - horizontalMarginDp - minimumSidePadding
@@ -341,12 +380,12 @@ internal fun IslandSurfaceOverlay(
     }
     val cardWidth = when (expandedType) {
         IslandType.CUSTOM -> customWidths?.card ?: minOf(316.dp, customWidthLimit)
-        IslandType.FLASHLIGHT -> if (wideFlashlight) {
+        IslandType.FLASHLIGHT -> if (horizontalFlashlight) {
             if (isLandscape) minOf(drawWindowWidthDp - horizontalMarginDp - 14.dp, 420.dp)
             else portraitPanelSpace - horizontalMarginDp * portraitMargins
         } else minOf(screenWidthDp - 96.dp, 220.dp)
-        IslandType.NOTIFICATION_ACTIVITY -> activitySize.width
-        IslandType.MEDIA -> mediaCardWidth
+        IslandType.NOTIFICATION_ACTIVITY -> activitySize?.width ?: 220.dp
+        IslandType.MEDIA -> mainMediaCardWidth
     }
     var measuredMediaHeight by remember { mutableStateOf<Dp?>(null) }
     val maxMediaHeight = expandedMediaCardMaxHeight(screenHeightDp, isLandscape)
@@ -355,10 +394,11 @@ internal fun IslandSurfaceOverlay(
         .takeIf { it > 0.dp } ?: 460.dp) - 28.dp).coerceAtLeast(1.dp)
     val cardHeight = when (expandedType) {
         IslandType.CUSTOM -> measuredCustomHeight ?: with(density) { sourceFrame.bounds.height.toDp() }
-        IslandType.FLASHLIGHT -> if (wideFlashlight) {
-            (if (expandedCutoutClearanceDp > 0.dp) expandedCutoutClearanceDp else 8.dp) + 56.dp
+        IslandType.FLASHLIGHT -> if (horizontalFlashlight) {
+            val contentHeight = if (flashlightBeamStyle == OverlayPreferences.FlashlightBeamStyle.SLIDER) 56.dp else 88.dp
+            (if (expandedCutoutClearanceDp > 0.dp) expandedCutoutClearanceDp else 8.dp) + contentHeight
         } else if (isLandscape) minOf(screenHeightDp - 36.dp, 290.dp) else 290.dp
-        IslandType.NOTIFICATION_ACTIVITY -> activitySize.height
+        IslandType.NOTIFICATION_ACTIVITY -> activitySize?.height ?: 120.dp
         IslandType.MEDIA -> measuredMediaHeight ?: with(density) { sourceFrame.bounds.height.toDp() }
     }
 
@@ -382,7 +422,11 @@ internal fun IslandSurfaceOverlay(
     val progressMotion = if (hasActivityMotion || customWingLinks.rightCompactTarget != null) {
         rememberIslandElementMotion { expansion }
     } else null
-    val elementMotions = listOfNotNull(progressMotion, iconMotion, visualizerMotion)
+    val elementMotions = remember(progressMotion, iconMotion, visualizerMotion) {
+        listOfNotNull(progressMotion, iconMotion, visualizerMotion)
+    }
+    val compactElementAnchors = remember(elementMotions) { elementMotions.map { it.compact } }
+    val expandedElementAnchors = remember(elementMotions) { elementMotions.map { it.expanded } }
     val startWidth = with(density) { startBounds.width.toDp() }
     val startHeight = with(density) { startBounds.height.toDp() }
     val startOffsetX = with(density) { (startBounds.center.x - drawWindowWidthPx / 2f).toDp() }
@@ -396,6 +440,11 @@ internal fun IslandSurfaceOverlay(
     val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
     val expandedResizeSpec = LarpMotion.islandResize<Dp>(animationSpeed.durationMultiplier)
     val expandedWidth by animateDpAsState(cardWidth, expandedResizeSpec, label = "expanded_width")
+    val animatedMediaCenterShift by animateDpAsState(
+        targetValue = if (expandedType == IslandType.MEDIA) sessionPeekLayout.mainCenterShiftDp.dp else 0.dp,
+        animationSpec = expandedResizeSpec,
+        label = "media_session_shift",
+    )
     val awaitingHeightMeasurement = (expandedType == IslandType.MEDIA && measuredMediaHeight == null) ||
         (expandedType == IslandType.CUSTOM && measuredCustomHeight == null)
     val expandedHeight = if (awaitingHeightMeasurement) {
@@ -410,15 +459,19 @@ internal fun IslandSurfaceOverlay(
         with(density) { drawView.height.takeIf { it > 0 }?.toDp() } ?: screenHeightDp
     } else screenHeightDp
     val placementRadius = if (attachedEdge == CutoutEdge.BOTTOM) cutoutDepth / 2f else cutoutDiameterDp / 2f
+    val placementClusterWidth = if (expandedType == IslandType.MEDIA) mediaCardWidth else expandedWidth
     val panelPlacement = islandPanelPlacement(
         drawWindowWidthDp.value, placementHeight.value, cutoutCenterXDp.value,
-        cutoutCenterYDp.value, placementRadius.value, expandedWidth.value, expandedHeight.value, isLandscape, attachedEdge, flushSide,
+        cutoutCenterYDp.value, placementRadius.value, placementClusterWidth.value, expandedHeight.value, isLandscape, attachedEdge, flushSide,
     )
+    val verticalAttachment = attachedEdge == CutoutEdge.LEFT || attachedEdge == CutoutEdge.RIGHT
+    val expandedSpan = if (verticalAttachment) expandedHeight else expandedWidth
+    val expandedDepth = if (verticalAttachment) expandedWidth else expandedHeight
     val expandedCornerRadiusDp = expandedIslandCornerRadius(
         preferredRadius = cornerRadius,
         displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-    ).dp.coerceAtMost(minOf(expandedWidth, expandedHeight) / 2f)
-    val expandedOffsetX = panelPlacement.offsetX.dp
+    ).coerceAtMost(islandBodyCornerLimit(expandedSpan.value, expandedDepth.value, teardrop)).dp
+    val expandedOffsetX = panelPlacement.offsetX.dp + animatedMediaCenterShift
     val expandedOffsetY = panelPlacement.top.dp
     val elementPath = with(density) {
         IslandElementPath(
@@ -439,9 +492,7 @@ internal fun IslandSurfaceOverlay(
     val currentOffsetY = androidx.compose.ui.unit.lerp(startOffsetY, expandedOffsetY, expansion)
     val topAttached = surfaceEdge == CutoutEdge.TOP
     val cameraCoverInContent = expandedType == IslandType.MEDIA || expandedType == IslandType.CUSTOM
-    val anchorExpandedContent = topAttached && cameraCoverInContent
-    val surfaceTop = if (topAttached) currentOffsetY * (1f - attachment) else currentOffsetY
-    val surfaceHeight = if (topAttached) (currentHeight + currentOffsetY - surfaceTop).coerceAtLeast(0.dp) else currentHeight
+    val anchorExpandedContent = attachedEdge == CutoutEdge.TOP && cameraCoverInContent
     val currentCornerRadius = androidx.compose.ui.unit.lerp(startCorner, expandedCornerRadiusDp, expansion)
     val blurEnabled = rememberActiveBackdropBlur()
     val useRoundedCorners = !squircleEnabled || blurEnabled
@@ -449,27 +500,36 @@ internal fun IslandSurfaceOverlay(
     val blurReveal = motionFraction(expansion, 0.12f, 0.88f)
     val useBackdropBlur = blurEnabled && blurReveal > 0f
     val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
+    val edgeGap = when (attachedEdge) {
+        CutoutEdge.TOP -> currentOffsetY
+        CutoutEdge.BOTTOM -> placementHeight - currentOffsetY - currentHeight
+        CutoutEdge.LEFT -> currentLeft
+        CutoutEdge.RIGHT -> drawWindowWidthDp - currentLeft - currentWidth
+        null -> 0.dp
+    }.coerceAtLeast(0.dp)
     val containerShape = if (surfaceEdge != null) {
-        val edgeGap = when (surfaceEdge) {
-            CutoutEdge.TOP -> 0.dp
-            CutoutEdge.BOTTOM -> placementHeight - currentOffsetY - currentHeight
-            CutoutEdge.LEFT -> currentLeft
-            CutoutEdge.RIGHT -> drawWindowWidthDp - currentLeft - currentWidth
-        }.coerceAtLeast(0.dp)
+        val compactDepth = if (verticalAttachment) startWidth else startHeight
+        val capDepth = androidx.compose.ui.unit.lerp(compactDepth, cutoutDepth, expansion)
+        val capRadius = androidx.compose.ui.unit.lerp(startCorner, compactRadius.dp, expansion)
+        val outerSpan = if (verticalAttachment) placementHeight else drawWindowWidthDp
+        val bodyStart = if (verticalAttachment) currentOffsetY else currentLeft
+        val bodySpan = if (verticalAttachment) currentHeight else currentWidth
+        val compactShoulders = compactFrame.attachedShoulderWidths(surfaceEdge)
         with(density) {
+            // Return to the exact shoulder widths of the compact shell, including space reserved for bubbles.
+            val shoulderCap = maxOf(compactDepth, cutoutDepth).toPx()
+            val availableStart = (bodyStart - 2.dp).toPx().coerceIn(0f, shoulderCap)
+            val availableEnd = (outerSpan - bodyStart - bodySpan - 2.dp).toPx().coerceIn(0f, shoulderCap)
             attachedIslandShape(
                 edge = surfaceEdge,
                 extensionPx = edgeGap.toPx(),
                 radiusPx = currentCornerRadius.toPx(),
-                teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
-                compactDepthPx = cutoutDepth.toPx(),
-                compactRadiusPx = compactRadius.dp.toPx(),
-                shoulderLimitPx = if (topAttached) (currentLeft - 2.dp).toPx().coerceAtLeast(0f)
-                    else Float.POSITIVE_INFINITY,
+                teardrop = teardrop,
+                compactDepthPx = capDepth.toPx(),
+                compactRadiusPx = capRadius.toPx(),
+                shoulderLimitPx = lerp(compactShoulders?.first ?: availableStart, availableStart, expansion),
+                endShoulderLimitPx = lerp(compactShoulders?.second ?: availableEnd, availableEnd, expansion),
                 attachment = attachment,
-                endShoulderLimitPx = if (topAttached) {
-                    (drawWindowWidthDp - currentLeft - currentWidth - 2.dp).toPx().coerceAtLeast(0f)
-                } else Float.POSITIVE_INFINITY,
             )
         }
     } else if (useRoundedCorners || attachedEdge != null) {
@@ -499,16 +559,17 @@ internal fun IslandSurfaceOverlay(
 
     val currentElevation = androidx.compose.ui.unit.lerp(4.dp, 12.dp, expansion)
 
+    val targetBoundsWidth = if (expandedType == IslandType.MEDIA) mediaCardWidth else cardWidth
     val targetExpandedBounds = remember(
         drawWindowWidthPx, placementHeight, cutoutCenterXDp, cutoutCenterYDp,
-        placementRadius, cardWidth, cardHeight, isLandscape, density, attachedEdge, flushSide,
+        placementRadius, targetBoundsWidth, cardHeight, isLandscape, density, attachedEdge, flushSide,
     ) {
         val placement = islandPanelPlacement(
             drawWindowWidthDp.value, placementHeight.value, cutoutCenterXDp.value,
-            cutoutCenterYDp.value, placementRadius.value, cardWidth.value, cardHeight.value, isLandscape, attachedEdge, flushSide,
+            cutoutCenterYDp.value, placementRadius.value, targetBoundsWidth.value, cardHeight.value, isLandscape, attachedEdge, flushSide,
         )
         with(density) {
-            val wPx = cardWidth.toPx()
+            val wPx = targetBoundsWidth.toPx()
             val hPx = cardHeight.toPx()
             val left = (drawWindowWidthPx - wPx) / 2f + placement.offsetX.dp.toPx()
             val top = placement.top.dp.toPx()
@@ -519,7 +580,7 @@ internal fun IslandSurfaceOverlay(
         if (isExpanded) onExpandedBoundsChanged(targetExpandedBounds)
     }
 
-    val allowVerticalSwipeCollapse = isExpanded && !(expandedType == IslandType.FLASHLIGHT && !wideFlashlight)
+    val allowVerticalSwipeCollapse = isExpanded && !(expandedType == IslandType.FLASHLIGHT && !horizontalFlashlight)
     val context = LocalContext.current
     val expandedTapIsland = customIsland?.takeIf {
         isExpanded && expandedType == IslandType.CUSTOM &&
@@ -545,14 +606,115 @@ internal fun IslandSurfaceOverlay(
         )
     }
 
+    val hapticFeedback = LocalHapticFeedback.current
+    var cachedLeftSession by remember { mutableStateOf<AdjacentMediaSession?>(null) }
+    var cachedRightSession by remember { mutableStateOf<AdjacentMediaSession?>(null) }
+    if (leftSideSession != null) cachedLeftSession = leftSideSession
+    if (rightSideSession != null) cachedRightSession = rightSideSession
+    val peekPresenceSpec = LarpMotion.islandResize<Float>(animationSpeed.durationMultiplier)
+    val leftPeekPresence by animateFloatAsState(
+        targetValue = if (leftSideSession != null && sessionPeekLayout.hasLeftPeek) 1f else 0f,
+        animationSpec = peekPresenceSpec,
+        label = "left_peek_presence",
+    )
+    val rightPeekPresence by animateFloatAsState(
+        targetValue = if (rightSideSession != null && sessionPeekLayout.hasRightPeek) 1f else 0f,
+        animationSpec = peekPresenceSpec,
+        label = "right_peek_presence",
+    )
+    val morphPeekReveal = motionFraction(expansion, 0.35f, 0.96f)
+    val leftPeekAlpha = (leftPeekPresence * morphPeekReveal).coerceIn(0f, 1f)
+    val rightPeekAlpha = (rightPeekPresence * morphPeekReveal).coerceIn(0f, 1f)
+    val peekCornerRadius = minOf(currentCornerRadius, SESSION_PEEK_WIDTH_DP / 2f)
+    val peekHeight = computeSessionPeekHeightDp(currentHeight.value, currentCornerRadius.value).dp
+    val peekOffsetY = currentOffsetY + (currentHeight - peekHeight) / 2f
+    val peekShape = if (useRoundedCorners || attachedEdge != null) {
+        RoundedCornerShape(peekCornerRadius)
+    } else squircleShape(
+        radiusPx = with(density) { peekCornerRadius.toPx() },
+        curvatureFactor = 0.5522848f + 0.2477152f * expansion,
+    )
+    val mediaSessionTransitionSpec: AnimatedContentTransitionScope<MediaTrackInfo>.() -> ContentTransform = {
+        val dir = when {
+            targetState.sessionSwitchDirection > 0 -> 1
+            targetState.sessionSwitchDirection < 0 -> -1
+            targetState.activeSessionIndex > initialState.activeSessionIndex -> 1
+            targetState.activeSessionIndex < initialState.activeSessionIndex -> -1
+            else -> 1
+        }
+        val slideSpec = LarpMotion.islandResize<IntOffset>(animationSpeed.durationMultiplier)
+        (slideInHorizontally(animationSpec = slideSpec) { fullWidth -> dir * fullWidth } +
+            fadeIn(LarpMotion.fade(180)))
+            .togetherWith(
+                slideOutHorizontally(animationSpec = slideSpec) { fullWidth -> -dir * fullWidth } +
+                    fadeOut(LarpMotion.fade(160)),
+            ) using SizeTransform(clip = false)
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = if (flushSide == null) Alignment.TopCenter else AbsoluteAlignment.TopLeft,
     ) {
+        @Composable
+        fun renderSessionPeek(
+            isLeft: Boolean,
+            peekAlpha: Float,
+            session: ca.saboor.larpdot.media.AdjacentMediaSession?,
+        ) {
+            if (expandedType != IslandType.MEDIA || peekAlpha <= 0.01f || session == null) return
+            val xOffset = if (isLeft) {
+                if (flushSide == null) {
+                    currentOffsetX - currentWidth / 2f - SESSION_PEEK_GAP_DP - SESSION_PEEK_WIDTH_DP / 2f
+                } else {
+                    currentLeft - SESSION_PEEK_GAP_DP - SESSION_PEEK_WIDTH_DP
+                }
+            } else {
+                if (flushSide == null) {
+                    currentOffsetX + currentWidth / 2f + SESSION_PEEK_GAP_DP + SESSION_PEEK_WIDTH_DP / 2f
+                } else {
+                    currentLeft + currentWidth + SESSION_PEEK_GAP_DP
+                }
+            }
+            val slideSign = if (isLeft) 1f else -1f
+            AdjacentSessionPeekIsland(
+                session = session,
+                shape = peekShape,
+                backgroundColor = backgroundColor,
+                backgroundAlpha = backgroundAlpha,
+                onClick = {
+                    hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                    MediaPlaybackState.switchToSession(session.sessionIndex)
+                },
+                modifier = Modifier
+                    .absoluteOffset(x = xOffset, y = peekOffsetY)
+                    .size(width = SESSION_PEEK_WIDTH_DP, height = peekHeight)
+                    .graphicsLayer {
+                        val slidePx = with(density) { SESSION_PEEK_SLOT_DP.toPx() } * (1f - peekAlpha)
+                        translationX = slideSign * slidePx
+                        alpha = peekAlpha
+                        val s = 0.92f + 0.08f * peekAlpha
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .then(
+                        if (attachedEdge == null) {
+                            Modifier
+                                .islandOutline(
+                                    peekShape, peekCornerRadius, { outlineVisibilityState.value },
+                                    enabled = true,
+                                    color = outlineColor,
+                                )
+                                .shadow(currentElevation * peekAlpha, peekShape, clip = false)
+                        } else Modifier,
+                    ),
+            )
+        }
+        renderSessionPeek(isLeft = true, peekAlpha = leftPeekAlpha, session = leftSideSession ?: cachedLeftSession)
+        renderSessionPeek(isLeft = false, peekAlpha = rightPeekAlpha, session = rightSideSession ?: cachedRightSession)
         Box(
             modifier = Modifier
-                .absoluteOffset(x = if (flushSide == null) currentOffsetX else currentLeft, y = surfaceTop)
-                .size(width = currentWidth, height = surfaceHeight)
+                .absoluteOffset(x = if (flushSide == null) currentOffsetX else currentLeft, y = currentOffsetY)
+                .size(width = currentWidth, height = currentHeight)
                 .then(surfacePress.modifier)
                 .expandedIslandSwipeToCollapse(
                     identity = expandedType,
@@ -560,11 +722,11 @@ internal fun IslandSurfaceOverlay(
                     onCollapse = onCollapse,
                 )
                 .graphicsLayer {
-                    translationX = statusArrivalOffset
+                    translationX = statusArrivalOffsetState.value
                     val pressCarry = collapseFrom?.let { start ->
                         if (start <= 0f) 0f else (1f - start) * (expansion / start)
                     } ?: (1f - expansion)
-                    val pressScale = maxOf(surfacePress.scale, 1f + (compactPressScale - 1f) * pressCarry)
+                    val pressScale = maxOf(surfacePress.scaleState.value, 1f + (compactPressScale - 1f) * pressCarry)
                     val stretch = compactStretch * pressCarry
                     val rawProgress = rawMorphProgress
                     val overshoot = (rawProgress - rawProgress.coerceIn(0f, 1f)).coerceIn(-0.035f, 0.14f)
@@ -580,21 +742,21 @@ internal fun IslandSurfaceOverlay(
                     translationY = if (topAttached) 0f else -upwardTravel / 2f
                     val shellLeft = (drawWindowWidthPx - size.width) / 2f + currentOffsetX.toPx()
                     val cameraPivotX = ((cutoutInfo.centerX - shellLeft) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    transformOrigin = when {
-                        topAttached -> TransformOrigin(
-                            pivotFractionX = when {
-                                stretch > 0.01f -> 0f
-                                stretch < -0.01f -> 1f
-                                else -> cameraPivotX
-                            },
-                            pivotFractionY = 0f,
-                        )
-                        stretch > 0.01f -> TransformOrigin(0f, 0.5f)
-                        stretch < -0.01f -> TransformOrigin(1f, 0.5f)
-                        positiveOvershoot > 0f && !isLandscape -> TransformOrigin(cameraPivotX, 0f)
-                        positiveOvershoot > 0f -> TransformOrigin(if (cutoutInfo.centerX < drawWindowWidthPx / 2f) 0f else 1f, 0.5f)
-                        !isLandscape -> TransformOrigin(cameraPivotX, 0.5f)
-                        else -> TransformOrigin.Center
+                    val edgeExtension = edgeGap.toPx() * attachment
+                    if (surfaceEdge != null) compositingStrategy = CompositingStrategy.ModulateAlpha
+                    transformOrigin = when (surfaceEdge) {
+                        CutoutEdge.TOP -> TransformOrigin(cameraPivotX, -edgeExtension / size.height.coerceAtLeast(1f))
+                        CutoutEdge.BOTTOM -> TransformOrigin(cameraPivotX, 1f + edgeExtension / size.height.coerceAtLeast(1f))
+                        CutoutEdge.LEFT -> TransformOrigin(-edgeExtension / size.width.coerceAtLeast(1f), 0.5f)
+                        CutoutEdge.RIGHT -> TransformOrigin(1f + edgeExtension / size.width.coerceAtLeast(1f), 0.5f)
+                        null -> when {
+                            stretch > 0.01f -> TransformOrigin(0f, 0.5f)
+                            stretch < -0.01f -> TransformOrigin(1f, 0.5f)
+                            positiveOvershoot > 0f && !isLandscape -> TransformOrigin(cameraPivotX, 0f)
+                            positiveOvershoot > 0f -> TransformOrigin(if (cutoutInfo.centerX < drawWindowWidthPx / 2f) 0f else 1f, 0.5f)
+                            !isLandscape -> TransformOrigin(cameraPivotX, 0.5f)
+                            else -> TransformOrigin.Center
+                        }
                     }
                     alpha = when {
                         isExpanded || returnFrame != null -> 1f
@@ -605,13 +767,17 @@ internal fun IslandSurfaceOverlay(
                 .then(
                     if (attachedEdge == null) {
                         Modifier
-                            .islandOutline(containerShape, currentCornerRadius, outlineVisibility, enabled = outlineVisibility > 0.001f)
+                            .islandOutline(
+                                containerShape, currentCornerRadius, { outlineVisibilityState.value },
+                                enabled = true,
+                                color = outlineColor,
+                            )
                             .shadow(currentElevation, containerShape, clip = false)
                     } else Modifier,
                 ),
         ) {
             if (useBackdropBlur) {
-                val blurCornerRadius = currentCornerRadius.coerceAtMost(minOf(currentWidth, surfaceHeight) / 2f)
+                val blurCornerRadius = currentCornerRadius.coerceAtMost(minOf(currentWidth, currentHeight) / 2f)
                 IslandBackdropBlur(
                     radiusPx = with(density) { blurRadius.dp.toPx() } * blurReveal,
                     corners = backdropBlurCorners(with(density) { blurCornerRadius.toPx() }, surfaceEdge, attachment),
@@ -625,22 +791,87 @@ internal fun IslandSurfaceOverlay(
                     } else Modifier.background(backgroundColor.copy(alpha = backgroundAlpha), containerShape),
                 ),
             )
+            if (expandedAlpha > 0.01f && expandedType != IslandType.CUSTOM) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(containerShape)
+                        .graphicsLayer { alpha = expandedAlpha },
+                ) {
+                    when (expandedType) {
+                        IslandType.MEDIA -> {
+                            val albumArtStyle by OverlayPreferences.expandedAlbumArtStyleFlow.collectAsState()
+                            val artworkPosition by OverlayPreferences.expandedArtworkPositionFlow.collectAsState()
+                            val artworkAbove = artworkPosition == OverlayPreferences.ExpandedArtworkPosition.ABOVE
+                            val showDominantGlow by OverlayPreferences.showExpandedDominantColorGlowFlow.collectAsState()
+                            val glowSides by OverlayPreferences.expandedGlowSidesFlow.collectAsState()
+                            AnimatedContent(
+                                targetState = mediaInfo,
+                                modifier = Modifier.matchParentSize(),
+                                contentKey = { it.activeSessionIndex to (it.playerPackageName ?: "") },
+                                transitionSpec = mediaSessionTransitionSpec,
+                                label = "media_session_bg_slide",
+                            ) { sessionMedia ->
+                                ExpandedImageBackground(
+                                    bitmap = sessionMedia.albumArt,
+                                    style = albumArtStyle,
+                                    isVertical = artworkAbove,
+                                    backgroundOpacity = backgroundOpacity,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            if (showDominantGlow && (glowSides.left || glowSides.right || glowSides.bottom || glowSides.top)) {
+                                ExpandedDominantGlowLayer(
+                                    accentColor = musicArtworkColors(mediaInfo).primary,
+                                    glowSides = glowSides,
+                                    glowAlphaProvider = { 0.25f },
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            }
+                        }
+                        IslandType.NOTIFICATION_ACTIVITY -> {
+                            val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
+                            val activityAccent = notificationActivity?.let { rememberActivityAccentColor(it) }
+                            if (activityAccent != null && activitySettings.ambientGlow) {
+                                ExpandedActivityAmbientGlow(
+                                    accentColor = activityAccent,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            }
+                        }
+                        IslandType.FLASHLIGHT -> {
+                            ExpandedFlashlightAmbientGlow(
+                                isHorizontal = horizontalFlashlight,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                        }
+                        IslandType.CUSTOM -> Unit
+                    }
+                    CameraCover(
+                        style = cameraCoverStyle,
+                        centerX = cutoutCenterXDp - currentLeft,
+                        centerY = cutoutCenterYDp - currentOffsetY,
+                        diameter = cutoutDiameterDp,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+            }
             if (topAttached && expandedAlpha > 0f) {
-                // Media and custom art draw their own cover over the body. Continue it over the shoulders.
+                // Media, activity, flashlight, and custom art draw their own cover over the body. Continue it over the shoulders.
                 CameraCover(
                     style = cameraCoverStyle,
                     centerX = cutoutCenterXDp - currentLeft,
-                    centerY = cutoutCenterYDp,
+                    centerY = cutoutCenterYDp - currentOffsetY,
                     diameter = cutoutDiameterDp,
                     modifier = Modifier.matchParentSize(),
                     attachedShape = containerShape,
                     alpha = expandedAlpha,
-                    shouldersOnly = cameraCoverInContent,
+                    shouldersOnly = true,
                 )
             }
             Box(
                 modifier = Modifier.fillMaxSize().then(
-                    if (clipToMorphShape) Modifier.clip(containerShape) else Modifier.clipToBounds(),
+                    if (clipToMorphShape || expandedType != IslandType.CUSTOM) Modifier.clip(containerShape) else Modifier.clipToBounds(),
                 ).then(
                     if (expandedTapIsland != null) Modifier.clickable(onClickLabel = expandedTapIsland.tapAction.label) {
                         expandedTapIsland.runTapAction(
@@ -660,9 +891,8 @@ internal fun IslandSurfaceOverlay(
                 val keepCompactElements = elementMotions.isNotEmpty() && (!isExpanded || expansion < 1f)
                 val keepExpandedElements = elementMotions.isNotEmpty() && (isExpanded || expansion > 0f)
                 if (compactAlpha > 0.01f || (artworkMotion != null && !isExpanded) || keepCompactElements) {
-                    val compactPosition = if (topAttached) Modifier.absoluteOffset(y = (currentOffsetY - surfaceTop) / 2f) else Modifier
                     Box(
-                        modifier = compactPosition
+                        modifier = Modifier
                             .requiredSize(startWidth, startHeight)
                             .graphicsLayer {
                                 // Keep shared elements recordable even when their host has faded.
@@ -670,7 +900,7 @@ internal fun IslandSurfaceOverlay(
                                 renderEffect = contentBlur.motionBlur(1f - compactAlpha)
                             }
                             .artworkContainer(artworkMotion?.compact)
-                            .elementMotionContainer(elementMotions.map { it.compact }),
+                            .elementMotionContainer(compactElementAnchors),
                     ) {
                         if (fromTinyDot) {
                             SecondaryDotContent(
@@ -698,14 +928,12 @@ internal fun IslandSurfaceOverlay(
                                 cutoutSpan = compactFrame.cutoutSpanDp?.dp ?: cutoutDiameterDp,
                                 wingPlacement = compactFrame.wingPlacement,
                                 wingGap = compactFrame.wingGapDp.dp,
-                                showTitle = showMinimizedTitle,
                                 announcing = announcementActive, trailingWingFraction = compactFrame.trailingFraction,
                                 artworkAnchor = artworkMotion?.compact,
                                 visualizerAnchor = visualizerMotion?.compact,
                                 iconAnchor = iconMotion?.compact,
                                 progressAnchor = progressMotion?.compact,
                                 customIsland = customIsland,
-                                onFlashlightToggle = { FlashlightController.toggleFlashlight() },
                             )
                         }
                     }
@@ -720,12 +948,10 @@ internal fun IslandSurfaceOverlay(
                             .wrapContentHeight(unbounded = true)
                             .heightIn(max = if (expandedType == IslandType.CUSTOM) maxCustomHeight else maxMediaHeight)
                     } else Modifier.requiredSize(expandedWidth, expandedHeight)
-                    val expandedPosition = when {
-                        anchorExpandedContent -> Modifier.align(Alignment.TopCenter)
-                            .wrapContentSize(Alignment.TopCenter, unbounded = true)
-                        topAttached -> Modifier.absoluteOffset(y = (currentOffsetY - surfaceTop) / 2f)
-                        else -> Modifier
-                    }
+                    val anchorMediaTop = expandedType == IslandType.MEDIA && isExpanded && expansion >= 0.999f
+                    val expandedPosition = if (anchorExpandedContent || anchorMediaTop) {
+                        Modifier.align(Alignment.TopCenter).wrapContentSize(Alignment.TopCenter, unbounded = true)
+                    } else Modifier
                     Box(
                         modifier = expandedPosition.then(expandedContentSize)
                             .graphicsLayer {
@@ -740,15 +966,8 @@ internal fun IslandSurfaceOverlay(
                                 }
                             }
                             .artworkContainer(artworkMotion?.expanded)
-                            .elementMotionContainer(elementMotions.map { it.expanded }),
+                            .elementMotionContainer(expandedElementAnchors),
                     ) {
-                        if (!topAttached && !cameraCoverInContent) CameraCover(
-                            style = cameraCoverStyle,
-                            centerX = cutoutCenterXDp - ((drawWindowWidthDp - expandedWidth) / 2f + expandedOffsetX),
-                            centerY = cutoutCenterYDp - panelPlacement.top.dp,
-                            diameter = cutoutDiameterDp,
-                            modifier = Modifier.matchParentSize().clip(expandedBackgroundShape),
-                        )
                         when (expandedType) {
                             IslandType.CUSTOM -> customIsland?.let {
                                 val expandedLeftAnchor = when {
@@ -796,6 +1015,8 @@ internal fun IslandSurfaceOverlay(
                                         spanIconLeftOfCutout = spanActivityIconLeftOfCutout,
                                         iconAnchor = iconMotion?.expanded,
                                         progressAnchor = progressMotion?.expanded,
+                                        backgroundShape = containerShape,
+                                        drawAmbientGlow = false,
                                     )
                                 }
                             }
@@ -804,38 +1025,55 @@ internal fun IslandSurfaceOverlay(
                                     topContentInset = expandedCutoutClearanceDp,
                                     iconAnchor = iconMotion?.expanded,
                                     progressAnchor = progressMotion?.expanded,
+                                    backgroundShape = containerShape,
+                                    drawAmbientGlow = false,
                                 )
                             }
                             IslandType.MEDIA -> {
-                                val openMusicFromExpanded: () -> Unit = {
-                                    if (openPlayerApp(context, mediaInfo)) {
-                                        launchFromExpanded(
-                                            accent = presentations.getValue(IslandType.MEDIA).accent,
-                                            iconBitmap = mediaInfo.albumArt,
-                                            packageName = mediaInfo.playerPackageName ?: mediaInfo.controller?.packageName,
-                                        )
+                                val mediaCutoutCenterX = cutoutCenterXDp - ((drawWindowWidthDp - expandedWidth) / 2f + expandedOffsetX)
+                                val mediaCutoutCenterY = cutoutCenterYDp - panelPlacement.top.dp
+                                AnimatedContent(
+                                    targetState = mediaInfo,
+                                    contentKey = { it.activeSessionIndex to (it.playerPackageName ?: "") },
+                                    transitionSpec = mediaSessionTransitionSpec,
+                                    label = "media_session_slide",
+                                ) { sessionMedia ->
+                                    val isCurrentTarget = sessionMedia.activeSessionIndex == mediaInfo.activeSessionIndex &&
+                                        sessionMedia.playerPackageName == mediaInfo.playerPackageName
+                                    val openMusicFromExpanded: () -> Unit = {
+                                        if (openPlayerApp(context, sessionMedia)) {
+                                            launchFromExpanded(
+                                                accent = presentations.getValue(IslandType.MEDIA).accent,
+                                                iconBitmap = sessionMedia.albumArt,
+                                                packageName = sessionMedia.playerPackageName ?: sessionMedia.controller?.packageName,
+                                            )
+                                        }
                                     }
+                                    ExpandedIslandContent(
+                                        mediaInfo = sessionMedia,
+                                        cutoutDiameterDp = cutoutDiameterDp,
+                                        isExpanded = isExpanded,
+                                        onCollapse = onCollapse,
+                                        modifier = Modifier.onSizeChanged { size ->
+                                            if (isCurrentTarget) {
+                                                measuredMediaHeight = with(density) { size.height.toDp() }
+                                            }
+                                        },
+                                        cardWidth = expandedWidth,
+                                        cutoutCenterX = mediaCutoutCenterX,
+                                        cutoutCenterY = mediaCutoutCenterY,
+                                        topContentInset = expandedCutoutClearanceDp,
+                                        artworkAnchor = artworkMotion?.expanded,
+                                        visualizerAnchor = visualizerMotion?.expanded,
+                                        timestampPlacement = timestampPlacement,
+                                        onAlbumArtClick = openMusicFromExpanded,
+                                        onTrackInfoClick = openMusicFromExpanded,
+                                        backgroundShape = expandedBackgroundShape,
+                                        expandedCutoutSpan = expandedCutoutSpan,
+                                        drawBackground = false,
+                                        drawCameraCover = false,
+                                    )
                                 }
-                                ExpandedIslandContent(
-                                    mediaInfo = mediaInfo,
-                                    cutoutDiameterDp = cutoutDiameterDp,
-                                    isExpanded = isExpanded,
-                                    onCollapse = onCollapse,
-                                    modifier = Modifier.onSizeChanged { size ->
-                                        measuredMediaHeight = with(density) { size.height.toDp() }
-                                    },
-                                    cardWidth = expandedWidth,
-                                    cutoutCenterX = cutoutCenterXDp - ((drawWindowWidthDp - expandedWidth) / 2f + expandedOffsetX),
-                                    cutoutCenterY = cutoutCenterYDp - panelPlacement.top.dp,
-                                    topContentInset = expandedCutoutClearanceDp,
-                                    artworkAnchor = artworkMotion?.expanded,
-                                    visualizerAnchor = visualizerMotion?.expanded,
-                                    timestampPlacement = timestampPlacement,
-                                    onAlbumArtClick = openMusicFromExpanded,
-                                    onTrackInfoClick = openMusicFromExpanded,
-                                    backgroundShape = expandedBackgroundShape,
-                                    expandedCutoutSpan = expandedCutoutSpan,
-                                )
                             }
                         }
 

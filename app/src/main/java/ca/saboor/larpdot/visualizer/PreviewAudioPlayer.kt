@@ -48,15 +48,15 @@ object PreviewAudioPlayer {
     private val _durationMs = MutableStateFlow(30000L)
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
 
-    var onProgressTick: ((Long) -> Unit)? = null
+    private val musicAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .build()
 
     fun togglePlayback(
         context: Context? = null,
         audioSource: String,
-        onTick: ((Long) -> Unit)? = null,
     ) {
-        onProgressTick = onTick
-
         if (currentSource == audioSource && mediaPlayer != null) {
             val player = mediaPlayer ?: return
             if (player.isPlaying) {
@@ -82,12 +82,7 @@ object PreviewAudioPlayer {
 
         try {
             val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
+                setAudioAttributes(musicAudioAttributes)
                 setDataSource(audioSource)
                 setOnPreparedListener { mp ->
                     if (mediaPlayer !== mp) return@setOnPreparedListener
@@ -103,7 +98,6 @@ object PreviewAudioPlayer {
                     _currentPositionMs.value = 0L
                     stopTicker()
                     abandonAudioFocus()
-                    onProgressTick?.invoke(0L)
                 }
                 setOnErrorListener { _, what, extra ->
                     Log.w(TAG, "MediaPlayer error: what=$what, extra=$extra")
@@ -143,25 +137,12 @@ object PreviewAudioPlayer {
         abandonAudioFocus()
     }
 
-    fun seekTo(positionMs: Long) {
-        try {
-            mediaPlayer?.seekTo(positionMs.toInt())
-            _currentPositionMs.value = positionMs
-            onProgressTick?.invoke(positionMs)
-        } catch (_: Exception) {}
-    }
-
     private fun requestAudioFocus(context: Context): Boolean {
         return try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
             audioManager = am
             val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
+                .setAudioAttributes(musicAudioAttributes)
                 .setOnAudioFocusChangeListener { focusChange ->
                     if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
                         focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
@@ -193,9 +174,7 @@ object PreviewAudioPlayer {
                 delay(50L) // 20 updates per second for smooth position sync
                 val player = mediaPlayer ?: break
                 if (player.isPlaying) {
-                    val pos = player.currentPosition.toLong()
-                    _currentPositionMs.value = pos
-                    onProgressTick?.invoke(pos)
+                    _currentPositionMs.value = player.currentPosition.toLong()
                 }
             }
         }

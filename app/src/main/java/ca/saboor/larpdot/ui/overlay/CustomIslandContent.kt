@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -455,7 +457,35 @@ internal fun CustomIslandCompactContent(
     var lastAnnouncement by remember(island.id) { mutableStateOf(announcement) }
     if (announcement != null) lastAnnouncement = announcement
     val activeAnnouncement = announcement ?: lastAnnouncement
-    val showAnnouncement = !isLandscape && activeAnnouncement != null && announcementAlpha > 0.01f
+    val hasCaptureReveal = activeAnnouncement?.let { it.titleRange != null || it.subtitleRange != null } == true
+    val captureReveal = remember(island.id) { Animatable(0f) }
+    LaunchedEffect(announcement) {
+        if (announcement != null) {
+            if (announcement.titleRange != null || announcement.subtitleRange != null) {
+                captureReveal.snapTo(0f)
+                captureReveal.animateTo(
+                    1f,
+                    ca.saboor.larpdot.ui.theme.LarpMotion.timing(
+                        440,
+                        easing = androidx.compose.animation.core.LinearEasing,
+                    ),
+                )
+            } else {
+                captureReveal.snapTo(1f)
+            }
+        } else if (hasCaptureReveal) {
+            captureReveal.animateTo(
+                0f,
+                ca.saboor.larpdot.ui.theme.LarpMotion.timing(
+                    240,
+                    easing = androidx.compose.animation.core.LinearEasing,
+                ),
+            )
+        }
+    }
+    val showAnnouncement = (!isLandscape || hasCaptureReveal) &&
+        activeAnnouncement != null &&
+        if (hasCaptureReveal) announcement != null || captureReveal.value > 0.01f else announcementAlpha > 0.01f
     val needsDominant = showAnnouncement ||
         island.left.iconColor.mode == CustomColorMode.DOMINANT ||
         island.right.iconColor.mode == CustomColorMode.DOMINANT ||
@@ -494,19 +524,21 @@ internal fun CustomIslandCompactContent(
                     if (leftIsGraphic) {
                         CustomIslandWing(island.left, iconSize, sources, placeholderValues, appOverride, dominantColor, leftAnchor)
                     }
-                    MarqueeText(
+                    val leadingRange = activeAnnouncement.leadingRange
+                    AnnouncementRevealText(
                         text = activeAnnouncement.leadingText,
-                        color = if (activeAnnouncement.titleOnRight) accentColor.copy(alpha = 0.95f) else Color.White,
+                        color = activeAnnouncement.leadingColor(accentColor),
                         style = announcementStyle,
+                        highlightRange = leadingRange,
+                        reveal = if (leadingRange != null) captureReveal.value else announcementAlpha,
                         textAlign = TextAlign.End,
                         fadeWidth = 6.dp,
                         initialDelayMillis = 600,
                         repeatDelayMillis = 1000,
                         velocity = 35.dp,
                         minFontSize = 10.5.sp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer { alpha = announcementAlpha },
+                        isExiting = announcement == null,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             } else if (island.left.hasContent) {
@@ -522,19 +554,21 @@ internal fun CustomIslandCompactContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    MarqueeText(
+                    val trailingRange = activeAnnouncement.trailingRange
+                    AnnouncementRevealText(
                         text = activeAnnouncement.trailingText,
-                        color = if (activeAnnouncement.titleOnRight) Color.White else accentColor.copy(alpha = 0.95f),
+                        color = activeAnnouncement.trailingColor(accentColor),
                         style = announcementStyle,
+                        highlightRange = trailingRange,
+                        reveal = if (trailingRange != null) captureReveal.value else announcementAlpha,
                         textAlign = TextAlign.Start,
                         fadeWidth = 6.dp,
                         initialDelayMillis = 600,
                         repeatDelayMillis = 1000,
                         velocity = 35.dp,
                         minFontSize = 10.5.sp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer { alpha = announcementAlpha },
+                        isExiting = announcement == null,
+                        modifier = Modifier.weight(1f),
                     )
                     if (rightIsGraphic) {
                         CustomIslandWing(island.right, iconSize, sources, placeholderValues, appOverride, dominantColor, rightAnchor)

@@ -2,12 +2,26 @@ package ca.saboor.larpdot.media
 
 import android.app.PendingIntent
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.media.MediaMetadata
+import android.media.MediaRouter
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.compose.ui.graphics.Color
+import androidx.core.graphics.scale
+import ca.saboor.larpdot.notification.NotificationActivityState
+import java.net.HttpURLConnection
+import java.net.URL
+import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.ScreenStateTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,11 +30,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.service.ScreenStateTracker
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,35 +47,68 @@ data class MediaSessionAction(
     val pendingIntent: PendingIntent? = null,
 )
 
+data class UpNextTrackInfo(
+    val queueId: Long = MediaSession.QueueItem.UNKNOWN_ID.toLong(),
+    val title: String,
+    val artist: String = "",
+    val albumArt: Bitmap? = null,
+    val artworkUri: Uri? = null,
+    val artworkColors: ArtworkColors? = null,
+)
+
+data class AdjacentMediaSession(
+    val sessionIndex: Int,
+    val title: String = "",
+    val artist: String = "",
+    val albumArt: Bitmap? = null,
+    val dominantColor: Color = DominantColorExtractor.defaultColors.primary,
+    val packageName: String? = null,
+    val appName: String? = null,
+)
+
 data class MediaTrackInfo(
     val title: String = "",
     val artist: String = "",
     val album: String = "",
     val albumArt: Bitmap? = null,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
+    val canSetPlaybackSpeed: Boolean = false,
+    val upNext: UpNextTrackInfo? = null,
+    val activeSessionIndex: Int = 0,
+    val sessionCount: Int = 1,
+    val previousSession: AdjacentMediaSession? = null,
+    val nextSession: AdjacentMediaSession? = null,
+    val sessionSwitchDirection: Int = 0,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val artworkColors: ArtworkColors = DominantColorExtractor.defaultColors,
-    val isSimulated: Boolean = false,
     val controller: MediaController? = null,
     val playerPackageName: String? = null,
     val appName: String? = null,
+    val contentIntent: PendingIntent? = null,
     val sessionActions: List<MediaSessionAction> = emptyList(),
+    val isRemotePlayback: Boolean = false,
+    val remoteOutputName: String? = null,
 ) {
     val dominantColor: Color get() = artworkColors.primary
-    val hasMedia: Boolean get() = title.isNotBlank() || isPlaying
+    val hasMedia: Boolean get() = title.isNotBlank() || isPlaying || isBuffering
 }
 
 object MediaPlaybackState {
-    private var applicationContext: Context? = null
+    private val INACTIVE_ICON_TOKENS = listOf("_off", "outline", "unselected")
+    private val ACTIVE_ICON_TOKENS = listOf("_on", "favorited", "filled", "selected")
+    private val INACTIVE_LABEL_TOKENS = listOf("add to", "turn on", "enable", "not favorite", "not favourite")
+    private val ACTIVE_LABEL_TOKENS = listOf("remove from", "unlike", "turn off", "disable", "enabled", "active")
 
+    private var applicationContext: Context? = null
+    private var cachedPlayerResourcesPackage: String? = null
+    private var cachedPlayerResources: Resources? = null
     private var isBlacklistObserverStarted = false
 
-    fun isPackageBlacklisted(packageName: String?): Boolean {
-        if (packageName.isNullOrBlank()) return false
-        if (!OverlayPreferences.appBlacklistEnabledFlow.value) return false
-        return OverlayPreferences.blacklistedPackagesFlow.value.contains(packageName)
-    }
+    fun isPackageBlacklisted(packageName: String?): Boolean =
+        OverlayPreferences.isPackageBlacklisted(packageName)
 
     fun initialize(context: Context) {
         applicationContext = context.applicationContext
@@ -90,13 +135,13 @@ object MediaPlaybackState {
 
     private fun inferActionActive(label: String, id: String = "", iconName: String? = null): Boolean {
         val icon = iconName.orEmpty().lowercase()
-        if (listOf("_off", "outline", "unselected").any { it in icon }) return false
-        if (listOf("_on", "favorited", "filled", "selected").any { it in icon }) return true
+        if (INACTIVE_ICON_TOKENS.any { it in icon }) return false
+        if (ACTIVE_ICON_TOKENS.any { it in icon }) return true
 
         val value = "$label $id".lowercase()
         return when {
-            listOf("add to", "turn on", "enable", "not favorite", "not favourite").any { it in value } -> false
-            listOf("remove from", "unlike", "turn off", "disable", "enabled", "active").any { it in value } -> true
+            INACTIVE_LABEL_TOKENS.any { it in value } -> false
+            ACTIVE_LABEL_TOKENS.any { it in value } -> true
             ("repeat one" in value || "repeat all" in value) -> true
             else -> false
         }
@@ -132,17 +177,295 @@ object MediaPlaybackState {
         _isSongAnnouncementActive.value = false
     }
 
-    var lastPlayTime: Long = 0L
-        private set
     var lastPauseTime: Long = 0L
         private set
 
     private var musicGraceJob: Job? = null
+    private var availableControllers: List<MediaController> = emptyList()
+    private var preferredSessionToken: MediaSession.Token? = null
+    private var lastManualSessionSwitchMs: Long = 0L
+    private var lastSessionSwitchDirection: Int = 0
+    private val sessionPreviewCache = HashMap<MediaSession.Token, Pair<Bitmap?, Color>>()
+    private val sessionContentIntents = HashMap<MediaSession.Token, PendingIntent>()
+    private val packageContentIntents = HashMap<String, PendingIntent>()
     private var activeController: MediaController? = null
     private var controllerCallback: MediaController.Callback? = null
     private var sessionMetadata: MediaMetadata? = null
     private var sessionPlaybackState: PlaybackState? = null
     private var sessionArtwork: Bitmap? = null
+
+    internal val PLAYBACK_SPEED_STEPS = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+
+    internal fun nextPlaybackSpeed(current: Float): Float {
+        if (!current.isFinite() || current <= 0f) return 1.0f
+        return PLAYBACK_SPEED_STEPS.firstOrNull { it > current + 0.01f } ?: PLAYBACK_SPEED_STEPS.first()
+    }
+
+    internal fun formatPlaybackSpeedLabel(speed: Float): String {
+        val safe = if (speed.isFinite() && speed > 0f) speed else 1.0f
+        val rounded = kotlin.math.round(safe * 100f) / 100f
+        val text = when {
+            kotlin.math.abs(rounded - kotlin.math.round(rounded)) < 0.005f -> kotlin.math.round(rounded).toInt().toString()
+            kotlin.math.abs(rounded * 10f - kotlin.math.round(rounded * 10f)) < 0.05f ->
+                String.format(java.util.Locale.US, "%.1f", rounded)
+            else -> String.format(java.util.Locale.US, "%.2f", rounded)
+        }
+        return "${text}x"
+    }
+
+    internal data class RawQueueItem(
+        val queueId: Long,
+        val title: String?,
+        val subtitle: String? = null,
+        val descriptionText: String? = null,
+    )
+
+    internal fun isSameTrackIdentity(
+        titleA: String?,
+        artistA: String?,
+        titleB: String?,
+        artistB: String?,
+    ): Boolean {
+        val normTitleA = titleA?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val normTitleB = titleB?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        if (!normTitleA.equals(normTitleB, ignoreCase = true)) return false
+        val normArtistA = artistA?.trim().orEmpty()
+        val normArtistB = artistB?.trim().orEmpty()
+        return normArtistA.isEmpty() || normArtistB.isEmpty() || normArtistA.equals(normArtistB, ignoreCase = true)
+    }
+
+    internal fun resolveUpNextIndex(
+        items: List<RawQueueItem>,
+        activeQueueItemId: Long,
+        currentTitle: String? = null,
+        currentArtist: String? = null,
+    ): Int? {
+        if (items.isEmpty()) return null
+        fun matchesCurrent(index: Int): Boolean {
+            val item = items.getOrNull(index) ?: return false
+            val itemArtist = item.subtitle?.trim()?.takeIf { it.isNotEmpty() }
+                ?: item.descriptionText?.trim().orEmpty()
+            return isSameTrackIdentity(item.title, itemArtist, currentTitle, currentArtist)
+        }
+
+        val hasActiveId = activeQueueItemId != MediaSession.QueueItem.UNKNOWN_ID.toLong()
+        val idIndex = if (hasActiveId) items.indexOfFirst { it.queueId == activeQueueItemId } else -1
+        val hasCurrentTitle = !currentTitle.isNullOrBlank() && currentTitle != "Playing Track"
+
+        val resolvedActiveIndex = when {
+            idIndex >= 0 && (!hasCurrentTitle || matchesCurrent(idIndex)) -> idIndex
+            // Metadata often updates before PlaybackState.activeQueueItemId advances (or rewinds).
+            idIndex >= 0 && hasCurrentTitle && matchesCurrent(idIndex + 1) -> idIndex + 1
+            idIndex >= 0 && hasCurrentTitle && matchesCurrent(idIndex - 1) -> idIndex - 1
+            // Arbitrary jump, stale activeQueueItemId, or UNKNOWN_ID: locate the current track in the queue.
+            hasCurrentTitle -> items.indexOfFirst { item ->
+                val itemArtist = item.subtitle?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: item.descriptionText?.trim().orEmpty()
+                isSameTrackIdentity(item.title, itemArtist, currentTitle, currentArtist)
+            }.takeIf { it >= 0 } ?: idIndex
+            else -> idIndex
+        }
+        if (resolvedActiveIndex < 0) return null
+        val nextIndex = resolvedActiveIndex + 1
+        if (nextIndex !in items.indices) return null
+        if (hasCurrentTitle && !matchesCurrent(resolvedActiveIndex) && matchesCurrent(nextIndex)) {
+            return (nextIndex + 1).takeIf { it in items.indices }
+        }
+        return nextIndex
+    }
+
+    internal fun extractUpNextQueueItem(
+        items: List<RawQueueItem>,
+        activeQueueItemId: Long,
+        currentTitle: String? = null,
+        currentArtist: String? = null,
+    ): UpNextTrackInfo? {
+        val nextIndex = resolveUpNextIndex(
+            items = items,
+            activeQueueItemId = activeQueueItemId,
+            currentTitle = currentTitle,
+            currentArtist = currentArtist,
+        ) ?: return null
+        val next = items.getOrNull(nextIndex) ?: return null
+        val title = next.title?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val artist = next.subtitle?.trim()?.takeIf { it.isNotEmpty() }
+            ?: next.descriptionText?.trim().orEmpty()
+        return UpNextTrackInfo(
+            queueId = next.queueId,
+            title = title,
+            artist = artist,
+        )
+    }
+
+    private fun extractUpNext(
+        controller: MediaController,
+        activeQueueItemId: Long,
+        previous: UpNextTrackInfo?,
+        currentTitle: String?,
+        currentArtist: String?,
+        queueOverride: List<MediaSession.QueueItem>? = null,
+    ): UpNextTrackInfo? {
+        val queue = queueOverride
+            ?: sessionQueue
+            ?: runCatching { controller.queue }.getOrNull()?.also { sessionQueue = it }.orEmpty()
+        if (queue.isEmpty()) return null
+        val rawItems = queue.map { item ->
+            val d = item.description
+            RawQueueItem(
+                queueId = item.queueId,
+                title = d?.title?.toString(),
+                subtitle = d?.subtitle?.toString(),
+                descriptionText = d?.description?.toString(),
+            )
+        }
+        val nextIndex = resolveUpNextIndex(
+            items = rawItems,
+            activeQueueItemId = activeQueueItemId,
+            currentTitle = currentTitle,
+            currentArtist = currentArtist,
+        ) ?: return null
+        val nextItem = queue.getOrNull(nextIndex) ?: return null
+        val desc = nextItem.description ?: return null
+        val title = desc.title?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val artist = desc.subtitle?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: desc.description?.toString()?.trim().orEmpty()
+        val uri = desc.iconUri
+        val uriKey = uri?.toString()
+        val cachedArt = uriKey?.let { key ->
+            synchronized(upNextArtworkCache) { upNextArtworkCache.get(key)?.takeUnless(Bitmap::isRecycled) }
+        }
+        val cachedColors = uriKey?.let { key ->
+            synchronized(upNextArtworkColorsCache) { upNextArtworkColorsCache.get(key) }
+        }
+        val matchingPrevious = previous?.takeIf {
+            it.queueId == nextItem.queueId && it.title == title && it.artworkUri == uri
+        }
+        val reusedArt = matchingPrevious?.albumArt?.takeUnless(Bitmap::isRecycled)
+        val directArt = desc.iconBitmap?.takeUnless(Bitmap::isRecycled)
+        val resolvedArt = directArt ?: cachedArt ?: reusedArt
+        val resolvedColors = when {
+            resolvedArt == null -> null
+            cachedColors != null -> cachedColors
+            matchingPrevious?.albumArt === resolvedArt -> matchingPrevious.artworkColors
+            else -> null
+        }
+        return UpNextTrackInfo(
+            queueId = nextItem.queueId,
+            title = title,
+            artist = artist,
+            albumArt = resolvedArt,
+            artworkUri = uri,
+            artworkColors = resolvedColors,
+        )
+    }
+
+    private val upNextArtworkCache = LruCache<String, Bitmap>(16)
+    private val upNextArtworkColorsCache = LruCache<String, ArtworkColors>(16)
+    private var upNextArtworkJob: Job? = null
+    private var sessionQueue: List<MediaSession.QueueItem>? = null
+    private var lastAdjacentPrevToken: MediaSession.Token? = null
+    private var lastAdjacentNextToken: MediaSession.Token? = null
+
+    private fun scheduleUpNextArtworkLoad(upNext: UpNextTrackInfo?) {
+        val uri = upNext?.artworkUri
+        val existingArt = upNext?.albumArt?.takeUnless(Bitmap::isRecycled)
+        if (upNext == null || (existingArt != null && upNext.artworkColors != null) || (existingArt == null && uri == null)) {
+            if (upNext == null || (existingArt == null && uri == null)) {
+                upNextArtworkJob?.cancel()
+                upNextArtworkJob = null
+            }
+            return
+        }
+        val context = applicationContext
+        val uriKey = uri?.toString()
+        val expectedQueueId = upNext.queueId
+        val expectedTitle = upNext.title
+        upNextArtworkJob?.cancel()
+        upNextArtworkJob = playbackScope.launch {
+            val loaded = existingArt ?: run {
+                val ctx = context ?: return@launch
+                val targetUri = uri ?: return@launch
+                withContext(Dispatchers.IO) {
+                    loadUpNextArtworkBitmap(ctx, targetUri)
+                }
+            } ?: return@launch
+            val extractedColors = withContext(Dispatchers.Default) {
+                DominantColorExtractor.extractArtworkColors(loaded)
+            }
+            if (uriKey != null) {
+                synchronized(upNextArtworkCache) {
+                    upNextArtworkCache.put(uriKey, loaded)
+                }
+                synchronized(upNextArtworkColorsCache) {
+                    upNextArtworkColorsCache.put(uriKey, extractedColors)
+                }
+            }
+            val current = _currentTrack.value
+            val currentUpNext = current.upNext
+            if (currentUpNext != null &&
+                currentUpNext.queueId == expectedQueueId &&
+                currentUpNext.title == expectedTitle &&
+                currentUpNext.artworkUri == uri
+            ) {
+                _currentTrack.value = current.copy(
+                    upNext = currentUpNext.copy(
+                        albumArt = loaded,
+                        artworkColors = extractedColors,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun loadUpNextArtworkBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
+        val maxSize = 160
+        when (uri.scheme?.lowercase()) {
+            "content", "file", "android.resource" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val source = ImageDecoder.createSource(context.contentResolver, uri)
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        val w = info.size.width.coerceAtLeast(1)
+                        val h = info.size.height.coerceAtLeast(1)
+                        val scale = minOf(1f, maxSize.toFloat() / maxOf(w, h))
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1),
+                        )
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                } else {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.let { downscaleThumbnail(it, maxSize) }
+                    }
+                }
+            }
+            "http", "https" -> {
+                val connection = (URL(uri.toString()).openConnection() as? HttpURLConnection) ?: return@runCatching null
+                connection.connectTimeout = 2_500
+                connection.readTimeout = 2_500
+                connection.instanceFollowRedirects = true
+                try {
+                    if (connection.responseCode !in 200..299) return@runCatching null
+                    connection.inputStream.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.let { downscaleThumbnail(it, maxSize) }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun downscaleThumbnail(bitmap: Bitmap, maxSize: Int): Bitmap {
+        val largest = maxOf(bitmap.width, bitmap.height)
+        if (largest <= maxSize || largest <= 0) return bitmap
+        val scale = maxSize.toFloat() / largest
+        return bitmap.scale(
+            (bitmap.width * scale).toInt().coerceAtLeast(1),
+            (bitmap.height * scale).toInt().coerceAtLeast(1),
+        )
+    }
 
     private const val PENDING_ARTWORK_CLEAR_MS = 1_500L
 
@@ -169,8 +492,7 @@ object MediaPlaybackState {
         pendingArtworkClearJob = playbackScope.launch {
             delay(PENDING_ARTWORK_CLEAR_MS)
             val current = _currentTrack.value
-            if (!current.isSimulated &&
-                current.title == expectedTitle &&
+            if (current.title == expectedTitle &&
                 current.artist == expectedArtist &&
                 current.playerPackageName == expectedPackage &&
                 lastArtworkCandidate == null
@@ -199,122 +521,86 @@ object MediaPlaybackState {
                 if (!forceColorUpdate && displayedArtwork != null && !displayedArtwork.isRecycled && displayedArtwork.sameAs(candidate)) null
                 else DominantColorExtractor.extractArtworkColors(candidate)
             } ?: return@launch
+            activeController?.sessionToken?.let { token ->
+                synchronized(sessionPreviewCache) {
+                    sessionPreviewCache[token] = candidate to colors.primary
+                }
+            }
             _currentTrack.value = _currentTrack.value.copy(albumArt = candidate, artworkColors = colors)
         }
     }
 
-    fun updateFromControllers(controllers: List<MediaController>?) {
-        val filtered = controllers?.filter { !isPackageBlacklisted(it.packageName) }
-        val playingController = filtered?.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PLAYING
-        } ?: filtered?.firstOrNull()
-
-        if (playingController != null) {
-            attachController(playingController)
-        } else if (!_currentTrack.value.isSimulated) {
-            clear()
-        }
+    private fun buildAdjacentSession(controller: MediaController?, index: Int): AdjacentMediaSession? {
+        controller ?: return null
+        val metadata = runCatching { controller.metadata }.getOrNull()
+        val fields = extractMetadataFields(metadata)
+        val directArt = (
+            metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: metadata?.description?.iconBitmap
+            )?.takeUnless(Bitmap::isRecycled)
+        val cached = synchronized(sessionPreviewCache) { sessionPreviewCache[controller.sessionToken] }
+        val artwork = directArt ?: cached?.first?.takeUnless(Bitmap::isRecycled)
+        val color = cached?.second ?: DominantColorExtractor.defaultColors.primary
+        return AdjacentMediaSession(
+            sessionIndex = index,
+            title = fields.title.orEmpty(),
+            artist = fields.artist.orEmpty(),
+            albumArt = artwork,
+            dominantColor = color,
+            packageName = controller.packageName,
+            appName = resolveAppName(controller.packageName),
+        )
     }
 
-    fun attachDirectController(controller: MediaController): Boolean {
-        if (isPackageBlacklisted(controller.packageName)) return false
-        val active = activeController
-        if (active != null && active.sessionToken != controller.sessionToken &&
-            (sessionPlaybackState?.state == PlaybackState.STATE_PLAYING ||
-                controller.playbackState?.state != PlaybackState.STATE_PLAYING)
-        ) return false
-        attachController(controller)
-        return true
+    private fun resolveAdjacentSessions(
+        activeSessionIndex: Int,
+        sessionCount: Int,
+        current: MediaTrackInfo,
+    ): Pair<AdjacentMediaSession?, AdjacentMediaSession?> {
+        val prevController = if (activeSessionIndex > 0) availableControllers.getOrNull(activeSessionIndex - 1) else null
+        val prevToken = prevController?.sessionToken
+        val previousSession = if (
+            prevToken != null &&
+            prevToken == lastAdjacentPrevToken &&
+            current.previousSession?.sessionIndex == activeSessionIndex - 1
+        ) {
+            current.previousSession
+        } else {
+            lastAdjacentPrevToken = prevToken
+            buildAdjacentSession(prevController, activeSessionIndex - 1)
+        }
+
+        val nextController = if (activeSessionIndex + 1 < sessionCount) availableControllers.getOrNull(activeSessionIndex + 1) else null
+        val nextToken = nextController?.sessionToken
+        val nextSession = if (
+            nextToken != null &&
+            nextToken == lastAdjacentNextToken &&
+            current.nextSession?.sessionIndex == activeSessionIndex + 1
+        ) {
+            current.nextSession
+        } else {
+            lastAdjacentNextToken = nextToken
+            buildAdjacentSession(nextController, activeSessionIndex + 1)
+        }
+        return previousSession to nextSession
     }
 
-    private fun attachController(controller: MediaController) {
-        if (isPackageBlacklisted(controller.packageName)) {
-            return
-        }
-        if (activeController?.sessionToken != controller.sessionToken) {
-            controllerCallback?.let { activeController?.unregisterCallback(it) }
-            resetArtworkUpdate()
-            activeController = controller
-            sessionMetadata = controller.metadata
-            sessionArtwork = null
-
-            val callback = object : MediaController.Callback() {
-                override fun onMetadataChanged(metadata: MediaMetadata?) {
-                    if (controllerCallback !== this) return
-                    sessionMetadata = metadata
-                    refreshFromController()
-                }
-
-                override fun onPlaybackStateChanged(state: PlaybackState?) {
-                    if (controllerCallback !== this) return
-                    refreshFromController(state)
-                }
-
-                override fun onSessionDestroyed() {
-                    if (controllerCallback !== this) return
-                    clear()
-                }
-
-            }
-            controllerCallback = callback
-            controller.registerCallback(callback)
-        }
-        refreshFromController()
-    }
-
-    private fun refreshFromController(state: PlaybackState? = activeController?.playbackState) {
-        val controller = activeController ?: return
-        if (isPackageBlacklisted(controller.packageName)) {
-            clear()
-            return
-        }
-        val metadata = sessionMetadata
-        sessionPlaybackState = state
-
-        val current = _currentTrack.value
-
-        val rawTitle = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-        val rawArtist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-        val rawAlbum = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)
-        val rawArtwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: metadata?.description?.iconBitmap
-        val samePlayer = controller.packageName == current.playerPackageName
-        val canReuseMetadata = samePlayer && (current.controller == null || current.controller === controller)
-
-        val title = when {
-            !rawTitle.isNullOrBlank() -> rawTitle
-            canReuseMetadata && current.title.isNotBlank() -> current.title
-            else -> "Playing Track"
-        }
-        val artist = when {
-            !rawArtist.isNullOrBlank() -> rawArtist
-            canReuseMetadata && current.artist.isNotBlank() -> current.artist
-            else -> "Media Player"
-        }
-        val album = when {
-            !rawAlbum.isNullOrBlank() -> rawAlbum
-            canReuseMetadata && title == current.title -> current.album
-            else -> ""
-        }
-        val sameTrack = canReuseMetadata && title == current.title && artist == current.artist
-        if (!sameTrack) resetArtworkUpdate()
-        if (rawArtwork != null || !sameTrack) sessionArtwork = rawArtwork
-        val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L)
-            ?: current.durationMs.takeIf { sameTrack } ?: 0L
-        val isPlaying = state?.state == PlaybackState.STATE_PLAYING
-        val playerResources = runCatching {
-            applicationContext?.packageManager?.getResourcesForApplication(controller.packageName)
-        }.getOrNull()
+    private fun buildSessionActions(
+        controller: MediaController,
+        state: PlaybackState?,
+        current: MediaTrackInfo,
+        canReuseMetadata: Boolean,
+    ): List<MediaSessionAction> {
+        val customActions = state?.customActions.orEmpty()
+        val playerResources = if (customActions.isNotEmpty()) getPlayerResources(controller.packageName) else null
         val notificationActions = if (canReuseMetadata) {
             current.sessionActions.filter { it.pendingIntent != null }
         } else {
             emptyList()
         }
-        val sessionActions = buildList {
-            state?.customActions.orEmpty().forEach { action ->
+        return buildList {
+            customActions.forEach { action ->
                 val label = action.name?.toString()?.takeIf { it.isNotBlank() } ?: action.action
                 val iconName = runCatching {
                     action.icon.takeIf { it != 0 }?.let { icon ->
@@ -323,8 +609,8 @@ object MediaPlaybackState {
                 }.getOrNull()
                 val notificationMatch = notificationActions.firstOrNull {
                     it.label.equals(label, ignoreCase = true) ||
-                            action.action.contains(it.label, ignoreCase = true) ||
-                            it.id.contains(label, ignoreCase = true)
+                        action.action.contains(it.label, ignoreCase = true) ||
+                        it.id.contains(label, ignoreCase = true)
                 }
                 val displayLabel = notificationMatch?.label ?: label
                 add(
@@ -347,6 +633,281 @@ object MediaPlaybackState {
                 }
             }
         }.sortedByDescending { it.pendingIntent != null }
+    }
+
+    private fun PlaybackState?.isActivelyPlayingOrBuffering(): Boolean {
+        val code = this?.state ?: return false
+        return code == PlaybackState.STATE_PLAYING ||
+            code == PlaybackState.STATE_BUFFERING ||
+            code == PlaybackState.STATE_CONNECTING
+    }
+
+    fun updateFromControllers(controllers: List<MediaController>?) {
+        val filtered = controllers
+            ?.filter { !isPackageBlacklisted(it.packageName) }
+            ?.distinctBy { it.sessionToken }
+            .orEmpty()
+        availableControllers = filtered
+        // Invalidate cached adjacent previews when the session list updates.
+        lastAdjacentPrevToken = null
+        lastAdjacentNextToken = null
+        val validTokens = filtered.mapTo(HashSet()) { it.sessionToken }
+        synchronized(sessionPreviewCache) {
+            sessionPreviewCache.keys.retainAll(validTokens)
+            sessionContentIntents.keys.retainAll(validTokens)
+        }
+
+        val preferred = preferredSessionToken?.let { token ->
+            filtered.firstOrNull { it.sessionToken == token }
+        }
+        if (preferred == null) {
+            preferredSessionToken = null
+        }
+        val anyPlaying = filtered.firstOrNull { it.playbackState.isActivelyPlayingOrBuffering() }
+        val recentlySwitched = SystemClock.uptimeMillis() - lastManualSessionSwitchMs < 15_000L
+        val chosenController = when {
+            preferred != null && (recentlySwitched || preferred.playbackState.isActivelyPlayingOrBuffering() || anyPlaying == null) -> preferred
+            anyPlaying != null -> anyPlaying
+            preferred != null -> preferred
+            else -> filtered.firstOrNull()
+        }
+
+        if (chosenController != null) {
+            attachController(chosenController)
+        } else {
+            clear()
+        }
+    }
+
+    fun switchToSession(targetIndex: Int) {
+        val sessions = availableControllers.filter { !isPackageBlacklisted(it.packageName) }
+        availableControllers = sessions
+        if (sessions.size <= 1 || targetIndex !in sessions.indices) return
+        val currentIndex = sessions.indexOfFirst { it.sessionToken == activeController?.sessionToken }
+            .takeIf { it >= 0 } ?: 0
+        if (targetIndex == currentIndex) return
+        activeController?.sessionToken?.let { token ->
+            val currentTrack = _currentTrack.value
+            synchronized(sessionPreviewCache) {
+                sessionPreviewCache[token] = currentTrack.albumArt?.takeUnless(Bitmap::isRecycled) to currentTrack.dominantColor
+            }
+        }
+        lastSessionSwitchDirection = if (targetIndex > currentIndex) 1 else -1
+        lastManualSessionSwitchMs = SystemClock.uptimeMillis()
+        val target = sessions[targetIndex]
+        preferredSessionToken = target.sessionToken
+        attachController(target, userSwitched = true)
+    }
+
+    fun switchSession(delta: Int = 1) {
+        val sessions = availableControllers.filter { !isPackageBlacklisted(it.packageName) }
+        availableControllers = sessions
+        if (sessions.size <= 1) return
+        val currentIndex = sessions.indexOfFirst { it.sessionToken == activeController?.sessionToken }
+            .takeIf { it >= 0 } ?: 0
+        val nextIndex = (currentIndex + delta).mod(sessions.size)
+        switchToSession(nextIndex)
+    }
+
+    fun attachDirectController(controller: MediaController): Boolean {
+        if (isPackageBlacklisted(controller.packageName)) return false
+        if (availableControllers.none { it.sessionToken == controller.sessionToken }) {
+            availableControllers = availableControllers + controller
+        }
+        val active = activeController
+        if (active != null && active.sessionToken != controller.sessionToken &&
+            (sessionPlaybackState.isActivelyPlayingOrBuffering() ||
+                !controller.playbackState.isActivelyPlayingOrBuffering())
+        ) return false
+        attachController(controller)
+        return true
+    }
+
+    private fun attachController(controller: MediaController, userSwitched: Boolean = false) {
+        if (isPackageBlacklisted(controller.packageName)) {
+            return
+        }
+        if (availableControllers.none { it.sessionToken == controller.sessionToken }) {
+            availableControllers = availableControllers + controller
+        }
+        if (activeController?.sessionToken != controller.sessionToken) {
+            controllerCallback?.let { activeController?.unregisterCallback(it) }
+            resetArtworkUpdate()
+            activeController = controller
+            sessionMetadata = controller.metadata
+            sessionQueue = runCatching { controller.queue }.getOrNull()
+            sessionArtwork = null
+            lastAdjacentPrevToken = null
+            lastAdjacentNextToken = null
+
+            val callback = object : MediaController.Callback() {
+                override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    if (controllerCallback !== this) return
+                    sessionMetadata = metadata
+                    refreshFromController()
+                }
+
+                override fun onPlaybackStateChanged(state: PlaybackState?) {
+                    if (controllerCallback !== this) return
+                    refreshFromController(state)
+                }
+
+                override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) {
+                    if (controllerCallback !== this) return
+                    refreshFromController()
+                }
+
+                override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) {
+                    if (controllerCallback !== this) return
+                    val snapshot = queue?.toList()
+                    sessionQueue = snapshot
+                    refreshFromController(queueOverride = snapshot)
+                }
+
+                override fun onSessionDestroyed() {
+                    if (controllerCallback !== this) return
+                    val destroyedToken = activeController?.sessionToken
+                    val remaining = availableControllers.filter {
+                        it.sessionToken != destroyedToken && !isPackageBlacklisted(it.packageName)
+                    }
+                    if (remaining.isNotEmpty()) {
+                        availableControllers = remaining
+                        if (preferredSessionToken == destroyedToken) preferredSessionToken = null
+                        attachController(remaining.first())
+                    } else {
+                        clear()
+                    }
+                }
+
+            }
+            controllerCallback = callback
+            controller.registerCallback(callback)
+        }
+        refreshFromController(userSwitched = userSwitched)
+    }
+
+    private data class MetadataFields(val title: String?, val artist: String?, val album: String?)
+
+    private fun extractMetadataFields(metadata: MediaMetadata?): MetadataFields = MetadataFields(
+        title = (metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))?.takeIf { it.isNotBlank() },
+        artist = (metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))?.takeIf { it.isNotBlank() },
+        album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() },
+    )
+
+    private fun getPlayerResources(packageName: String): Resources? {
+        if (cachedPlayerResourcesPackage == packageName) return cachedPlayerResources
+        val res = runCatching { applicationContext?.packageManager?.getResourcesForApplication(packageName) }.getOrNull()
+        cachedPlayerResourcesPackage = packageName
+        cachedPlayerResources = res
+        return res
+    }
+
+    private fun resolveArtworkTransition(
+        previous: MediaTrackInfo,
+        candidate: Bitmap?,
+        sameTrack: Boolean,
+        samePlayer: Boolean,
+    ): Triple<Bitmap?, Bitmap?, ArtworkColors> {
+        val immediate = candidate?.takeUnless(Bitmap::isRecycled)
+        val retained = previous.albumArt?.takeIf { !it.isRecycled && (sameTrack || samePlayer) }
+        val nextArtwork = if (sameTrack) retained ?: immediate else immediate ?: retained
+        val nextColors = if (sameTrack || (samePlayer && nextArtwork != null)) {
+            previous.artworkColors
+        } else {
+            DominantColorExtractor.defaultColors
+        }
+        return Triple(immediate, nextArtwork, nextColors)
+    }
+
+    private fun applyArtworkTransition(
+        immediateArtwork: Bitmap?,
+        nextArtwork: Bitmap?,
+        sameTrack: Boolean,
+        title: String,
+        artist: String,
+        packageName: String?,
+    ) {
+        if (immediateArtwork != null) {
+            updateArtwork(immediateArtwork, forceColorUpdate = !sameTrack)
+        } else if (!sameTrack && nextArtwork != null) {
+            schedulePendingArtworkClear(title, artist, packageName)
+        }
+    }
+
+    private fun refreshFromController(
+        state: PlaybackState? = activeController?.playbackState,
+        userSwitched: Boolean = false,
+        queueOverride: List<MediaSession.QueueItem>? = null,
+    ) {
+        val controller = activeController ?: return
+        if (isPackageBlacklisted(controller.packageName)) {
+            clear()
+            return
+        }
+        val metadata = sessionMetadata
+        sessionPlaybackState = state
+
+        val current = _currentTrack.value
+        val fields = extractMetadataFields(metadata)
+        val rawArtwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: metadata?.description?.iconBitmap
+        val samePlayer = controller.packageName == current.playerPackageName
+        val canReuseMetadata = samePlayer && (current.controller == null || current.controller === controller)
+
+        val title = when {
+            fields.title != null -> fields.title
+            canReuseMetadata && current.title.isNotBlank() -> current.title
+            else -> "Playing Track"
+        }
+        val artist = when {
+            fields.artist != null -> fields.artist
+            canReuseMetadata && current.artist.isNotBlank() -> current.artist
+            else -> "Media Player"
+        }
+        val album = when {
+            fields.album != null -> fields.album
+            canReuseMetadata && title == current.title -> current.album
+            else -> ""
+        }
+        val sameTrack = canReuseMetadata && title == current.title && artist == current.artist
+        if (!sameTrack) resetArtworkUpdate()
+        if (rawArtwork != null || !sameTrack) sessionArtwork = rawArtwork
+        val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L)
+            ?: current.durationMs.takeIf { sameTrack } ?: 0L
+        val playbackStateCode = state?.state ?: PlaybackState.STATE_NONE
+        val isPlaying = playbackStateCode == PlaybackState.STATE_PLAYING
+        val isBuffering = playbackStateCode == PlaybackState.STATE_BUFFERING ||
+            playbackStateCode == PlaybackState.STATE_CONNECTING
+        val rawSpeed = state?.playbackSpeed ?: 1.0f
+        val playbackSpeed = if (rawSpeed.isFinite() && rawSpeed > 0f) rawSpeed else 1.0f
+        val canSetPlaybackSpeed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ((state?.actions ?: 0L) and PlaybackState.ACTION_SET_PLAYBACK_SPEED) != 0L
+        val upNext = extractUpNext(
+            controller = controller,
+            activeQueueItemId = state?.activeQueueItemId ?: MediaSession.QueueItem.UNKNOWN_ID.toLong(),
+            previous = current.upNext,
+            currentTitle = title,
+            currentArtist = artist,
+            queueOverride = queueOverride,
+        )
+        val activeSessionIndex = availableControllers
+            .indexOfFirst { it.sessionToken == controller.sessionToken }
+            .coerceAtLeast(0)
+        val sessionCount = availableControllers.size.coerceAtLeast(1)
+        val (previousSession, nextSession) = resolveAdjacentSessions(
+            activeSessionIndex = activeSessionIndex,
+            sessionCount = sessionCount,
+            current = current,
+        )
+        val sessionActions = buildSessionActions(
+            controller = controller,
+            state = state,
+            current = current,
+            canReuseMetadata = canReuseMetadata,
+        )
 
         val calculatedPosition = state?.positionAt(SystemClock.elapsedRealtime(), duration) ?: 0L
 
@@ -366,53 +927,89 @@ object MediaPlaybackState {
             musicGraceJob = null
             lastPauseTime = 0L
         }
+        val anyOtherSessionPlaying = availableControllers.any {
+            it.sessionToken != controller.sessionToken && it.playbackState.isActivelyPlayingOrBuffering()
+        }
         val graceDelayMs = resolvePauseGraceDelayMs(OverlayPreferences.musicPauseTimeoutSecondsFlow.value)
-        if (isPlaying) {
-            musicGraceJob?.cancel()
-            musicGraceJob = null
-            lastPlayTime = SystemClock.uptimeMillis()
-            lastPauseTime = 0L
-            _isMusicActive.value = true
-            if (isNewTrack) {
-                lastAnnouncedTrackKey = trackKey
-                triggerSongAnnouncement()
+        when (
+            resolveMusicActiveAction(
+                isPlayingOrBuffering = isPlaying || isBuffering,
+                anyOtherSessionPlaying = anyOtherSessionPlaying,
+                wasPlaying = wasPlaying,
+                userSwitched = userSwitched,
+                title = title,
+                graceDelayMs = graceDelayMs,
+                lastPauseTimeMs = lastPauseTime,
+                nowMs = SystemClock.uptimeMillis(),
+            )
+        ) {
+            MusicActiveAction.ACTIVATE -> {
+                musicGraceJob?.cancel()
+                musicGraceJob = null
+                lastPauseTime = 0L
+                _isMusicActive.value = true
+                if (isPlaying && isNewTrack) {
+                    lastAnnouncedTrackKey = trackKey
+                    triggerSongAnnouncement()
+                }
             }
-        } else if (wasPlaying) {
-            lastPauseTime = SystemClock.uptimeMillis()
-            schedulePauseGrace()
-        } else if (graceDelayMs == null && title.isNotBlank() && title != "Playing Track") {
-            musicGraceJob?.cancel()
-            musicGraceJob = null
-            _isMusicActive.value = true
-        } else if (graceDelayMs != null && (lastPauseTime == 0L || SystemClock.uptimeMillis() - lastPauseTime >= graceDelayMs)) {
-            musicGraceJob?.cancel()
-            musicGraceJob = null
-            _isMusicActive.value = false
+            MusicActiveAction.START_PAUSE_GRACE -> {
+                lastPauseTime = SystemClock.uptimeMillis()
+                _isMusicActive.value = true
+                schedulePauseGrace()
+            }
+            MusicActiveAction.KEEP_ACTIVE -> {
+                musicGraceJob?.cancel()
+                musicGraceJob = null
+                _isMusicActive.value = true
+            }
+            MusicActiveAction.DEACTIVATE -> {
+                musicGraceJob?.cancel()
+                musicGraceJob = null
+                _isMusicActive.value = false
+            }
+            MusicActiveAction.KEEP_EXISTING_GRACE -> Unit
+        }
+
+        val playbackInfo = runCatching { controller.playbackInfo }.getOrNull()
+        val isRemotePlayback = playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+        val remoteOutputName = if (isRemotePlayback) resolveRemoteOutputName(applicationContext) else null
+        val contentIntent = synchronized(sessionPreviewCache) {
+            sessionContentIntents[controller.sessionToken] ?: packageContentIntents[controller.packageName]
         }
 
         val isIdenticalTrack = title == current.title &&
             artist == current.artist &&
             album == current.album &&
             isPlaying == current.isPlaying &&
+            isBuffering == current.isBuffering &&
+            kotlin.math.abs(playbackSpeed - current.playbackSpeed) < 0.005f &&
+            canSetPlaybackSpeed == current.canSetPlaybackSpeed &&
+            upNext == current.upNext &&
+            activeSessionIndex == current.activeSessionIndex &&
+            sessionCount == current.sessionCount &&
+            previousSession == current.previousSession &&
+            nextSession == current.nextSession &&
+            contentIntent == current.contentIntent &&
             duration == current.durationMs &&
             current.controller === controller &&
-            sessionActions == current.sessionActions
+            sessionActions == current.sessionActions &&
+            isRemotePlayback == current.isRemotePlayback &&
+            remoteOutputName == current.remoteOutputName
 
         if (isIdenticalTrack && kotlin.math.abs(calculatedPosition - _positionMs.value) < 1000L) {
             _positionMs.value = calculatedPosition
             updateArtwork(sessionArtwork)
-            checkTickerState(isPlaying)
+            checkTickerState(isPlaying && duration > 0L)
             return
         }
 
-        val immediateArtwork = sessionArtwork?.takeUnless(Bitmap::isRecycled)
-        val retainedArtwork = current.albumArt?.takeIf { !it.isRecycled && (sameTrack || samePlayer) }
-        val nextArtwork = if (sameTrack) retainedArtwork ?: immediateArtwork else immediateArtwork ?: retainedArtwork
-        val nextColors = if (sameTrack || (samePlayer && nextArtwork != null)) {
-            current.artworkColors
-        } else {
-            DominantColorExtractor.defaultColors
-        }
+        val (immediateArtwork, nextArtwork, nextColors) = resolveArtworkTransition(
+            previous = current,
+            candidate = sessionArtwork,
+            sameTrack = sameTrack,
+            samePlayer = samePlayer,
+        )
 
         _positionMs.value = calculatedPosition
         _currentTrack.value = MediaTrackInfo(
@@ -421,22 +1018,49 @@ object MediaPlaybackState {
             album = album,
             albumArt = nextArtwork,
             isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            playbackSpeed = playbackSpeed,
+            canSetPlaybackSpeed = canSetPlaybackSpeed,
+            upNext = upNext,
+            activeSessionIndex = activeSessionIndex,
+            sessionCount = sessionCount,
+            previousSession = previousSession,
+            nextSession = nextSession,
+            sessionSwitchDirection = lastSessionSwitchDirection,
             positionMs = calculatedPosition,
             durationMs = duration,
             artworkColors = nextColors,
             controller = controller,
             playerPackageName = controller.packageName,
             appName = resolvedAppName,
+            contentIntent = contentIntent,
             sessionActions = sessionActions,
-            isSimulated = false,
+            isRemotePlayback = isRemotePlayback,
+            remoteOutputName = remoteOutputName,
         )
 
-        if (immediateArtwork != null) {
-            updateArtwork(immediateArtwork, forceColorUpdate = !sameTrack)
-        } else if (!sameTrack && nextArtwork != null) {
-            schedulePendingArtworkClear(title, artist, controller.packageName)
-        }
-        checkTickerState(isPlaying)
+        applyArtworkTransition(immediateArtwork, nextArtwork, sameTrack, title, artist, controller.packageName)
+        scheduleUpNextArtworkLoad(upNext)
+        checkTickerState(isPlaying && duration > 0L)
+    }
+
+    private fun resolveRemoteOutputName(context: Context?): String {
+        val router = context?.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
+        val routeName = runCatching {
+            val selected = router?.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO)
+            val defaultRoute = router?.defaultRoute
+            if (selected != null && selected != defaultRoute) {
+                selected.name?.toString()?.trim()?.takeIf {
+                    it.isNotEmpty() &&
+                        !it.equals("Phone", ignoreCase = true) &&
+                        !it.equals("This phone", ignoreCase = true) &&
+                        !it.equals(Build.MODEL, ignoreCase = true)
+                }
+            } else {
+                null
+            }
+        }.getOrNull()
+        return routeName ?: "Cast device"
     }
 
     fun updateNotificationMetadata(
@@ -447,30 +1071,20 @@ object MediaPlaybackState {
         appName: String? = null,
     ) {
         val current = _currentTrack.value
-        if (current.isSimulated) return
         val controllerPackage = activeController?.packageName
         if (controllerPackage != null && packageName != null && packageName != controllerPackage) return
         val newPackage = packageName ?: current.playerPackageName
         if (isPackageBlacklisted(newPackage)) return
 
-        val controllerTitle = sessionMetadata?.let {
-            it.getString(MediaMetadata.METADATA_KEY_TITLE) ?: it.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-        }?.takeIf { it.isNotBlank() }
-
-        val controllerArtist = sessionMetadata?.let {
-            it.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: it.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-        }?.takeIf { it.isNotBlank() }
-
-        val controllerAlbum = sessionMetadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }
-
+        val fields = extractMetadataFields(sessionMetadata)
         // Prefer controller metadata, then the latest notification for this player.
         val samePlayer = newPackage == current.playerPackageName
         val previous = current.takeIf { samePlayer } ?: MediaTrackInfo()
-        val newTitle = controllerTitle ?: title?.takeIf { it.isNotBlank() } ?: previous.title
-        val newArtist = controllerArtist ?: artist?.takeIf { it.isNotBlank() } ?: previous.artist
+        val newTitle = fields.title ?: title?.takeIf { it.isNotBlank() } ?: previous.title
+        val newArtist = fields.artist ?: artist?.takeIf { it.isNotBlank() } ?: previous.artist
         val resolvedAppName = appName ?: previous.appName
         val sameTrack = samePlayer && newTitle == current.title && newArtist == current.artist
-        val newAlbum = controllerAlbum ?: previous.album.takeIf { sameTrack }.orEmpty()
+        val newAlbum = fields.album ?: previous.album.takeIf { sameTrack }.orEmpty()
         val candidate = sessionArtwork ?: artwork
         if (newTitle == current.title &&
             newArtist == current.artist &&
@@ -484,13 +1098,30 @@ object MediaPlaybackState {
 
         if (!sameTrack) resetArtworkUpdate()
         if (!samePlayer) _positionMs.value = 0L
-        val immediateCandidate = candidate?.takeUnless(Bitmap::isRecycled)
-        val retainedPreviousArt = previous.albumArt?.takeIf { !it.isRecycled && (sameTrack || samePlayer) }
-        val nextArtwork = if (sameTrack) retainedPreviousArt ?: immediateCandidate else immediateCandidate ?: retainedPreviousArt
-        val nextColors = if (sameTrack || (samePlayer && nextArtwork != null)) {
-            previous.artworkColors
+        val (immediateCandidate, nextArtwork, nextColors) = resolveArtworkTransition(
+            previous = previous,
+            candidate = candidate,
+            sameTrack = sameTrack,
+            samePlayer = samePlayer,
+        )
+        val nextUpNext = if (!sameTrack) {
+            val controller = activeController
+            if (controller != null && controller.packageName == newPackage) {
+                extractUpNext(
+                    controller = controller,
+                    activeQueueItemId = controller.playbackState?.activeQueueItemId
+                        ?: MediaSession.QueueItem.UNKNOWN_ID.toLong(),
+                    previous = previous.upNext,
+                    currentTitle = newTitle,
+                    currentArtist = newArtist,
+                )
+            } else {
+                previous.upNext?.takeUnless { up ->
+                    isSameTrackIdentity(up.title, up.artist, newTitle, newArtist)
+                }
+            }
         } else {
-            DominantColorExtractor.defaultColors
+            previous.upNext
         }
         _currentTrack.value = previous.copy(
             title = newTitle,
@@ -498,14 +1129,14 @@ object MediaPlaybackState {
             album = newAlbum,
             albumArt = nextArtwork,
             artworkColors = nextColors,
+            upNext = nextUpNext,
             playerPackageName = newPackage,
             appName = resolvedAppName,
         )
-        if (immediateCandidate != null) {
-            updateArtwork(immediateCandidate, forceColorUpdate = !sameTrack)
-        } else if (!sameTrack && nextArtwork != null) {
-            schedulePendingArtworkClear(newTitle, newArtist, newPackage)
+        if (nextUpNext != previous.upNext) {
+            scheduleUpNextArtworkLoad(nextUpNext)
         }
+        applyArtworkTransition(immediateCandidate, nextArtwork, sameTrack, newTitle, newArtist, newPackage)
 
         val notifTrackKey = "${newTitle}_${newArtist}".trim()
         if (previous.isPlaying && notifTrackKey.isNotBlank() && notifTrackKey != lastAnnouncedTrackKey) {
@@ -516,10 +1147,33 @@ object MediaPlaybackState {
 
     private fun resolveAppName(packageName: String?): String? {
         if (packageName.isNullOrBlank()) return null
-        val pm = applicationContext?.packageManager ?: return null
-        return runCatching {
-            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-        }.getOrNull()?.takeIf { it.isNotBlank() }
+        val ctx = applicationContext ?: return null
+        return NotificationActivityState.getOrLoadAppLabel(ctx, packageName).takeIf { it.isNotBlank() }
+    }
+
+    internal enum class MusicActiveAction {
+        ACTIVATE,
+        START_PAUSE_GRACE,
+        KEEP_ACTIVE,
+        KEEP_EXISTING_GRACE,
+        DEACTIVATE,
+    }
+
+    internal fun resolveMusicActiveAction(
+        isPlayingOrBuffering: Boolean,
+        anyOtherSessionPlaying: Boolean,
+        wasPlaying: Boolean,
+        userSwitched: Boolean,
+        title: String,
+        graceDelayMs: Long?,
+        lastPauseTimeMs: Long,
+        nowMs: Long,
+    ): MusicActiveAction = when {
+        isPlayingOrBuffering || anyOtherSessionPlaying -> MusicActiveAction.ACTIVATE
+        wasPlaying || userSwitched -> MusicActiveAction.START_PAUSE_GRACE
+        graceDelayMs == null && title.isNotBlank() && title != "Playing Track" -> MusicActiveAction.KEEP_ACTIVE
+        graceDelayMs != null && (lastPauseTimeMs == 0L || nowMs - lastPauseTimeMs >= graceDelayMs) -> MusicActiveAction.DEACTIVATE
+        else -> MusicActiveAction.KEEP_EXISTING_GRACE
     }
 
     /** Returns the grace delay in ms after pausing, or null when set to keep visible until dismissed. */
@@ -532,49 +1186,19 @@ object MediaPlaybackState {
         val graceDelayMs = resolvePauseGraceDelayMs(OverlayPreferences.musicPauseTimeoutSecondsFlow.value) ?: return
         musicGraceJob = playbackScope.launch {
             delay(graceDelayMs)
-            if (!_currentTrack.value.isPlaying) {
+            val anyPlaying = _currentTrack.value.isPlaying ||
+                availableControllers.any { it.playbackState.isActivelyPlayingOrBuffering() }
+            if (!anyPlaying) {
                 _isMusicActive.value = false
             }
         }
     }
 
     fun pause() {
-        val track = _currentTrack.value
-        if (track.isSimulated) {
-            if (track.isPlaying) {
-                lastPauseTime = SystemClock.uptimeMillis()
-                _currentTrack.value = track.copy(isPlaying = false)
-                checkTickerState(false)
-                schedulePauseGrace()
-            }
-            return
-        }
-        try {
-            activeController?.transportControls?.pause()
-        } catch (_: Exception) {}
+        runCatching { activeController?.transportControls?.pause() }
     }
 
     fun togglePlayPause() {
-        val track = _currentTrack.value
-        if (track.isSimulated) {
-            val newPlaying = !track.isPlaying
-            if (newPlaying) {
-                musicGraceJob?.cancel()
-                musicGraceJob = null
-                lastPlayTime = SystemClock.uptimeMillis()
-                lastPauseTime = 0L
-                _isMusicActive.value = true
-            } else {
-                lastPauseTime = SystemClock.uptimeMillis()
-                schedulePauseGrace()
-            }
-            _currentTrack.value = track.copy(isPlaying = newPlaying)
-            checkTickerState(newPlaying)
-            if (newPlaying) {
-                triggerSongAnnouncement()
-            }
-            return
-        }
         val controller = activeController ?: return
         runCatching {
             val state = controller.playbackState?.state
@@ -587,48 +1211,26 @@ object MediaPlaybackState {
     }
 
     fun skipNext() {
-        val track = _currentTrack.value
-        if (track.isSimulated) {
-            val nextTitle = if (track.title == "Starboy") "Blinding Lights" else "Starboy"
-            val artwork = DominantColorExtractor.createArtworkPlaceholder()
-            val artworkColors = DominantColorExtractor.extractArtworkColors(artwork)
-            lastAnnouncedTrackKey = "${nextTitle}_The Weeknd"
-            _positionMs.value = 0L
-            _currentTrack.value = track.copy(
-                title = nextTitle,
-                artist = "The Weeknd",
-                albumArt = artwork,
-                artworkColors = artworkColors,
-                positionMs = 0L,
-            )
-            triggerSongAnnouncement()
-            return
-        }
         runCatching { activeController?.transportControls?.skipToNext() }
     }
 
-    fun skipPrevious() {
-        val track = _currentTrack.value
-        if (track.isSimulated) {
-            val prevTitle = if (track.title == "Starboy") "Die For You" else "Starboy"
-            val artwork = DominantColorExtractor.createArtworkPlaceholder()
-            val artworkColors = DominantColorExtractor.extractArtworkColors(artwork)
-            lastAnnouncedTrackKey = "${prevTitle}_The Weeknd"
-            _positionMs.value = 0L
-            _currentTrack.value = track.copy(
-                title = prevTitle,
-                artist = "The Weeknd",
-                albumArt = artwork,
-                artworkColors = artworkColors,
-                positionMs = 0L,
-            )
-            triggerSongAnnouncement()
-            return
+    fun playUpNext() {
+        val controller = activeController ?: return
+        val targetQueueId = _currentTrack.value.upNext?.queueId
+        val actions = controller.playbackState?.actions ?: 0L
+        if (targetQueueId != null &&
+            targetQueueId != MediaSession.QueueItem.UNKNOWN_ID.toLong() &&
+            (actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM) != 0L
+        ) {
+            val jumped = runCatching { controller.transportControls.skipToQueueItem(targetQueueId) }
+            if (jumped.isSuccess) return
         }
-        runCatching { activeController?.transportControls?.skipToPrevious() }
+        skipNext()
     }
 
-    const val DEFAULT_QUICK_SEEK_MS: Long = 10_000L
+    fun skipPrevious() {
+        runCatching { activeController?.transportControls?.skipToPrevious() }
+    }
 
     internal fun computeSeekTarget(currentMs: Long, deltaMs: Long, durationMs: Long): Long {
         val safeCurrent = currentMs.coerceAtLeast(0L)
@@ -638,23 +1240,27 @@ object MediaPlaybackState {
 
     fun seekBy(deltaMs: Long) {
         val track = _currentTrack.value
-        val target = computeSeekTarget(_positionMs.value, deltaMs, track.durationMs)
-        seekTo(target)
+        seekTo(computeSeekTarget(_positionMs.value, deltaMs, track.durationMs))
     }
 
     fun seekTo(positionMs: Long) {
-        val track = _currentTrack.value
-        val clamped = if (track.durationMs > 0L) {
-            positionMs.coerceIn(0L, track.durationMs)
-        } else {
-            positionMs.coerceAtLeast(0L)
-        }
+        val clamped = computeSeekTarget(positionMs, 0L, _currentTrack.value.durationMs)
         _positionMs.value = clamped
-        if (track.isSimulated) {
-            _currentTrack.value = track.copy(positionMs = clamped)
-            return
-        }
         runCatching { activeController?.transportControls?.seekTo(clamped) }
+    }
+
+    fun cyclePlaybackSpeed() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val controller = activeController ?: return
+        val current = _currentTrack.value
+        if (!current.canSetPlaybackSpeed) return
+        val nextSpeed = nextPlaybackSpeed(current.playbackSpeed)
+        val sent = runCatching {
+            controller.transportControls.setPlaybackSpeed(nextSpeed)
+        }
+        if (sent.isSuccess) {
+            _currentTrack.value = current.copy(playbackSpeed = nextSpeed)
+        }
     }
 
     fun performSessionAction(requestedAction: MediaSessionAction) {
@@ -698,12 +1304,33 @@ object MediaPlaybackState {
         }
     }
 
+    fun updateNotificationContentIntent(
+        packageName: String,
+        sessionToken: MediaSession.Token?,
+        contentIntent: PendingIntent?,
+    ) {
+        if (contentIntent == null || isPackageBlacklisted(packageName)) return
+        synchronized(sessionPreviewCache) {
+            if (sessionToken != null) {
+                sessionContentIntents[sessionToken] = contentIntent
+            }
+            packageContentIntents[packageName] = contentIntent
+        }
+        val current = _currentTrack.value
+        val matchesActive = (sessionToken != null && activeController?.sessionToken == sessionToken) ||
+            (sessionToken == null && current.playerPackageName == packageName) ||
+            (current.playerPackageName == packageName && current.contentIntent == null)
+        if (matchesActive && current.contentIntent != contentIntent) {
+            _currentTrack.value = current.copy(contentIntent = contentIntent)
+        }
+    }
+
     fun updateNotificationActions(
         packageName: String,
         actions: List<Pair<String, PendingIntent>>,
     ) {
         val current = _currentTrack.value
-        if (current.isSimulated || current.playerPackageName != packageName) return
+        if (current.playerPackageName != packageName) return
 
         val notificationActions = actions.mapIndexed { index, (label, intent) ->
             MediaSessionAction(
@@ -721,7 +1348,7 @@ object MediaPlaybackState {
         val merged = sessionActions.map { sessionAction ->
             val match = notificationActions.firstOrNull {
                 it.label.equals(sessionAction.label, ignoreCase = true) ||
-                        sessionAction.id.contains(it.label, ignoreCase = true)
+                    sessionAction.id.contains(it.label, ignoreCase = true)
             }
             sessionAction.copy(pendingIntent = match?.pendingIntent)
         }.toMutableList()
@@ -733,8 +1360,8 @@ object MediaPlaybackState {
         )
     }
 
-    private fun checkTickerState(isPlaying: Boolean) {
-        if (isPlaying) {
+    private fun checkTickerState(shouldRun: Boolean) {
+        if (shouldRun) {
             startProgressTicker()
         } else {
             progressTickerJob?.cancel()
@@ -745,30 +1372,18 @@ object MediaPlaybackState {
     private fun startProgressTicker() {
         if (progressTickerJob?.isActive == true) return
         progressTickerJob = playbackScope.launch {
-            var previousTick = SystemClock.elapsedRealtime()
             while (isActive) {
                 // Suspend with zero wakeups while the display is off; snap position on wake.
                 if (!ScreenStateTracker.isScreenOn.value) {
                     ScreenStateTracker.isScreenOn.first { it }
-                    previousTick = SystemClock.elapsedRealtime()
                 }
                 delay(100L)
-                val now = SystemClock.elapsedRealtime()
-                val elapsedMs = (now - previousTick).coerceAtLeast(0L)
-                previousTick = now
                 val current = _currentTrack.value
-                if (!current.isPlaying || current.durationMs <= 0L) continue
+                if (!current.isPlaying || current.durationMs <= 0L) break
 
-                if (current.isSimulated) {
-                    val nextPos = (_positionMs.value + elapsedMs).let {
-                        if (it > current.durationMs) 0L else it
-                    }
-                    _positionMs.value = nextPos
-                } else {
-                    val state = sessionPlaybackState ?: continue
-                    if (state.state == PlaybackState.STATE_PLAYING) {
-                        _positionMs.value = state.positionAt(now, current.durationMs)
-                    }
+                val state = sessionPlaybackState ?: continue
+                if (state.state == PlaybackState.STATE_PLAYING) {
+                    _positionMs.value = state.positionAt(SystemClock.elapsedRealtime(), current.durationMs)
                 }
             }
         }
@@ -796,16 +1411,29 @@ object MediaPlaybackState {
         musicGraceJob?.cancel()
         musicGraceJob = null
         _isMusicActive.value = false
-        lastPlayTime = 0L
         lastPauseTime = 0L
         progressTickerJob?.cancel()
         progressTickerJob = null
+        upNextArtworkJob?.cancel()
+        upNextArtworkJob = null
         controllerCallback?.let { activeController?.unregisterCallback(it) }
         controllerCallback = null
         activeController = null
+        availableControllers = emptyList()
+        preferredSessionToken = null
+        lastManualSessionSwitchMs = 0L
+        lastSessionSwitchDirection = 0
+        synchronized(sessionPreviewCache) {
+            sessionPreviewCache.clear()
+            sessionContentIntents.clear()
+            packageContentIntents.clear()
+        }
         sessionMetadata = null
         sessionPlaybackState = null
+        sessionQueue = null
         sessionArtwork = null
+        lastAdjacentPrevToken = null
+        lastAdjacentNextToken = null
         _positionMs.value = 0L
         _currentTrack.value = MediaTrackInfo()
     }

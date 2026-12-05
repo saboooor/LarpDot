@@ -1,7 +1,5 @@
 package ca.saboor.larpdot.ui.screens
 
-import android.graphics.Bitmap
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -25,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,15 +43,12 @@ import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomIslandColor
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.WidgetColorKey
-import ca.saboor.larpdot.ui.components.ExternalScreenColorSession
 import ca.saboor.larpdot.ui.components.HsvColor
 import ca.saboor.larpdot.ui.components.LarpColorPickerContent
 import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
-import ca.saboor.larpdot.ui.components.ScreenColorPickerOverlay
+import ca.saboor.larpdot.ui.components.ScreenColorPickerHost
 import ca.saboor.larpdot.ui.components.WidgetPreviewSampler
-import ca.saboor.larpdot.ui.components.canPickFromOtherApps
-import ca.saboor.larpdot.ui.components.captureScreenBitmap
 import ca.saboor.larpdot.ui.components.parseRgbHex
 import ca.saboor.larpdot.ui.components.toRgbHex
 import ca.saboor.larpdot.ui.overlay.CustomIslandWidget
@@ -63,6 +56,8 @@ import ca.saboor.larpdot.ui.overlay.rememberAppDominantColor
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+private val WidgetPreviewShape = RoundedCornerShape(12.dp)
 
 private val colorPickerSaver = listSaver<HsvColor, Float>(
     save = { listOf(it.hue, it.saturation, it.value) },
@@ -76,7 +71,6 @@ internal fun WidgetColorKeyDialog(
     onDismiss: () -> Unit,
     onApply: (WidgetColorKey?) -> Unit,
 ) {
-    val activity = LocalActivity.current
     val initial = current ?: WidgetColorKey()
     var enabled by rememberSaveable { mutableStateOf(true) }
     var hex by rememberSaveable { mutableStateOf(initial.rgb.toRgbHex()) }
@@ -84,26 +78,12 @@ internal fun WidgetColorKeyDialog(
     var tolerance by rememberSaveable { mutableIntStateOf(initial.tolerancePercent) }
     var eyedropperMode by rememberSaveable { mutableStateOf(false) }
     var dragSample by remember { mutableStateOf<Pair<Offset, Int>?>(null) }
-    var screenCaptureRequested by remember { mutableStateOf(false) }
-    var screenCaptureBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val sampler = remember(widgetId) { WidgetPreviewSampler() }
     val widgetPackage = remember(widgetId) { CustomIslandWidgets.info(widgetId)?.provider?.packageName }
     val widgetAppColor = rememberAppDominantColor(widgetPackage)
 
     DisposableEffect(sampler) {
         onDispose { sampler.releaseSnapshot() }
-    }
-
-    LaunchedEffect(screenCaptureRequested) {
-        if (!screenCaptureRequested) return@LaunchedEffect
-        withFrameNanos { }
-        withFrameNanos { }
-        captureScreenBitmap(activity) { bitmap ->
-            screenCaptureRequested = false
-            if (bitmap != null) {
-                screenCaptureBitmap = bitmap
-            }
-        }
     }
 
     val rgb = hex.parseRgbHex()
@@ -114,42 +94,19 @@ internal fun WidgetColorKeyDialog(
         pickerColor = HsvColor.fromRgb(sampledRgb, fallbackHue = pickerColor.hue)
     }
 
-    val activeScreenBitmap = screenCaptureBitmap
-    if (activeScreenBitmap != null) {
-        ScreenColorPickerOverlay(
-            bitmap = activeScreenBitmap,
-            initialRgb = rgb ?: pickerColor.toRgb(),
-            onPickFromOtherApp = if (canPickFromOtherApps()) {
-                {
-                    screenCaptureBitmap = null
-                    ExternalScreenColorSession.start(activity) { externalBitmap ->
-                        if (externalBitmap != null) {
-                            screenCaptureBitmap = externalBitmap
-                        }
-                    }
-                }
-            } else null,
-            onConfirm = { pickedRgb ->
-                applySampledRgb(pickedRgb)
-                screenCaptureBitmap = null
-            },
-            onDismiss = { screenCaptureBitmap = null },
-        )
-        return
-    }
-
-    if (screenCaptureRequested) return
-
-    val previewShape = RoundedCornerShape(12.dp)
-    val previewModifier = Modifier
-        .fillMaxWidth()
-        .height(120.dp)
-        .clip(previewShape)
-        .then(
-            if (enabled && eyedropperMode) {
-                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, previewShape)
-            } else Modifier,
-        )
+    ScreenColorPickerHost(
+        initialRgb = { rgb ?: pickerColor.toRgb() },
+        onColorPicked = ::applySampledRgb,
+    ) { requestScreenPick ->
+        val previewModifier = Modifier
+            .fillMaxWidth()
+            .height(120.dp)
+            .clip(WidgetPreviewShape)
+            .then(
+                if (enabled && eyedropperMode) {
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, WidgetPreviewShape)
+                } else Modifier,
+            )
         .pointerInput(enabled, sampler) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
@@ -265,7 +222,7 @@ internal fun WidgetColorKeyDialog(
                         supportsDynamicModes = false,
                         dominantColor = widgetAppColor,
                         dominantLabel = "App Color",
-                        onPickFromScreen = { screenCaptureRequested = true },
+                        onPickFromScreen = requestScreenPick,
                         hexText = hex,
                         onHexTextChange = { value ->
                             hex = value.take(7)
@@ -294,6 +251,7 @@ internal fun WidgetColorKeyDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+    }
 }
 
 @Composable

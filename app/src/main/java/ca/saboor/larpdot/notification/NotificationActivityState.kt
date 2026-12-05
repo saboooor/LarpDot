@@ -3,6 +3,7 @@ package ca.saboor.larpdot.notification
 import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.Person
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -10,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.util.LruCache
@@ -17,6 +19,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import androidx.core.os.BundleCompat
 import ca.saboor.larpdot.media.MediaPlaybackState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.getApplicationInfoCompat
 
 enum class NotificationActivityKind {
     LIVE_UPDATE,
@@ -41,6 +45,7 @@ enum class NotificationActivityKind {
     DND,
     BLUETOOTH,
     AUDIO_OUTPUT,
+    SYSTEM_STATUS,
 }
 
 enum class AutoAlertMode(val label: String) {
@@ -84,6 +89,7 @@ data class NotificationActivitySettings(
     val dnd: Boolean = true,
     val bluetooth: Boolean = true,
     val audioOutput: Boolean = true,
+    val systemStatus: Boolean = true,
     val chargeLimitAlert: Boolean = false,
     val chargeLimitPercent: Int = 80,
     val lowBatteryThresholdPercent: Int = 15,
@@ -93,6 +99,7 @@ data class NotificationActivitySettings(
     val permanentDnd: Boolean = false,
     val permanentBluetooth: Boolean = false,
     val permanentAudioOutput: Boolean = false,
+    val permanentSystemStatus: Boolean = false,
     val autoExpandLiveUpdates: AutoAlertMode = AutoAlertMode.ANNOUNCE,
     val autoExpandLiveUpdatesOnChange: AutoAlertMode = AutoAlertMode.ANNOUNCE,
     val autoExpandProgress: AutoAlertMode = AutoAlertMode.OFF,
@@ -106,11 +113,13 @@ data class NotificationActivitySettings(
     val autoExpandDnd: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandBluetooth: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandAudioOutput: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandSystemStatus: AutoAlertMode = AutoAlertMode.OFF,
     val progressOutline: Boolean = true,
     val hideStatusBarLiveUpdates: Boolean = false,
     val minimizeStatusBarLiveUpdates: Boolean = false,
     val minimizeStatusBarLiveUpdatesOnlyWhenUnlocked: Boolean = false,
     val useAppColorForIcons: Boolean = false,
+    val ambientGlow: Boolean = true,
     val buttonStyle: OverlayPreferences.PlaybackControlsStyle = DEFAULT_ACTIVITY_BUTTON_STYLE,
     val alwaysShowSecondaryInfoIds: Set<String> = emptySet(),
     val collapseRightWingIds: Set<String> = emptySet(),
@@ -136,6 +145,7 @@ data class NotificationActivitySettings(
             NotificationActivityKind.DND -> "dnd"
             NotificationActivityKind.BLUETOOTH -> "bluetooth"
             NotificationActivityKind.AUDIO_OUTPUT -> "audio_output"
+            NotificationActivityKind.SYSTEM_STATUS -> "system_status"
         }
     }
 
@@ -162,6 +172,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.DND -> dnd
         NotificationActivityKind.BLUETOOTH -> bluetooth
         NotificationActivityKind.AUDIO_OUTPUT -> audioOutput
+        NotificationActivityKind.SYSTEM_STATUS -> systemStatus
     }
 
     fun alertModeOnStart(info: NotificationActivityInfo): AutoAlertMode = when (info.kind) {
@@ -177,6 +188,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.DND -> autoExpandDnd
         NotificationActivityKind.BLUETOOTH -> autoExpandBluetooth
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
+        NotificationActivityKind.SYSTEM_STATUS -> autoExpandSystemStatus
     }
 
     fun alertModeOnUpdate(info: NotificationActivityInfo): AutoAlertMode = when (info.kind) {
@@ -184,6 +196,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.SOUND_MODE -> autoExpandSoundMode
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
         NotificationActivityKind.DND -> autoExpandDnd
+        NotificationActivityKind.SYSTEM_STATUS -> autoExpandSystemStatus
         else -> AutoAlertMode.OFF
     }
 
@@ -224,14 +237,24 @@ data class NotificationActivityInfo(
     val contentIntent: PendingIntent?,
     val actions: List<NotificationActivityAction>,
     val appIcon: Bitmap? = null,
+    val notificationIcon: Bitmap? = null,
     val concurrentStatuses: List<String> = emptyList(),
     val bluetoothDeviceType: String? = null,
     val bluetoothBatteryPercent: Int? = null,
+    val bluetoothCodec: String? = null,
     val isPinnedShortTerm: Boolean = false,
     val maneuverIcon: Bitmap? = null,
     val earbudBatteryLevels: EarbudBatteryLevels? = null,
     val notificationColor: Int? = null,
     val shortCriticalText: String? = null,
+    val isVideoCall: Boolean = false,
+    val callerAvatar: Bitmap? = null,
+    val progressStyle: ActivityProgressStyleData? = null,
+    val batteryWatts: Float? = null,
+    val batteryTempC: Float? = null,
+    val batteryTimeRemainingMs: Long? = null,
+    val batteryChargeLimitPercent: Int? = null,
+    val isDndActive: Boolean = false,
 ) {
     internal val isSystemActivity: Boolean
         get() = packageName == "android" && key.startsWith("system_")
@@ -247,7 +270,31 @@ data class NotificationActivityInfo(
         }
 }
 
-data class EarbudBatteryLevels(val left: Int?, val right: Int?)
+data class EarbudBatteryLevels(
+    val left: Int?,
+    val right: Int?,
+    val case: Int? = null,
+    val leftCharging: Boolean = false,
+    val rightCharging: Boolean = false,
+    val caseCharging: Boolean = false,
+)
+
+data class ActivityProgressSegment(
+    val length: Int,
+    val color: Int? = null,
+)
+
+data class ActivityProgressPoint(
+    val position: Int,
+    val color: Int? = null,
+)
+
+data class ActivityProgressStyleData(
+    val progress: Int,
+    val max: Int,
+    val segments: List<ActivityProgressSegment>,
+    val points: List<ActivityProgressPoint> = emptyList(),
+)
 
 /**
  * App-owned interpretation of ongoing system notifications. It deliberately uses only Android's
@@ -255,10 +302,29 @@ data class EarbudBatteryLevels(val left: Int?, val right: Int?)
  */
 object NotificationActivityState {
     private const val MAX_CACHED_APP_ICONS = 64
+    private const val MAX_CACHED_APP_LABELS = 128
+
+    private val MEDIA_ACTION_KEYWORDS = setOf(
+        "play", "pause", "resume", "stop", "next", "previous", "prev",
+        "skip", "rewind", "fast forward", "like", "dislike",
+        "thumbs up", "thumbs down", "favorite",
+    )
+    private val MEDIA_PACKAGE_HINTS = listOf("music", "youtube", "audio", "podcast", "spotify", "player")
+    private val ACTIVITY_COMPARATOR = compareBy<NotificationActivityInfo> {
+        if (it.isPinnedShortTerm) 0 else priority(it.kind)
+    }.thenBy { it.postedAtMillis }
+
+    private data class ProgressRateSample(
+        val startProgress: Int,
+        val startElapsedMs: Long,
+        val max: Int,
+    )
 
     private val lock = Any()
     private val activities = linkedMapOf<String, NotificationActivityInfo>()
+    private val progressSamples = mutableMapOf<String, ProgressRateSample>()
     private val appIconCache = LruCache<String, Bitmap>(MAX_CACHED_APP_ICONS)
+    private val appLabelCache = LruCache<String, String>(MAX_CACHED_APP_LABELS)
     private var appContext: Context? = null
 
     private val _eligibleActivities = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
@@ -280,11 +346,8 @@ object NotificationActivityState {
         else suppressedInitialAlertKeys.toSet().also { suppressedInitialAlertKeys.clear() }
     }
 
-    fun isPackageBlacklisted(packageName: String?): Boolean {
-        if (packageName.isNullOrBlank()) return false
-        if (!OverlayPreferences.appBlacklistEnabledFlow.value) return false
-        return OverlayPreferences.blacklistedPackagesFlow.value.contains(packageName)
-    }
+    fun isPackageBlacklisted(packageName: String?): Boolean =
+        OverlayPreferences.isPackageBlacklisted(packageName)
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
@@ -317,22 +380,12 @@ object NotificationActivityState {
     fun update(context: Context, sbn: StatusBarNotification, allowAnnouncement: Boolean = true) {
         appContext = context.applicationContext
         if (isPackageBlacklisted(sbn.packageName)) {
-            synchronized(lock) {
-                if (activities.remove(sbn.key) != null) {
-                    publishBestLocked()
-                }
-            }
-            ca.saboor.larpdot.service.IslandAnnouncementState.onLiveUpdateRemoved(sbn.key)
+            remove(sbn.key)
             return
         }
         val parsed = parse(context, sbn)
         if (parsed == null) {
-            synchronized(lock) {
-                if (activities.remove(sbn.key) != null) {
-                    publishBestLocked()
-                }
-            }
-            ca.saboor.larpdot.service.IslandAnnouncementState.onLiveUpdateRemoved(sbn.key)
+            remove(sbn.key)
             return
         }
         synchronized(lock) {
@@ -346,6 +399,7 @@ object NotificationActivityState {
 
     fun remove(key: String) {
         synchronized(lock) {
+            progressSamples.remove(key)
             if (activities.remove(key) != null) {
                 publishBestLocked()
             }
@@ -355,19 +409,11 @@ object NotificationActivityState {
 
     internal fun clearNotificationActivities() {
         synchronized(lock) {
+            progressSamples.clear()
             activities.values.removeAll { !it.isSystemActivity }
             publishBestLocked()
         }
         ca.saboor.larpdot.service.IslandAnnouncementState.clearLiveUpdates()
-    }
-
-    fun open(activity: NotificationActivityInfo) {
-        val ctx = appContext
-        if (ctx != null) {
-            open(ctx, activity)
-        } else {
-            send(activity.contentIntent)
-        }
     }
 
     fun open(context: Context, activity: NotificationActivityInfo): Boolean =
@@ -399,10 +445,10 @@ object NotificationActivityState {
         if (pendingIntent == null) return false
         return runCatching {
             if (context != null && Build.VERSION.SDK_INT >= 34 && pendingIntent.isActivity) {
-                @Suppress("DEPRECATION")
                 val launchMode = if (Build.VERSION.SDK_INT >= 36) {
                     ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
                 } else {
+                    @Suppress("DEPRECATION")
                     ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
                 }
                 val options = ActivityOptions.makeBasic()
@@ -424,52 +470,64 @@ object NotificationActivityState {
         }
     }
 
-    fun updateBluetoothBattery(key: String, batteryPercent: Int?) {
+    private inline fun updateBluetoothActivity(
+        key: String,
+        transform: (NotificationActivityInfo) -> NotificationActivityInfo,
+    ) {
         synchronized(lock) {
             val current = activities[key] ?: return
             if (current.kind != NotificationActivityKind.BLUETOOTH) return
-            activities[key] = current.copy(bluetoothBatteryPercent = batteryPercent)
+            val updated = transform(current)
+            if (updated == current) return
+            activities[key] = updated
             publishBestLocked()
         }
     }
 
-    fun updateEarbudBatteries(key: String, levels: EarbudBatteryLevels?) {
-        synchronized(lock) {
-            val current = activities[key] ?: return
-            if (current.kind != NotificationActivityKind.BLUETOOTH || current.earbudBatteryLevels == levels) return
-            activities[key] = current.copy(earbudBatteryLevels = levels)
-            publishBestLocked()
-        }
-    }
+    fun updateBluetoothBattery(key: String, batteryPercent: Int?) =
+        updateBluetoothActivity(key) { it.copy(bluetoothBatteryPercent = batteryPercent) }
+
+    fun updateEarbudBatteries(key: String, levels: EarbudBatteryLevels?) =
+        updateBluetoothActivity(key) { it.copy(earbudBatteryLevels = levels) }
+
+    fun updateBluetoothCodec(key: String, codec: String?) =
+        updateBluetoothActivity(key) { it.copy(bluetoothCodec = codec) }
 
     fun updateBluetoothTitle(key: String, title: String) {
         if (title.isBlank()) return
-        synchronized(lock) {
-            val current = activities[key] ?: return
-            if (current.kind != NotificationActivityKind.BLUETOOTH || current.title == title) return
-            activities[key] = current.copy(title = title)
-            publishBestLocked()
-        }
+        updateBluetoothActivity(key) { it.copy(title = title) }
     }
 
     fun removeSystemActivity(key: String) = remove(key)
 
     private fun publishBestLocked() {
-        val eligible = activities.values.filter { settings.allows(it.kind) && !isPackageBlacklisted(it.packageName) }
+        val eligible = ArrayList<NotificationActivityInfo>(activities.size)
+        val shortTerm = ArrayList<NotificationActivityInfo>()
+        for (info in activities.values) {
+            if (settings.allows(info.kind) && !isPackageBlacklisted(info.packageName)) {
+                eligible.add(info)
+                if (info.isSystemActivity) shortTerm.add(info)
+            }
+        }
+        shortTerm.sortBy { it.key }
         _eligibleActivities.value = eligible
-        val shortTerm = eligible.filter { it.isSystemActivity }
-        _shortTermActivities.value = shortTerm.sortedBy { it.key }
+        _shortTermActivities.value = shortTerm
         _current.value = selectBestActivity(eligible)
     }
 
     internal fun selectBestActivity(eligible: List<NotificationActivityInfo>): NotificationActivityInfo? {
         if (eligible.isEmpty()) return null
-        val nonShortTerm = eligible.filterNot { it.isSystemActivity }
-        return (nonShortTerm.ifEmpty { eligible })
-            .maxWithOrNull(
-                compareBy<NotificationActivityInfo> { if (it.isPinnedShortTerm) 0 else priority(it.kind) }
-                    .thenBy { it.postedAtMillis },
-            )
+        var bestNonShortTerm: NotificationActivityInfo? = null
+        var bestAny: NotificationActivityInfo? = null
+        for (info in eligible) {
+            if (bestAny == null || ACTIVITY_COMPARATOR.compare(info, bestAny) > 0) {
+                bestAny = info
+            }
+            if (!info.isSystemActivity && (bestNonShortTerm == null || ACTIVITY_COMPARATOR.compare(info, bestNonShortTerm) > 0)) {
+                bestNonShortTerm = info
+            }
+        }
+        return bestNonShortTerm ?: bestAny
     }
 
     private fun priority(kind: NotificationActivityKind): Int = when (kind) {
@@ -480,6 +538,7 @@ object NotificationActivityState {
         NotificationActivityKind.DND -> 4
         NotificationActivityKind.BLUETOOTH -> 4
         NotificationActivityKind.AUDIO_OUTPUT -> 4
+        NotificationActivityKind.SYSTEM_STATUS -> 4
         NotificationActivityKind.NAVIGATION -> 3
         NotificationActivityKind.LIVE_UPDATE -> 3
         NotificationActivityKind.TIMER -> 2
@@ -550,27 +609,15 @@ object NotificationActivityState {
             return true
         }
 
-        val mediaActionKeywords = setOf(
-            "play", "pause", "resume", "stop", "next", "previous", "prev",
-            "skip", "rewind", "fast forward", "like", "dislike",
-            "thumbs up", "thumbs down", "favorite",
-        )
         val actions = notification.actions
-        if (actions != null && actions.isNotEmpty()) {
+        if (!actions.isNullOrEmpty() && MEDIA_PACKAGE_HINTS.any { packageName.contains(it, ignoreCase = true) }) {
             val hasMediaAction = actions.any { action ->
                 val title = action.title?.toString()?.lowercase()?.trim().orEmpty()
-                mediaActionKeywords.any { keyword -> title == keyword || title.startsWith("$keyword ") }
+                title.isNotEmpty() && MEDIA_ACTION_KEYWORDS.any { keyword ->
+                    title.startsWith(keyword) && (title.length == keyword.length || title[keyword.length] == ' ')
+                }
             }
-            val isLikelyMediaApp = packageName.contains("music", ignoreCase = true) ||
-                packageName.contains("youtube", ignoreCase = true) ||
-                packageName.contains("audio", ignoreCase = true) ||
-                packageName.contains("podcast", ignoreCase = true) ||
-                packageName.contains("spotify", ignoreCase = true) ||
-                packageName.contains("player", ignoreCase = true)
-
-            if (hasMediaAction && isLikelyMediaApp) {
-                return true
-            }
+            if (hasMediaAction) return true
         }
 
         return false
@@ -603,38 +650,72 @@ object NotificationActivityState {
             else -> return null
         }
 
+        val appName = getOrLoadAppLabel(context, sbn.packageName)
         val title = firstText(
             extras.getCharSequence(Notification.EXTRA_TITLE),
             extras.getCharSequence(Notification.EXTRA_TITLE_BIG),
-        ) ?: applicationName(context, sbn.packageName)
-        val text = deduplicateNotificationText(
+        ) ?: appName
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
+        val baseText = deduplicateNotificationText(
             title,
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
             extras.getCharSequence(Notification.EXTRA_TEXT),
-            extras.getCharSequence(Notification.EXTRA_SUB_TEXT),
+            subText,
             extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT),
         )
+        val textWithSub = appendDistinctSubText(baseText, title, subText)
+        val progressStyle = if (kind == NotificationActivityKind.LIVE_UPDATE || kind == NotificationActivityKind.PROGRESS) {
+            extractProgressStyleData(context, notification)
+        } else null
+        val effectiveIndeterminate = indeterminate && progressStyle == null
+        val effectiveProgressMax = progressMax.takeIf { it > 0 } ?: progressStyle?.max?.takeIf { it > 0 } ?: 0
+        val effectiveProgress = if (progressMax > 0) progress else (progressStyle?.progress ?: progress)
+        val effectiveHasProgress = effectiveProgressMax > 0 || effectiveIndeterminate
+
+        val estimatedEta = if (kind == NotificationActivityKind.PROGRESS &&
+            !effectiveIndeterminate &&
+            effectiveProgressMax > 0
+        ) {
+            updateAndEstimateProgressEta(sbn.key, effectiveProgress, effectiveProgressMax, SystemClock.elapsedRealtime())
+        } else null
+        val text = if (estimatedEta != null && !containsTimeOrEta(title) && !containsTimeOrEta(textWithSub)) {
+            if (textWithSub.isNullOrBlank()) estimatedEta else "$textWithSub • $estimatedEta"
+        } else {
+            textWithSub
+        }
+
         val whenElapsed = notification.`when`.takeIf { it > 0L }?.let { wallTime ->
             SystemClock.elapsedRealtime() + (wallTime - System.currentTimeMillis())
         }
 
         val appIcon = getOrLoadAppIcon(context, sbn.packageName)
+        val notificationIcon = if (kind == NotificationActivityKind.LIVE_UPDATE || kind == NotificationActivityKind.PROGRESS) {
+            runCatching {
+                notification.smallIcon?.let { icon ->
+                    ca.saboor.larpdot.service.loadNotificationSmallIconBitmap(context, icon)
+                }
+            }.getOrNull()
+        } else null
         val maneuverIcon = if (kind == NotificationActivityKind.NAVIGATION) {
             runCatching {
                 notification.getLargeIcon()?.loadDrawable(context)?.let { drawableToBitmap(it) }
             }.getOrNull()
         } else null
+        val isVideoCall = kind == NotificationActivityKind.CALL && isVideoCallNotification(extras, title, text)
+        val callerAvatar = if (kind == NotificationActivityKind.CALL) {
+            extractCallerAvatar(context, notification, extras)
+        } else null
 
         return NotificationActivityInfo(
             key = sbn.key,
             packageName = sbn.packageName,
-            appName = applicationName(context, sbn.packageName),
+            appName = appName,
             title = title,
             text = text,
             kind = kind,
-            progress = progress.takeIf { hasProgress && !indeterminate },
-            progressMax = progressMax.takeIf { it > 0 },
-            progressIndeterminate = indeterminate,
+            progress = effectiveProgress.takeIf { effectiveHasProgress && !effectiveIndeterminate },
+            progressMax = effectiveProgressMax.takeIf { it > 0 },
+            progressIndeterminate = effectiveIndeterminate,
             chronometerBaseElapsedRealtime = whenElapsed.takeIf { usesChronometer || kind == NotificationActivityKind.CALL },
             chronometerCountsDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false),
             postedAtMillis = sbn.postTime,
@@ -645,10 +726,99 @@ object NotificationActivityState {
                 else NotificationActivityAction(label, action.actionIntent)
             }.take(3),
             appIcon = appIcon,
+            notificationIcon = notificationIcon,
             maneuverIcon = maneuverIcon,
             notificationColor = notification.color.takeIf { it != Notification.COLOR_DEFAULT },
             shortCriticalText = shortCriticalText,
+            isVideoCall = isVideoCall,
+            callerAvatar = callerAvatar,
+            progressStyle = progressStyle,
         )
+    }
+
+    private fun updateAndEstimateProgressEta(
+        key: String,
+        progress: Int,
+        max: Int,
+        nowElapsedMs: Long,
+    ): String? {
+        val sample = synchronized(lock) {
+            val existing = progressSamples[key]
+            if (existing == null || existing.max != max || progress < existing.startProgress) {
+                val fresh = ProgressRateSample(startProgress = progress, startElapsedMs = nowElapsedMs, max = max)
+                progressSamples[key] = fresh
+                fresh
+            } else {
+                existing
+            }
+        }
+        val remainingMs = estimateProgressRemainingMs(
+            startProgress = sample.startProgress,
+            startElapsedMs = sample.startElapsedMs,
+            currentProgress = progress,
+            currentElapsedMs = nowElapsedMs,
+            progressMax = max,
+        ) ?: return null
+        return formatEstimatedProgressRemaining(remainingMs)
+    }
+
+    private fun extractProgressStyleData(
+        context: Context,
+        notification: Notification,
+    ): ActivityProgressStyleData? {
+        if (Build.VERSION.SDK_INT < 36) return null
+        val template = notification.extras?.getString(Notification.EXTRA_TEMPLATE) ?: return null
+        if (!template.contains("ProgressStyle", ignoreCase = true)) return null
+        return runCatching {
+            val style = Notification.Builder.recoverBuilder(context, notification).style as? Notification.ProgressStyle
+                ?: return@runCatching null
+            val segments = style.progressSegments.mapNotNull { seg ->
+                val length = seg.length
+                if (length <= 0) null
+                else ActivityProgressSegment(
+                    length = length,
+                    color = seg.color.takeIf { it != 0 && it != Notification.COLOR_DEFAULT },
+                )
+            }
+            val points = style.progressPoints.map { pt ->
+                ActivityProgressPoint(
+                    position = pt.position.coerceAtLeast(0),
+                    color = pt.color.takeIf { it != 0 && it != Notification.COLOR_DEFAULT },
+                )
+            }
+            val max = style.progressMax.takeIf { it > 0 } ?: segments.sumOf { it.length }
+            if (max <= 0 || (segments.isEmpty() && points.isEmpty())) return@runCatching null
+            ActivityProgressStyleData(
+                progress = style.progress.coerceIn(0, max),
+                max = max,
+                segments = segments,
+                points = points,
+            )
+        }.getOrNull()
+    }
+
+    internal fun isVideoCallText(title: String?, text: String?): Boolean {
+        val combined = "${title.orEmpty()} ${text.orEmpty()}".lowercase()
+        return combined.contains("video call") ||
+            combined.contains("videochat") ||
+            combined.contains("video chat")
+    }
+
+    private fun isVideoCallNotification(extras: Bundle, title: String, text: String?): Boolean =
+        extras.getBoolean("android.callIsVideo", false) || isVideoCallText(title, text)
+
+    private fun extractCallerAvatar(context: Context, notification: Notification, extras: Bundle): Bitmap? {
+        val personDrawable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                BundleCompat.getParcelable(extras, Notification.EXTRA_CALL_PERSON, Person::class.java)
+                    ?.icon
+                    ?.loadDrawable(context)
+            }.getOrNull()
+        } else null
+        val drawable = personDrawable ?: runCatching {
+            notification.getLargeIcon()?.loadDrawable(context)
+        }.getOrNull() ?: return null
+        return runCatching { drawableToBitmap(drawable) }.getOrNull()
     }
 
     private fun extractShortCriticalText(notification: Notification): String? {
@@ -684,8 +854,66 @@ object NotificationActivityState {
         }
     }
 
-    private fun applicationName(context: Context, packageName: String): String = runCatching {
-        val info = context.packageManager.getApplicationInfo(packageName, 0)
-        context.packageManager.getApplicationLabel(info).toString()
-    }.getOrDefault(packageName)
+    internal fun appendDistinctSubText(baseText: String?, title: String, subText: String?): String? {
+        val cleanSub = subText?.trim()?.takeIf { it.isNotEmpty() } ?: return baseText
+        if (cleanSub.equals(title.trim(), ignoreCase = true)) return baseText
+        val cleanBase = baseText?.trim()?.takeIf { it.isNotEmpty() } ?: return cleanSub
+        if (cleanBase.equals(cleanSub, ignoreCase = true) || cleanBase.contains(cleanSub, ignoreCase = true)) {
+            return cleanBase
+        }
+        return "$cleanBase • $cleanSub"
+    }
+
+    private val EXISTING_TIME_OR_ETA_REGEX = Regex(
+        """(?:\bleft\b|\bremaining\b|\b\d+\s*(?:sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours)\b|\b\d+:\d{2}\b)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun containsTimeOrEta(text: String?): Boolean =
+        !text.isNullOrBlank() && EXISTING_TIME_OR_ETA_REGEX.containsMatchIn(text)
+
+    internal fun estimateProgressRemainingMs(
+        startProgress: Int,
+        startElapsedMs: Long,
+        currentProgress: Int,
+        currentElapsedMs: Long,
+        progressMax: Int,
+    ): Long? {
+        if (progressMax <= 0) return null
+        val gained = currentProgress - startProgress
+        val remaining = progressMax - currentProgress
+        val elapsedMs = currentElapsedMs - startElapsedMs
+        if (gained <= 0 || remaining <= 0 || elapsedMs < 1_500L) return null
+        val ratePerMs = gained.toDouble() / elapsedMs.toDouble()
+        if (ratePerMs <= 0.0) return null
+        val estMs = (remaining.toDouble() / ratePerMs).toLong()
+        return estMs.takeIf { it in 1_000L..86_400_000L }
+    }
+
+    internal fun formatEstimatedProgressRemaining(remainingMs: Long): String {
+        val totalSeconds = (remainingMs / 1_000L).coerceAtLeast(1L)
+        val hours = totalSeconds / 3_600L
+        val minutes = (totalSeconds % 3_600L) / 60L
+        val seconds = totalSeconds % 60L
+        return when {
+            hours > 0 -> if (minutes > 0) "~${hours}h ${minutes}m left" else "~${hours}h left"
+            minutes > 0 -> "~${minutes}m left"
+            else -> "~${seconds}s left"
+        }
+    }
+
+    fun getOrLoadAppLabel(context: Context, packageName: String): String {
+        if (packageName.isBlank()) return ""
+        synchronized(appLabelCache) {
+            appLabelCache.get(packageName)?.let { return it }
+        }
+        val label = runCatching {
+            val info = context.packageManager.getApplicationInfoCompat(packageName)
+            context.packageManager.getApplicationLabel(info).toString()
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: packageName
+        synchronized(appLabelCache) {
+            appLabelCache.put(packageName, label)
+        }
+        return label
+    }
 }

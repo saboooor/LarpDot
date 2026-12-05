@@ -37,15 +37,13 @@ object ForegroundAppTracker {
     private val _hasUsageAccess = MutableStateFlow(false)
     val hasUsageAccess = _hasUsageAccess.asStateFlow()
     private val pollWakeup = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val isMusicAppOpenFlow = combine(foregroundPackage, MediaPlaybackState.currentTrack) { foreground, track ->
-        isActiveMediaAppOpen(foreground, track.playerPackageName)
-    }.stateIn(scope, SharingStarted.Eagerly, false)
     val shouldHideMedia = combine(
         foregroundPackage, MediaPlaybackState.currentTrack, OverlayPreferences.hideInRelatedAppFlow,
     ) { foreground, track, enabled -> shouldHideMediaApp(enabled, foreground, track.playerPackageName) }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     private var appContext: Context? = null
+    private var appOpsManager: AppOpsManager? = null
     private var initialized = false
     @Volatile private var keyboardPackages: Set<String> = emptySet()
     @Volatile private var keyboardCacheTime = 0L
@@ -94,8 +92,16 @@ object ForegroundAppTracker {
                 var cursor = 0L
                 var lastBreadcrumbEventTimeMs = 0L
                 var previouslyGranted = false
+                var lastAccessCheckElapsedMs = 0L
+                val event = UsageEvents.Event()
                 while (isActive) {
-                    val granted = refreshUsageAccess(app)
+                    val elapsedMs = SystemClock.elapsedRealtime()
+                    val granted = if (!previouslyGranted || lastAccessCheckElapsedMs == 0L || elapsedMs - lastAccessCheckElapsedMs >= 5_000L) {
+                        lastAccessCheckElapsedMs = elapsedMs
+                        refreshUsageAccess(app)
+                    } else {
+                        _hasUsageAccess.value
+                    }
                     if (previouslyGranted && !granted) {
                         _foregroundPackage.value = null
                         BreadcrumbTracker.clear()
@@ -107,7 +113,6 @@ object ForegroundAppTracker {
                         val start = if (initialPoll) now - 24 * 60 * 60 * 1000L else cursor
                         try {
                             val events = usage.queryEvents(start, now)
-                            val event = UsageEvents.Event()
                             var foreground = _foregroundPackage.value
                             var latestEventTimestamp = lastBreadcrumbEventTimeMs
                             while (events.hasNextEvent()) {
@@ -161,15 +166,25 @@ object ForegroundAppTracker {
         }
     }
 
-    @Suppress("DEPRECATION") // Needed for usage-access checks on older Android versions.
     fun refreshUsageAccess(context: Context): Boolean {
         val granted = runCatching {
-            val ops = context.getSystemService(AppOpsManager::class.java)
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
-            } else {
-                @Suppress("DEPRECATION")
-                ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+            val ops = appOpsManager ?: context.applicationContext.getSystemService(AppOpsManager::class.java)
+                .also { appOpsManager = it }
+            val mode = when {
+                Build.VERSION.SDK_INT >= 36 -> ops.checkOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    context.packageName,
+                    context.attributionTag,
+                )
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    @Suppress("DEPRECATION")
+                    ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+                }
             }
             mode == AppOpsManager.MODE_ALLOWED
         }.getOrDefault(false)

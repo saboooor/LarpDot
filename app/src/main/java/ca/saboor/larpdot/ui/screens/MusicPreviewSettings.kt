@@ -13,9 +13,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.rememberMinimizedArtworkStyle
 import ca.saboor.larpdot.ui.overlay.supportedExpandedArtworkStyle
 import ca.saboor.larpdot.ui.overlay.supportedMinimizedArtworkStyle
 import ca.saboor.larpdot.ui.components.AppTourStep
@@ -30,55 +34,27 @@ import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.MusicPreviewElement
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
-import ca.saboor.larpdot.visualizer.ExtractionState
+import ca.saboor.larpdot.visualizer.AudioPreviewExtractor
+import ca.saboor.larpdot.visualizer.BpmDetector
+import ca.saboor.larpdot.visualizer.LiveAudioVisualizer
+import ca.saboor.larpdot.visualizer.PreviewAudioPlayer
 import kotlin.math.roundToInt
+
+private val MINIMIZED_ALBUM_ART_STYLES = listOf(
+    OverlayPreferences.AlbumArtStyle.BASIC_FADED,
+    OverlayPreferences.AlbumArtStyle.BLENDED,
+    OverlayPreferences.AlbumArtStyle.NESTED,
+)
 
 @Composable
 internal fun MusicPreviewInspectorCard(
     element: MusicPreviewElement,
     onDismiss: () -> Unit,
-    context: Context,
-    minimizedStyle: OverlayPreferences.AlbumArtStyle,
-    minimizedShape: OverlayPreferences.NestedAlbumArtShape,
-    minimizedRotation: Float,
-    showMinimizedProgressOutline: Boolean,
-    showExpandedAlbumArt: Boolean,
-    expandedShape: OverlayPreferences.NestedAlbumArtShape,
-    expandedRotation: Float,
-    showExpandedProgressOutline: Boolean,
-    albumArtGlow: Boolean,
-    expandedElementVisibility: OverlayPreferences.ExpandedElementVisibility,
-    showProgressSquiggles: Boolean,
-    progressBarAccentColor: Boolean,
-    playbackControlsStyle: OverlayPreferences.PlaybackControlsStyle,
-    trackInfoStyle: OverlayPreferences.TrackInfoStyle,
-    expandedStyle: OverlayPreferences.ExpandedBackgroundStyle,
-    showMinimizedDominantGlow: Boolean,
-    minimizedBpmPulseEnabled: Boolean,
-    showExpandedDominantGlow: Boolean,
-    expandedGlowSides: OverlayPreferences.ExpandedGlowSides,
-    expandedBpmPulseEnabled: Boolean,
-    waveformBandCount: Int,
-    waveformBarWidth: Float,
-    waveformBarSpacing: Float,
-    visualizerMode: OverlayPreferences.VisualizerMode,
-    previewSource: OverlayPreferences.PreviewAudioSource,
-    extractionState: ExtractionState,
-    isPreviewPlaying: Boolean,
-    previewPositionMs: Long,
-    previewDurationMs: Long,
-    currentBpm: Float?,
-    isBpmResolved: Boolean,
-    isBpmDetecting: Boolean,
-    detectedBpmTrack: String?,
-    detectedSource: String?,
-    isLiveCapturing: Boolean,
-    liveAmplitudes: FloatArray?,
-    liveErrorMessage: String?,
     mediaProjectionManager: MediaProjectionManager?,
     screenCaptureLauncher: ActivityResultLauncher<Intent>,
     onRequestAudioPreviewWarning: () -> Unit,
 ) {
+    val context = LocalContext.current
     val minimizedLeftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
     val minimizedRightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()
     fun sideIcon(side: OverlayPreferences.MinimizedMusicSideContent) = when (side) {
@@ -102,6 +78,9 @@ internal fun MusicPreviewInspectorCard(
         MusicPreviewElement.TRACK_INFO -> "Track Info" to LarpIcons.MusicNote
         MusicPreviewElement.BPM_CHIP -> "BPM Chip" to LarpIcons.Speed
         MusicPreviewElement.APP_ACTIONS -> "App Actions" to LarpIcons.Apps
+        MusicPreviewElement.PLAYBACK_SPEED -> "Playback Speed" to LarpIcons.Speed
+        MusicPreviewElement.SESSION_SWITCHER -> "Session Switcher" to LarpIcons.Layers
+        MusicPreviewElement.UP_NEXT -> "Up Next" to LarpIcons.SkipNext
     }
 
     val tourTarget = when (element) {
@@ -132,35 +111,11 @@ internal fun MusicPreviewInspectorCard(
                     )
                     when (selectedSide) {
                         OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART -> {
-                            MinimizedAlbumArtSettingsContent(
-                                context = context,
-                                minimizedStyle = minimizedStyle,
-                                minimizedShape = minimizedShape,
-                                minimizedRotation = minimizedRotation,
-                                showMinimizedProgressOutline = showMinimizedProgressOutline,
-                                albumArtGlow = albumArtGlow,
-                            )
+                            MinimizedAlbumArtSettingsContent(context = context)
                         }
                         OverlayPreferences.MinimizedMusicSideContent.VISUALIZER -> {
-                            VisualizerSettingsContent(
+                            MusicVisualizerSettingsHost(
                                 context = context,
-                                waveformBandCount = waveformBandCount,
-                                waveformBarWidth = waveformBarWidth,
-                                waveformBarSpacing = waveformBarSpacing,
-                                visualizerMode = visualizerMode,
-                                previewSource = previewSource,
-                                extractionState = extractionState,
-                                isPreviewPlaying = isPreviewPlaying,
-                                previewPositionMs = previewPositionMs,
-                                previewDurationMs = previewDurationMs,
-                                currentBpm = currentBpm,
-                                isBpmResolved = isBpmResolved,
-                                isBpmDetecting = isBpmDetecting,
-                                detectedBpmTrack = detectedBpmTrack,
-                                detectedSource = detectedSource,
-                                isLiveCapturing = isLiveCapturing,
-                                liveAmplitudes = liveAmplitudes,
-                                liveErrorMessage = liveErrorMessage,
                                 mediaProjectionManager = mediaProjectionManager,
                                 screenCaptureLauncher = screenCaptureLauncher,
                                 onRequestAudioPreviewWarning = onRequestAudioPreviewWarning,
@@ -170,32 +125,16 @@ internal fun MusicPreviewInspectorCard(
                     }
                 }
                 MusicPreviewElement.MINIMIZED_BACKGROUND -> {
-                    MinimizedBackgroundSettingsContent(
-                        context = context,
-                        showMinimizedDominantGlow = showMinimizedDominantGlow,
-                        minimizedBpmPulseEnabled = minimizedBpmPulseEnabled,
-                    )
+                    MinimizedBackgroundSettingsContent(context = context)
                 }
                 MusicPreviewElement.EXPANDED_ALBUM_ART -> {
-                    ExpandedAlbumArtSettingsContent(
-                        context = context,
-                        showExpandedAlbumArt = showExpandedAlbumArt,
-                        expandedShape = expandedShape,
-                        expandedRotation = expandedRotation,
-                        showExpandedProgressOutline = showExpandedProgressOutline,
-                        albumArtGlow = albumArtGlow,
-                    )
+                    ExpandedAlbumArtSettingsContent(context = context)
                 }
                 MusicPreviewElement.EXPANDED_BACKGROUND -> {
-                    ExpandedBackgroundSettingsContent(
-                        context = context,
-                        expandedStyle = expandedStyle,
-                        showExpandedDominantGlow = showExpandedDominantGlow,
-                        expandedGlowSides = expandedGlowSides,
-                        expandedBpmPulseEnabled = expandedBpmPulseEnabled,
-                    )
+                    ExpandedBackgroundSettingsContent(context = context)
                 }
                 MusicPreviewElement.VISUALIZER -> {
+                    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
                     LarpSwitchRow(
                         title = "Show Visualizer",
                         checked = expandedElementVisibility.visualizer,
@@ -206,62 +145,71 @@ internal fun MusicPreviewInspectorCard(
                             )
                         },
                     )
+                    val visualizerStyle by OverlayPreferences.expandedVisualizerStyleFlow.collectAsState()
+                    MusicOptionRow(
+                        "Expanded bar style", OverlayPreferences.ExpandedVisualizerStyle.entries, visualizerStyle,
+                        label = { it.label },
+                        icon = { if (it == OverlayPreferences.ExpandedVisualizerStyle.SLIM) LarpIcons.MoreHoriz else LarpIcons.GraphicEq },
+                        onSelected = { OverlayPreferences.setExpandedVisualizerStyle(context, it) },
+                    )
                     LarpDivider()
-                    VisualizerSettingsContent(
+                    MusicVisualizerSettingsHost(
                         context = context,
-                        waveformBandCount = waveformBandCount,
-                        waveformBarWidth = waveformBarWidth,
-                        waveformBarSpacing = waveformBarSpacing,
-                        visualizerMode = visualizerMode,
-                        previewSource = previewSource,
-                        extractionState = extractionState,
-                        isPreviewPlaying = isPreviewPlaying,
-                        previewPositionMs = previewPositionMs,
-                        previewDurationMs = previewDurationMs,
-                        currentBpm = currentBpm,
-                        isBpmResolved = isBpmResolved,
-                        isBpmDetecting = isBpmDetecting,
-                        detectedBpmTrack = detectedBpmTrack,
-                        detectedSource = detectedSource,
-                        isLiveCapturing = isLiveCapturing,
-                        liveAmplitudes = liveAmplitudes,
-                        liveErrorMessage = liveErrorMessage,
                         mediaProjectionManager = mediaProjectionManager,
                         screenCaptureLauncher = screenCaptureLauncher,
                         onRequestAudioPreviewWarning = onRequestAudioPreviewWarning,
                     )
                 }
                 MusicPreviewElement.PROGRESS_BAR -> {
-                    ProgressBarSettingsContent(
-                        context = context,
-                        expandedElementVisibility = expandedElementVisibility,
-                        showProgressSquiggles = showProgressSquiggles,
-                        progressBarAccentColor = progressBarAccentColor,
-                    )
+                    ProgressBarSettingsContent(context = context)
                 }
                 MusicPreviewElement.PLAYBACK_CONTROLS -> {
-                    PlaybackControlsSettingsContent(
-                        context = context,
-                        expandedElementVisibility = expandedElementVisibility,
-                        style = playbackControlsStyle,
-                    )
+                    PlaybackControlsSettingsContent(context = context)
                 }
                 MusicPreviewElement.AUDIO_OUTPUT -> {
                     val style by OverlayPreferences.audioOutputStyleFlow.collectAsState()
-                    LarpConnectedButtons(OverlayPreferences.AudioOutputStyle.entries.map { option ->
-                        LarpButtonOption(option.label, checked = style == option) {
-                            OverlayPreferences.setAudioOutputStyle(context, option)
-                        }
-                    })
-                }
-                MusicPreviewElement.TRACK_INFO -> {
-                    TrackInfoSettingsContent(
-                        context = context,
-                        expandedElementVisibility = expandedElementVisibility,
-                        style = trackInfoStyle,
+                    val position by OverlayPreferences.expandedAudioOutputPositionFlow.collectAsState()
+                    val showBackground by OverlayPreferences.audioOutputBackgroundFlow.collectAsState()
+                    MusicOptionRow(
+                        title = "Playing on style",
+                        options = OverlayPreferences.AudioOutputStyle.entries,
+                        selected = style,
+                        label = { it.label },
+                        icon = {
+                            if (it == OverlayPreferences.AudioOutputStyle.CHIP) LarpIcons.Layers else LarpIcons.Speaker
+                        },
+                        onSelected = { OverlayPreferences.setAudioOutputStyle(context, it) },
+                    )
+                    LarpSwitchRow(
+                        title = "Show Background",
+                        subtitle = "Show a translucent pill behind the Playing on indicator",
+                        checked = showBackground,
+                        onCheckedChange = { OverlayPreferences.setAudioOutputBackgroundEnabled(context, it) },
+                    )
+                    MusicOptionRow(
+                        title = "Playing on position",
+                        options = OverlayPreferences.ExpandedAudioOutputPosition.entries,
+                        selected = position,
+                        label = { it.label },
+                        icon = {
+                            when (it) {
+                                OverlayPreferences.ExpandedAudioOutputPosition.TOP_LEFT -> LarpIcons.KeyboardArrowUp
+                                OverlayPreferences.ExpandedAudioOutputPosition.TOP_RIGHT -> LarpIcons.KeyboardArrowUp
+                                OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_ARTIST -> LarpIcons.KeyboardArrowDown
+                                OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_APP_ACTIONS -> LarpIcons.Apps
+                            }
+                        },
+                        onSelected = { OverlayPreferences.setExpandedAudioOutputPosition(context, it) },
+                        maxButtonsPerRow = 2,
                     )
                 }
+                MusicPreviewElement.TRACK_INFO -> {
+                    TrackInfoSettingsContent(context = context)
+                }
                 MusicPreviewElement.BPM_CHIP -> {
+                    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+                    val position by OverlayPreferences.expandedBpmPositionFlow.collectAsState()
+                    val showBackground by OverlayPreferences.bpmChipBackgroundFlow.collectAsState()
                     LarpSwitchRow(
                         title = "Show BPM Chip",
                         subtitle = "Display the detected track tempo in the expanded player",
@@ -273,8 +221,32 @@ internal fun MusicPreviewInspectorCard(
                             )
                         },
                     )
+                    LarpSwitchRow(
+                        title = "Show Background",
+                        subtitle = "Show a translucent pill behind the BPM label",
+                        checked = showBackground,
+                        onCheckedChange = { OverlayPreferences.setBpmChipBackgroundEnabled(context, it) },
+                    )
+                    MusicOptionRow(
+                        title = "BPM position",
+                        options = OverlayPreferences.ExpandedBpmPosition.entries,
+                        selected = position,
+                        label = { it.label },
+                        icon = {
+                            when (it) {
+                                OverlayPreferences.ExpandedBpmPosition.TOP_LEFT -> LarpIcons.KeyboardArrowUp
+                                OverlayPreferences.ExpandedBpmPosition.TOP_RIGHT -> LarpIcons.KeyboardArrowUp
+                                OverlayPreferences.ExpandedBpmPosition.BESIDE_ARTIST -> LarpIcons.KeyboardArrowDown
+                                OverlayPreferences.ExpandedBpmPosition.BESIDE_APP_ACTIONS -> LarpIcons.Apps
+                            }
+                        },
+                        onSelected = { OverlayPreferences.setExpandedBpmPosition(context, it) },
+                        maxButtonsPerRow = 2,
+                    )
                 }
                 MusicPreviewElement.APP_ACTIONS -> {
+                    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+                    val position by OverlayPreferences.expandedAppActionsPositionFlow.collectAsState()
                     LarpSwitchRow(
                         title = "Show App Actions",
                         subtitle = "Show extra action buttons provided by the media app (like Favorite or Shuffle)",
@@ -286,6 +258,60 @@ internal fun MusicPreviewInspectorCard(
                             )
                         },
                     )
+                    MusicOptionRow(
+                        "App actions position", OverlayPreferences.ExpandedAppActionsPosition.entries, position,
+                        label = { it.label },
+                        icon = {
+                            when (it) {
+                                OverlayPreferences.ExpandedAppActionsPosition.BELOW -> LarpIcons.KeyboardArrowDown
+                                OverlayPreferences.ExpandedAppActionsPosition.BESIDE -> LarpIcons.PlayArrow
+                                OverlayPreferences.ExpandedAppActionsPosition.BESIDE_PROGRESS -> LarpIcons.Tune
+                            }
+                        },
+                        onSelected = { OverlayPreferences.setExpandedAppActionsPosition(context, it) },
+                    )
+                }
+                MusicPreviewElement.PLAYBACK_SPEED -> {
+                    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+                    LarpSwitchRow(
+                        title = "Show Playback Speed",
+                        subtitle = "Shown next to app actions only when the player supports changing speed",
+                        checked = expandedElementVisibility.playbackSpeed,
+                        onCheckedChange = { enabled ->
+                            OverlayPreferences.setExpandedElementVisibility(
+                                context,
+                                expandedElementVisibility.copy(playbackSpeed = enabled),
+                            )
+                        },
+                    )
+                }
+                MusicPreviewElement.SESSION_SWITCHER -> {
+                    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+                    LarpSwitchRow(
+                        title = "Show Session Switcher",
+                        subtitle = "Show a thin peeking island beside the player to slide between active media apps",
+                        checked = expandedElementVisibility.sessionSwitcher,
+                        onCheckedChange = { enabled ->
+                            OverlayPreferences.setExpandedElementVisibility(
+                                context,
+                                expandedElementVisibility.copy(sessionSwitcher = enabled),
+                            )
+                        },
+                    )
+                }
+                MusicPreviewElement.UP_NEXT -> {
+                    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+                    LarpSwitchRow(
+                        title = "Show Up Next",
+                        subtitle = "Display the next queued song with artwork and artist when provided by the player",
+                        checked = expandedElementVisibility.upNext,
+                        onCheckedChange = { enabled ->
+                            OverlayPreferences.setExpandedElementVisibility(
+                                context,
+                                expandedElementVisibility.copy(upNext = enabled),
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -293,11 +319,51 @@ internal fun MusicPreviewInspectorCard(
 }
 
 @Composable
-private fun MinimizedBackgroundSettingsContent(
+private fun MusicVisualizerSettingsHost(
     context: Context,
-    showMinimizedDominantGlow: Boolean,
-    minimizedBpmPulseEnabled: Boolean,
+    mediaProjectionManager: MediaProjectionManager?,
+    screenCaptureLauncher: ActivityResultLauncher<Intent>,
+    onRequestAudioPreviewWarning: () -> Unit,
 ) {
+    val waveformBandCount by OverlayPreferences.waveformBandCountFlow.collectAsState()
+    val waveformBarWidth by OverlayPreferences.waveformBarWidthFlow.collectAsState()
+    val waveformBarSpacing by OverlayPreferences.waveformBarSpacingFlow.collectAsState()
+    val visualizerMode by OverlayPreferences.visualizerModeFlow.collectAsState()
+    val previewSource by OverlayPreferences.previewAudioSourceFlow.collectAsState()
+    val extractionState by AudioPreviewExtractor.extractionState.collectAsState()
+    val isPreviewPlaying by PreviewAudioPlayer.isPlaying.collectAsState()
+    val currentBpm by BpmDetector.currentBpm.collectAsState()
+    val isBpmResolved by BpmDetector.isResolved.collectAsState()
+    val isBpmDetecting by BpmDetector.isDetecting.collectAsState()
+    val detectedBpmTrack by BpmDetector.detectedTrack.collectAsState()
+    val isLiveCapturing by LiveAudioVisualizer.isCapturing.collectAsState()
+    val liveErrorMessage by LiveAudioVisualizer.errorMessage.collectAsState()
+
+    VisualizerSettingsContent(
+        context = context,
+        waveformBandCount = waveformBandCount,
+        waveformBarWidth = waveformBarWidth,
+        waveformBarSpacing = waveformBarSpacing,
+        visualizerMode = visualizerMode,
+        previewSource = previewSource,
+        extractionState = extractionState,
+        isPreviewPlaying = isPreviewPlaying,
+        currentBpm = currentBpm,
+        isBpmResolved = isBpmResolved,
+        isBpmDetecting = isBpmDetecting,
+        detectedBpmTrack = detectedBpmTrack,
+        isLiveCapturing = isLiveCapturing,
+        liveErrorMessage = liveErrorMessage,
+        mediaProjectionManager = mediaProjectionManager,
+        screenCaptureLauncher = screenCaptureLauncher,
+        onRequestAudioPreviewWarning = onRequestAudioPreviewWarning,
+    )
+}
+
+@Composable
+private fun MinimizedBackgroundSettingsContent(context: Context) {
+    val showMinimizedDominantGlow by OverlayPreferences.showMinimizedDominantColorGlowFlow.collectAsState()
+    val minimizedBpmPulseEnabled by OverlayPreferences.minimizedBpmPulseEnabledFlow.collectAsState()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -317,22 +383,11 @@ private fun MinimizedBackgroundSettingsContent(
 }
 
 @Composable
-private fun ExpandedBackgroundSettingsContent(
-    context: Context,
-    expandedStyle: OverlayPreferences.ExpandedBackgroundStyle,
-    showExpandedDominantGlow: Boolean,
-    expandedGlowSides: OverlayPreferences.ExpandedGlowSides,
-    expandedBpmPulseEnabled: Boolean,
-) {
-    val expandedStyleRow1 = listOf(
-        OverlayPreferences.ExpandedBackgroundStyle.NONE,
-        OverlayPreferences.ExpandedBackgroundStyle.BASIC_FADED,
-        OverlayPreferences.ExpandedBackgroundStyle.BLENDED,
-    ).filter { supportedExpandedArtworkStyle(it) == it }
-    val expandedStyleRow2 = listOf(
-        OverlayPreferences.ExpandedBackgroundStyle.FULL_BACKGROUND,
-        OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND,
-    ).filter { supportedExpandedArtworkStyle(it) == it }
+private fun ExpandedBackgroundSettingsContent(context: Context) {
+    val expandedStyle = supportedExpandedArtworkStyle(OverlayPreferences.expandedAlbumArtStyleFlow.collectAsState().value)
+    val showExpandedDominantGlow by OverlayPreferences.showExpandedDominantColorGlowFlow.collectAsState()
+    val expandedGlowSides by OverlayPreferences.expandedGlowSidesFlow.collectAsState()
+    val expandedBpmPulseEnabled by OverlayPreferences.expandedBpmPulseEnabledFlow.collectAsState()
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -346,29 +401,9 @@ private fun ExpandedBackgroundSettingsContent(
         )
         LarpDivider()
 
-        Text(
-            text = "Background Style",
-            style = MaterialTheme.typography.titleMedium,
-        )
-
-        LarpConnectedButtons(
-            options = expandedStyleRow1.map { style ->
-                LarpButtonOption(
-                    checked = expandedStyle == style,
-                    label = style.label,
-                    onCheckedChange = { OverlayPreferences.setExpandedAlbumArtStyle(context, style) },
-                )
-            },
-        )
-
-        LarpConnectedButtons(
-            options = expandedStyleRow2.map { style ->
-                LarpButtonOption(
-                    checked = expandedStyle == style,
-                    label = style.label,
-                    onCheckedChange = { OverlayPreferences.setExpandedAlbumArtStyle(context, style) },
-                )
-            },
+        ExpandedBackgroundStylePicker(
+            selected = expandedStyle,
+            onSelect = { style -> OverlayPreferences.setExpandedAlbumArtStyle(context, style) },
         )
 
         LarpDivider()
@@ -437,11 +472,9 @@ private fun ExpandedBackgroundSettingsContent(
 }
 
 @Composable
-private fun TrackInfoSettingsContent(
-    context: Context,
-    expandedElementVisibility: OverlayPreferences.ExpandedElementVisibility,
-    style: OverlayPreferences.TrackInfoStyle,
-) {
+private fun TrackInfoSettingsContent(context: Context) {
+    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+    val style by OverlayPreferences.trackInfoStyleFlow.collectAsState()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -454,6 +487,14 @@ private fun TrackInfoSettingsContent(
             },
         )
         LarpDivider()
+        val textSize by OverlayPreferences.expandedTrackTextSizeFlow.collectAsState()
+        MusicOptionRow(
+            "Track text size", OverlayPreferences.ExpandedTrackTextSize.entries, textSize,
+            label = { it.label },
+            icon = { LarpIcons.FormatSize },
+            onSelected = { OverlayPreferences.setExpandedTrackTextSize(context, it) },
+        )
+        LarpDivider()
         LarpSwitchRow(
             title = "Show Title",
             checked = style.showTitle,
@@ -462,13 +503,12 @@ private fun TrackInfoSettingsContent(
             },
         )
         LarpDivider()
-        LarpSwitchRow(
-            title = "Title Accent Color",
-            checked = style.titleAccentColor,
-            onCheckedChange = { enabled ->
-                OverlayPreferences.setTrackInfoStyle(context, style.copy(titleAccentColor = enabled))
-            },
-        )
+        MusicColorOptions("Title color", style.titleColorMode) {
+            OverlayPreferences.setTrackInfoStyle(context, style.copy(titleColorMode = it))
+        }
+        MusicColorOptions("Artist and album color", style.detailsColorMode) {
+            OverlayPreferences.setTrackInfoStyle(context, style.copy(detailsColorMode = it))
+        }
         LarpDivider()
         LarpSwitchRow(
             title = "Show Artist",
@@ -500,11 +540,9 @@ private fun TrackInfoSettingsContent(
 }
 
 @Composable
-private fun PlaybackControlsSettingsContent(
-    context: Context,
-    expandedElementVisibility: OverlayPreferences.ExpandedElementVisibility,
-    style: OverlayPreferences.PlaybackControlsStyle,
-) {
+private fun PlaybackControlsSettingsContent(context: Context) {
+    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+    val style by OverlayPreferences.playbackControlsStyleFlow.collectAsState()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -516,8 +554,72 @@ private fun PlaybackControlsSettingsContent(
                 OverlayPreferences.setExpandedElementVisibility(context, expandedElementVisibility.copy(mainControls = enabled))
             },
         )
+        AnimatedVisibility(
+            visible = expandedElementVisibility.mainControls,
+            enter = LarpMotion.reveal,
+            exit = LarpMotion.conceal,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LarpSwitchRow(
+                    title = "Skip Previous",
+                    icon = LarpIcons.SkipPrevious,
+                    checked = expandedElementVisibility.skipPrevious,
+                    onCheckedChange = { enabled ->
+                        OverlayPreferences.setExpandedElementVisibility(
+                            context,
+                            expandedElementVisibility.copy(skipPrevious = enabled),
+                        )
+                    },
+                )
+                LarpSwitchRow(
+                    title = "Play / Pause",
+                    icon = LarpIcons.PlayArrow,
+                    checked = expandedElementVisibility.playPause,
+                    onCheckedChange = { enabled ->
+                        OverlayPreferences.setExpandedElementVisibility(
+                            context,
+                            expandedElementVisibility.copy(playPause = enabled),
+                        )
+                    },
+                )
+                LarpSwitchRow(
+                    title = "Skip Next",
+                    icon = LarpIcons.SkipNext,
+                    checked = expandedElementVisibility.skipNext,
+                    onCheckedChange = { enabled ->
+                        OverlayPreferences.setExpandedElementVisibility(
+                            context,
+                            expandedElementVisibility.copy(skipNext = enabled),
+                        )
+                    },
+                )
+            }
+        }
         LarpDivider()
-        PlaybackButtonStyleSettings(style) { OverlayPreferences.setPlaybackControlsStyle(context, it) }
+        val playPausePosition by OverlayPreferences.expandedPlayPausePositionFlow.collectAsState()
+        val skipPosition by OverlayPreferences.expandedSkipPositionFlow.collectAsState()
+        MusicOptionRow(
+            "Play/Pause position", OverlayPreferences.ExpandedPlayPausePosition.entries, playPausePosition,
+            label = { it.label },
+            icon = { if (it == OverlayPreferences.ExpandedPlayPausePosition.HEADER) LarpIcons.MusicNote else LarpIcons.PlayArrow },
+            onSelected = { OverlayPreferences.setExpandedPlayPausePosition(context, it) },
+        )
+        MusicOptionRow(
+            "Skip buttons position", OverlayPreferences.ExpandedSkipPosition.entries, skipPosition,
+            label = { it.label },
+            icon = { if (it == OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS) LarpIcons.Tune else LarpIcons.PlayArrow },
+            onSelected = { OverlayPreferences.setExpandedSkipPosition(context, it) },
+        )
+        LarpDivider()
+        val playPauseColorMode by OverlayPreferences.playPauseColorModeFlow.collectAsState()
+        PlaybackButtonStyleSettings(
+            style,
+            playPauseColorOptions = {
+                MusicColorOptions("Play/Pause color", playPauseColorMode) {
+                    OverlayPreferences.setPlayPauseColorMode(context, it)
+                }
+            },
+        ) { OverlayPreferences.setPlaybackControlsStyle(context, it) }
     }
 }
 
@@ -525,6 +627,7 @@ private fun PlaybackControlsSettingsContent(
 internal fun PlaybackButtonStyleSettings(
     style: OverlayPreferences.PlaybackControlsStyle,
     forPlayback: Boolean = true,
+    playPauseColorOptions: (@Composable () -> Unit)? = null,
     onChange: (OverlayPreferences.PlaybackControlsStyle) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -534,11 +637,15 @@ internal fun PlaybackButtonStyleSettings(
                 checked = style.playPauseBackground,
                 onCheckedChange = { onChange(style.copy(playPauseBackground = it)) },
             )
-            LarpSwitchRow(
-                title = "Play/Pause Accent Color",
-                checked = style.playPauseAccentColor,
-                onCheckedChange = { onChange(style.copy(playPauseAccentColor = it)) },
-            )
+            if (playPauseColorOptions != null) {
+                playPauseColorOptions()
+            } else {
+                LarpSwitchRow(
+                    title = "Play/Pause Accent Color",
+                    checked = style.playPauseAccentColor,
+                    onCheckedChange = { onChange(style.copy(playPauseAccentColor = it)) },
+                )
+            }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Button Color", style = MaterialTheme.typography.titleMedium)
@@ -587,13 +694,11 @@ internal fun PlaybackButtonStyleSettings(
 }
 
 @Composable
-private fun ProgressBarSettingsContent(
-    context: Context,
-    expandedElementVisibility: OverlayPreferences.ExpandedElementVisibility,
-    showProgressSquiggles: Boolean,
-    progressBarAccentColor: Boolean,
-) {
+private fun ProgressBarSettingsContent(context: Context) {
+    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+    val showProgressSquiggles by OverlayPreferences.showProgressSquigglesFlow.collectAsState()
     val timestampPlacement by OverlayPreferences.progressTimestampPlacementFlow.collectAsState()
+    val progressBarColorMode by OverlayPreferences.progressBarColorModeFlow.collectAsState()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -630,28 +735,22 @@ private fun ProgressBarSettingsContent(
             onCheckedChange = { OverlayPreferences.setShowProgressSquigglesEnabled(context, it) },
         )
         LarpDivider()
-        LarpSwitchRow(
-            title = "Accent Color",
-            checked = progressBarAccentColor,
-            onCheckedChange = { OverlayPreferences.setProgressBarAccentColorEnabled(context, it) },
-        )
+        MusicColorOptions("Progress bar color", progressBarColorMode) {
+            OverlayPreferences.setProgressBarColorMode(context, it)
+        }
     }
 }
 
 @Composable
-private fun MinimizedAlbumArtSettingsContent(
-    context: Context,
-    minimizedStyle: OverlayPreferences.AlbumArtStyle,
-    minimizedShape: OverlayPreferences.NestedAlbumArtShape,
-    minimizedRotation: Float,
-    showMinimizedProgressOutline: Boolean,
-    albumArtGlow: Boolean,
-) {
-    val minimizedStyles = listOf(
-        OverlayPreferences.AlbumArtStyle.BASIC_FADED,
-        OverlayPreferences.AlbumArtStyle.BLENDED,
-        OverlayPreferences.AlbumArtStyle.NESTED,
-    ).filter { supportedMinimizedArtworkStyle(it) == it }
+private fun MinimizedAlbumArtSettingsContent(context: Context) {
+    val minimizedStyle = rememberMinimizedArtworkStyle()
+    val minimizedShape by OverlayPreferences.minimizedAlbumArtShapeFlow.collectAsState()
+    val minimizedRotation by OverlayPreferences.minimizedAlbumArtRotationFlow.collectAsState()
+    val showMinimizedProgressOutline by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
+    val albumArtGlow by OverlayPreferences.albumArtGlowFlow.collectAsState()
+    val minimizedStyles = remember {
+        MINIMIZED_ALBUM_ART_STYLES.filter { supportedMinimizedArtworkStyle(it) == it }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -702,14 +801,12 @@ private fun MinimizedAlbumArtSettingsContent(
 }
 
 @Composable
-private fun ExpandedAlbumArtSettingsContent(
-    context: Context,
-    showExpandedAlbumArt: Boolean,
-    expandedShape: OverlayPreferences.NestedAlbumArtShape,
-    expandedRotation: Float,
-    showExpandedProgressOutline: Boolean,
-    albumArtGlow: Boolean,
-) {
+private fun ExpandedAlbumArtSettingsContent(context: Context) {
+    val showExpandedAlbumArt by OverlayPreferences.showExpandedAlbumArtFlow.collectAsState()
+    val expandedShape by OverlayPreferences.expandedAlbumArtShapeFlow.collectAsState()
+    val expandedRotation by OverlayPreferences.expandedAlbumArtRotationFlow.collectAsState()
+    val showExpandedProgressOutline by OverlayPreferences.showExpandedProgressOutlineFlow.collectAsState()
+    val albumArtGlow by OverlayPreferences.albumArtGlowFlow.collectAsState()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -718,6 +815,21 @@ private fun ExpandedAlbumArtSettingsContent(
             title = "Show Album Art",
             checked = showExpandedAlbumArt,
             onCheckedChange = { OverlayPreferences.setShowExpandedAlbumArtEnabled(context, it) },
+        )
+
+        val artworkPosition by OverlayPreferences.expandedArtworkPositionFlow.collectAsState()
+        val artworkSize by OverlayPreferences.expandedArtworkSizeFlow.collectAsState()
+        MusicOptionRow(
+            "Album art position", OverlayPreferences.ExpandedArtworkPosition.entries, artworkPosition,
+            label = { it.label },
+            icon = { if (it == OverlayPreferences.ExpandedArtworkPosition.ABOVE) LarpIcons.KeyboardArrowUp else LarpIcons.ArrowForwardIos },
+            onSelected = { OverlayPreferences.setExpandedArtworkPosition(context, it) },
+        )
+        MusicOptionRow(
+            "Album art size", OverlayPreferences.ExpandedArtworkSize.entries, artworkSize,
+            label = { it.label },
+            icon = { if (it == OverlayPreferences.ExpandedArtworkSize.SMALL) LarpIcons.PhotoSizeSelectSmall else LarpIcons.PhotoLibrary },
+            onSelected = { OverlayPreferences.setExpandedArtworkSize(context, it) },
         )
 
         AnimatedVisibility(
@@ -747,4 +859,50 @@ private fun ExpandedAlbumArtSettingsContent(
             onCheckedChange = { OverlayPreferences.setAlbumArtGlowEnabled(context, it) },
         )
     }
+}
+
+
+@Composable
+internal fun <T> MusicOptionRow(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    icon: (T) -> ImageVector,
+    onSelected: (T) -> Unit,
+    maxButtonsPerRow: Int = Int.MAX_VALUE,
+) {
+    ca.saboor.larpdot.ui.components.LarpOptionGroupRow(
+        title = title,
+        options = options,
+        selected = selected,
+        label = label,
+        onSelected = onSelected,
+        titleStyle = MaterialTheme.typography.titleSmall,
+        icon = icon,
+        maxButtonsPerRow = maxButtonsPerRow,
+    )
+}
+
+
+@Composable
+internal fun MusicColorOptions(
+    title: String,
+    mode: OverlayPreferences.MusicColorMode,
+    onSelected: (OverlayPreferences.MusicColorMode) -> Unit,
+) {
+    MusicOptionRow(
+        title = title,
+        options = OverlayPreferences.MusicColorMode.entries,
+        selected = mode,
+        label = { it.label },
+        icon = {
+            when (it) {
+                OverlayPreferences.MusicColorMode.GRADIENT -> LarpIcons.Palette
+                OverlayPreferences.MusicColorMode.SOLID -> LarpIcons.Colorize
+                OverlayPreferences.MusicColorMode.WHITE -> LarpIcons.WbSunny
+            }
+        },
+        onSelected = onSelected,
+    )
 }

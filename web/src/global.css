@@ -1,20 +1,6 @@
-@import url('https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,300..900;1,300..900&display=swap');
-
 @import 'tailwindcss';
 
 @import '@luminescent/ui';
-
-.markdown {
-  @import '@luminescent/ui/formatting';
-}
-
-canvas,
-img.pixelated,
-.pixelated,
-[style*='backgroundImage'] {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-}
 
 @source "../node_modules/@luminescent/ui-qwik";
 
@@ -94,6 +80,7 @@ a.lum-card {
 html {
   font-family: Figtree, sans-serif;
   background-color: var(--color-bg);
+  scroll-behavior: smooth;
 }
 
 hr {
@@ -101,7 +88,6 @@ hr {
 }
 
 * {
-  scroll-behavior: smooth;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
