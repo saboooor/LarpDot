@@ -55,6 +55,7 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ShizukuBatteryStatus
 import ca.saboor.larpdot.service.ShizukuEarbudBattery
 import ca.saboor.larpdot.service.customIslandDisplayInfo
+import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpAppIcon
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
@@ -62,7 +63,6 @@ import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.LarpNudgeSliderRow
-import ca.saboor.larpdot.ui.components.LarpSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
@@ -90,13 +90,22 @@ private val AUTO_COLLAPSE_OPTIONS = listOf(
 @Composable
 fun HomeScreen(
     onStartTour: () -> Unit,
+    resetTick: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     var activeSubPage by rememberSaveable { mutableStateOf(HomeSubPage.NONE) }
+    var handledResetTick by rememberSaveable { mutableIntStateOf(resetTick) }
     val slideTravel = with(density) { 18.dp.roundToPx() }
+
+    LaunchedEffect(resetTick) {
+        if (resetTick != handledResetTick) {
+            handledResetTick = resetTick
+            activeSubPage = HomeSubPage.NONE
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -113,24 +122,6 @@ fun HomeScreen(
     }
 
     LaunchedEffect(Unit) {
-        OverlayPreferences.isTapToExpandEnabled(context)
-        OverlayPreferences.getHoldToExpandDurationMs(context)
-        OverlayPreferences.loadIslandAppearance(context)
-        OverlayPreferences.isDebugModeEnabled(context)
-        OverlayPreferences.isAppBlacklistEnabled(context)
-        OverlayPreferences.getBlacklistedPackages(context)
-        OverlayPreferences.isHideWhenScreenOffEnabled(context)
-        OverlayPreferences.isHideOnLockScreenEnabled(context)
-        OverlayPreferences.isHideInFullscreenEnabled(context)
-        OverlayPreferences.isHideInLandscapeEnabled(context)
-        OverlayPreferences.isHideInDndEnabled(context)
-        OverlayPreferences.isHideInRelatedAppEnabled(context)
-        OverlayPreferences.isBreadcrumbsEnabled(context)
-        OverlayPreferences.getBreadcrumbOffsetXDp(context)
-        OverlayPreferences.getBreadcrumbOffsetYDp(context)
-        OverlayPreferences.isRightSwipeFullShadeEnabled(context)
-        OverlayPreferences.isWakeOnProximityBlackoutEnabled(context)
-        OverlayPreferences.getIslandPriorityOrder(context)
         FlashlightController.init(context)
     }
 
@@ -323,34 +314,33 @@ private fun IslandPriorityScreen(
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
-    Column(modifier = Modifier.fillMaxSize()) {
-        LarpSubPageTopBar(
-            title = "Island Priority",
-            subtitle = "Higher entries take the main island first",
-            onBack = onBack,
-            trailing = if (order != defaultOrder) {
-                {
-                    TextButton(onClick = onReset) {
-                        Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Reset")
-                    }
+    BindSubPageTopBar(
+        key = "island_priority",
+        title = "Island Priority",
+        subtitle = "Higher entries take the main island first",
+        onBack = onBack,
+        actions = if (order != defaultOrder) {
+            {
+                TextButton(onClick = onReset) {
+                    Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Reset")
                 }
-            } else null,
-        )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item {
-                IslandPriorityCard(
-                    order = order,
-                    customIslands = customIslands,
-                    activeCustomIslandIds = activeCustomIslandIds,
-                    onOrderChange = onOrderChange,
-                )
             }
+        } else null,
+    )
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            IslandPriorityCard(
+                order = order,
+                customIslands = customIslands,
+                activeCustomIslandIds = activeCustomIslandIds,
+                onOrderChange = onOrderChange,
+            )
         }
     }
 }
@@ -771,6 +761,71 @@ private fun AdditionalFeaturesCard() {
             checked = rightSwipeFullShade,
             onCheckedChange = { OverlayPreferences.setRightSwipeFullShadeEnabled(context, it) },
         )
+
+        LarpDivider()
+
+        val automationEnabled by OverlayPreferences.automationIntentsEnabledFlow.collectAsState()
+        LarpSwitchRow(
+            title = "Automation & Tasker Intents",
+            subtitle = "Allow Tasker, MacroDroid, or ADB broadcasts to show, update, or dismiss islands",
+            icon = LarpIcons.Settings,
+            checked = automationEnabled,
+            onCheckedChange = { OverlayPreferences.setAutomationIntentsEnabled(context, it) },
+        )
+        AnimatedVisibility(
+            visible = automationEnabled,
+            enter = LarpMotion.reveal,
+            exit = LarpMotion.conceal,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Action: ca.saboor.larpdot.ACTION_SHOW_ISLAND\nExtras: id, title, subtitle, badge, progress, progress_max, accent (#RRGGBB), duration_ms\nDismiss: ca.saboor.larpdot.ACTION_DISMISS_ISLAND (id)\nToggle overlay: ca.saboor.larpdot.ACTION_SET_OVERLAY_ENABLED (enabled)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val sample = ca.saboor.larpdot.service.AutomationBroadcastReceiver.parseShowFields(
+                                id = "test_demo",
+                                title = "Automation Connected",
+                                subtitle = "Triggered via Tasker broadcast API",
+                                badge = "OK",
+                                progress = 72,
+                                progressMax = 100,
+                                accentHex = "#4CAF50",
+                                accentInt = null,
+                                durationMs = 8_000L,
+                            )
+                            if (sample != null) {
+                                ca.saboor.larpdot.service.AutomationIslandController.show(sample)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Test Island")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val snippet =
+                                "Action: ca.saboor.larpdot.ACTION_SHOW_ISLAND\n" +
+                                    "Extras: id=demo, title=Hello, subtitle=From Tasker, badge=OK, progress=50, progress_max=100, accent=#4CAF50, duration_ms=10000"
+                            copyTextToClipboard(context, "LarpDot Automation Intent", snippet)
+                            android.widget.Toast.makeText(context, "Intent template copied", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Copy Spec")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -779,7 +834,13 @@ private fun CutoutAlignmentCard(
     defaultDiameterDp: Int,
 ) {
     val context = LocalContext.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp, configuration.orientation) {
+        OverlayPreferences.syncCutoutProfileForDisplay(context)
+    }
     val config by OverlayPreferences.cutoutConfigFlow.collectAsState()
+    val activeProfileKey by OverlayPreferences.activeCutoutProfileKeyFlow.collectAsState()
+    val savedProfiles by OverlayPreferences.cutoutProfilesFlow.collectAsState()
     val onConfigChange: (OverlayPreferences.CutoutConfig) -> Unit = { newConfig ->
         OverlayPreferences.setCutoutConfig(context, newConfig)
     }
@@ -787,6 +848,10 @@ private fun CutoutAlignmentCard(
     LarpCard {
         LarpSwitchRow(
             title = "Manual Alignment",
+            subtitle = activeProfileKey.takeIf { it.isNotBlank() }?.let { key ->
+                val base = "Display: ${OverlayPreferences.formatDisplayProfileLabel(key)}"
+                if (savedProfiles.size > 1) "$base • ${savedProfiles.size} profiles saved" else base
+            },
             icon = LarpIcons.Tune,
             checked = config.isManualEnabled,
             onCheckedChange = { onConfigChange(config.copy(isManualEnabled = it)) },

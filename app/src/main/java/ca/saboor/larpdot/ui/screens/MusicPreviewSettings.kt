@@ -146,11 +146,30 @@ internal fun MusicPreviewInspectorCard(
                         },
                     )
                     val visualizerStyle by OverlayPreferences.expandedVisualizerStyleFlow.collectAsState()
+                    val visualizerPosition by OverlayPreferences.expandedVisualizerPositionFlow.collectAsState()
                     MusicOptionRow(
                         "Expanded bar style", OverlayPreferences.ExpandedVisualizerStyle.entries, visualizerStyle,
                         label = { it.label },
                         icon = { if (it == OverlayPreferences.ExpandedVisualizerStyle.SLIM) LarpIcons.MoreHoriz else LarpIcons.GraphicEq },
                         onSelected = { OverlayPreferences.setExpandedVisualizerStyle(context, it) },
+                    )
+                    MusicOptionRow(
+                        title = "Visualizer position",
+                        options = OverlayPreferences.ExpandedVisualizerPosition.entries,
+                        selected = visualizerPosition,
+                        label = { it.label },
+                        icon = {
+                            when (it) {
+                                OverlayPreferences.ExpandedVisualizerPosition.HEADER -> LarpIcons.GraphicEq
+                                OverlayPreferences.ExpandedVisualizerPosition.TOP_LEFT -> LarpIcons.KeyboardArrowUp
+                                OverlayPreferences.ExpandedVisualizerPosition.TOP_RIGHT -> LarpIcons.KeyboardArrowUp
+                                OverlayPreferences.ExpandedVisualizerPosition.BESIDE_ARTIST -> LarpIcons.KeyboardArrowDown
+                                OverlayPreferences.ExpandedVisualizerPosition.BESIDE_PLAYBACK -> LarpIcons.PlayArrow
+                                OverlayPreferences.ExpandedVisualizerPosition.BESIDE_APP_ACTIONS -> LarpIcons.Apps
+                            }
+                        },
+                        onSelected = { OverlayPreferences.setExpandedVisualizerPosition(context, it) },
+                        maxButtonsPerRow = 2,
                     )
                     LarpDivider()
                     MusicVisualizerSettingsHost(
@@ -363,23 +382,11 @@ private fun MusicVisualizerSettingsHost(
 @Composable
 private fun MinimizedBackgroundSettingsContent(context: Context) {
     val showMinimizedDominantGlow by OverlayPreferences.showMinimizedDominantColorGlowFlow.collectAsState()
-    val minimizedBpmPulseEnabled by OverlayPreferences.minimizedBpmPulseEnabledFlow.collectAsState()
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        LarpSwitchRow(
-            title = "Dominant Color Glow",
-            checked = showMinimizedDominantGlow,
-            onCheckedChange = { OverlayPreferences.setShowMinimizedDominantColorGlowEnabled(context, it) },
-        )
-        LarpDivider()
-        LarpSwitchRow(
-            title = "Pulse with BPM",
-            checked = minimizedBpmPulseEnabled,
-            onCheckedChange = { OverlayPreferences.setMinimizedBpmPulseEnabled(context, it) },
-        )
-    }
+    LarpSwitchRow(
+        title = "Dominant Color Glow",
+        checked = showMinimizedDominantGlow,
+        onCheckedChange = { OverlayPreferences.setShowMinimizedDominantColorGlowEnabled(context, it) },
+    )
 }
 
 @Composable
@@ -387,7 +394,6 @@ private fun ExpandedBackgroundSettingsContent(context: Context) {
     val expandedStyle = supportedExpandedArtworkStyle(OverlayPreferences.expandedAlbumArtStyleFlow.collectAsState().value)
     val showExpandedDominantGlow by OverlayPreferences.showExpandedDominantColorGlowFlow.collectAsState()
     val expandedGlowSides by OverlayPreferences.expandedGlowSidesFlow.collectAsState()
-    val expandedBpmPulseEnabled by OverlayPreferences.expandedBpmPulseEnabledFlow.collectAsState()
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -460,14 +466,6 @@ private fun ExpandedBackgroundSettingsContent(context: Context) {
                 )
             }
         }
-
-        LarpDivider()
-
-        LarpSwitchRow(
-            title = "Pulse with BPM",
-            checked = expandedBpmPulseEnabled,
-            onCheckedChange = { OverlayPreferences.setExpandedBpmPulseEnabled(context, it) },
-        )
     }
 }
 

@@ -39,7 +39,7 @@ internal fun compactVisualizerWidthDp(
 
 /** Shared width and viewport limits for the live player and its settings preview. */
 internal fun expandedMediaCardWidth(
-    width: OverlayPreferences.ExpandedPlayerWidth,
+    widthFraction: Float,
     screenWidthDp: Dp,
     horizontalMarginDp: Dp,
     drawWindowWidthDp: Dp = screenWidthDp,
@@ -48,13 +48,9 @@ internal fun expandedMediaCardWidth(
 ): Dp {
     val availableWidth = if (isLandscape) minOf(drawWindowWidthDp - horizontalMarginDp - 14.dp, 420.dp)
         else screenWidthDp - portraitHorizontalPadding
-    return when (width) {
-        OverlayPreferences.ExpandedPlayerWidth.COMPACT -> {
-            val compactWidth = maxOf(screenWidthDp - 88.dp, minOf(screenWidthDp - 32.dp, 232.dp))
-            minOf(availableWidth, compactWidth, 248.dp)
-        }
-        OverlayPreferences.ExpandedPlayerWidth.FULL -> availableWidth
-    }.coerceAtLeast(1.dp)
+    val compactWidth = maxOf(screenWidthDp - 88.dp, minOf(screenWidthDp - 32.dp, 232.dp))
+    val minimumWidth = minOf(availableWidth, compactWidth, 248.dp)
+    return (minimumWidth + (availableWidth - minimumWidth) * widthFraction.coerceIn(0f, 1f)).coerceAtLeast(1.dp)
 }
 
 internal fun expandedMediaCardMaxHeight(screenHeight: Dp, isLandscape: Boolean = false): Dp =

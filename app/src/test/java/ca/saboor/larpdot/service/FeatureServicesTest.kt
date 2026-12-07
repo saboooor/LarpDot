@@ -109,7 +109,7 @@ class FeatureServicesTest {
         val expressive = requireNotNull(
             IslandConfigurationBackup.fromJson("""{"expandedPlayerLayout":"MATERIAL_3_EXPRESSIVE"}"""),
         )
-        assertEquals(OverlayPreferences.ExpandedPlayerWidth.COMPACT, expressive.expandedPlayerWidth)
+        assertEquals(0f, expressive.expandedPlayerWidthFraction, 0f)
         assertEquals(OverlayPreferences.ExpandedArtworkPosition.ABOVE, expressive.expandedArtworkPosition)
         assertEquals(OverlayPreferences.ExpandedAppActionsPosition.BELOW, expressive.expandedAppActionsPosition)
         assertEquals(OverlayPreferences.ExpandedPlayPausePosition.PLAYBACK_ROW, expressive.expandedPlayPausePosition)
@@ -119,7 +119,7 @@ class FeatureServicesTest {
         val iphone = requireNotNull(
             IslandConfigurationBackup.fromJson("""{"expandedPlayerLayout":"IPHONE"}"""),
         )
-        assertEquals(OverlayPreferences.ExpandedPlayerWidth.FULL, iphone.expandedPlayerWidth)
+        assertEquals(1f, iphone.expandedPlayerWidthFraction, 0f)
         assertEquals(OverlayPreferences.ExpandedArtworkPosition.BESIDE, iphone.expandedArtworkPosition)
         assertEquals(OverlayPreferences.ExpandedAppActionsPosition.BESIDE, iphone.expandedAppActionsPosition)
 
@@ -132,6 +132,12 @@ class FeatureServicesTest {
             """{"expandedPlayerLayout":"ANDROID_MEDIA_CONTROLS","expandedPlayerWidth":"COMPACT","expandedArtworkPosition":"ABOVE","expandedAppActionsPosition":"BELOW"}""",
         ))
         assertEquals(IslandBackupConfig(), android)
+        val previous = requireNotNull(IslandConfigurationBackup.fromJson("""{"expandedPlayerWidth":"COMPACT"}"""))
+        assertEquals(0f, previous.expandedPlayerWidthFraction, 0f)
+        val slider = requireNotNull(IslandConfigurationBackup.fromJson(
+            """{"expandedPlayerWidth":"COMPACT","expandedPlayerWidthFraction":0.43}""",
+        ))
+        assertEquals(0.43f, slider.expandedPlayerWidthFraction, 0f)
         assertFalse(IslandConfigurationBackup.toJson(custom).contains("expandedPlayerLayout"))
     }
 
@@ -174,7 +180,7 @@ class FeatureServicesTest {
         val original = IslandBackupConfig(
             islandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,
             tintIslandOutline = true,
-            expandedPlayerWidth = OverlayPreferences.ExpandedPlayerWidth.COMPACT,
+            expandedPlayerWidthFraction = 0.43f,
             expandedArtworkPosition = OverlayPreferences.ExpandedArtworkPosition.ABOVE,
             expandedAppActionsPosition = OverlayPreferences.ExpandedAppActionsPosition.BELOW,
             expandedArtworkSize = OverlayPreferences.ExpandedArtworkSize.REGULAR,
@@ -186,6 +192,7 @@ class FeatureServicesTest {
             bpmChipBackground = false,
             expandedTrackTextSize = OverlayPreferences.ExpandedTrackTextSize.REGULAR,
             expandedVisualizerStyle = OverlayPreferences.ExpandedVisualizerStyle.SLIM,
+            expandedVisualizerPosition = OverlayPreferences.ExpandedVisualizerPosition.BESIDE_PLAYBACK,
             compactCornerRadius = 54f,
             smallerBubblesMode = OverlayPreferences.SmallerBubblesMode.MORE_THAN_THREE,
             islandSpacingDp = 12f,
@@ -961,6 +968,110 @@ class FeatureServicesTest {
             currentArtist = "Artist B",
         )!!
         assertEquals(12L, unknownIdResolved.queueId)
+
+        // Artist formatting mismatch after full metadata arrives (e.g. featured artist / composite subtitle)
+        // with lagging activeQueueItemId must keep showing Third instead of reverting to Second Track.
+        val featuredArtistMismatch = ca.saboor.larpdot.media.MediaPlaybackState.extractUpNextQueueItem(
+            items = queue,
+            activeQueueItemId = 10L,
+            currentTitle = "Second Track",
+            currentArtist = "Artist B, Featured Guest",
+        )!!
+        assertEquals(12L, featuredArtistMismatch.queueId)
+        assertEquals("Third", featuredArtistMismatch.title)
+
+        // YouTube Music "- Topic" suffix and composite "Artist • Album" subtitles still match.
+        val ytmQueue = listOf(
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(10L, "First", "Artist A • Album 1"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(11L, "Second Track", "Artist B • 3:42"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(12L, "Third", "Artist C • 4:01"),
+        )
+        val ytmResolved = ca.saboor.larpdot.media.MediaPlaybackState.extractUpNextQueueItem(
+            items = ytmQueue,
+            activeQueueItemId = 10L,
+            currentTitle = "Second Track",
+            currentArtist = "Artist B - Topic",
+        )!!
+        assertEquals(12L, ytmResolved.queueId)
+
+        // Queue item whose subtitle is album name (or unrelated label) still matches by album / title
+        // so Up Next never reverts to the currently playing track.
+        val albumSubtitleQueue = listOf(
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(10L, "First", "Track 1"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(11L, "Second Track", "Midnight Album"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(12L, "Third", "Track 3"),
+        )
+        val albumResolved = ca.saboor.larpdot.media.MediaPlaybackState.extractUpNextQueueItem(
+            items = albumSubtitleQueue,
+            activeQueueItemId = 10L,
+            currentTitle = "Second Track",
+            currentArtist = "Artist B",
+            currentAlbum = "Midnight Album",
+        )!!
+        assertEquals(12L, albumResolved.queueId)
+
+        // mediaId matches even when player title decoration differs between metadata and queue item.
+        val mediaIdQueue = listOf(
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(10L, "First", "Artist A", mediaId = "m1"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(11L, "Second Track", "Artist B", mediaId = "m2"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(12L, "Third", "Artist C", mediaId = "m3"),
+        )
+        val mediaIdResolved = ca.saboor.larpdot.media.MediaPlaybackState.extractUpNextQueueItem(
+            items = mediaIdQueue,
+            activeQueueItemId = 10L,
+            currentTitle = "Second Track (Remastered)",
+            currentArtist = "Artist B",
+            currentMediaId = "m2",
+        )!!
+        assertEquals(12L, mediaIdResolved.queueId)
+
+        // Non-unique queueIds (e.g. all 0L) must resolve by current track identity instead of sticking to index 0.
+        val nonUniqueIds = listOf(
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(0L, "First", "Artist A"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(0L, "Second Track", "Artist B"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(0L, "Third", "Artist C"),
+        )
+        val nonUniqueResolved = ca.saboor.larpdot.media.MediaPlaybackState.extractUpNextQueueItem(
+            items = nonUniqueIds,
+            activeQueueItemId = 0L,
+            currentTitle = "Second Track",
+            currentArtist = "Artist B",
+        )!!
+        assertEquals("Third", nonUniqueResolved.title)
+
+        // Apple Music / Media3 duplicate head entry: [id=0: Current, id=1: Current, id=2: Actual Up Next]
+        // must skip the duplicate id=1 and surface id=2 even when activeQueueItemId == 0.
+        val duplicatedHeadQueue = listOf(
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(0L, "Set U Free", "Rue Jay & Nicole Powell", mediaId = "6783016047"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(1L, "Set U Free", "Rue Jay & Nicole Powell", mediaId = "6783016047"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(2L, "Massive", "Drake", mediaId = "1630230657"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(3L, "No Tomorrow", "Douvelle19", mediaId = "6820691390"),
+        )
+        val deduplicatedUpNext = ca.saboor.larpdot.media.MediaPlaybackState.extractUpNextQueueItem(
+            items = duplicatedHeadQueue,
+            activeQueueItemId = 0L,
+            currentTitle = "Set U Free",
+            currentArtist = "Rue Jay & Nicole Powell",
+            currentMediaId = "6783016047",
+        )!!
+        assertEquals(2L, deduplicatedUpNext.queueId)
+        assertEquals("Massive", deduplicatedUpNext.title)
+
+        // Duplicate head right before metadata catches up (onQueueChanged arrives before onMetadataChanged):
+        val duplicatedHeadBeforeMetadata = listOf(
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(0L, "Massive", "Drake", mediaId = "1630230657"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(1L, "Massive", "Drake", mediaId = "1630230657"),
+            ca.saboor.larpdot.media.MediaPlaybackState.RawQueueItem(2L, "No Tomorrow", "Douvelle19", mediaId = "6820691390"),
+        )
+        val deduplicatedBeforeMeta = ca.saboor.larpdot.media.MediaPlaybackState.extractUpNextQueueItem(
+            items = duplicatedHeadBeforeMetadata,
+            activeQueueItemId = 0L,
+            currentTitle = "Set U Free",
+            currentArtist = "Rue Jay & Nicole Powell",
+            currentMediaId = "6783016047",
+        )!!
+        assertEquals(2L, deduplicatedBeforeMeta.queueId)
+        assertEquals("No Tomorrow", deduplicatedBeforeMeta.title)
     }
 
     @Test fun customIslandConversationSmartRepliesAndSystemPlaceholdersWork() {
@@ -1289,26 +1400,14 @@ class FeatureServicesTest {
         val backup = IslandBackupConfig(
             activityAmbientGlow = false,
             showFlashlightStepDots = false,
+            expandedVisualizerPosition = OverlayPreferences.ExpandedVisualizerPosition.BESIDE_APP_ACTIONS,
         )
         val parsed = IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(backup))!!
         assertFalse(parsed.activityAmbientGlow)
         assertFalse(parsed.showFlashlightStepDots)
-        assertTrue(IslandConfigurationBackup.fromJson("""{"tapToExpand":false}""")!!.showFlashlightStepDots)
-
-        // Up Next accent color prefers its own artwork primary and falls back cleanly
-        val fallbackAccent = androidx.compose.ui.graphics.Color(0xFF112233)
-        val upNextPrimary = androidx.compose.ui.graphics.Color(0xFFE05297)
-        val upNextColors = ca.saboor.larpdot.media.ArtworkColors(
-            primary = upNextPrimary,
-            secondary = androidx.compose.ui.graphics.Color(0xFF442233),
-        )
-        assertEquals(
-            upNextPrimary,
-            ca.saboor.larpdot.ui.overlay.resolveUpNextAccentColor(upNextColors, fallbackAccent),
-        )
-        assertEquals(
-            fallbackAccent,
-            ca.saboor.larpdot.ui.overlay.resolveUpNextAccentColor(null, fallbackAccent),
-        )
+        assertEquals(OverlayPreferences.ExpandedVisualizerPosition.BESIDE_APP_ACTIONS, parsed.expandedVisualizerPosition)
+        val legacyParsed = IslandConfigurationBackup.fromJson("""{"tapToExpand":false}""")!!
+        assertTrue(legacyParsed.showFlashlightStepDots)
+        assertEquals(OverlayPreferences.ExpandedVisualizerPosition.HEADER, legacyParsed.expandedVisualizerPosition)
     }
 }

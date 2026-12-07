@@ -252,7 +252,7 @@ object FlashlightController {
     private fun hasCameraPermission(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    private fun isTorchActiveOrPending(): Boolean =
+    internal fun isTorchActiveOrPending(): Boolean =
         _isFlashlightOn.value || boostRequested || pendingStandardLevel != null
 
     private fun needsCamera(level: Int): Boolean {

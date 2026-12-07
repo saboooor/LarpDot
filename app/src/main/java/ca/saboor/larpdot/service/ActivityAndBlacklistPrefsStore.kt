@@ -2,7 +2,6 @@ package ca.saboor.larpdot.service
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.core.content.edit
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.notification.NotificationActivityState
@@ -20,6 +19,8 @@ internal object ActivityAndBlacklistPrefsStore {
     private const val KEY_NOTIFICATION_NAVIGATION_ENABLED = "notification_navigation_enabled"
     private const val KEY_NOTIFICATION_CALLS_ENABLED = "notification_calls_enabled"
     private const val KEY_NOTIFICATION_TIMERS_ENABLED = "notification_timers_enabled"
+    private const val KEY_NOTIFICATION_SCREEN_RECORDING_ENABLED = "notification_screen_recording_enabled"
+    private const val KEY_NOTIFICATION_MESSAGES_ENABLED = "notification_messages_enabled"
     private const val KEY_NOTIFICATION_BATTERY_CHARGING_ENABLED = "notification_battery_charging_enabled"
     private const val KEY_NOTIFICATION_BATTERY_LOW_ENABLED = "notification_battery_low_enabled"
     private const val KEY_NOTIFICATION_SOUND_MODE_ENABLED = "notification_sound_mode_enabled"
@@ -43,6 +44,8 @@ internal object ActivityAndBlacklistPrefsStore {
     private const val KEY_AUTO_EXPAND_NAVIGATION = "auto_expand_navigation"
     private const val KEY_AUTO_EXPAND_CALLS = "auto_expand_calls"
     private const val KEY_AUTO_EXPAND_TIMERS = "auto_expand_timers"
+    private const val KEY_AUTO_EXPAND_SCREEN_RECORDING = "auto_expand_screen_recording"
+    private const val KEY_AUTO_EXPAND_MESSAGES = "auto_expand_messages"
     private const val KEY_AUTO_EXPAND_CHARGING = "auto_expand_charging"
     private const val KEY_AUTO_EXPAND_LOW_BATTERY = "auto_expand_low_battery"
     private const val KEY_AUTO_EXPAND_CHARGE_LIMIT = "auto_expand_charge_limit"
@@ -116,6 +119,8 @@ internal object ActivityAndBlacklistPrefsStore {
                 navigation = prefs.getBoolean(KEY_NOTIFICATION_NAVIGATION_ENABLED, true),
                 calls = prefs.getBoolean(KEY_NOTIFICATION_CALLS_ENABLED, true),
                 timers = prefs.getBoolean(KEY_NOTIFICATION_TIMERS_ENABLED, true),
+                screenRecording = prefs.getBoolean(KEY_NOTIFICATION_SCREEN_RECORDING_ENABLED, true),
+                messages = prefs.getBoolean(KEY_NOTIFICATION_MESSAGES_ENABLED, false),
                 batteryCharging = prefs.getBoolean(KEY_NOTIFICATION_BATTERY_CHARGING_ENABLED, true),
                 batteryLow = prefs.getBoolean(KEY_NOTIFICATION_BATTERY_LOW_ENABLED, true),
                 soundMode = prefs.getBoolean(KEY_NOTIFICATION_SOUND_MODE_ENABLED, true),
@@ -139,6 +144,8 @@ internal object ActivityAndBlacklistPrefsStore {
                 autoExpandNavigation = prefs.getAlertMode(KEY_AUTO_EXPAND_NAVIGATION),
                 autoExpandCalls = prefs.getAlertMode(KEY_AUTO_EXPAND_CALLS),
                 autoExpandTimers = prefs.getAlertMode(KEY_AUTO_EXPAND_TIMERS),
+                autoExpandScreenRecording = prefs.getAlertMode(KEY_AUTO_EXPAND_SCREEN_RECORDING),
+                autoExpandMessages = prefs.getAlertMode(KEY_AUTO_EXPAND_MESSAGES, AutoAlertMode.ANNOUNCE),
                 autoExpandCharging = prefs.getAlertMode(KEY_AUTO_EXPAND_CHARGING),
                 autoExpandLowBattery = prefs.getAlertMode(KEY_AUTO_EXPAND_LOW_BATTERY),
                 autoExpandChargeLimit = prefs.getAlertMode(KEY_AUTO_EXPAND_CHARGE_LIMIT),
@@ -194,13 +201,15 @@ internal object ActivityAndBlacklistPrefsStore {
         prefs: SharedPreferences,
         settings: NotificationActivitySettings,
     ) {
-        prefs.edit {
+        PrefsBatcher.write(prefs) {
             putBoolean(KEY_NOTIFICATION_ACTIVITIES_ENABLED, settings.enabled)
             putBoolean(KEY_NOTIFICATION_LIVE_UPDATES_ENABLED, settings.liveUpdates)
             putBoolean(KEY_NOTIFICATION_PROGRESS_ENABLED, settings.progress)
             putBoolean(KEY_NOTIFICATION_NAVIGATION_ENABLED, settings.navigation)
             putBoolean(KEY_NOTIFICATION_CALLS_ENABLED, settings.calls)
             putBoolean(KEY_NOTIFICATION_TIMERS_ENABLED, settings.timers)
+            putBoolean(KEY_NOTIFICATION_SCREEN_RECORDING_ENABLED, settings.screenRecording)
+            putBoolean(KEY_NOTIFICATION_MESSAGES_ENABLED, settings.messages)
             putBoolean(KEY_NOTIFICATION_BATTERY_CHARGING_ENABLED, settings.batteryCharging)
             putBoolean(KEY_NOTIFICATION_BATTERY_LOW_ENABLED, settings.batteryLow)
             putBoolean(KEY_NOTIFICATION_SOUND_MODE_ENABLED, settings.soundMode)
@@ -224,6 +233,8 @@ internal object ActivityAndBlacklistPrefsStore {
             putAlertMode(KEY_AUTO_EXPAND_NAVIGATION, settings.autoExpandNavigation)
             putAlertMode(KEY_AUTO_EXPAND_CALLS, settings.autoExpandCalls)
             putAlertMode(KEY_AUTO_EXPAND_TIMERS, settings.autoExpandTimers)
+            putAlertMode(KEY_AUTO_EXPAND_SCREEN_RECORDING, settings.autoExpandScreenRecording)
+            putAlertMode(KEY_AUTO_EXPAND_MESSAGES, settings.autoExpandMessages)
             putAlertMode(KEY_AUTO_EXPAND_CHARGING, settings.autoExpandCharging)
             putAlertMode(KEY_AUTO_EXPAND_LOW_BATTERY, settings.autoExpandLowBattery)
             putAlertMode(KEY_AUTO_EXPAND_CHARGE_LIMIT, settings.autoExpandChargeLimit)
@@ -273,7 +284,7 @@ internal object ActivityAndBlacklistPrefsStore {
 
     fun setAppBlacklistEnabled(prefs: SharedPreferences, enabled: Boolean) {
         ensureAppBlacklistInitialized(prefs)
-        prefs.edit { putBoolean(KEY_APP_BLACKLIST_ENABLED, enabled) }
+        PrefsBatcher.write(prefs) { putBoolean(KEY_APP_BLACKLIST_ENABLED, enabled) }
         _appBlacklistEnabledFlow.value = enabled
     }
 
@@ -285,7 +296,7 @@ internal object ActivityAndBlacklistPrefsStore {
     fun setBlacklistedPackages(context: Context, prefs: SharedPreferences, packages: Set<String>) {
         ensureAppBlacklistInitialized(prefs)
         val filtered = packages.filter { it.isNotBlank() && it != context.packageName }.toSet()
-        prefs.edit { putStringSet(KEY_APP_BLACKLIST, HashSet(filtered)) }
+        PrefsBatcher.write(prefs) { putStringSet(KEY_APP_BLACKLIST, HashSet(filtered)) }
         _blacklistedPackagesFlow.value = filtered
     }
 
@@ -328,7 +339,7 @@ internal object ActivityAndBlacklistPrefsStore {
 
     fun setIslandPriorityOrder(prefs: SharedPreferences, order: List<IslandPriorityItem>) {
         val normalized = normalizeIslandPriorityOrder(order)
-        prefs.edit { putString(KEY_ISLAND_PRIORITY_ORDER, normalized.joinToString(",") { it.name }) }
+        PrefsBatcher.write(prefs) { putString(KEY_ISLAND_PRIORITY_ORDER, normalized.joinToString(",") { it.name }) }
         _islandPriorityOrderFlow.value = normalized
         isIslandPriorityOrderInitialized = true
     }

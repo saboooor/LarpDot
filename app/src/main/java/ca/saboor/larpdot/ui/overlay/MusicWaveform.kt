@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -96,7 +97,7 @@ internal fun EqualizerWaveform(
     val visualizerMode by OverlayPreferences.visualizerModeFlow.collectAsState()
     val isPreviewPlaying by PreviewAudioPlayer.isPlaying.collectAsState()
 
-    val effectiveIsPlaying = isPreviewPlaying || mediaInfo.isPlaying
+    val effectiveIsPlaying = !LocalIslandReducedMotion.current && (isPreviewPlaying || mediaInfo.isPlaying)
     val positionMsProvider: () -> Long = {
         if (isPreviewPlaying) PreviewAudioPlayer.currentPositionMs.value
         else if (mediaInfo.hasMedia) MediaPlaybackState.positionMs.value

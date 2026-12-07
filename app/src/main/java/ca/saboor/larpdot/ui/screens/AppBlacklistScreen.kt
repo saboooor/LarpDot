@@ -45,12 +45,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpAppIcon
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpListItem
-import ca.saboor.larpdot.ui.components.LarpSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.Dispatchers
@@ -144,28 +144,29 @@ fun AppBlacklistScreen(
         }
     }
 
+    BindSubPageTopBar(
+        key = "app_blacklist",
+        title = "App Blacklist",
+        subtitle = if (blacklistedPackages.isEmpty()) {
+            "No apps blacklisted"
+        } else {
+            "${blacklistedPackages.size} app${if (blacklistedPackages.size == 1) "" else "s"} blacklisted"
+        },
+        onBack = onBack,
+        actions = if (blacklistedPackages.isNotEmpty()) {
+            {
+                TextButton(onClick = { OverlayPreferences.clearBlacklistedPackages(context) }) {
+                    Text("Clear All")
+                }
+            }
+        } else null,
+    )
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
     ) {
-        LarpSubPageTopBar(
-            title = "App Blacklist",
-            subtitle = if (blacklistedPackages.isEmpty()) {
-                "No apps blacklisted"
-            } else {
-                "${blacklistedPackages.size} app${if (blacklistedPackages.size == 1) "" else "s"} blacklisted"
-            },
-            onBack = onBack,
-            trailing = if (blacklistedPackages.isNotEmpty()) {
-                {
-                    TextButton(onClick = { OverlayPreferences.clearBlacklistedPackages(context) }) {
-                        Text("Clear All")
-                    }
-                }
-            } else null,
-        )
-
         LarpCard {
             LarpSwitchRow(
                 title = "Enable App Blacklist",

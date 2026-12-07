@@ -43,6 +43,7 @@ import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandTapAction
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.MarqueeText
+import ca.saboor.larpdot.ui.components.RollingAnnotatedMarqueeText
 import ca.saboor.larpdot.ui.components.resolveCustomIslandColor
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -535,8 +536,9 @@ private fun SecondaryFlashlightDotContent(
                     modifier = Modifier.morphingElement(progressAnchor),
                 )
             } else {
-                MarqueeText(
-                    text = formatCompactStatus(flashlightStatus),
+                RollingAnnotatedMarqueeText(
+                    rawText = flashlightStatus,
+                    annotatedText = formatCompactStatus(flashlightStatus),
                     color = FlashlightWhite,
                     style = secondaryStatusStyle(flashlightStatus),
                     fadeWidth = 4.dp,
@@ -630,13 +632,18 @@ private fun SecondaryActivityDotContent(
                 )
             } else {
                 val actStatus = notificationActivityStatus ?: ""
-                MarqueeText(
-                    text = formatCompactStatus(actStatus),
+                val rollDir = if (notificationActivity?.chronometerBaseElapsedRealtime != null) {
+                    if (notificationActivity.chronometerCountsDown) -1 else 1
+                } else null
+                RollingAnnotatedMarqueeText(
+                    rawText = actStatus,
+                    annotatedText = formatCompactStatus(actStatus),
                     color = Color.White,
                     style = secondaryStatusStyle(actStatus),
                     fadeWidth = 4.dp,
                     fillWidth = false,
                     minFontSize = 10.5.sp,
+                    forcedDirection = rollDir,
                     modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
                 )
             }

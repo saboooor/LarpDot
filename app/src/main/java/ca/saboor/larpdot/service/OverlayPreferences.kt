@@ -4,9 +4,11 @@ import ca.saboor.larpdot.cutout.IslandCutoutMode
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
-import androidx.core.content.edit
+import android.view.WindowManager
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +23,9 @@ object OverlayPreferences {
     private const val KEY_CUTOUT_OFFSET_X = "cutout_offset_x"
     private const val KEY_CUTOUT_OFFSET_Y = "cutout_offset_y"
     private const val KEY_CUTOUT_DIAMETER = "cutout_diameter"
+    private const val KEY_CUTOUT_PROFILES = "cutout_profiles_json"
+    private const val KEY_MUTED_NOTIFICATION_CHANNELS = "muted_notification_channels"
+    private const val KEY_AUTOMATION_INTENTS_ENABLED = "automation_intents_enabled"
     private const val KEY_SHOW_SONG_ANNOUNCEMENT = "show_song_announcement"
     private const val KEY_SONG_CHANGE_ALERT_MODE = "song_change_alert_mode"
     private const val KEY_MUSIC_PAUSE_TIMEOUT_SECONDS = "music_pause_timeout_seconds"
@@ -50,7 +55,8 @@ object OverlayPreferences {
     private const val KEY_SHOW_EXPANDED_ALBUM_ART = "show_expanded_album_art"
     private const val KEY_ALBUM_ART_GLOW = "album_art_glow"
     private const val LEGACY_EXPANDED_PLAYER_LAYOUT_KEY = "expanded_player_layout"
-    private const val KEY_EXPANDED_PLAYER_WIDTH = "expanded_player_width"
+    private const val LEGACY_EXPANDED_PLAYER_WIDTH_KEY = "expanded_player_width"
+    private const val KEY_EXPANDED_PLAYER_WIDTH_FRACTION = "expanded_player_width_fraction"
     private const val KEY_EXPANDED_ARTWORK_POSITION = "expanded_artwork_position"
     private const val KEY_EXPANDED_APP_ACTIONS_POSITION = "expanded_app_actions_position"
     private const val KEY_SHOW_PROGRESS_SQUIGGLES = "show_progress_squiggles"
@@ -231,7 +237,11 @@ object OverlayPreferences {
         BESIDE_APP_ACTIONS("Beside actions"),
     }
 
-    enum class ExpandedPlayerWidth(val label: String) { COMPACT("Compact"), FULL("Full width") }
+    internal fun legacyExpandedPlayerWidthFraction(name: String?): Float? = when (name) {
+        "COMPACT" -> 0f
+        "FULL" -> 1f
+        else -> null
+    }
     enum class ExpandedArtworkPosition(val label: String) { ABOVE("Above"), BESIDE("Beside") }
     enum class ExpandedArtworkSize(val label: String) { SMALL("Small"), REGULAR("Regular") }
     enum class ExpandedAppActionsPosition(val label: String) {
@@ -251,9 +261,17 @@ object OverlayPreferences {
     }
     enum class ExpandedTrackTextSize(val label: String) { REGULAR("Regular"), LARGE("Large") }
     enum class ExpandedVisualizerStyle(val label: String) { SLIM("Slim"), ROUNDED("Rounded") }
+    enum class ExpandedVisualizerPosition(val label: String) {
+        HEADER("Beside track info"),
+        TOP_LEFT("Top left"),
+        TOP_RIGHT("Top right"),
+        BESIDE_ARTIST("Under track info"),
+        BESIDE_PLAYBACK("Beside play button"),
+        BESIDE_APP_ACTIONS("Beside actions"),
+    }
 
     internal data class LegacyExpandedPlayerOptions(
-        val width: ExpandedPlayerWidth = ExpandedPlayerWidth.FULL,
+        val widthFraction: Float = 1f,
         val artworkPosition: ExpandedArtworkPosition = ExpandedArtworkPosition.BESIDE,
         val actionsPosition: ExpandedAppActionsPosition = ExpandedAppActionsPosition.BESIDE_PROGRESS,
         val artworkSize: ExpandedArtworkSize = ExpandedArtworkSize.SMALL,
@@ -270,7 +288,7 @@ object OverlayPreferences {
         return when (layout) {
             "ANDROID_MEDIA_CONTROLS" -> LegacyExpandedPlayerOptions()
             "CUSTOM", "IPHONE", "MATERIAL_3_EXPRESSIVE" -> LegacyExpandedPlayerOptions(
-                width = if (expressive) ExpandedPlayerWidth.COMPACT else ExpandedPlayerWidth.FULL,
+                widthFraction = if (expressive) 0f else 1f,
                 artworkPosition = if (expressive) ExpandedArtworkPosition.ABOVE else ExpandedArtworkPosition.BESIDE,
                 artworkSize = ExpandedArtworkSize.REGULAR,
                 actionsPosition = if (expressive) ExpandedAppActionsPosition.BELOW else ExpandedAppActionsPosition.BESIDE,
@@ -509,7 +527,7 @@ object OverlayPreferences {
     private val bpmChipBackgroundPref = BooleanPref("music_bpm_chip_background", true)
 
     private val expandedAudioOutputPositionPref = enumByNamePref("expanded_audio_output_position", ExpandedAudioOutputPosition.BESIDE_ARTIST)
-    private val expandedPlayerWidthPref = enumByNamePref(KEY_EXPANDED_PLAYER_WIDTH, ExpandedPlayerWidth.FULL)
+    private val expandedPlayerWidthFractionPref = FloatPref(KEY_EXPANDED_PLAYER_WIDTH_FRACTION, 1f, 0f, 1f)
     private val expandedArtworkPositionPref = enumByNamePref(KEY_EXPANDED_ARTWORK_POSITION, ExpandedArtworkPosition.BESIDE)
     private val expandedAppActionsPositionPref = enumByNamePref(KEY_EXPANDED_APP_ACTIONS_POSITION, ExpandedAppActionsPosition.BESIDE_PROGRESS)
     private val expandedArtworkSizePref = enumByNamePref("expanded_artwork_size", ExpandedArtworkSize.SMALL)
@@ -518,6 +536,7 @@ object OverlayPreferences {
     private val expandedBpmPositionPref = enumByNamePref("expanded_bpm_position", ExpandedBpmPosition.TOP_RIGHT)
     private val expandedTrackTextSizePref = enumByNamePref("expanded_track_text_size", ExpandedTrackTextSize.LARGE)
     private val expandedVisualizerStylePref = enumByNamePref("expanded_visualizer_style", ExpandedVisualizerStyle.ROUNDED)
+    private val expandedVisualizerPositionPref = enumByNamePref("expanded_visualizer_position", ExpandedVisualizerPosition.HEADER)
     private val showProgressSquigglesPref = BooleanPref(KEY_SHOW_PROGRESS_SQUIGGLES, true)
     private val progressBarColorModePref = enumByNamePref(KEY_PROGRESS_BAR_COLOR_MODE, MusicColorMode.SOLID)
     private val playPauseColorModePref = enumByNamePref(KEY_PLAY_PAUSE_COLOR_MODE, MusicColorMode.WHITE)
@@ -623,6 +642,7 @@ object OverlayPreferences {
     private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, MAX_COMPACT_CORNER_RADIUS)
     private val islandCornerRadiusPref = FloatPref("island_corner_radius", AUTO_ISLAND_CORNER_RADIUS, AUTO_ISLAND_CORNER_RADIUS, 100f)
     private val islandSquircleEnabledPref = BooleanPref("island_squircle_enabled", true)
+    private val automationIntentsEnabledPref = BooleanPref(KEY_AUTOMATION_INTENTS_ENABLED, false)
 
     // ---- Public StateFlows ----
     val isEnabledFlow: StateFlow<Boolean> = overlayEnabledPref.flow
@@ -648,7 +668,7 @@ object OverlayPreferences {
     val audioOutputBackgroundFlow: StateFlow<Boolean> = audioOutputBackgroundPref.flow
     val bpmChipBackgroundFlow: StateFlow<Boolean> = bpmChipBackgroundPref.flow
     val expandedAudioOutputPositionFlow: StateFlow<ExpandedAudioOutputPosition> = expandedAudioOutputPositionPref.flow
-    val expandedPlayerWidthFlow: StateFlow<ExpandedPlayerWidth> = expandedPlayerWidthPref.flow
+    val expandedPlayerWidthFractionFlow: StateFlow<Float> = expandedPlayerWidthFractionPref.flow
     val expandedArtworkPositionFlow: StateFlow<ExpandedArtworkPosition> = expandedArtworkPositionPref.flow
     val expandedAppActionsPositionFlow: StateFlow<ExpandedAppActionsPosition> = expandedAppActionsPositionPref.flow
     val expandedArtworkSizeFlow: StateFlow<ExpandedArtworkSize> = expandedArtworkSizePref.flow
@@ -657,6 +677,7 @@ object OverlayPreferences {
     val expandedBpmPositionFlow: StateFlow<ExpandedBpmPosition> = expandedBpmPositionPref.flow
     val expandedTrackTextSizeFlow: StateFlow<ExpandedTrackTextSize> = expandedTrackTextSizePref.flow
     val expandedVisualizerStyleFlow: StateFlow<ExpandedVisualizerStyle> = expandedVisualizerStylePref.flow
+    val expandedVisualizerPositionFlow: StateFlow<ExpandedVisualizerPosition> = expandedVisualizerPositionPref.flow
     val showProgressSquigglesFlow: StateFlow<Boolean> = showProgressSquigglesPref.flow
     val progressBarColorModeFlow: StateFlow<MusicColorMode> = progressBarColorModePref.flow
     val playPauseColorModeFlow: StateFlow<MusicColorMode> = playPauseColorModePref.flow
@@ -734,7 +755,17 @@ object OverlayPreferences {
 
     private val _cutoutConfigFlow = MutableStateFlow(CutoutConfig())
     val cutoutConfigFlow: StateFlow<CutoutConfig> = _cutoutConfigFlow.asStateFlow()
+    private val _cutoutProfilesFlow = MutableStateFlow<Map<String, CutoutConfig>>(emptyMap())
+    val cutoutProfilesFlow: StateFlow<Map<String, CutoutConfig>> = _cutoutProfilesFlow.asStateFlow()
+    private val _activeCutoutProfileKeyFlow = MutableStateFlow("")
+    val activeCutoutProfileKeyFlow: StateFlow<String> = _activeCutoutProfileKeyFlow.asStateFlow()
     private var isCutoutInitialized = false
+
+    private val _mutedNotificationChannelsFlow = MutableStateFlow<Set<String>>(emptySet())
+    val mutedNotificationChannelsFlow: StateFlow<Set<String>> = _mutedNotificationChannelsFlow.asStateFlow()
+    private var isMutedChannelsInitialized = false
+
+    val automationIntentsEnabledFlow: StateFlow<Boolean> = automationIntentsEnabledPref.flow
 
     val showFlashlightIslandFlow: StateFlow<Boolean> get() = FlashlightPrefsStore.showFlashlightIslandFlow
     val minimizedFlashlightLeftSideFlow: StateFlow<MinimizedFlashlightSideContent> get() = FlashlightPrefsStore.minimizedLeftSideFlow
@@ -755,6 +786,37 @@ object OverlayPreferences {
         get() = ActivityAndBlacklistPrefsStore.islandPriorityOrderFlow
 
     // ---- Batch loaders ----
+    fun initializeAll(context: Context) {
+        isOverlayEnabled(context)
+        isDebugModeEnabled(context)
+        getCutoutConfig(context)
+        loadIslandAppearance(context)
+        initializeMusicSettings(context)
+        initializeExpandedPlayerOptions(context)
+        initializeMusicColors(context)
+        isShowFlashlightIslandEnabled(context)
+        isShowExpandedFlashlightOutlineEnabled(context)
+        isFlashlightBoostEnabled(context)
+        isHideWhenScreenOffEnabled(context)
+        isHideOnLockScreenEnabled(context)
+        isHideInFullscreenEnabled(context)
+        isHideInLandscapeEnabled(context)
+        isHideInDndEnabled(context)
+        isHideInRelatedAppEnabled(context)
+        isBreadcrumbsEnabled(context)
+        getBreadcrumbOffsetXDp(context)
+        getBreadcrumbOffsetYDp(context)
+        isRightSwipeFullShadeEnabled(context)
+        isWakeOnProximityBlackoutEnabled(context)
+        getSongChangeAlertMode(context)
+        isAppBlacklistEnabled(context)
+        getBlacklistedPackages(context)
+        getMutedNotificationChannels(context)
+        getNotificationActivitySettings(context)
+        getIslandPriorityOrder(context)
+        isAutomationIntentsEnabled(context)
+    }
+
     fun loadIslandAppearance(context: Context) {
         val prefs = getPrefs(context)
         minimizedMaxWidthPercentPref.reload(prefs)
@@ -905,7 +967,7 @@ object OverlayPreferences {
     }
 
     fun setSongChangeAlertMode(context: Context, mode: AutoAlertMode) {
-        getPrefs(context).edit {
+        PrefsBatcher.write(getPrefs(context)) {
             putString(KEY_SONG_CHANGE_ALERT_MODE, mode.name)
             putBoolean(KEY_SHOW_SONG_ANNOUNCEMENT, mode == AutoAlertMode.ANNOUNCE)
         }
@@ -944,7 +1006,7 @@ object OverlayPreferences {
         expandedAudioOutputPositionPref.reload(prefs)
         audioOutputBackgroundPref.reload(prefs)
         bpmChipBackgroundPref.reload(prefs)
-        expandedPlayerWidthPref.reload(prefs)
+        expandedPlayerWidthFractionPref.reload(prefs)
         expandedArtworkPositionPref.reload(prefs)
         expandedAppActionsPositionPref.reload(prefs)
         expandedArtworkSizePref.reload(prefs)
@@ -953,16 +1015,21 @@ object OverlayPreferences {
         expandedBpmPositionPref.reload(prefs)
         expandedTrackTextSizePref.reload(prefs)
         expandedVisualizerStylePref.reload(prefs)
+        expandedVisualizerPositionPref.reload(prefs)
     }
 
     private fun migrateExpandedPlayerLayout(prefs: SharedPreferences) {
-        val layout = prefs.getString(LEGACY_EXPANDED_PLAYER_LAYOUT_KEY, null) ?: return
+        val layout = prefs.getString(LEGACY_EXPANDED_PLAYER_LAYOUT_KEY, null)
+        val oldWidth = prefs.getString(LEGACY_EXPANDED_PLAYER_WIDTH_KEY, null)
+        if (layout == null && oldWidth == null) return
         val legacy = legacyExpandedPlayerOptions(layout)
-        prefs.edit {
+        PrefsBatcher.write(prefs) {
+            if (!prefs.contains(KEY_EXPANDED_PLAYER_WIDTH_FRACTION)) {
+                val savedWidth = oldWidth.takeUnless { legacy?.usedSavedPositions == false }
+                val fraction = legacyExpandedPlayerWidthFraction(savedWidth) ?: legacy?.widthFraction
+                if (fraction != null) putFloat(KEY_EXPANDED_PLAYER_WIDTH_FRACTION, fraction)
+            }
             if (legacy != null) {
-                if (!legacy.usedSavedPositions || !prefs.contains(KEY_EXPANDED_PLAYER_WIDTH)) {
-                    putString(KEY_EXPANDED_PLAYER_WIDTH, legacy.width.name)
-                }
                 if (!legacy.usedSavedPositions || !prefs.contains(KEY_EXPANDED_ARTWORK_POSITION)) {
                     putString(KEY_EXPANDED_ARTWORK_POSITION, legacy.artworkPosition.name)
                 }
@@ -977,13 +1044,14 @@ object OverlayPreferences {
                 if (!prefs.contains("expanded_visualizer_style")) putString("expanded_visualizer_style", legacy.visualizerStyle.name)
             }
             remove(LEGACY_EXPANDED_PLAYER_LAYOUT_KEY)
+            remove(LEGACY_EXPANDED_PLAYER_WIDTH_KEY)
         }
     }
 
     fun getExpandedAudioOutputPosition(context: Context): ExpandedAudioOutputPosition = expandedAudioOutputPositionPref.get(getPrefs(context))
     fun setExpandedAudioOutputPosition(context: Context, value: ExpandedAudioOutputPosition) = expandedAudioOutputPositionPref.set(getPrefs(context), value)
-    fun getExpandedPlayerWidth(context: Context): ExpandedPlayerWidth = expandedPlayerWidthPref.get(getPrefs(context))
-    fun setExpandedPlayerWidth(context: Context, value: ExpandedPlayerWidth) = expandedPlayerWidthPref.set(getPrefs(context), value)
+    fun getExpandedPlayerWidthFraction(context: Context): Float = expandedPlayerWidthFractionPref.get(getPrefs(context))
+    fun setExpandedPlayerWidthFraction(context: Context, value: Float) = expandedPlayerWidthFractionPref.set(getPrefs(context), value)
     fun getExpandedArtworkPosition(context: Context): ExpandedArtworkPosition = expandedArtworkPositionPref.get(getPrefs(context))
     fun setExpandedArtworkPosition(context: Context, value: ExpandedArtworkPosition) = expandedArtworkPositionPref.set(getPrefs(context), value)
     fun getExpandedAppActionsPosition(context: Context): ExpandedAppActionsPosition = expandedAppActionsPositionPref.get(getPrefs(context))
@@ -1000,6 +1068,8 @@ object OverlayPreferences {
     fun setExpandedTrackTextSize(context: Context, value: ExpandedTrackTextSize) = expandedTrackTextSizePref.set(getPrefs(context), value)
     fun getExpandedVisualizerStyle(context: Context): ExpandedVisualizerStyle = expandedVisualizerStylePref.get(getPrefs(context))
     fun setExpandedVisualizerStyle(context: Context, value: ExpandedVisualizerStyle) = expandedVisualizerStylePref.set(getPrefs(context), value)
+    fun getExpandedVisualizerPosition(context: Context): ExpandedVisualizerPosition = expandedVisualizerPositionPref.get(getPrefs(context))
+    fun setExpandedVisualizerPosition(context: Context, value: ExpandedVisualizerPosition) = expandedVisualizerPositionPref.set(getPrefs(context), value)
 
     fun isShowProgressSquigglesEnabled(context: Context): Boolean = showProgressSquigglesPref.get(getPrefs(context))
     fun setShowProgressSquigglesEnabled(context: Context, enabled: Boolean) = showProgressSquigglesPref.set(getPrefs(context), enabled)
@@ -1181,30 +1251,160 @@ object OverlayPreferences {
     fun setBackdropBlurEnabled(context: Context, enabled: Boolean) = backdropBlurEnabledPref.set(getPrefs(context), enabled)
     fun setBackdropBlurRadius(context: Context, value: Float) = backdropBlurRadiusPref.set(getPrefs(context), value)
 
-    // ---- Compound Preference Accessors ----
-    fun getCutoutConfig(context: Context): CutoutConfig {
+    fun <R> withBatchEdit(context: Context, block: () -> R): R =
+        PrefsBatcher.runBatch(getPrefs(context), block)
+
+    // ---- Per-display / foldable cutout profile helpers ----
+    internal fun resolveDisplayProfileKey(widthPx: Int, heightPx: Int): String =
+        "${widthPx.coerceAtLeast(1)}x${heightPx.coerceAtLeast(1)}"
+
+    fun resolveActiveDisplayProfileKey(context: Context): String {
+        val (w, h) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = runCatching {
+                (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.currentWindowMetrics?.bounds
+            }.getOrNull()
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                bounds.width() to bounds.height()
+            } else {
+                val dm = context.resources.displayMetrics
+                dm.widthPixels to dm.heightPixels
+            }
+        } else {
+            val dm = context.resources.displayMetrics
+            dm.widthPixels to dm.heightPixels
+        }
+        return resolveDisplayProfileKey(w, h)
+    }
+
+    fun formatDisplayProfileLabel(profileKey: String): String {
+        val parts = profileKey.split('x')
+        val w = parts.getOrNull(0)?.toIntOrNull()
+        val h = parts.getOrNull(1)?.toIntOrNull()
+        if (w == null || h == null) return profileKey
+        val orientation = when {
+            w > h -> "Landscape"
+            h > w -> "Portrait"
+            else -> "Square"
+        }
+        return "${w}×${h} ($orientation)"
+    }
+
+    internal fun encodeCutoutProfilesJson(profiles: Map<String, CutoutConfig>): String {
+        val root = JsonObject()
+        profiles.entries.sortedBy { it.key }.forEach { (key, cfg) ->
+            if (key.isNotBlank()) {
+                val obj = JsonObject().apply {
+                    addProperty("enabled", cfg.isManualEnabled)
+                    addProperty("x", if (cfg.offsetX.isFinite()) cfg.offsetX else 0f)
+                    addProperty("y", if (cfg.offsetY.isFinite()) cfg.offsetY else 0f)
+                    addProperty("d", if (cfg.customDiameterDp.isFinite()) cfg.customDiameterDp else 0f)
+                }
+                root.add(key, obj)
+            }
+        }
+        return root.toString()
+    }
+
+    internal fun decodeCutoutProfilesJson(raw: String?): Map<String, CutoutConfig> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JsonParser.parseString(raw).asJsonObject
+            buildMap {
+                for ((key, value) in root.entrySet()) {
+                    if (key.isBlank() || !value.isJsonObject) continue
+                    val obj = value.asJsonObject
+                    val enabled = obj.get("enabled")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+                    val x = obj.get("x")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
+                    val y = obj.get("y")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
+                    val d = obj.get("d")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
+                    put(key, CutoutConfig(isManualEnabled = enabled, offsetX = x, offsetY = y, customDiameterDp = d))
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun ensureCutoutProfilesLoaded(context: Context): String {
+        val prefs = getPrefs(context)
+        val profileKey = resolveActiveDisplayProfileKey(context)
         if (!isCutoutInitialized) {
-            val prefs = getPrefs(context)
-            _cutoutConfigFlow.value = CutoutConfig(
+            val stored = decodeCutoutProfilesJson(prefs.getString(KEY_CUTOUT_PROFILES, null)).toMutableMap()
+            val legacyConfig = CutoutConfig(
                 isManualEnabled = prefs.getBoolean(KEY_MANUAL_CUTOUT_ENABLED, false),
                 offsetX = prefs.getFloat(KEY_CUTOUT_OFFSET_X, 0f),
                 offsetY = prefs.getFloat(KEY_CUTOUT_OFFSET_Y, 0f),
                 customDiameterDp = prefs.getFloat(KEY_CUTOUT_DIAMETER, 0f),
             )
+            if (stored.isEmpty() && (legacyConfig.isManualEnabled || legacyConfig.offsetX != 0f || legacyConfig.offsetY != 0f || legacyConfig.customDiameterDp != 0f)) {
+                stored[profileKey] = legacyConfig
+                PrefsBatcher.write(prefs) {
+                    putString(KEY_CUTOUT_PROFILES, encodeCutoutProfilesJson(stored))
+                }
+            }
+            _cutoutProfilesFlow.value = stored
+            _activeCutoutProfileKeyFlow.value = profileKey
+            _cutoutConfigFlow.value = stored[profileKey] ?: CutoutConfig()
             isCutoutInitialized = true
+        } else if (_activeCutoutProfileKeyFlow.value != profileKey) {
+            _activeCutoutProfileKeyFlow.value = profileKey
+            _cutoutConfigFlow.value = _cutoutProfilesFlow.value[profileKey] ?: CutoutConfig()
         }
+        return profileKey
+    }
+
+    fun syncCutoutProfileForDisplay(context: Context): CutoutConfig {
+        ensureCutoutProfilesLoaded(context)
+        return _cutoutConfigFlow.value
+    }
+
+    // ---- Compound Preference Accessors ----
+    fun getCutoutConfig(context: Context): CutoutConfig {
+        ensureCutoutProfilesLoaded(context)
         return _cutoutConfigFlow.value
     }
 
     fun setCutoutConfig(context: Context, config: CutoutConfig) {
-        getPrefs(context).edit {
+        val profileKey = ensureCutoutProfilesLoaded(context)
+        val updatedProfiles = _cutoutProfilesFlow.value.toMutableMap()
+        if (config == CutoutConfig()) {
+            updatedProfiles.remove(profileKey)
+        } else {
+            updatedProfiles[profileKey] = config
+        }
+        PrefsBatcher.write(getPrefs(context)) {
             putBoolean(KEY_MANUAL_CUTOUT_ENABLED, config.isManualEnabled)
             putFloat(KEY_CUTOUT_OFFSET_X, config.offsetX)
             putFloat(KEY_CUTOUT_OFFSET_Y, config.offsetY)
             putFloat(KEY_CUTOUT_DIAMETER, config.customDiameterDp)
+            putString(KEY_CUTOUT_PROFILES, encodeCutoutProfilesJson(updatedProfiles))
         }
+        _cutoutProfilesFlow.value = updatedProfiles
         _cutoutConfigFlow.value = config
         isCutoutInitialized = true
+    }
+
+    fun getAllCutoutProfiles(context: Context): Map<String, CutoutConfig> {
+        ensureCutoutProfilesLoaded(context)
+        return _cutoutProfilesFlow.value
+    }
+
+    fun setAllCutoutProfiles(context: Context, profiles: Map<String, CutoutConfig>) {
+        val profileKey = ensureCutoutProfilesLoaded(context)
+        val cleaned = profiles.filterKeys { it.isNotBlank() }
+        val active = cleaned[profileKey] ?: CutoutConfig()
+        PrefsBatcher.write(getPrefs(context)) {
+            putString(KEY_CUTOUT_PROFILES, encodeCutoutProfilesJson(cleaned))
+            putBoolean(KEY_MANUAL_CUTOUT_ENABLED, active.isManualEnabled)
+            putFloat(KEY_CUTOUT_OFFSET_X, active.offsetX)
+            putFloat(KEY_CUTOUT_OFFSET_Y, active.offsetY)
+            putFloat(KEY_CUTOUT_DIAMETER, active.customDiameterDp)
+        }
+        _cutoutProfilesFlow.value = cleaned
+        _cutoutConfigFlow.value = active
+        isCutoutInitialized = true
+    }
+
+    fun resetActiveCutoutProfile(context: Context) {
+        setCutoutConfig(context, CutoutConfig())
     }
 
     fun getPlaybackControlsStyle(context: Context): PlaybackControlsStyle {
@@ -1224,7 +1424,7 @@ object OverlayPreferences {
 
     fun setPlaybackControlsStyle(context: Context, style: PlaybackControlsStyle) {
         val clamped = style.copy(cornerRadiusDp = style.cornerRadiusDp.coerceIn(0f, 32f))
-        getPrefs(context).edit {
+        PrefsBatcher.write(getPrefs(context)) {
             putBoolean(KEY_PLAYBACK_PLAY_PAUSE_BG, clamped.playPauseBackground)
             putBoolean(KEY_PLAYBACK_PLAY_PAUSE_ACCENT, clamped.playPauseAccentColor)
             putBoolean(KEY_PLAYBACK_SKIP_BG, clamped.skipBackground)
@@ -1253,7 +1453,7 @@ object OverlayPreferences {
     }
 
     fun setTrackInfoStyle(context: Context, style: TrackInfoStyle) {
-        getPrefs(context).edit {
+        PrefsBatcher.write(getPrefs(context)) {
             putBoolean(KEY_TRACK_INFO_SHOW_TITLE, style.showTitle)
             putBoolean(KEY_TRACK_INFO_SHOW_ARTIST, style.showArtist)
             putBoolean(KEY_TRACK_INFO_SHOW_ALBUM, style.showAlbum)
@@ -1288,7 +1488,7 @@ object OverlayPreferences {
     }
 
     fun setExpandedElementVisibility(context: Context, visibility: ExpandedElementVisibility) {
-        getPrefs(context).edit {
+        PrefsBatcher.write(getPrefs(context)) {
             putBoolean(KEY_SHOW_EXPANDED_TRACK_INFO, visibility.trackInfo)
             putBoolean(KEY_SHOW_EXPANDED_PROGRESS, visibility.progress)
             putBoolean(KEY_SHOW_EXPANDED_MAIN_CONTROLS, visibility.mainControls)
@@ -1321,7 +1521,7 @@ object OverlayPreferences {
     }
 
     fun setExpandedGlowSides(context: Context, sides: ExpandedGlowSides) {
-        getPrefs(context).edit {
+        PrefsBatcher.write(getPrefs(context)) {
             putBoolean(KEY_EXPANDED_GLOW_LEFT, sides.left)
             putBoolean(KEY_EXPANDED_GLOW_RIGHT, sides.right)
             putBoolean(KEY_EXPANDED_GLOW_BOTTOM, sides.bottom)
@@ -1407,4 +1607,49 @@ object OverlayPreferences {
         ActivityAndBlacklistPrefsStore.getIslandPriorityOrder(getPrefs(context))
     fun setIslandPriorityOrder(context: Context, order: List<ca.saboor.larpdot.ui.overlay.IslandPriorityItem>) =
         ActivityAndBlacklistPrefsStore.setIslandPriorityOrder(getPrefs(context), order)
+
+    fun isAutomationIntentsEnabled(context: Context): Boolean =
+        automationIntentsEnabledPref.get(getPrefs(context))
+
+    fun setAutomationIntentsEnabled(context: Context, enabled: Boolean) =
+        automationIntentsEnabledPref.set(getPrefs(context), enabled)
+
+    private fun ensureMutedChannelsInitialized(prefs: SharedPreferences) {
+        if (!isMutedChannelsInitialized) {
+            _mutedNotificationChannelsFlow.value =
+                prefs.getStringSet(KEY_MUTED_NOTIFICATION_CHANNELS, emptySet())
+                    ?.filter { it.contains('|') }
+                    ?.toSet()
+                    ?: emptySet()
+            isMutedChannelsInitialized = true
+        }
+    }
+
+    fun getMutedNotificationChannels(context: Context): Set<String> {
+        ensureMutedChannelsInitialized(getPrefs(context))
+        return _mutedNotificationChannelsFlow.value
+    }
+
+    fun setMutedNotificationChannels(context: Context, channels: Set<String>) {
+        val prefs = getPrefs(context)
+        ensureMutedChannelsInitialized(prefs)
+        val cleaned = channels.filter { it.contains('|') && it.isNotBlank() }.toSet()
+        PrefsBatcher.write(prefs) { putStringSet(KEY_MUTED_NOTIFICATION_CHANNELS, HashSet(cleaned)) }
+        _mutedNotificationChannelsFlow.value = cleaned
+    }
+
+    fun addMutedNotificationChannel(context: Context, entry: String) {
+        if (!entry.contains('|') || entry.isBlank()) return
+        val current = getMutedNotificationChannels(context)
+        if (entry !in current) {
+            setMutedNotificationChannels(context, current + entry)
+        }
+    }
+
+    fun removeMutedNotificationChannel(context: Context, entry: String) {
+        val current = getMutedNotificationChannels(context)
+        if (entry in current) {
+            setMutedNotificationChannels(context, current - entry)
+        }
+    }
 }

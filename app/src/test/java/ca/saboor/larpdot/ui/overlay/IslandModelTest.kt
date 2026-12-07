@@ -29,6 +29,40 @@ class IslandModelTest {
     }
 
     @Test
+    fun pressOutcomeNeverMisfiresTapOnHoldOrNearHoldRelease() {
+        // Quick tap fires TAP
+        assertEquals(
+            IslandPressOutcome.TAP,
+            classifyIslandPressOutcome(pressDurationMs = 95L, holdDurationMs = 300L, timedOut = false, cancelled = false),
+        )
+        // Releasing just before 300ms hold threshold cancels cleanly instead of misfiring TAP
+        assertEquals(
+            IslandPressOutcome.NONE,
+            classifyIslandPressOutcome(pressDurationMs = 260L, holdDurationMs = 300L, timedOut = false, cancelled = false),
+        )
+        // Reaching hold duration via hardware timestamp right as finger lifts still triggers HOLD
+        assertEquals(
+            IslandPressOutcome.HOLD,
+            classifyIslandPressOutcome(pressDurationMs = 302L, holdDurationMs = 300L, timedOut = false, cancelled = false),
+        )
+        // Timeout triggers HOLD
+        assertEquals(
+            IslandPressOutcome.HOLD,
+            classifyIslandPressOutcome(pressDurationMs = 300L, holdDurationMs = 300L, timedOut = true, cancelled = false),
+        )
+        // Cancelled drag never fires tap or hold
+        assertEquals(
+            IslandPressOutcome.NONE,
+            classifyIslandPressOutcome(pressDurationMs = 120L, holdDurationMs = 300L, timedOut = false, cancelled = true),
+        )
+        // Short custom hold duration (100ms) keeps tap working up to 99ms
+        assertEquals(
+            IslandPressOutcome.TAP,
+            classifyIslandPressOutcome(pressDurationMs = 80L, holdDurationMs = 100L, timedOut = false, cancelled = false),
+        )
+    }
+
+    @Test
     fun secondaryMiniPillOpensOnSwipeRightAndHidesWhenAlreadyShown() {
         assertEquals(true, nextSecondaryMiniPillState(isMiniPill = false, canShowMiniPill = true, swipeRight = true))
         assertNull(nextSecondaryMiniPillState(isMiniPill = false, canShowMiniPill = true, swipeRight = false))

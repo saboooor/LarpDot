@@ -35,13 +35,10 @@ import kotlinx.coroutines.launch
  * and draw on the lock screen (Keyguard), matching com.pryshedko.mtisland.
  */
 class DotAccessibilityService : AccessibilityService() {
-    private var overlayController: IslandOverlayViewController? = null
-    private var breadcrumbController: ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController? = null
-    private var quickShadeSwipeController: ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController? = null
+    private val overlayHost = OverlayHostCoordinator()
     private var serviceJob = SupervisorJob()
     private var serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
 
-    private val flashlightBroadcast = FlashlightBroadcastRegistration()
     private var fullscreenCheckJob: Job? = null
     private var fullscreenConfirmationJob: Job? = null
     private var shadeRecheckJob: Job? = null
@@ -215,39 +212,15 @@ class DotAccessibilityService : AccessibilityService() {
         // Stop standard fallback overlay if it was running
         DotOverlayService.stop(this)
 
-        flashlightBroadcast.register(this)
-
-        val controller = IslandOverlayViewController(
-            context = this,
-            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        )
-        overlayController = controller
-        val breadcrumbs = ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController(
-            context = this,
-            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
-            compactIslandBoundsPxFlow = controller.compactIslandBoundsPxFlow,
-        )
-        breadcrumbController = breadcrumbs
-        val quickShade = ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController(
-            context = this,
-            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
-            islandRightEdgePxFlow = controller.compactIslandRightEdgePxFlow,
-        )
-        quickShadeSwipeController = quickShade
+        overlayHost.attach(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
 
         // Apply the master toggle and device visibility settings.
         serviceScope.launch {
             OverlayVisibilityPolicy.visibilityFlow().distinctUntilChanged().collectLatest { shouldShow ->
                 if (shouldShow) {
-                    quickShade.show()
-                    controller.show()
-                    breadcrumbs.show()
+                    overlayHost.show()
                 } else {
-                    breadcrumbs.hide()
-                    quickShade.hide()
-                    controller.hide()
+                    overlayHost.hide()
                 }
             }
         }
@@ -274,10 +247,7 @@ class DotAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        FullscreenStateTracker.updateOrientation(newConfig)
-        overlayController?.onConfigurationChanged(newConfig)
-        breadcrumbController?.onConfigurationChanged(newConfig)
-        quickShadeSwipeController?.onConfigurationChanged(newConfig)
+        overlayHost.onConfigurationChanged(newConfig)
         if (OverlayPreferences.islandOutlineModeFlow.value == OverlayPreferences.IslandOutlineMode.DYNAMIC) {
             IslandBackdropLuminanceTracker.requestSample()
         }
@@ -296,13 +266,7 @@ class DotAccessibilityService : AccessibilityService() {
         _isNotificationShadeOpen.value = false
         FullscreenStateTracker.reset()
         IslandBackdropLuminanceTracker.reset()
-        flashlightBroadcast.unregister(this)
-        quickShadeSwipeController?.destroy()
-        quickShadeSwipeController = null
-        breadcrumbController?.destroy()
-        breadcrumbController = null
-        overlayController?.destroy()
-        overlayController = null
+        overlayHost.destroy()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

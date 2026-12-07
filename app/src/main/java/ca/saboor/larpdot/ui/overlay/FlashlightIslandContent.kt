@@ -19,7 +19,13 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,7 +81,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.flashlight.FlashlightController
-import ca.saboor.larpdot.ui.components.MarqueeText
+import ca.saboor.larpdot.ui.components.RollingAnnotatedMarqueeText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -233,8 +239,9 @@ internal fun CompactFlashlightContent(
 
     val statusStyle = compactActivityStatusStyle(status, compactFontSize = false)
     val summary = @Composable {
-        MarqueeText(
-            text = formattedStatus,
+        RollingAnnotatedMarqueeText(
+            rawText = status,
+            annotatedText = formattedStatus,
             color = accentColor,
             style = statusStyle,
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
@@ -268,8 +275,9 @@ internal fun CompactFlashlightContent(
             OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE -> {
                 if (status.isNotEmpty()) {
                     if (isLandscape) {
-                        MarqueeText(
-                            text = formattedStatus,
+                        RollingAnnotatedMarqueeText(
+                            rawText = status,
+                            annotatedText = formattedStatus,
                             color = accentColor,
                             style = statusStyle.copy(fontSize = if (isPercentage) 12.5.sp else 13.5.sp),
                             fadeWidth = 6.dp,
@@ -455,6 +463,14 @@ internal fun ExpandedFlashlightContent(
     drawAmbientGlow: Boolean = true,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
+    val controlActions = LocalIslandControlFeedback.current
+    val toggle: () -> Unit = {
+        if (controlActions != null) controlActions.toggleFlashlight() else {
+            hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
+            FlashlightController.toggleFlashlight()
+        }
+    }
+    val currentToggle by rememberUpdatedState(toggle)
     val isFlashlightOn by FlashlightController.isFlashlightOn.collectAsState()
     val torchStrength by FlashlightController.torchStrength.collectAsState()
     val maxStrength by FlashlightController.maxStrength.collectAsState()
@@ -492,18 +508,14 @@ internal fun ExpandedFlashlightContent(
         }
         !isSlider -> Modifier.pointerInput(Unit) {
             detectTapGestures(
-                onTap = {
-                    hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-                    FlashlightController.toggleFlashlight()
-                },
+                onTap = { currentToggle() },
             )
         }
         else -> Modifier
     }
 
     val handleButtonClick: () -> Unit = {
-        hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-        FlashlightController.toggleFlashlight()
+        toggle()
         onButtonClick?.invoke()
     }
 
@@ -657,22 +669,58 @@ private fun FlashlightTorchToggleButton(
     progressAnchor: IslandElementAnchor?,
     modifier: Modifier = Modifier,
 ) {
+    val toggleScale = remember { Animatable(1f) }
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(isFlashlightOn) {
+        if (!initialized) {
+            initialized = true
+            return@LaunchedEffect
+        }
+        toggleScale.animateTo(
+            targetValue = 1.18f,
+            animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+        )
+        toggleScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = 0.45f,
+                stiffness = Spring.StiffnessMedium,
+            ),
+        )
+    }
+    val animatedTint by animateIslandColor(
+        targetColor = if (isFlashlightOn) accentColor else inactiveTint,
+        baseDurationMs = 220,
+        label = "flashlight_toggle_tint",
+    )
     IconButton(
         onClick = onClick,
         modifier = modifier
+            .islandSpringPress(pressedScale = 0.90f)
             .size(buttonSize)
             .then(if (highlight) Modifier.border(1.5.dp, highlightColor, CircleShape) else Modifier),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (isFlashlightOn) LarpIcons.FlashlightOn else LarpIcons.FlashlightOff,
-                contentDescription = contentDescription,
-                tint = if (isFlashlightOn) accentColor else inactiveTint,
+            AnimatedContent(
+                targetState = isFlashlightOn,
+                transitionSpec = { islandIconSwapTransition(180) },
+                label = "flashlight_toggle_icon",
                 modifier = Modifier
-                    .size(if (showExpandedRadial) 22.dp else iconSize)
-                    .graphicsLayer { rotationZ = iconRotationDegrees }
+                    .graphicsLayer {
+                        rotationZ = iconRotationDegrees
+                        val s = toggleScale.value
+                        scaleX = s
+                        scaleY = s
+                    }
                     .morphingElement(iconAnchor),
-            )
+            ) { torchOn ->
+                Icon(
+                    imageVector = if (torchOn) LarpIcons.FlashlightOn else LarpIcons.FlashlightOff,
+                    contentDescription = contentDescription,
+                    tint = animatedTint,
+                    modifier = Modifier.size(if (showExpandedRadial) 22.dp else iconSize),
+                )
+            }
             if (showExpandedRadial) {
                 RadialProgressRing(
                     progress = progress,
@@ -804,6 +852,7 @@ private fun FlashlightBeamControl(
 ) {
     val density = LocalDensity.current
     val hapticFeedback = LocalHapticFeedback.current
+    val controlActions by rememberUpdatedState(LocalIslandControlFeedback.current)
     val currentMaxStrength by rememberUpdatedState(maxStrength)
     val currentIsFlashlightOn by rememberUpdatedState(isFlashlightOn)
     val currentFraction by rememberUpdatedState(intensityFraction)
@@ -852,8 +901,11 @@ private fun FlashlightBeamControl(
                         if (onBeamClick != null) {
                             onBeamClick()
                         } else {
-                            hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-                            FlashlightController.toggleFlashlight()
+                            val actions = controlActions
+                            if (actions != null) actions.toggleFlashlight() else {
+                                hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
+                                FlashlightController.toggleFlashlight()
+                            }
                         }
                     },
                 )
@@ -863,7 +915,7 @@ private fun FlashlightBeamControl(
                     onDragStart = {
                         currentOnDraggingChange(true)
                         if (!currentIsFlashlightOn) {
-                            FlashlightController.turnOn()
+                            controlActions?.turnFlashlightOn() ?: FlashlightController.turnOn()
                         }
                     },
                     onDragEnd = {
@@ -1035,7 +1087,7 @@ private fun FlashlightBeamControl(
                 }
             }
 
-            // Discrete brightness notch ticks along the travel range
+            // Discrete brightness notch ticks along the travel range with proximity bloom near handle
             val tickCount = if (showStepDots) computeFlashlightSliderSteps(maxStrength) else 0
             if (tickCount > 0) {
                 val tickRadius = 1.6.dp.toPx()
@@ -1043,10 +1095,28 @@ private fun FlashlightBeamControl(
                     val t = i.toFloat() / (tickCount + 1)
                     val tickPos = minTravel + (maxTravel - minTravel) * t
                     val lit = isFlashlightOn && if (horizontal) tickPos <= currentSlider else tickPos >= currentSlider
+                    val bloom = computeStepDotBloomFactor(
+                        tickFraction = t,
+                        activeFraction = fraction,
+                        isFlashlightOn = isFlashlightOn,
+                    )
+                    val center = if (horizontal) Offset(tickPos, axisCenter) else Offset(axisCenter, tickPos)
+                    if (bloom > 1.3f && onOffProgress > 0.05f) {
+                        drawCircle(
+                            color = beamColor.copy(alpha = 0.34f * onOffProgress),
+                            radius = tickRadius * bloom * 1.9f,
+                            center = center,
+                        )
+                    }
+                    val dotColor = when {
+                        bloom > 1.3f -> Color.White.copy(alpha = 0.90f)
+                        lit -> Color.Black.copy(alpha = 0.28f)
+                        else -> Color.White.copy(alpha = 0.22f)
+                    }
                     drawCircle(
-                        color = if (lit) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.22f),
-                        radius = tickRadius,
-                        center = if (horizontal) Offset(tickPos, axisCenter) else Offset(axisCenter, tickPos),
+                        color = dotColor,
+                        radius = tickRadius * bloom,
+                        center = center,
                     )
                 }
             }

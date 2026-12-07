@@ -52,12 +52,14 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
+import ca.saboor.larpdot.ui.components.IslandGesturePracticeButton
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.LiveActivitiesPreview
 import ca.saboor.larpdot.ui.components.SectionHeader
+import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlin.math.roundToInt
@@ -82,6 +84,8 @@ private data class ActivityListItem(
 fun LiveActivitiesScreen(
     cutoutInfo: CutoutInfo,
     modifier: Modifier = Modifier,
+    showBehaviour: Boolean = false,
+    onDismissBehaviour: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
@@ -161,6 +165,26 @@ fun LiveActivitiesScreen(
                 onCheckedChange = { updateSettings { copy(timers = it) } },
                 autoExpand = settings.autoExpandTimers,
                 onAutoExpandChange = { updateSettings { copy(autoExpandTimers = it) } },
+            ),
+            ActivityListItem(
+                id = "screen_recording",
+                title = "Screen Recording & Cast",
+                subtitle = "Live timer & quick stop",
+                icon = LarpIcons.Videocam,
+                checked = settings.screenRecording,
+                onCheckedChange = { updateSettings { copy(screenRecording = it) } },
+                autoExpand = settings.autoExpandScreenRecording,
+                onAutoExpandChange = { updateSettings { copy(autoExpandScreenRecording = it) } },
+            ),
+            ActivityListItem(
+                id = "messages",
+                title = "Messages (Quick Reply)",
+                subtitle = "Inline reply & smart replies",
+                icon = LarpIcons.ChatBubble,
+                checked = settings.messages,
+                onCheckedChange = { updateSettings { copy(messages = it) } },
+                autoExpand = settings.autoExpandMessages,
+                onAutoExpandChange = { updateSettings { copy(autoExpandMessages = it) } },
             ),
         )
     }
@@ -297,124 +321,7 @@ fun LiveActivitiesScreen(
     ) {
         item(key = "live_activities_preview") {
             LiveActivitiesPreview(cutoutInfo = cutoutInfo)
-        }
-
-        item {
-            SectionHeader(title = "Live Activities")
-            LarpCard {
-                LarpSwitchRow(
-                    title = "Show Live Activities",
-                    icon = LarpIcons.NotificationsActive,
-                    checked = settings.enabled,
-                    onCheckedChange = {
-                        OverlayPreferences.setNotificationActivitySettings(context, settings.copy(enabled = it))
-                    },
-                )
-
-                AnimatedVisibility(
-                    visible = settings.enabled,
-                    enter = LarpMotion.reveal,
-                    exit = LarpMotion.conceal,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        LarpDivider()
-                        ActivityList(
-                            items = ongoingItems,
-                            expandedRowId = expandedRowId,
-                            alwaysShowSecondaryInfoIds = settings.alwaysShowSecondaryInfoIds,
-                            collapseRightWingIds = settings.collapseRightWingIds,
-                            onAlwaysShowSecondaryInfoChange = { id, enabled ->
-                                OverlayPreferences.setNotificationActivitySettings(
-                                    context,
-                                    settings.withAlwaysShowSecondaryInfo(id, enabled),
-                                )
-                            },
-                            onCollapseRightWingChange = { id, enabled ->
-                                OverlayPreferences.setNotificationActivitySettings(
-                                    context,
-                                    settings.withCollapseRightWing(id, enabled),
-                                )
-                            },
-                            onToggleExpandRow = { id ->
-                                expandedRowId = if (expandedRowId == id) null else id
-                            },
-                        )
-
-                        if (ShizukuLiveUpdateSuppressor.isSupportedApi()) {
-                            LarpDivider()
-                            ShizukuLiveUpdateSuppressionSection(
-                                settings = settings,
-                                onUpdateSettings = ::updateSettings,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (settings.bluetooth && !hasBluetoothPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            item {
-                LarpCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = LarpIcons.Bluetooth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Nearby Devices permission",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = "Needed for Bluetooth connections and battery levels.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    FilledTonalButton(
-                        onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(LarpIcons.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Allow Nearby Devices")
-                    }
-                }
-            }
-        }
-
-        item {
-            SectionHeader(title = "Status Alerts")
-            LarpCard {
-                ActivityList(
-                    items = shortTermItems,
-                    expandedRowId = expandedRowId,
-                    alwaysShowSecondaryInfoIds = settings.alwaysShowSecondaryInfoIds,
-                    collapseRightWingIds = settings.collapseRightWingIds,
-                    onAlwaysShowSecondaryInfoChange = { id, enabled ->
-                        OverlayPreferences.setNotificationActivitySettings(
-                            context,
-                            settings.withAlwaysShowSecondaryInfo(id, enabled),
-                        )
-                    },
-                    onCollapseRightWingChange = { id, enabled ->
-                        OverlayPreferences.setNotificationActivitySettings(
-                            context,
-                            settings.withCollapseRightWing(id, enabled),
-                        )
-                    },
-                    onToggleExpandRow = { id ->
-                        expandedRowId = if (expandedRowId == id) null else id
-                    },
-                )
-            }
+            IslandGesturePracticeButton(IslandType.NOTIFICATION_ACTIVITY)
         }
 
         item {
@@ -473,6 +380,104 @@ fun LiveActivitiesScreen(
                         settings.copy(buttonStyle = updatedStyle),
                     )
                 }
+            }
+        }
+    }
+    if (showBehaviour) {
+        IslandBehaviourDialog("Live Activities behaviour", onDismiss = onDismissBehaviour) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    SectionHeader(title = "Live Activities")
+                    LarpCard {
+                        ActivityList(
+                            items = ongoingItems,
+                            expandedRowId = expandedRowId,
+                            alwaysShowSecondaryInfoIds = settings.alwaysShowSecondaryInfoIds,
+                            collapseRightWingIds = settings.collapseRightWingIds,
+                            onAlwaysShowSecondaryInfoChange = { id, enabled ->
+                                updateSettings { withAlwaysShowSecondaryInfo(id, enabled) }
+                            },
+                            onCollapseRightWingChange = { id, enabled ->
+                                updateSettings { withCollapseRightWing(id, enabled) }
+                            },
+                            onToggleExpandRow = { id -> expandedRowId = id.takeUnless { expandedRowId == id } },
+                        )
+                        if (ShizukuLiveUpdateSuppressor.isSupportedApi()) {
+                            LarpDivider()
+                            ShizukuLiveUpdateSuppressionSection(settings = settings, onUpdateSettings = ::updateSettings)
+                        }
+                    }
+                }
+
+                if (settings.bluetooth && !hasBluetoothPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    item {
+                        LarpCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = LarpIcons.Bluetooth,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Nearby Devices permission",
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        text = "Needed for Bluetooth connections and battery levels.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(LarpIcons.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Allow Nearby Devices")
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    SectionHeader(title = "Status Alerts")
+                    LarpCard {
+                        ActivityList(
+                            items = shortTermItems,
+                            expandedRowId = expandedRowId,
+                            alwaysShowSecondaryInfoIds = settings.alwaysShowSecondaryInfoIds,
+                            collapseRightWingIds = settings.collapseRightWingIds,
+                            onAlwaysShowSecondaryInfoChange = { id, enabled ->
+                                OverlayPreferences.setNotificationActivitySettings(
+                                    context,
+                                    settings.withAlwaysShowSecondaryInfo(id, enabled),
+                                )
+                            },
+                            onCollapseRightWingChange = { id, enabled ->
+                                OverlayPreferences.setNotificationActivitySettings(
+                                    context,
+                                    settings.withCollapseRightWing(id, enabled),
+                                )
+                            },
+                            onToggleExpandRow = { id ->
+                                expandedRowId = if (expandedRowId == id) null else id
+                            },
+                        )
+                    }
+                }
+
+                item {
+                    MutedActivitiesCard()
+                }
+
             }
         }
     }
@@ -780,6 +785,91 @@ private fun ShizukuLiveUpdateSuppressionSection(
     }
     if (needsShizuku) {
         ShizukuLiveUpdateActionButton(status = shizukuLiveUpdateStatus)
+    }
+}
+
+@Composable
+private fun MutedActivitiesCard() {
+    val context = LocalContext.current
+    val mutedChannels by ca.saboor.larpdot.service.ActivityMuteStore.mutedChannelsFlow.collectAsState()
+    val snoozedKeys by ca.saboor.larpdot.service.ActivityMuteStore.activeSnoozedKeysFlow.collectAsState()
+    if (mutedChannels.isEmpty() && snoozedKeys.isEmpty()) return
+
+    SectionHeader(title = "Muted & Snoozed")
+    LarpCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (snoozedKeys.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${snoozedKeys.size} snoozed ${if (snoozedKeys.size == 1) "activity" else "activities"}",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "Temporarily hidden from the island",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = { ca.saboor.larpdot.service.ActivityMuteStore.clearAllSnoozes() },
+                    ) {
+                        Text("Restore")
+                    }
+                }
+            }
+            if (snoozedKeys.isNotEmpty() && mutedChannels.isNotEmpty()) {
+                LarpDivider()
+            }
+            mutedChannels.sorted().forEach { entry ->
+                val parsed = ca.saboor.larpdot.service.ActivityMuteStore.parseChannelKey(entry)
+                val appLabel = parsed?.first?.let { pkg ->
+                    runCatching {
+                        val info = context.packageManager.getApplicationInfo(pkg, 0)
+                        context.packageManager.getApplicationLabel(info).toString()
+                    }.getOrNull() ?: pkg
+                } ?: entry
+                val channelLabel = parsed?.second ?: ""
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = LarpIcons.VolumeOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = appLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (channelLabel.isNotBlank()) {
+                            Text(
+                                text = "Channel: $channelLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = { ca.saboor.larpdot.service.ActivityMuteStore.unmuteChannel(context, entry) },
+                    ) {
+                        Text("Unmute")
+                    }
+                }
+            }
+        }
     }
 }
 

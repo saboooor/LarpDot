@@ -53,7 +53,6 @@ data class UpNextTrackInfo(
     val artist: String = "",
     val albumArt: Bitmap? = null,
     val artworkUri: Uri? = null,
-    val artworkColors: ArtworkColors? = null,
 )
 
 data class AdjacentMediaSession(
@@ -218,20 +217,68 @@ object MediaPlaybackState {
         val title: String?,
         val subtitle: String? = null,
         val descriptionText: String? = null,
+        val mediaId: String? = null,
     )
+
+    private val TRACK_WHITESPACE_REGEX = Regex("""\s+""")
+    private val ARTIST_SEPARATOR_REGEX = Regex(
+        """\s*(?:,|&|;|/|•|·|\||—|–|\s+-\s+|\s+(?:feat\.?|ft\.?|featuring|x)\s+)\s*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val YOUTUBE_TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*topic$""", RegexOption.IGNORE_CASE)
+
+    private fun normalizeTrackField(raw: String?): String = raw
+        ?.trim()
+        ?.replace('’', '\'')
+        ?.replace('‘', '\'')
+        ?.replace('“', '"')
+        ?.replace('”', '"')
+        ?.replace('–', '-')
+        ?.replace('—', '-')
+        ?.replace(TRACK_WHITESPACE_REGEX, " ")
+        ?.lowercase()
+        .orEmpty()
+
+    private fun normalizeArtistForMatch(raw: String?): String =
+        normalizeTrackField(raw).replace(YOUTUBE_TOPIC_SUFFIX_REGEX, "").trim()
+
+    private fun artistsLooselyMatch(artistA: String?, artistB: String?): Boolean {
+        val normA = normalizeArtistForMatch(artistA)
+        val normB = normalizeArtistForMatch(artistB)
+        if (normA.isEmpty() || normB.isEmpty()) return true
+        if (normA == normB) return true
+        val tokensA = normA.split(ARTIST_SEPARATOR_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
+        val tokensB = normB.split(ARTIST_SEPARATOR_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
+        if (tokensA.isEmpty() || tokensB.isEmpty()) return true
+        return tokensA.first() == tokensB.first() || tokensA.any { it in tokensB }
+    }
 
     internal fun isSameTrackIdentity(
         titleA: String?,
         artistA: String?,
         titleB: String?,
         artistB: String?,
+        mediaIdA: String? = null,
+        mediaIdB: String? = null,
+        albumB: String? = null,
+        extraTextA: String? = null,
     ): Boolean {
-        val normTitleA = titleA?.trim()?.takeIf { it.isNotEmpty() } ?: return false
-        val normTitleB = titleB?.trim()?.takeIf { it.isNotEmpty() } ?: return false
-        if (!normTitleA.equals(normTitleB, ignoreCase = true)) return false
-        val normArtistA = artistA?.trim().orEmpty()
-        val normArtistB = artistB?.trim().orEmpty()
-        return normArtistA.isEmpty() || normArtistB.isEmpty() || normArtistA.equals(normArtistB, ignoreCase = true)
+        val cleanIdA = mediaIdA?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanIdB = mediaIdB?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanIdA != null && cleanIdB != null && cleanIdA == cleanIdB) return true
+
+        val normTitleA = normalizeTrackField(titleA).takeIf { it.isNotEmpty() } ?: return false
+        val normTitleB = normalizeTrackField(titleB).takeIf { it.isNotEmpty() } ?: return false
+        if (normTitleA != normTitleB) return false
+        if (artistsLooselyMatch(artistA, artistB)) return true
+        if (!extraTextA.isNullOrBlank() && artistsLooselyMatch(extraTextA, artistB)) return true
+        val normAlbumB = normalizeTrackField(albumB)
+        if (normAlbumB.isNotEmpty()) {
+            val normA = normalizeTrackField(artistA)
+            val normExtraA = normalizeTrackField(extraTextA)
+            if (normA == normAlbumB || normExtraA == normAlbumB) return true
+        }
+        return false
     }
 
     internal fun resolveUpNextIndex(
@@ -239,39 +286,105 @@ object MediaPlaybackState {
         activeQueueItemId: Long,
         currentTitle: String? = null,
         currentArtist: String? = null,
+        currentMediaId: String? = null,
+        currentAlbum: String? = null,
     ): Int? {
         if (items.isEmpty()) return null
-        fun matchesCurrent(index: Int): Boolean {
-            val item = items.getOrNull(index) ?: return false
-            val itemArtist = item.subtitle?.trim()?.takeIf { it.isNotEmpty() }
+        val normCurrentTitle = normalizeTrackField(currentTitle)
+        val hasCurrentTitle = normCurrentTitle.isNotEmpty() && normCurrentTitle != "playing track"
+        val distinctMediaIds = items.asSequence()
+            .mapNotNull { it.mediaId?.trim()?.takeIf(String::isNotEmpty) }
+            .distinct()
+            .take(2)
+            .count()
+        val trustMediaIds = distinctMediaIds >= 2
+        val cleanCurrentMediaId = if (trustMediaIds) {
+            currentMediaId?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val hasCurrentIdentity = hasCurrentTitle || cleanCurrentMediaId != null
+
+        fun itemArtist(item: RawQueueItem): String =
+            item.subtitle?.trim()?.takeIf { it.isNotEmpty() }
                 ?: item.descriptionText?.trim().orEmpty()
-            return isSameTrackIdentity(item.title, itemArtist, currentTitle, currentArtist)
+
+        fun matchesCurrentStrict(index: Int): Boolean {
+            val item = items.getOrNull(index) ?: return false
+            return isSameTrackIdentity(
+                titleA = item.title,
+                artistA = itemArtist(item),
+                titleB = currentTitle,
+                artistB = currentArtist,
+                mediaIdA = if (trustMediaIds) item.mediaId else null,
+                mediaIdB = cleanCurrentMediaId,
+                albumB = currentAlbum,
+                extraTextA = item.descriptionText,
+            )
+        }
+
+        fun matchesCurrentTitleOnly(index: Int): Boolean {
+            if (!hasCurrentTitle) return false
+            val item = items.getOrNull(index) ?: return false
+            return normalizeTrackField(item.title) == normCurrentTitle
+        }
+
+        fun matchesCurrentLoose(index: Int): Boolean =
+            matchesCurrentStrict(index) || matchesCurrentTitleOnly(index)
+
+        fun isSameQueueEntry(indexA: Int, indexB: Int): Boolean {
+            val a = items.getOrNull(indexA) ?: return false
+            val b = items.getOrNull(indexB) ?: return false
+            return isSameTrackIdentity(
+                titleA = a.title,
+                artistA = itemArtist(a),
+                titleB = b.title,
+                artistB = itemArtist(b),
+                mediaIdA = if (trustMediaIds) a.mediaId else null,
+                mediaIdB = if (trustMediaIds) b.mediaId else null,
+                extraTextA = a.descriptionText,
+            )
         }
 
         val hasActiveId = activeQueueItemId != MediaSession.QueueItem.UNKNOWN_ID.toLong()
-        val idIndex = if (hasActiveId) items.indexOfFirst { it.queueId == activeQueueItemId } else -1
-        val hasCurrentTitle = !currentTitle.isNullOrBlank() && currentTitle != "Playing Track"
+        val hasUniqueActiveId = hasActiveId && items.count { it.queueId == activeQueueItemId } == 1
+        val idIndex = if (hasUniqueActiveId) items.indexOfFirst { it.queueId == activeQueueItemId } else -1
+
+        fun findClosestMatch(predicate: (Int) -> Boolean): Int {
+            val anchor = if (idIndex >= 0) idIndex else 0
+            return items.indices
+                .filter(predicate)
+                .minByOrNull { idx ->
+                    val dist = kotlin.math.abs(idx - anchor)
+                    dist * 2 + if (idx < anchor) 1 else 0
+                } ?: -1
+        }
 
         val resolvedActiveIndex = when {
-            idIndex >= 0 && (!hasCurrentTitle || matchesCurrent(idIndex)) -> idIndex
+            idIndex >= 0 && (!hasCurrentIdentity || matchesCurrentStrict(idIndex)) -> idIndex
             // Metadata often updates before PlaybackState.activeQueueItemId advances (or rewinds).
-            idIndex >= 0 && hasCurrentTitle && matchesCurrent(idIndex + 1) -> idIndex + 1
-            idIndex >= 0 && hasCurrentTitle && matchesCurrent(idIndex - 1) -> idIndex - 1
-            // Arbitrary jump, stale activeQueueItemId, or UNKNOWN_ID: locate the current track in the queue.
-            hasCurrentTitle -> items.indexOfFirst { item ->
-                val itemArtist = item.subtitle?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: item.descriptionText?.trim().orEmpty()
-                isSameTrackIdentity(item.title, itemArtist, currentTitle, currentArtist)
-            }.takeIf { it >= 0 } ?: idIndex
+            idIndex >= 0 && hasCurrentIdentity && matchesCurrentStrict(idIndex + 1) -> idIndex + 1
+            idIndex >= 0 && hasCurrentIdentity && matchesCurrentStrict(idIndex - 1) -> idIndex - 1
+            // Arbitrary jump, stale activeQueueItemId, non-unique queueIds, or UNKNOWN_ID:
+            // locate the current track in the queue (strict identity first, then normalized title).
+            hasCurrentIdentity -> {
+                findClosestMatch(::matchesCurrentStrict).takeIf { it >= 0 }
+                    ?: findClosestMatch(::matchesCurrentTitleOnly).takeIf { it >= 0 }
+                    ?: idIndex
+            }
             else -> idIndex
         }
         if (resolvedActiveIndex < 0) return null
-        val nextIndex = resolvedActiveIndex + 1
-        if (nextIndex !in items.indices) return null
-        if (hasCurrentTitle && !matchesCurrent(resolvedActiveIndex) && matchesCurrent(nextIndex)) {
-            return (nextIndex + 1).takeIf { it in items.indices }
+
+        // Advance past consecutive duplicates of the active slot or currently playing track
+        // (e.g. Apple Music/Media3 transiently emitting [id=0: Current, id=1: Current, id=2: UpNext]).
+        var nextIndex = resolvedActiveIndex + 1
+        while (nextIndex in items.indices &&
+            (isSameQueueEntry(resolvedActiveIndex, nextIndex) || (hasCurrentIdentity && matchesCurrentLoose(nextIndex)))
+        ) {
+            nextIndex++
         }
-        return nextIndex
+        return nextIndex.takeIf { it in items.indices }
     }
 
     internal fun extractUpNextQueueItem(
@@ -279,12 +392,16 @@ object MediaPlaybackState {
         activeQueueItemId: Long,
         currentTitle: String? = null,
         currentArtist: String? = null,
+        currentMediaId: String? = null,
+        currentAlbum: String? = null,
     ): UpNextTrackInfo? {
         val nextIndex = resolveUpNextIndex(
             items = items,
             activeQueueItemId = activeQueueItemId,
             currentTitle = currentTitle,
             currentArtist = currentArtist,
+            currentMediaId = currentMediaId,
+            currentAlbum = currentAlbum,
         ) ?: return null
         val next = items.getOrNull(nextIndex) ?: return null
         val title = next.title?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -303,11 +420,25 @@ object MediaPlaybackState {
         previous: UpNextTrackInfo?,
         currentTitle: String?,
         currentArtist: String?,
+        currentMediaId: String? = null,
+        currentAlbum: String? = null,
         queueOverride: List<MediaSession.QueueItem>? = null,
+        refreshQueue: Boolean = false,
     ): UpNextTrackInfo? {
-        val queue = queueOverride
-            ?: sessionQueue
-            ?: runCatching { controller.queue }.getOrNull()?.also { sessionQueue = it }.orEmpty()
+        val cachedQueue = sessionQueue
+        val shouldFetchLiveQueue = queueOverride == null && (
+            refreshQueue ||
+                cachedQueue.isNullOrEmpty() ||
+                (activeQueueItemId != MediaSession.QueueItem.UNKNOWN_ID.toLong() &&
+                    cachedQueue.none { it.queueId == activeQueueItemId })
+            )
+        val queue = when {
+            queueOverride != null -> queueOverride
+            shouldFetchLiveQueue -> runCatching { controller.queue }.getOrNull()
+                ?.also { sessionQueue = it }
+                ?: cachedQueue.orEmpty()
+            else -> cachedQueue.orEmpty()
+        }
         if (queue.isEmpty()) return null
         val rawItems = queue.map { item ->
             val d = item.description
@@ -316,6 +447,7 @@ object MediaPlaybackState {
                 title = d?.title?.toString(),
                 subtitle = d?.subtitle?.toString(),
                 descriptionText = d?.description?.toString(),
+                mediaId = d?.mediaId,
             )
         }
         val nextIndex = resolveUpNextIndex(
@@ -323,6 +455,8 @@ object MediaPlaybackState {
             activeQueueItemId = activeQueueItemId,
             currentTitle = currentTitle,
             currentArtist = currentArtist,
+            currentMediaId = currentMediaId,
+            currentAlbum = currentAlbum,
         ) ?: return null
         val nextItem = queue.getOrNull(nextIndex) ?: return null
         val desc = nextItem.description ?: return null
@@ -334,33 +468,22 @@ object MediaPlaybackState {
         val cachedArt = uriKey?.let { key ->
             synchronized(upNextArtworkCache) { upNextArtworkCache.get(key)?.takeUnless(Bitmap::isRecycled) }
         }
-        val cachedColors = uriKey?.let { key ->
-            synchronized(upNextArtworkColorsCache) { upNextArtworkColorsCache.get(key) }
-        }
         val matchingPrevious = previous?.takeIf {
             it.queueId == nextItem.queueId && it.title == title && it.artworkUri == uri
         }
         val reusedArt = matchingPrevious?.albumArt?.takeUnless(Bitmap::isRecycled)
         val directArt = desc.iconBitmap?.takeUnless(Bitmap::isRecycled)
         val resolvedArt = directArt ?: cachedArt ?: reusedArt
-        val resolvedColors = when {
-            resolvedArt == null -> null
-            cachedColors != null -> cachedColors
-            matchingPrevious?.albumArt === resolvedArt -> matchingPrevious.artworkColors
-            else -> null
-        }
         return UpNextTrackInfo(
             queueId = nextItem.queueId,
             title = title,
             artist = artist,
             albumArt = resolvedArt,
             artworkUri = uri,
-            artworkColors = resolvedColors,
         )
     }
 
     private val upNextArtworkCache = LruCache<String, Bitmap>(16)
-    private val upNextArtworkColorsCache = LruCache<String, ArtworkColors>(16)
     private var upNextArtworkJob: Job? = null
     private var sessionQueue: List<MediaSession.QueueItem>? = null
     private var lastAdjacentPrevToken: MediaSession.Token? = null
@@ -369,36 +492,24 @@ object MediaPlaybackState {
     private fun scheduleUpNextArtworkLoad(upNext: UpNextTrackInfo?) {
         val uri = upNext?.artworkUri
         val existingArt = upNext?.albumArt?.takeUnless(Bitmap::isRecycled)
-        if (upNext == null || (existingArt != null && upNext.artworkColors != null) || (existingArt == null && uri == null)) {
-            if (upNext == null || (existingArt == null && uri == null)) {
+        if (upNext == null || existingArt != null || uri == null) {
+            if (upNext == null || uri == null) {
                 upNextArtworkJob?.cancel()
                 upNextArtworkJob = null
             }
             return
         }
-        val context = applicationContext
-        val uriKey = uri?.toString()
+        val context = applicationContext ?: return
+        val uriKey = uri.toString()
         val expectedQueueId = upNext.queueId
         val expectedTitle = upNext.title
         upNextArtworkJob?.cancel()
         upNextArtworkJob = playbackScope.launch {
-            val loaded = existingArt ?: run {
-                val ctx = context ?: return@launch
-                val targetUri = uri ?: return@launch
-                withContext(Dispatchers.IO) {
-                    loadUpNextArtworkBitmap(ctx, targetUri)
-                }
+            val loaded = withContext(Dispatchers.IO) {
+                loadUpNextArtworkBitmap(context, uri)
             } ?: return@launch
-            val extractedColors = withContext(Dispatchers.Default) {
-                DominantColorExtractor.extractArtworkColors(loaded)
-            }
-            if (uriKey != null) {
-                synchronized(upNextArtworkCache) {
-                    upNextArtworkCache.put(uriKey, loaded)
-                }
-                synchronized(upNextArtworkColorsCache) {
-                    upNextArtworkColorsCache.put(uriKey, extractedColors)
-                }
+            synchronized(upNextArtworkCache) {
+                upNextArtworkCache.put(uriKey, loaded)
             }
             val current = _currentTrack.value
             val currentUpNext = current.upNext
@@ -408,10 +519,7 @@ object MediaPlaybackState {
                 currentUpNext.artworkUri == uri
             ) {
                 _currentTrack.value = current.copy(
-                    upNext = currentUpNext.copy(
-                        albumArt = loaded,
-                        artworkColors = extractedColors,
-                    ),
+                    upNext = currentUpNext.copy(albumArt = loaded),
                 )
             }
         }
@@ -786,7 +894,12 @@ object MediaPlaybackState {
         refreshFromController(userSwitched = userSwitched)
     }
 
-    private data class MetadataFields(val title: String?, val artist: String?, val album: String?)
+    private data class MetadataFields(
+        val title: String?,
+        val artist: String?,
+        val album: String?,
+        val mediaId: String? = null,
+    )
 
     private fun extractMetadataFields(metadata: MediaMetadata?): MetadataFields = MetadataFields(
         title = (metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
@@ -794,6 +907,7 @@ object MediaPlaybackState {
         artist = (metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))?.takeIf { it.isNotBlank() },
         album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() },
+        mediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.takeIf { it.isNotBlank() },
     )
 
     private fun getPlayerResources(packageName: String): Resources? {
@@ -891,7 +1005,10 @@ object MediaPlaybackState {
             previous = current.upNext,
             currentTitle = title,
             currentArtist = artist,
+            currentMediaId = fields.mediaId,
+            currentAlbum = album,
             queueOverride = queueOverride,
+            refreshQueue = !sameTrack,
         )
         val activeSessionIndex = availableControllers
             .indexOfFirst { it.sessionToken == controller.sessionToken }
@@ -1114,6 +1231,9 @@ object MediaPlaybackState {
                     previous = previous.upNext,
                     currentTitle = newTitle,
                     currentArtist = newArtist,
+                    currentMediaId = fields.mediaId,
+                    currentAlbum = newAlbum,
+                    refreshQueue = true,
                 )
             } else {
                 previous.upNext?.takeUnless { up ->
@@ -1199,15 +1319,29 @@ object MediaPlaybackState {
     }
 
     fun togglePlayPause() {
-        val controller = activeController ?: return
-        runCatching {
-            val state = controller.playbackState?.state
-            if (state == PlaybackState.STATE_PLAYING) {
-                controller.transportControls.pause()
-            } else {
-                controller.transportControls.play()
-            }
+        sendPlayPause()
+    }
+
+    /** Observe the same media session that received the command. Null means the player changed. */
+    internal suspend fun togglePlayPauseAndAwait(): Boolean? {
+        val (controller, play) = sendPlayPause() ?: return false
+        repeat(20) {
+            if (activeController?.sessionToken != controller.sessionToken) return null
+            val state = runCatching { controller.playbackState?.state }.getOrNull()
+            if (state == PlaybackState.STATE_PLAYING && play) return true
+            if (!play && (state == PlaybackState.STATE_PAUSED || state == PlaybackState.STATE_STOPPED)) return true
+            delay(100)
         }
+        return false
+    }
+
+    private fun sendPlayPause(): Pair<MediaController, Boolean>? {
+        val controller = activeController ?: return null
+        return runCatching {
+            val play = controller.playbackState?.state != PlaybackState.STATE_PLAYING
+            if (play) controller.transportControls.play() else controller.transportControls.pause()
+            controller to play
+        }.getOrNull()
     }
 
     fun skipNext() {

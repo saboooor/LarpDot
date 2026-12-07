@@ -2,6 +2,7 @@ package ca.saboor.larpdot.ui.overlay
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -258,46 +259,54 @@ internal fun CustomIslandImageContent(
     preserveAspectRatio: Boolean = false,
 ) {
     val bitmap = rememberCustomIslandImageBitmap(source, sources, appOverride)
+    if (bitmap == null && !preview && !compact) return
 
-    if (bitmap != null) {
-        val image = remember(bitmap) { bitmap.asImageBitmap() }
-        if (source == CustomIslandImage.NOTIFICATION_ICON) {
-            val aspectModifier = if (preserveAspectRatio && bitmap.height > 0 && bitmap.width > 0) {
-                Modifier.aspectRatio(
-                    (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.25f, 6f),
-                    matchHeightConstraintsFirst = true,
+    AnimatedContent(
+        targetState = bitmap,
+        transitionSpec = { islandIconSwapTransition(200) },
+        contentAlignment = Alignment.Center,
+        label = "custom_island_image",
+    ) { currentBitmap ->
+        if (currentBitmap != null) {
+            val image = remember(currentBitmap) { currentBitmap.asImageBitmap() }
+            if (source == CustomIslandImage.NOTIFICATION_ICON) {
+                val aspectModifier = if (preserveAspectRatio && currentBitmap.height > 0 && currentBitmap.width > 0) {
+                    Modifier.aspectRatio(
+                        (currentBitmap.width.toFloat() / currentBitmap.height.toFloat()).coerceIn(0.25f, 6f),
+                        matchHeightConstraintsFirst = true,
+                    )
+                } else {
+                    Modifier.padding(if (compact) 1.dp else 4.dp)
+                }
+                Image(
+                    bitmap = image,
+                    contentDescription = source.label,
+                    modifier = modifier.then(aspectModifier),
+                    contentScale = ContentScale.Fit,
+                    colorFilter = tint?.let { ColorFilter.tint(it) },
                 )
             } else {
-                Modifier.padding(if (compact) 1.dp else 4.dp)
+                Image(
+                    bitmap = image,
+                    contentDescription = source.label,
+                    modifier = modifier.clip(if (compact) CircleShape else RoundedCornerShape(12.dp)),
+                    contentScale = if (compact || source == CustomIslandImage.ALBUM_ART) ContentScale.Crop else ContentScale.Fit,
+                )
             }
-            Image(
-                bitmap = image,
-                contentDescription = source.label,
-                modifier = modifier.then(aspectModifier),
-                contentScale = ContentScale.Fit,
-                colorFilter = tint?.let { ColorFilter.tint(it) },
-            )
         } else {
-            Image(
-                bitmap = image,
-                contentDescription = source.label,
-                modifier = modifier.clip(if (compact) CircleShape else RoundedCornerShape(12.dp)),
-                contentScale = if (compact || source == CustomIslandImage.ALBUM_ART) ContentScale.Crop else ContentScale.Fit,
-            )
-        }
-    } else if (preview || compact) {
-        val fallbackTint = if (source == CustomIslandImage.NOTIFICATION_ICON) {
-            tint ?: MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outline
-        }
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Icon(
-                source.placeholderIcon,
-                source.label,
-                modifier = if (compact) Modifier.fillMaxSize() else Modifier.size(24.dp),
-                tint = fallbackTint,
-            )
+            val fallbackTint = if (source == CustomIslandImage.NOTIFICATION_ICON) {
+                tint ?: MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline
+            }
+            Box(modifier, contentAlignment = Alignment.Center) {
+                Icon(
+                    source.placeholderIcon,
+                    source.label,
+                    modifier = if (compact) Modifier.fillMaxSize() else Modifier.size(24.dp),
+                    tint = fallbackTint,
+                )
+            }
         }
     }
 }

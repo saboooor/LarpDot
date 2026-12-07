@@ -576,6 +576,35 @@ internal object CustomIslandStore {
         return if (save(previous.copy(islands = combined))) addedIds else emptyList()
     }
 
+    fun replacePortableIslands(
+        islands: List<CustomIsland>,
+        activeIds: Set<String>,
+        swipeDownId: String?,
+    ): Boolean {
+        val previous = settings.value
+        val normalized = enforceSingleSwipeDownIsland(
+            islands = islands.map { island -> CustomIslandPresetCodec.stripDeviceLocalWidgets(island).first },
+            preferredId = swipeDownId,
+        )
+        val validIds = normalized.map { it.id }.toSet()
+        val resolvedSwipeDown = swipeDownId?.takeIf { id ->
+            normalized.any { it.id == id && it.isSwipeDownOnly && it.hasExpandedContent }
+        }
+        val resolvedActive = activeIds.filter { id ->
+            id in validIds && normalized.any { it.id == id && !it.isSwipeDownOnly && it.hasContent }
+        }.toSet()
+        val updated = CustomIslandSettings(
+            islands = normalized,
+            activeIds = resolvedActive,
+            swipeDownId = resolvedSwipeDown,
+            pending = null,
+        )
+        if (!save(updated)) return false
+        previous.islands.flatMap { it.widgetIds }.forEach(CustomIslandWidgets::delete)
+        CustomIslandWidgets.delete(previous.pending?.widgetId)
+        return true
+    }
+
     fun rename(id: String, name: String) {
         val newName = name.trim().take(48)
         updateIsland(id) { it.copy(name = newName) }

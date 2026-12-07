@@ -1,7 +1,6 @@
 package ca.saboor.larpdot.service
 
 import android.content.SharedPreferences
-import androidx.core.content.edit
 import kotlinx.coroutines.flow.StateFlow
 
 internal object FlashlightPrefsStore {
@@ -55,7 +54,7 @@ internal object FlashlightPrefsStore {
         } else {
             OverlayPreferences.FlashlightOrientation.VERTICAL
         }
-        prefs.edit {
+        PrefsBatcher.write(prefs) {
             if (!hasStyle) putString(KEY_FLASHLIGHT_BEAM_STYLE, resolvedStyle.name)
             if (!hasOrientation) putString(KEY_FLASHLIGHT_ORIENTATION, resolvedOrientation.name)
         }
@@ -113,6 +112,6 @@ internal object FlashlightPrefsStore {
 
     fun getBoostStrength(prefs: SharedPreferences): Int = prefs.getInt(KEY_BOOST_STRENGTH, 1)
     fun setBoostStrength(prefs: SharedPreferences, strength: Int) {
-        prefs.edit { putInt(KEY_BOOST_STRENGTH, strength) }
+        PrefsBatcher.write(prefs) { putInt(KEY_BOOST_STRENGTH, strength) }
     }
 }

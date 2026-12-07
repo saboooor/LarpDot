@@ -6,6 +6,32 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal object PrefsBatcher {
+    private val activeEditor = ThreadLocal<SharedPreferences.Editor?>()
+
+    fun write(prefs: SharedPreferences, block: SharedPreferences.Editor.() -> Unit) {
+        val batched = activeEditor.get()
+        if (batched != null) {
+            batched.block()
+        } else {
+            prefs.edit(action = block)
+        }
+    }
+
+    fun <R> runBatch(prefs: SharedPreferences, block: () -> R): R {
+        if (activeEditor.get() != null) return block()
+        val editor = prefs.edit()
+        activeEditor.set(editor)
+        return try {
+            val result = block()
+            editor.apply()
+            result
+        } finally {
+            activeEditor.remove()
+        }
+    }
+}
+
 internal open class PrefState<T>(
     default: T,
     private val read: (SharedPreferences) -> T,
@@ -27,7 +53,7 @@ internal open class PrefState<T>(
 
     fun set(prefs: SharedPreferences, value: T) {
         val clean = normalize(value)
-        prefs.edit { write(this, clean) }
+        PrefsBatcher.write(prefs) { write(this, clean) }
         _flow.value = clean
         initialized = true
     }

@@ -6,4 +6,39 @@
     <string name="qs_flashlight_tile_label">Island Torch</string>
     <string name="screen_color_picker_pick">Pick color</string>
     <string name="screen_color_picker_cancel">Cancel</string>
+
+    <!-- Primary Navigation & Top Bar -->
+    <string name="nav_islands">Islands</string>
+    <string name="nav_appearance">Appearance</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_setup">Setup</string>
+
+    <!-- Common Actions & Dialogs -->
+    <string name="action_export">Export</string>
+    <string name="action_import">Import</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_reset_to_defaults">Reset to Defaults</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_restore">Restore</string>
+    <string name="action_unmute">Unmute</string>
+
+    <!-- Backup & Restore -->
+    <string name="backup_include_custom_islands">Include custom islands</string>
+    <string name="backup_include_custom_islands_subtitle">Backs up portable custom islands (device widgets excluded)</string>
+    <string name="backup_include_blacklist">Include blacklist &amp; muted channels</string>
+    <string name="backup_include_blacklist_subtitle">Includes hidden apps and muted notification channels</string>
+    <string name="backup_include_cutout">Include display cutout profiles</string>
+    <string name="backup_include_cutout_subtitle">Includes saved manual cutout offsets per screen size</string>
+    <string name="backup_reset_title">Reset settings?</string>
+    <string name="backup_reset_message">This restores default appearance, music, flashlight, and priority settings. Your camera cutout calibration and custom islands will be kept.</string>
+
+    <!-- Activity Features & Automation -->
+    <string name="activity_screen_recording_title">Screen Recording &amp; Cast</string>
+    <string name="activity_screen_recording_subtitle">Live timer &amp; quick stop</string>
+    <string name="activity_messages_title">Messages (Quick Reply)</string>
+    <string name="activity_messages_subtitle">Inline reply &amp; smart replies</string>
+    <string name="automation_intents_title">Automation &amp; Tasker Intents</string>
+    <string name="automation_intents_subtitle">Allow Tasker, MacroDroid, or ADB broadcasts to show, update, or dismiss islands</string>
 </resources>

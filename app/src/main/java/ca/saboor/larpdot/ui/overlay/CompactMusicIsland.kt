@@ -3,6 +3,7 @@ package ca.saboor.larpdot.ui.overlay
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import androidx.compose.ui.text.style.TextAlign
 import ca.saboor.larpdot.ui.components.MarqueeText
+import ca.saboor.larpdot.ui.components.RollingMarqueeText
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.animation.core.animateFloatAsState
@@ -1353,7 +1354,7 @@ private fun CompactMusicRightInfoContent(
     val labelModifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier
     val wingTextStyle = compactMusicWingTextStyle()
     when (info) {
-        CompactMusicRightInfo.TITLE -> MarqueeText(
+        CompactMusicRightInfo.TITLE -> RollingMarqueeText(
             text = mediaInfo.title,
             color = Color.White,
             style = wingTextStyle,

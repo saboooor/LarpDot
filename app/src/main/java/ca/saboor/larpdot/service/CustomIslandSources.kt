@@ -100,12 +100,16 @@ private fun CustomIsland.currentSources(
     lockScreenPolicy,
 )
 
-internal fun CustomIsland.performCurrentNotificationAction(key: String?, action: NotificationActivityAction) {
+internal fun CustomIsland.performCurrentNotificationAction(
+    key: String?,
+    action: NotificationActivityAction,
+    onUnavailable: (() -> Unit)? = null,
+) {
     if (key == null || ScreenStateTracker.isDeviceLocked.value) return
     val sources = currentSources(locked = false)
     if (sources.notificationKey == key && action in sources.notificationActions) {
-        NotificationActivityState.perform(action)
-    }
+        NotificationActivityState.perform(action, onUnavailable)
+    } else onUnavailable?.invoke()
 }
 
 internal fun CustomIsland.sendCurrentQuickReply(

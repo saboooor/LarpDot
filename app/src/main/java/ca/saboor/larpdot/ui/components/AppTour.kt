@@ -61,7 +61,7 @@ internal enum class AppTourStep(val title: String, val hint: String, val tab: De
     ENABLE("Turn on the island", "Tap the switch to enable LarpDot."),
     ISLANDS("Open Islands", "Tap Islands to customize built-in and custom islands.", Destination.Islands),
     MUSIC("Customize music", "Tap Music to open the player settings."),
-    MUSIC_WIDTH("Choose the island width", "Tap Compact or Full width to resize the expanded player."),
+    MUSIC_WIDTH("Choose the island width", "Drag the width slider to resize the expanded player."),
     MUSIC_WING_PREVIEW("Edit a minimized wing", "Tap the left or right side of the minimized island."),
     MUSIC_WING_SETTINGS("Choose what the wing shows", "Pick album art, the song title, or the visualizer for this side."),
     MUSIC_TRACK_PREVIEW("Edit track info", "Tap the song title or artist in the expanded preview."),

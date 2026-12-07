@@ -2,6 +2,7 @@ package ca.saboor.larpdot.ui.overlay
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +62,7 @@ import ca.saboor.larpdot.service.IslandAnnouncement
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.isDndOffTitle
 import ca.saboor.larpdot.ui.components.MarqueeText
+import ca.saboor.larpdot.ui.components.RollingAnnotatedMarqueeText
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlinx.coroutines.delay
@@ -239,6 +241,7 @@ fun ActivityIcon(
     val maneuver = activity.maneuverIcon
     val callerAvatar = activity.callerAvatar
     val notificationIcon = activity.notificationIcon
+    val statusRotationState = rememberStatusIconRotation(activity)
 
     when {
         activity.kind == NotificationActivityKind.CALL && callerAvatar != null -> {
@@ -250,39 +253,64 @@ fun ActivityIcon(
             )
         }
         activity.kind == NotificationActivityKind.NAVIGATION && maneuver != null -> {
-            val maneuverTint = if (useAppColor && resolvedAppColor != null) {
-                val monochrome = remember(maneuver) { isMonochromeBitmap(maneuver) }
-                if (monochrome) ColorFilter.tint(resolvedAppColor) else null
+            val maneuverTintColor = if (useAppColor && resolvedAppColor != null) {
+                animateIslandColor(resolvedAppColor, baseDurationMs = 260, label = "maneuver_tint").value
             } else null
-            Image(
-                bitmap = remember(maneuver) { maneuver.asImageBitmap() },
-                contentDescription = activity.title.ifBlank { activity.appName },
-                modifier = modifier.clip(iconShape),
-                contentScale = ContentScale.Fit,
-                colorFilter = maneuverTint,
-            )
+            AnimatedContent(
+                targetState = maneuver,
+                transitionSpec = { navigationManeuverTransition() },
+                label = "navigation_maneuver_icon",
+                modifier = modifier,
+            ) { currentManeuver ->
+                val maneuverTint = if (maneuverTintColor != null) {
+                    val monochrome = remember(currentManeuver) { isMonochromeBitmap(currentManeuver) }
+                    if (monochrome) ColorFilter.tint(maneuverTintColor) else null
+                } else null
+                Image(
+                    bitmap = remember(currentManeuver) { currentManeuver.asImageBitmap() },
+                    contentDescription = activity.title.ifBlank { activity.appName },
+                    modifier = Modifier.fillMaxSize().clip(iconShape),
+                    contentScale = ContentScale.Fit,
+                    colorFilter = maneuverTint,
+                )
+            }
         }
         usesNotificationIconBitmap(activity) && notificationIcon != null -> {
-            val tint = resolveActivityIconTint(
-                activity = activity,
-                useAppColor = useAppColor,
-                appDominantColor = appDominantColor,
-                primaryColor = primaryColor,
+            val tint by animateIslandColor(
+                targetColor = resolveActivityIconTint(
+                    activity = activity,
+                    useAppColor = useAppColor,
+                    appDominantColor = appDominantColor,
+                    primaryColor = primaryColor,
+                ),
+                baseDurationMs = 260,
+                label = "activity_bitmap_tint",
             )
-            Image(
-                bitmap = remember(notificationIcon) { notificationIcon.asImageBitmap() },
-                contentDescription = activity.appName,
+            AnimatedContent(
+                targetState = notificationIcon,
+                transitionSpec = { islandIconSwapTransition(180) },
+                label = "activity_notification_icon",
                 modifier = modifier,
-                contentScale = ContentScale.Fit,
-                colorFilter = ColorFilter.tint(tint),
-            )
+            ) { currentIcon ->
+                Image(
+                    bitmap = remember(currentIcon) { currentIcon.asImageBitmap() },
+                    contentDescription = activity.appName,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    colorFilter = ColorFilter.tint(tint),
+                )
+            }
         }
         else -> {
-            val tint = resolveActivityIconTint(
-                activity = activity,
-                useAppColor = useAppColor,
-                appDominantColor = appDominantColor,
-                primaryColor = primaryColor,
+            val tint by animateIslandColor(
+                targetColor = resolveActivityIconTint(
+                    activity = activity,
+                    useAppColor = useAppColor,
+                    appDominantColor = appDominantColor,
+                    primaryColor = primaryColor,
+                ),
+                baseDurationMs = 260,
+                label = "activity_vector_tint",
             )
             val description = when (activity.kind) {
                 NotificationActivityKind.BLUETOOTH,
@@ -292,12 +320,20 @@ fun ActivityIcon(
                 -> activity.title
                 else -> activity.appName
             }
-            Icon(
-                imageVector = activityIcon(activity),
-                contentDescription = description,
-                tint = tint,
-                modifier = modifier,
-            )
+            val vector = activityIcon(activity)
+            AnimatedContent(
+                targetState = vector,
+                transitionSpec = { islandIconSwapTransition(180) },
+                label = "activity_vector_icon",
+                modifier = modifier.graphicsLayer { rotationZ = statusRotationState.value },
+            ) { currentVector ->
+                Icon(
+                    imageVector = currentVector,
+                    contentDescription = description,
+                    tint = tint,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
@@ -501,16 +537,21 @@ internal fun CompactNotificationActivityContent(
     val isNavigation = activity.kind == NotificationActivityKind.NAVIGATION
     val statusStyle = compactActivityStatusStyle(status, compactFontSize = isNavigation)
     val formattedStatus = remember(status) { formatCompactStatus(status) }
+    val statusRollDirection = if (activity.chronometerBaseElapsedRealtime != null) {
+        if (activity.chronometerCountsDown) -1 else 1
+    } else null
 
     val summary = @Composable {
-        MarqueeText(
-            text = formattedStatus,
+        RollingAnnotatedMarqueeText(
+            rawText = status,
+            annotatedText = formattedStatus,
             color = Color.White,
             style = statusStyle,
             textAlign = TextAlign.End,
             fadeWidth = 6.dp,
             fillWidth = false,
             minFontSize = 10.5.sp,
+            forcedDirection = statusRollDirection,
         )
     }
 
@@ -566,13 +607,15 @@ internal fun CompactNotificationActivityContent(
                         modifier = Modifier.morphingElement(progressAnchor),
                     )
                 } else if (status.isNotEmpty()) {
-                    MarqueeText(
-                        text = formattedStatus,
+                    RollingAnnotatedMarqueeText(
+                        rawText = status,
+                        annotatedText = formattedStatus,
                         color = Color.White,
                         style = statusStyle.copy(fontSize = if (isPercentage) 12.5.sp else 13.5.sp),
                         fadeWidth = 6.dp,
                         fillWidth = false,
                         minFontSize = 10.sp,
+                        forcedDirection = statusRollDirection,
                         modifier = Modifier.verticalActivityLabel(),
                     )
                 }
@@ -686,6 +729,8 @@ internal fun activityIcon(kind: NotificationActivityKind): ImageVector = when (k
     NotificationActivityKind.NAVIGATION -> LarpIcons.Navigation
     NotificationActivityKind.CALL -> LarpIcons.Call
     NotificationActivityKind.TIMER -> LarpIcons.Timer
+    NotificationActivityKind.SCREEN_RECORDING -> LarpIcons.Videocam
+    NotificationActivityKind.MESSAGE -> LarpIcons.ChatBubble
     NotificationActivityKind.BATTERY_CHARGING -> LarpIcons.BatteryChargingFull
     NotificationActivityKind.BATTERY_LOW -> LarpIcons.BatteryAlert
     NotificationActivityKind.SOUND_MODE -> LarpIcons.VolumeUp
@@ -701,6 +746,15 @@ internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = whe
     NotificationActivityKind.NAVIGATION -> LarpIcons.Navigation
     NotificationActivityKind.CALL -> if (activity.isVideoCall) LarpIcons.Videocam else LarpIcons.Call
     NotificationActivityKind.TIMER -> timerActivityIcon(activity)
+    NotificationActivityKind.SCREEN_RECORDING -> {
+        val combined = "${activity.title} ${activity.text.orEmpty()}".lowercase()
+        if (combined.contains("cast") || combined.contains("mirror") || combined.contains("sharing")) {
+            LarpIcons.Cast
+        } else {
+            LarpIcons.Videocam
+        }
+    }
+    NotificationActivityKind.MESSAGE -> LarpIcons.ChatBubble
     NotificationActivityKind.BATTERY_CHARGING -> LarpIcons.BatteryChargingFull
     NotificationActivityKind.BATTERY_LOW -> LarpIcons.BatteryAlert
     NotificationActivityKind.SOUND_MODE -> when {
@@ -837,12 +891,14 @@ private fun audioOutputActivityIcon(activity: NotificationActivityInfo): ImageVe
 
 internal fun activityIconTint(kind: NotificationActivityKind, fallback: Color): Color = when (kind) {
     NotificationActivityKind.CALL -> Color(0xFF4CAF50)
+    NotificationActivityKind.SCREEN_RECORDING -> Color(0xFFFF453A)
     NotificationActivityKind.BATTERY_CHARGING -> Color(0xFF4CAF50)
     NotificationActivityKind.BATTERY_LOW -> Color(0xFFFF5252)
     NotificationActivityKind.SOUND_MODE -> Color(0xFFFFA000)
     NotificationActivityKind.DND -> Color(0xFF9C7CF8)
     NotificationActivityKind.LIVE_UPDATE,
     NotificationActivityKind.TIMER,
+    NotificationActivityKind.MESSAGE,
     NotificationActivityKind.NAVIGATION,
     NotificationActivityKind.BLUETOOTH,
     NotificationActivityKind.AUDIO_OUTPUT,
@@ -946,6 +1002,11 @@ internal fun compactStatusFallback(activity: NotificationActivityInfo): String {
     return when (activity.kind) {
         NotificationActivityKind.LIVE_UPDATE -> ""
         NotificationActivityKind.CALL -> "Call"
+        NotificationActivityKind.SCREEN_RECORDING -> {
+            val combined = "${activity.title} ${activity.text.orEmpty()}".lowercase()
+            if (combined.contains("cast") || combined.contains("mirror")) "CAST" else "REC"
+        }
+        NotificationActivityKind.MESSAGE -> ""
         NotificationActivityKind.NAVIGATION -> ""
         NotificationActivityKind.TIMER -> "Timer"
         NotificationActivityKind.PROGRESS -> ""

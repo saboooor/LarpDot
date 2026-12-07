@@ -23,13 +23,9 @@ import kotlinx.coroutines.launch
  * Uses TYPE_APPLICATION_OVERLAY in WindowManager.
  */
 class DotOverlayService : Service() {
-    private var overlayController: IslandOverlayViewController? = null
-    private var breadcrumbController: ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController? = null
-    private var quickShadeSwipeController: ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController? = null
+    private val overlayHost = OverlayHostCoordinator()
     private var serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
-
-    private val flashlightBroadcast = FlashlightBroadcastRegistration()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,31 +37,7 @@ class DotOverlayService : Service() {
             return
         }
 
-        ScreenStateTracker.init(this)
-        BreadcrumbTracker.init(this)
-        ForegroundAppTracker.init(this)
-        FullscreenStateTracker.updateOrientation(resources.configuration)
-
-        flashlightBroadcast.register(this)
-
-        val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-
-        val controller = IslandOverlayViewController(this, overlayType)
-        overlayController = controller
-        val breadcrumbs = ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController(
-            context = this,
-            windowType = overlayType,
-            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
-            compactIslandBoundsPxFlow = controller.compactIslandBoundsPxFlow,
-        )
-        breadcrumbController = breadcrumbs
-        val quickShade = ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController(
-            context = this,
-            windowType = overlayType,
-            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
-            islandRightEdgePxFlow = controller.compactIslandRightEdgePxFlow,
-        )
-        quickShadeSwipeController = quickShade
+        overlayHost.attach(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         _isRunning.value = true
 
         serviceScope.launch {
@@ -74,18 +46,13 @@ class DotOverlayService : Service() {
                 .distinctUntilChanged()
                 .collectLatest { (shouldShow, enabled) ->
                     if (shouldShow) {
-                        quickShade.show()
-                        controller.show()
-                        breadcrumbs.show()
+                        overlayHost.show()
                     } else {
-                        breadcrumbs.hide()
-                        quickShade.hide()
-                        controller.hide()
+                        overlayHost.hide()
                         if (!enabled && !OverlayPreferences.isEnabledFlow.value) stopSelf()
                     }
                 }
         }
-
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -104,22 +71,13 @@ class DotOverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        FullscreenStateTracker.updateOrientation(newConfig)
-        overlayController?.onConfigurationChanged(newConfig)
-        breadcrumbController?.onConfigurationChanged(newConfig)
-        quickShadeSwipeController?.onConfigurationChanged(newConfig)
+        overlayHost.onConfigurationChanged(newConfig)
     }
 
     override fun onDestroy() {
         _isRunning.value = false
-        flashlightBroadcast.unregister(this)
         serviceJob.cancel()
-        quickShadeSwipeController?.destroy()
-        quickShadeSwipeController = null
-        breadcrumbController?.destroy()
-        breadcrumbController = null
-        overlayController?.destroy()
-        overlayController = null
+        overlayHost.destroy()
         super.onDestroy()
     }
 

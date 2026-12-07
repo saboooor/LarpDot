@@ -28,11 +28,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.service.AudioCaptureService
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.IslandGesturePracticeButton
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.IslandPreview
 import ca.saboor.larpdot.ui.components.IslandPreviewType
@@ -44,16 +46,59 @@ import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.MusicPreviewElement
-import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.components.appTourTarget
+import ca.saboor.larpdot.ui.overlay.IslandType
+import ca.saboor.larpdot.ui.overlay.expandedMediaCardWidth
 import ca.saboor.larpdot.ui.theme.LarpIcons
+import kotlin.math.roundToInt
 import ca.saboor.larpdot.ui.theme.motionItem
 import ca.saboor.larpdot.visualizer.AudioPreviewExtractor
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.PreviewAudioPlayer
 
 private enum class MusicSettingsSection(val label: String) {
-    PREVIEW("Tap to Edit"), WIDTH("Width"), BEHAVIOUR("Behaviour"),
+    PREVIEW("Tap to Edit"), MISC("Misc"),
+}
+
+internal fun musicPreviewElementTabLabel(element: MusicPreviewElement?): String = when (element) {
+    null -> MusicSettingsSection.PREVIEW.label
+    MusicPreviewElement.MINIMIZED_ALBUM_ART -> "Left Side"
+    MusicPreviewElement.MINIMIZED_BACKGROUND -> "Compact BG"
+    MusicPreviewElement.EXPANDED_ALBUM_ART -> "Album Art"
+    MusicPreviewElement.EXPANDED_BACKGROUND -> "Background"
+    MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> "Right Side"
+    MusicPreviewElement.VISUALIZER -> "Visualizer"
+    MusicPreviewElement.PROGRESS_BAR -> "Progress Bar"
+    MusicPreviewElement.PLAYBACK_CONTROLS -> "Playback"
+    MusicPreviewElement.AUDIO_OUTPUT -> "Playing On"
+    MusicPreviewElement.TRACK_INFO -> "Track Info"
+    MusicPreviewElement.BPM_CHIP -> "BPM Chip"
+    MusicPreviewElement.APP_ACTIONS -> "App Actions"
+    MusicPreviewElement.PLAYBACK_SPEED -> "Speed"
+    MusicPreviewElement.SESSION_SWITCHER -> "Sessions"
+    MusicPreviewElement.UP_NEXT -> "Up Next"
+}
+
+private fun musicPreviewElementTabIcon(element: MusicPreviewElement?) = when (element) {
+    null -> LarpIcons.MusicNote
+    MusicPreviewElement.MINIMIZED_ALBUM_ART -> LarpIcons.PhotoSizeSelectSmall
+    MusicPreviewElement.MINIMIZED_BACKGROUND,
+    MusicPreviewElement.EXPANDED_ALBUM_ART,
+    MusicPreviewElement.EXPANDED_BACKGROUND,
+    -> LarpIcons.Palette
+    MusicPreviewElement.MINIMIZED_RIGHT_SIDE,
+    MusicPreviewElement.VISUALIZER,
+    -> LarpIcons.GraphicEq
+    MusicPreviewElement.PROGRESS_BAR -> LarpIcons.Tune
+    MusicPreviewElement.PLAYBACK_CONTROLS -> LarpIcons.PlayArrow
+    MusicPreviewElement.AUDIO_OUTPUT -> LarpIcons.Speaker
+    MusicPreviewElement.TRACK_INFO -> LarpIcons.MusicNote
+    MusicPreviewElement.BPM_CHIP,
+    MusicPreviewElement.PLAYBACK_SPEED,
+    -> LarpIcons.Speed
+    MusicPreviewElement.APP_ACTIONS -> LarpIcons.Apps
+    MusicPreviewElement.SESSION_SWITCHER -> LarpIcons.Layers
+    MusicPreviewElement.UP_NEXT -> LarpIcons.SkipNext
 }
 
 private val MUSIC_PAUSE_TIMEOUT_OPTIONS = listOf(
@@ -112,29 +157,26 @@ fun MusicScreen(
     // Keep BPM sync isolated so track changes don't recompose the entire screen.
     MusicBpmSyncEffect()
 
-    LaunchedEffect(Unit) {
-        OverlayPreferences.initializeMusicSettings(context)
-    }
-
     val scrollState = rememberLazyListState()
     val tour = LocalAppTour.current
     LaunchedEffect(tour?.step) {
         when (tour?.step) {
             AppTourStep.MUSIC_WIDTH -> {
-                settingsSection = MusicSettingsSection.WIDTH
-                scrollState.requestScrollToItem(0)
+                settingsSection = MusicSettingsSection.MISC
+                scrollState.requestScrollToItem(1)
             }
             AppTourStep.MUSIC_WING_PREVIEW, AppTourStep.MUSIC_TRACK_PREVIEW, AppTourStep.MUSIC_PLAYBACK_PREVIEW -> {
                 settingsSection = MusicSettingsSection.PREVIEW
-                scrollState.requestScrollToItem(1)
+                scrollState.requestScrollToItem(0)
             }
             else -> Unit
         }
     }
+    val activePreviewElement = selectedPreviewElement.takeIf { settingsSection == MusicSettingsSection.PREVIEW }
     ScrollToInspectorEffect(
         scrollState = scrollState,
-        selectedKey = selectedPreviewElement,
-        inspectorItemKey = selectedPreviewElement?.let { "preview_inspector_${it.name}" },
+        selectedKey = activePreviewElement,
+        inspectorItemKey = activePreviewElement?.let { "preview_inspector_${it.name}" },
     )
 
     LazyColumn(
@@ -143,48 +185,11 @@ fun MusicScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "settings_sections") {
-            LarpConnectedButtons(
-                options = MusicSettingsSection.entries.map { section ->
-                    val icon = when (section) {
-                        MusicSettingsSection.PREVIEW -> LarpIcons.MusicNote
-                        MusicSettingsSection.WIDTH -> LarpIcons.Fullscreen
-                        MusicSettingsSection.BEHAVIOUR -> LarpIcons.Tune
-                    }
-                    LarpButtonOption(section.label, checked = settingsSection == section, icon = icon) {
-                        settingsSection = section
-                    }
-                },
-            )
-        }
-        when (settingsSection) {
-            MusicSettingsSection.PREVIEW -> Unit
-            MusicSettingsSection.WIDTH -> item(key = "player_width") {
-                val width by OverlayPreferences.expandedPlayerWidthFlow.collectAsState()
-                Column(Modifier.appTourTarget(AppTourStep.MUSIC_WIDTH)) {
-                    MusicOptionRow(
-                        title = "Expanded island width",
-                        options = OverlayPreferences.ExpandedPlayerWidth.entries,
-                        selected = width,
-                        label = { it.label },
-                        icon = { if (it == OverlayPreferences.ExpandedPlayerWidth.COMPACT) LarpIcons.PhotoSizeSelectSmall else LarpIcons.Fullscreen },
-                        onSelected = {
-                            OverlayPreferences.setExpandedPlayerWidth(context, it)
-                            tour?.activate(AppTourStep.MUSIC_WIDTH)
-                        },
-                    )
-                }
-            }
-            MusicSettingsSection.BEHAVIOUR -> motionItem(key = "overview") {
-                MusicBehaviourCard()
-            }
-        }
-
         item(key = "preview") {
             IslandPreview(
                 cutoutInfo = cutoutInfo,
                 type = IslandPreviewType.MUSIC,
-                selectedMusicElement = selectedPreviewElement,
+                selectedMusicElement = activePreviewElement,
                 onMusicElementClick = { element ->
                     val target = when (element) {
                         MusicPreviewElement.MINIMIZED_ALBUM_ART, MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> AppTourStep.MUSIC_WING_PREVIEW
@@ -193,25 +198,52 @@ fun MusicScreen(
                         else -> null
                     }
                     val followingTour = target != null && tour?.step == target
-                    selectedPreviewElement = if (selectedPreviewElement == element && !followingTour) null else element
+                    if (settingsSection != MusicSettingsSection.PREVIEW) {
+                        selectedPreviewElement = element
+                        settingsSection = MusicSettingsSection.PREVIEW
+                    } else {
+                        selectedPreviewElement = if (selectedPreviewElement == element && !followingTour) null else element
+                    }
                     if (followingTour) tour.activate(target)
+                },
+            )
+            IslandGesturePracticeButton(IslandType.MEDIA)
+        }
+
+        item(key = "settings_sections") {
+            LarpConnectedButtons(
+                options = MusicSettingsSection.entries.map { section ->
+                    val (label, icon) = when (section) {
+                        MusicSettingsSection.PREVIEW -> musicPreviewElementTabLabel(selectedPreviewElement) to musicPreviewElementTabIcon(selectedPreviewElement)
+                        MusicSettingsSection.MISC -> section.label to LarpIcons.Tune
+                    }
+                    LarpButtonOption(label, checked = settingsSection == section, icon = icon) {
+                        settingsSection = section
+                    }
                 },
             )
         }
 
-        selectedPreviewElement?.let { activeElement ->
-            motionItem(key = "preview_inspector_${activeElement.name}") {
-                MusicPreviewInspectorCard(
-                    element = activeElement,
-                    onDismiss = {
-                        selectedPreviewElement = null
-                        val step = tour?.step
-                        if (step?.isMusicInspector == true) tour.activate(step)
-                    },
-                    mediaProjectionManager = mediaProjectionManager,
-                    screenCaptureLauncher = screenCaptureLauncher,
-                    onRequestAudioPreviewWarning = { showHqWarningDialog = true },
-                )
+        when (settingsSection) {
+            MusicSettingsSection.PREVIEW -> {
+                selectedPreviewElement?.let { activeElement ->
+                    motionItem(key = "preview_inspector_${activeElement.name}") {
+                        MusicPreviewInspectorCard(
+                            element = activeElement,
+                            onDismiss = {
+                                selectedPreviewElement = null
+                                val step = tour?.step
+                                if (step?.isMusicInspector == true) tour.activate(step)
+                            },
+                            mediaProjectionManager = mediaProjectionManager,
+                            screenCaptureLauncher = screenCaptureLauncher,
+                            onRequestAudioPreviewWarning = { showHqWarningDialog = true },
+                        )
+                    }
+                }
+            }
+            MusicSettingsSection.MISC -> item(key = "music_misc") {
+                MusicMiscCard(onWidthChanged = { tour?.activate(AppTourStep.MUSIC_WIDTH) })
             }
         }
     }
@@ -280,139 +312,155 @@ private fun MusicBpmSyncEffect() {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MusicBehaviourCard() {
+internal fun MusicBehaviourSettings() {
     val context = LocalContext.current
-    val showInIsland by OverlayPreferences.showMusicIslandFlow.collectAsState()
     val songChangeAlertMode by OverlayPreferences.songChangeAlertModeFlow.collectAsState()
-    val pulseEntireIslandEnabled by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
     val musicPauseTimeoutSeconds by OverlayPreferences.musicPauseTimeoutSecondsFlow.collectAsState()
     val musicQuickSeekSeconds by OverlayPreferences.musicQuickSeekSecondsFlow.collectAsState()
     val musicSecondaryBubbleSwipeControl by OverlayPreferences.musicSecondaryBubbleSwipeControlFlow.collectAsState()
     val musicAlwaysShowSecondaryInfo by OverlayPreferences.musicAlwaysShowSecondaryInfoFlow.collectAsState()
     val musicCollapseRightWing by OverlayPreferences.musicCollapseRightWingFlow.collectAsState()
-    val pulseAmount by OverlayPreferences.pulseAmountFlow.collectAsState()
 
-    SectionHeader(title = "Behaviour")
-    LarpCard {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        AutoAlertModeSelectorRow(
+            title = "On Song Change",
+            mode = songChangeAlertMode,
+            onModeChange = { OverlayPreferences.setSongChangeAlertMode(context, it) },
+            useMediumTitle = true,
+        )
+
+        LarpDivider()
+
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LarpSwitchRow(
-                title = "Show in Island",
-                icon = LarpIcons.MusicNote,
-                checked = showInIsland,
-                onCheckedChange = { OverlayPreferences.setShowMusicIslandEnabled(context, it) },
+            Text(
+                text = "Pause Timeout",
+                style = MaterialTheme.typography.titleMedium,
             )
-
-            LarpDivider()
-
-            AutoAlertModeSelectorRow(
-                title = "On Song Change",
-                mode = songChangeAlertMode,
-                onModeChange = { OverlayPreferences.setSongChangeAlertMode(context, it) },
-                useMediumTitle = true,
-            )
-
-            LarpDivider()
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Pause Timeout",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                LarpConnectedButtons(
-                    options = MUSIC_PAUSE_TIMEOUT_OPTIONS.map { (seconds, label) ->
-                        LarpButtonOption(
-                            checked = musicPauseTimeoutSeconds == seconds,
-                            label = label,
-                            onCheckedChange = {
-                                OverlayPreferences.setMusicPauseTimeoutSeconds(context, seconds)
-                            },
-                        )
-                    },
-                )
-            }
-
-            LarpDivider()
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Quick Seek Step",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = "Hold Previous or Next to seek",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                LarpConnectedButtons(
-                    options = MUSIC_QUICK_SEEK_OPTIONS.map { (seconds, label) ->
-                        LarpButtonOption(
-                            checked = musicQuickSeekSeconds == seconds,
-                            label = label,
-                            onCheckedChange = {
-                                OverlayPreferences.setMusicQuickSeekSeconds(context, seconds)
-                            },
-                        )
-                    },
-                )
-            }
-
-            LarpDivider()
-
-            LarpSwitchRow(
-                title = "Pulse Island",
-                subtitle = "Pulse the minimized music island on the beat",
-                icon = LarpIcons.Vibration,
-                checked = pulseEntireIslandEnabled,
-                onCheckedChange = {
-                    OverlayPreferences.setPulseEntireIslandEnabled(context, it)
+            LarpConnectedButtons(
+                options = MUSIC_PAUSE_TIMEOUT_OPTIONS.map { (seconds, label) ->
+                    LarpButtonOption(
+                        checked = musicPauseTimeoutSeconds == seconds,
+                        label = label,
+                        onCheckedChange = {
+                            OverlayPreferences.setMusicPauseTimeoutSeconds(context, seconds)
+                        },
+                    )
                 },
-            )
-
-            LarpSliderRow(
-                title = "Pulse Amount",
-                valueLabel = "%.2fx".format(pulseAmount),
-                value = pulseAmount,
-                valueRange = 0.25f..3.0f,
-                steps = 10,
-                onValueChange = { OverlayPreferences.setPulseAmount(context, it) },
-            )
-
-            LarpDivider()
-
-            LarpSwitchRow(
-                title = "Secondary Bubble Track Swipe",
-                subtitle = "Swipe left or right on the Music secondary bubble to skip tracks instead of toggling right-side info",
-                icon = LarpIcons.SkipNext,
-                checked = musicSecondaryBubbleSwipeControl,
-                onCheckedChange = {
-                    OverlayPreferences.setMusicSecondaryBubbleSwipeControlEnabled(context, it)
-                },
-            )
-
-            LarpDivider()
-
-            SecondaryBubbleBehaviorSwitches(
-                alwaysShowSecondaryInfo = musicAlwaysShowSecondaryInfo,
-                collapseRightWing = musicCollapseRightWing,
-                secondaryInfoSubtitle = "Keep right-side info visible when Music is in a secondary dot",
-                onAlwaysShowSecondaryInfoChange = {
-                    OverlayPreferences.setMusicAlwaysShowSecondaryInfoEnabled(context, it)
-                },
-                onCollapseRightWingChange = {
-                    OverlayPreferences.setMusicCollapseRightWingEnabled(context, it)
-                },
-                showDividerBetween = true,
-                titleCase = true,
             )
         }
+
+        LarpDivider()
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Quick Seek Step",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = "Hold Previous or Next to seek",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LarpConnectedButtons(
+                options = MUSIC_QUICK_SEEK_OPTIONS.map { (seconds, label) ->
+                    LarpButtonOption(
+                        checked = musicQuickSeekSeconds == seconds,
+                        label = label,
+                        onCheckedChange = {
+                            OverlayPreferences.setMusicQuickSeekSeconds(context, seconds)
+                        },
+                    )
+                },
+            )
+        }
+
+        LarpDivider()
+
+        LarpSwitchRow(
+            title = "Secondary Bubble Track Swipe",
+            subtitle = "Swipe left or right on the Music secondary bubble to skip tracks instead of toggling right-side info",
+            icon = LarpIcons.SkipNext,
+            checked = musicSecondaryBubbleSwipeControl,
+            onCheckedChange = {
+                OverlayPreferences.setMusicSecondaryBubbleSwipeControlEnabled(context, it)
+            },
+        )
+
+        LarpDivider()
+
+        SecondaryBubbleBehaviorSwitches(
+            alwaysShowSecondaryInfo = musicAlwaysShowSecondaryInfo,
+            collapseRightWing = musicCollapseRightWing,
+            secondaryInfoSubtitle = "Keep right-side info visible when Music is in a secondary dot",
+            onAlwaysShowSecondaryInfoChange = {
+                OverlayPreferences.setMusicAlwaysShowSecondaryInfoEnabled(context, it)
+            },
+            onCollapseRightWingChange = {
+                OverlayPreferences.setMusicCollapseRightWingEnabled(context, it)
+            },
+            showDividerBetween = true,
+            titleCase = true,
+        )
+    }
+}
+
+
+@Composable
+private fun MusicMiscCard(onWidthChanged: () -> Unit) {
+    val context = LocalContext.current
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val widthFraction by OverlayPreferences.expandedPlayerWidthFractionFlow.collectAsState()
+    val minimizedBpmPulseEnabled by OverlayPreferences.minimizedBpmPulseEnabledFlow.collectAsState()
+    val expandedBpmPulseEnabled by OverlayPreferences.expandedBpmPulseEnabledFlow.collectAsState()
+    val pulseEnabled by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
+    val pulseAmount by OverlayPreferences.pulseAmountFlow.collectAsState()
+    val width = expandedMediaCardWidth(widthFraction, screenWidth, 16.dp)
+
+    LarpCard {
+        LarpSliderRow(
+            title = "Expanded island width",
+            valueLabel = "${width.value.roundToInt()} dp",
+            value = widthFraction,
+            valueRange = 0f..1f,
+            modifier = Modifier.appTourTarget(AppTourStep.MUSIC_WIDTH),
+            onValueChange = { OverlayPreferences.setExpandedPlayerWidthFraction(context, it) },
+            onValueChangeFinished = onWidthChanged,
+        )
+        LarpDivider()
+        LarpSwitchRow(
+            title = "Minimized Pulse with BPM",
+            subtitle = "Pulse the minimized glow on the beat when glow is enabled",
+            checked = minimizedBpmPulseEnabled,
+            onCheckedChange = { OverlayPreferences.setMinimizedBpmPulseEnabled(context, it) },
+        )
+        LarpDivider()
+        LarpSwitchRow(
+            title = "Expanded Pulse with BPM",
+            subtitle = "Pulse the play/pause button and any enabled glow on the beat",
+            checked = expandedBpmPulseEnabled,
+            onCheckedChange = { OverlayPreferences.setExpandedBpmPulseEnabled(context, it) },
+        )
+        LarpDivider()
+        LarpSwitchRow(
+            title = "Pulse Island",
+            subtitle = "Pulse the minimized music island on the beat",
+            icon = LarpIcons.Vibration,
+            checked = pulseEnabled,
+            onCheckedChange = { OverlayPreferences.setPulseEntireIslandEnabled(context, it) },
+        )
+        LarpSliderRow(
+            title = "Pulse Amount",
+            valueLabel = "%.2fx".format(pulseAmount),
+            value = pulseAmount,
+            valueRange = 0.25f..3.0f,
+            steps = 10,
+            onValueChange = { OverlayPreferences.setPulseAmount(context, it) },
+        )
     }
 }

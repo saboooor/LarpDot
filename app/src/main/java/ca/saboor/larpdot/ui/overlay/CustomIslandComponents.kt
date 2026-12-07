@@ -383,7 +383,7 @@ internal fun rememberCustomExpandedWidths(
         !wing.hasContent -> 0.dp
         wing.text == null -> 48.dp
         else -> (measure(
-            AnnotatedString(resolveCustomWingText(wing, values, preview)),
+            AnnotatedString(resolveCustomWingText(wing, values)),
             customWingTextStyle(wing, wingStyle, compact = false),
         ) + 4.dp).coerceIn(24.dp, 140.dp)
     }
@@ -478,12 +478,30 @@ internal fun CustomExpandedComponents(
                                 MaterialTheme.colorScheme.primary,
                                 dominantColor,
                             )
-                            Text(
-                                text,
-                                style = expandedComponentTextStyle(MaterialTheme.typography.bodyMedium, style),
-                                color = textColor,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
+                            val rollDuration = ca.saboor.larpdot.ui.components.rollingDurationMs(230, speedMultiplier.durationMultiplier)
+                            val resolvedTextStyle = expandedComponentTextStyle(MaterialTheme.typography.bodyMedium, style)
+                            androidx.compose.animation.AnimatedContent(
+                                targetState = text,
+                                contentKey = { it.text },
+                                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                transitionSpec = {
+                                    ca.saboor.larpdot.ui.components.rollingVerticalTransition(
+                                        direction = 1,
+                                        durationMs = rollDuration,
+                                        travelFraction = 0.42f,
+                                        withSubtleScale = true,
+                                    )
+                                },
+                                label = "custom_component_text",
+                            ) { animatedText ->
+                                Text(
+                                    animatedText,
+                                    style = resolvedTextStyle,
+                                    color = textColor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                         CustomComponentKind.WIDGET -> component.widgetId?.let { id ->
                             val widgetModifier = Modifier.fillMaxWidth().height(component.height.dp)
@@ -539,6 +557,7 @@ internal fun CustomExpandedComponents(
                         CustomComponentKind.BUTTONS -> {
                             val style = component.buttonStyle
                             val accent = if (media.albumArt != null) media.dominantColor else MaterialTheme.colorScheme.primary
+                            val controlActions = LocalIslandControlFeedback.current
                             if (source == CustomIslandCondition.MUSIC) {
                                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                                     val spacing = customButtonSpacing(style)
@@ -557,7 +576,9 @@ internal fun CustomExpandedComponents(
                                         defaultSpacing = 6.dp,
                                         bpmPulseScale = { 1f },
                                         onPrevious = MediaPlaybackState::skipPrevious,
-                                        onPlayPause = MediaPlaybackState::togglePlayPause,
+                                        onPlayPause = {
+                                            controlActions?.togglePlayback() ?: MediaPlaybackState.togglePlayPause()
+                                        },
                                         onNext = MediaPlaybackState::skipNext,
                                         enabled = interactive,
                                     )
@@ -592,7 +613,7 @@ internal fun CustomExpandedComponents(
                                                     onClick = {
                                                         if (island.sendCurrentQuickReply(context, sources.notificationKey, replyText)) {
                                                             sentReply = replyText
-                                                        }
+                                                        } else controlActions?.replyFailed()
                                                     },
                                                 ) {
                                                     Text(
@@ -618,7 +639,11 @@ internal fun CustomExpandedComponents(
                                                         shape = actionVisuals.shapeFor(index, actions.size),
                                                         color = actionVisuals.containerColor,
                                                         onClick = {
-                                                            island.performCurrentNotificationAction(sources.notificationKey, action)
+                                                            island.performCurrentNotificationAction(
+                                                                key = sources.notificationKey,
+                                                                action = action,
+                                                                onUnavailable = controlActions?.let { it::notificationActionUnavailable },
+                                                            )
                                                         },
                                                     ) {
                                                         Text(

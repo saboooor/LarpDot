@@ -3,7 +3,6 @@ package ca.saboor.larpdot.service
 import android.app.AutomaticZenRule
 import android.app.Notification
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
@@ -13,9 +12,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.lsposed.hiddenapibypass.HiddenApiBypass
-import rikka.shizuku.Shizuku
-import rikka.shizuku.ShizukuBinderWrapper
-import rikka.shizuku.SystemServiceHelper
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.text.SimpleDateFormat
@@ -90,17 +86,13 @@ internal object DndModeResolver {
         resolveFromActiveNotifications(NotificationAccessService.activeNotificationsSnapshot())
     }
 
-    private fun isShizukuReady(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-        runCatching {
-            Shizuku.pingBinder() &&
-                !Shizuku.isPreV11() &&
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
+    private fun isShizukuReady(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ShizukuCompat.isBinderReadyAndPermitted()
 
     private fun resolveViaZenModeConfigApi(): ActiveDndMode? {
-        val binder = SystemServiceHelper.getSystemService(Context.NOTIFICATION_SERVICE) ?: return null
+        val wrapped = ShizukuCompat.wrapSystemService(Context.NOTIFICATION_SERVICE) ?: return null
         val service = runCatching {
-            notificationStubAsInterface?.invoke(null, ShizukuBinderWrapper(binder))
+            notificationStubAsInterface?.invoke(null, wrapped)
         }.getOrNull() ?: return null
         val config = runCatching { getZenModeConfigMethod?.invoke(service) }.getOrNull() ?: return null
         val rulesMap = readField(config, "automaticRules") as? Map<*, *> ?: return null
@@ -151,8 +143,7 @@ internal object DndModeResolver {
     }
 
     private fun resolveViaZenDump(): ActiveDndMode? {
-        val binder = SystemServiceHelper.getSystemService(Context.NOTIFICATION_SERVICE) ?: return null
-        val wrapped = ShizukuBinderWrapper(binder)
+        val wrapped = ShizukuCompat.wrapSystemService(Context.NOTIFICATION_SERVICE) ?: return null
         val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: return null
         val readPfd = pipe[0]
         val writePfd = pipe[1]

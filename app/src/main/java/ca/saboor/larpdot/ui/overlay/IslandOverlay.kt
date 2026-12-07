@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -146,6 +147,7 @@ internal fun CompactIslandOverlay(
     shortTermActivities: List<NotificationActivityInfo> = emptyList(),
     customIslands: List<CustomIsland> = emptyList(),
     hasSwipeDownCustomIsland: Boolean = false,
+    onOpenSwipeDownCustomIsland: () -> Unit = {},
     isExpanded: Boolean = false,
     isExiting: Boolean = false,
     hideCompactPill: Boolean = false,
@@ -185,7 +187,9 @@ internal fun CompactIslandOverlay(
     }
     val visibleNotificationActivity = notificationActivity
     val visibleShortTermActivities = shortTermActivities
-    val visibleCustomIslands = customIslands
+    val visibleCustomIslands = customIslands.map { island ->
+        key(island.id) { rememberVisibleCustomWings(island) ?: island }
+    }
     val customNotifications by ca.saboor.larpdot.service.CustomIslandNotifications.active.collectAsState()
     val deviceLocked by ca.saboor.larpdot.service.ScreenStateTracker.isDeviceLocked.collectAsState()
     val lockScreenPolicy by ca.saboor.larpdot.service.ScreenStateTracker.lockScreenNotificationPolicy.collectAsState()
@@ -915,31 +919,66 @@ internal fun CompactIslandOverlay(
             hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
             onDismiss(type, slot)
         }
-        return if (secondary) {
-            base.copy(onUp = dismissAction)
-        } else {
-            base.copy(
-                onDown = if (hasSwipeDownCustomIsland) null else {
-                    { ca.saboor.larpdot.service.DotAccessibilityService.openNotificationShade(context) }
+        val shadeAction: (() -> Unit)? = if (!secondary && !hasSwipeDownCustomIsland) {
+            { ca.saboor.larpdot.service.DotAccessibilityService.openNotificationShade(context) }
+        } else null
+        val swipe = base.onSwipe
+        val horizontalActions = when {
+            swipe == null -> emptyList()
+            type == IslandType.MEDIA && (!secondary || musicSecondaryBubbleSwipeControl) -> listOf(
+                CustomAccessibilityAction("Next track") { swipe(true); true },
+                CustomAccessibilityAction("Previous track") { swipe(false); true },
+            )
+            else -> listOf(
+                CustomAccessibilityAction(if (isMiniPill) "Hide details" else "Show details") {
+                    swipe(true)
+                    true
                 },
-                onUp = dismissAction,
             )
         }
+        return base.copy(
+            onDown = shadeAction,
+            onUp = dismissAction,
+            accessibilityActions = base.accessibilityActions + horizontalActions + buildList {
+                add(CustomAccessibilityAction("Dismiss island") { dismissAction(); true })
+                if (shadeAction != null) {
+                    add(CustomAccessibilityAction("Open notifications") { shadeAction(); true })
+                } else if (!secondary && hasSwipeDownCustomIsland) {
+                    add(CustomAccessibilityAction("Open swipe-down island") {
+                        onOpenSwipeDownCustomIsland()
+                        true
+                    })
+                }
+            },
+        )
     }
 
     val mainPillIdentity: Any = primarySlot ?: activeDisplayType
+    val primaryDragActions = dragActions(activeDisplayType, secondary = false, slot = primarySlot)
+    val primaryModel = islandModel(activeDisplayType)
+    if (isPillActive && !isExpanded) {
+        val name = islandAccessibilityName(activeDisplayType, displayCustomIsland?.name)
+        RegisterIslandAccessibility(
+            owner = PrimaryIslandAccessibilityOwner,
+            description = name,
+            actions = listOf(
+                CustomAccessibilityAction("Expand $name") { requestExpand(activeDisplayType); true },
+                CustomAccessibilityAction("Activate $name") { primaryModel.onActivate(); true },
+            ) + primaryDragActions.accessibilityActions,
+        )
+    }
     val mainPillModifier = if (isExpanded || !isPillActive) Modifier else Modifier
         .then(primaryPress.modifier)
         .islandDragGestures(
             mainPillIdentity, true, dragOffsetAnim, maxDragOffsetPx,
-            density.density, dragActions(activeDisplayType, secondary = false, slot = primarySlot),
+            density.density, primaryDragActions,
         )
         .islandTapGestures(
             identity = mainPillIdentity,
             enabled = true,
             tapToExpand = tapToExpand && activeDisplayType != IslandType.CUSTOM,
             holdDurationMs = holdToExpandDurationMs,
-            model = islandModel(activeDisplayType),
+            model = primaryModel,
             onExpand = { requestExpand(activeDisplayType) },
             onFeedback = { hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress) },
         )
@@ -1269,6 +1308,25 @@ internal fun CompactIslandOverlay(
             ),
         ) > secondaryDotSize.value + 0.5f
 
+        val bubbleDragActions = dragActions(
+            type = type.type, secondary = true, slot = type,
+            isMiniPill = isMiniPill, canShowMiniPill = canShowMiniPill,
+        )
+        val bubbleModel = islandModel(type.type, slot = type, activity = slotActivity, customIsland = slotCustom)
+        if (isActive && !isExpanded) {
+            val name = islandAccessibilityName(type.type, slotCustom?.name)
+            RegisterIslandAccessibility(
+                owner = type,
+                description = name,
+                actions = buildList {
+                    add(CustomAccessibilityAction("Expand $name") { requestExpand(type.type, type); true })
+                    add(CustomAccessibilityAction("Activate $name") { bubbleModel.onActivate(); true })
+                    bubbleDragActions.accessibilityActions.forEach { action ->
+                        add(CustomAccessibilityAction("${action.label} ($name)", action.action))
+                    }
+                },
+            )
+        }
         val gestures = if (isExpanded || !isActive) Modifier else Modifier
                 .then(secondaryPress.modifier)
                 .islandDragGestures(
@@ -1277,25 +1335,14 @@ internal fun CompactIslandOverlay(
                     stretchAnim,
                     maxDotDragPx,
                     density.density,
-                    dragActions(
-                        type = type.type,
-                        secondary = true,
-                        slot = type,
-                        isMiniPill = isMiniPill,
-                        canShowMiniPill = canShowMiniPill,
-                    ),
+                    bubbleDragActions,
                 )
                 .islandTapGestures(
                     identity = type,
                     enabled = true,
                     tapToExpand = tapToExpand && type.type != IslandType.CUSTOM,
                     holdDurationMs = holdToExpandDurationMs,
-                    model = islandModel(
-                        type = type.type,
-                        slot = type,
-                        activity = slotActivity,
-                        customIsland = slotCustom,
-                    ),
+                    model = bubbleModel,
                     onExpand = { requestExpand(type.type, type) },
                     onFeedback = { hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress) },
                     onPress = { if (type.type == IslandType.MEDIA) MediaPlaybackState.dismissSongAnnouncement() },

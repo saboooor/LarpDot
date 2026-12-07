@@ -47,7 +47,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -95,7 +94,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.media.ArtworkColors
-import ca.saboor.larpdot.media.DominantColorExtractor
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaSessionAction
 import ca.saboor.larpdot.media.MediaTrackInfo
@@ -106,15 +104,14 @@ import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.AudioOutputButton
 import ca.saboor.larpdot.ui.components.AudioOutputChip
-import ca.saboor.larpdot.ui.components.MarqueeText
+import ca.saboor.larpdot.ui.components.RollingCounterText
+import ca.saboor.larpdot.ui.components.RollingMarqueeText
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.visualizer.BpmChip
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -168,7 +165,6 @@ internal fun ExpandedIslandContent(
     onBpmChipClick: (() -> Unit)? = null,
     onAppActionsClick: (() -> Unit)? = null,
     onPlaybackSpeedClick: (() -> Unit)? = null,
-    onUpNextClick: (() -> Unit)? = null,
     highlightAlbumArt: Boolean = false,
     highlightVisualizer: Boolean = false,
     highlightProgressBar: Boolean = false,
@@ -178,7 +174,6 @@ internal fun ExpandedIslandContent(
     highlightBpmChip: Boolean = false,
     highlightAppActions: Boolean = false,
     highlightPlaybackSpeed: Boolean = false,
-    highlightUpNext: Boolean = false,
     showHiddenElements: Boolean = false,
     drawBackground: Boolean = true,
     drawCameraCover: Boolean = true,
@@ -194,8 +189,11 @@ internal fun ExpandedIslandContent(
     )
     val density = LocalDensity.current
     val hapticFeedback = LocalHapticFeedback.current
-    val musicColors = musicArtworkColors(mediaInfo)
-    val accentColor = musicColors.primary
+    val rawMusicColors = musicArtworkColors(mediaInfo)
+    val animatedPrimaryColor by animateIslandColor(rawMusicColors.primary, label = "music_primary_color")
+    val animatedSecondaryColor by animateIslandColor(rawMusicColors.secondary, label = "music_secondary_color")
+    val musicColors = ArtworkColors(animatedPrimaryColor, animatedSecondaryColor)
+    val accentColor = animatedPrimaryColor
 
     val currentBpm by BpmDetector.currentBpm.collectAsState()
     val audioOutputStyle by OverlayPreferences.audioOutputStyleFlow.collectAsState()
@@ -414,7 +412,6 @@ internal fun ExpandedIslandContent(
             onBpmChipClick = onBpmChipClick,
             onAppActionsClick = onAppActionsClick,
             onPlaybackSpeedClick = onPlaybackSpeedClick,
-            onUpNextClick = onUpNextClick,
             highlightAlbumArt = highlightAlbumArt,
             highlightTrackInfo = highlightTrackInfo,
             highlightAudioOutput = highlightAudioOutput,
@@ -424,7 +421,6 @@ internal fun ExpandedIslandContent(
             highlightBpmChip = highlightBpmChip,
             highlightAppActions = highlightAppActions,
             highlightPlaybackSpeed = highlightPlaybackSpeed,
-            highlightUpNext = highlightUpNext,
             showHiddenElements = showHiddenElements,
         )
 
@@ -488,7 +484,6 @@ private class ExpandedLayoutParams(
     val onBpmChipClick: (() -> Unit)?,
     val onAppActionsClick: (() -> Unit)?,
     val onPlaybackSpeedClick: (() -> Unit)?,
-    val onUpNextClick: (() -> Unit)?,
     val highlightAlbumArt: Boolean,
     val highlightTrackInfo: Boolean,
     val highlightAudioOutput: Boolean,
@@ -498,7 +493,6 @@ private class ExpandedLayoutParams(
     val highlightBpmChip: Boolean,
     val highlightAppActions: Boolean,
     val highlightPlaybackSpeed: Boolean,
-    val highlightUpNext: Boolean,
     val showHiddenElements: Boolean,
 ) {
     val isArtworkHidden get() = !showAlbumArt
@@ -538,15 +532,6 @@ private class ExpandedLayoutParams(
     val showsNext get() = (elementVisibility.mainControls && elementVisibility.skipNext) || showHiddenElements
     val isPlaybackSpeedHidden get() = !elementVisibility.playbackSpeed
     val showsPlaybackSpeed get() = if (showHiddenElements) true else (mediaInfo.canSetPlaybackSpeed && elementVisibility.playbackSpeed)
-    val displayUpNext: ca.saboor.larpdot.media.UpNextTrackInfo?
-        get() = mediaInfo.upNext ?: if (showHiddenElements) {
-            ca.saboor.larpdot.media.UpNextTrackInfo(
-                title = "Up Next Track",
-                artist = "Next Artist",
-            )
-        } else null
-    val isUpNextHidden get() = !elementVisibility.upNext
-    val showsUpNext get() = (elementVisibility.upNext || showHiddenElements) && displayUpNext != null
     val isAppActionsHidden get() = !elementVisibility.appActions
     private val realSessionActions get() = mediaInfo.sessionActions.filter { it.iconResourceId != 0 && it.iconPackageName != null }
     val sessionActions get() = if (elementVisibility.appActions || showHiddenElements) realSessionActions else emptyList()
@@ -560,313 +545,6 @@ private class ScrubCallbacks(
     val onDragCancel: () -> Unit,
 )
 
-@Composable
-internal fun ExpandedImageBackground(
-    bitmap: Bitmap?,
-    style: OverlayPreferences.ExpandedBackgroundStyle,
-    isVertical: Boolean = false,
-    backgroundOpacity: Float = 1f,
-    tint: Color? = null,
-    modifier: Modifier = Modifier,
-) {
-    val supportedStyle = supportedExpandedArtworkStyle(style)
-    if (bitmap == null || supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.NONE) return
-    val density = LocalDensity.current
-    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-    val colorFilter = remember(tint) { tint?.let(androidx.compose.ui.graphics.ColorFilter::tint) }
-
-    Box(modifier.graphicsLayer { alpha = backgroundOpacity }) {
-        when (supportedStyle) {
-            OverlayPreferences.ExpandedBackgroundStyle.NONE -> Unit
-            OverlayPreferences.ExpandedBackgroundStyle.FULL_BACKGROUND,
-            OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND -> {
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationY = 22.dp.toPx()
-                            scaleX = 1.15f
-                            scaleY = 1.15f
-                        }
-                        .then(
-                            if (supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND) {
-                                Modifier.blur(24.dp)
-                            } else Modifier
-                        ),
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.Center,
-                    colorFilter = colorFilter,
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.00f to Color.Black.copy(alpha = 0.45f),
-                                    0.40f to Color.Black.copy(alpha = 0.58f),
-                                    1.00f to Color.Black.copy(alpha = 0.75f),
-                                )
-                            )
-                        )
-                )
-            }
-            OverlayPreferences.ExpandedBackgroundStyle.BASIC_FADED,
-            OverlayPreferences.ExpandedBackgroundStyle.BLENDED -> {
-                val isBlended = supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.BLENDED
-                val side = minOf(imageBitmap.width, imageBitmap.height)
-                val cropX = (imageBitmap.width - side) / 2
-                val cropY = (imageBitmap.height - side) / 2
-                val eighth = (side / 8).coerceAtLeast(1)
-
-                if (isVertical) {
-                    val alphaStops = if (isBlended) {
-                        ExpandedVerticalBlendedAlphaStops
-                    } else {
-                        ExpandedVerticalFadedAlphaStops
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .drawWithCache {
-                                val verticalFade = Brush.verticalGradient(colorStops = alphaStops)
-                                onDrawWithContent {
-                                    drawContent()
-                                    if (isBlended) drawRect(Color.Black.copy(alpha = 0.35f))
-                                    drawRect(
-                                        brush = verticalFade,
-                                        blendMode = BlendMode.DstIn,
-                                    )
-                                }
-                            },
-                    ) {
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (isBlended) {
-                                        Modifier.progressiveBlur(
-                                            direction = 2,
-                                            maxBlurDp = 40.dp,
-                                            startFraction = 0.20f,
-                                        )
-                                    } else Modifier
-                                ),
-                        ) {
-                            drawVerticalAlbumWithReflection(imageBitmap, cropX, cropY, side, eighth, colorFilter)
-                        }
-                    }
-                } else {
-                    val realArtHeight = 190.dp
-                    val topReflectionHeight = 30.dp
-                    val totalArtWidth = if (isBlended) realArtHeight * 1.5f else realArtHeight
-                    val topSeamPx = with(density) { topReflectionHeight.toPx() }
-                    val realArtPx = with(density) { realArtHeight.toPx() }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(totalArtWidth)
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .drawWithCache {
-                                val fadeBrush = if (isBlended) {
-                                    Brush.horizontalGradient(ExpandedHorizontalBlendedColors)
-                                } else {
-                                    Brush.horizontalGradient(colorStops = ExpandedHorizontalFadedStops)
-                                }
-                                onDrawWithContent {
-                                    drawContent()
-                                    if (isBlended) drawRect(Color.Black.copy(alpha = 0.35f))
-                                    drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
-                                }
-                            },
-                    ) {
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .progressiveBlur(
-                                    direction = 3,
-                                    maxBlurDp = 48.dp,
-                                    topSeamPx = topSeamPx,
-                                    rightSeamPx = if (isBlended) realArtPx else 99999f,
-                                ),
-                        ) {
-                            drawHorizontalAlbumWithReflections(
-                                bitmap = imageBitmap,
-                                cropX = cropX,
-                                cropY = cropY,
-                                side = side,
-                                eighth = eighth,
-                                realArtW = if (isBlended) realArtPx else size.width,
-                                realArtH = realArtPx,
-                                topRefH = topSeamPx,
-                                includeRightAndCorner = isBlended,
-                                colorFilter = colorFilter,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun DrawScope.drawVerticalAlbumWithReflection(
-    bitmap: ImageBitmap,
-    cropX: Int,
-    cropY: Int,
-    side: Int,
-    eighth: Int,
-    colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
-) {
-    val artW = size.width
-    val topSpace = size.height - artW
-    if (topSpace <= 0f) {
-        val visibleFraction = (size.height / artW).coerceIn(0f, 1f)
-        val visibleSrcHeight = (side * visibleFraction).roundToInt()
-        val srcY = cropY + (side - visibleSrcHeight)
-        drawImage(
-            image = bitmap,
-            srcOffset = IntOffset(cropX, srcY),
-            srcSize = IntSize(side, visibleSrcHeight),
-            dstOffset = IntOffset.Zero,
-            dstSize = IntSize(artW.roundToInt(), size.height.roundToInt()),
-            colorFilter = colorFilter,
-        )
-    } else {
-        drawImage(
-            image = bitmap,
-            srcOffset = IntOffset(cropX, cropY),
-            srcSize = IntSize(side, side),
-            dstOffset = IntOffset(0, topSpace.roundToInt()),
-            dstSize = IntSize(artW.roundToInt(), artW.roundToInt()),
-            colorFilter = colorFilter,
-        )
-        scale(scaleX = 1f, scaleY = -1f, pivot = Offset(artW / 2f, topSpace / 2f)) {
-            drawImage(
-                image = bitmap,
-                srcOffset = IntOffset(cropX, cropY),
-                srcSize = IntSize(side, eighth),
-                dstOffset = IntOffset.Zero,
-                dstSize = IntSize(artW.roundToInt(), topSpace.roundToInt()),
-                colorFilter = colorFilter,
-            )
-        }
-    }
-}
-
-private fun DrawScope.drawHorizontalAlbumWithReflections(
-    bitmap: ImageBitmap,
-    cropX: Int,
-    cropY: Int,
-    side: Int,
-    eighth: Int,
-    realArtW: Float,
-    realArtH: Float,
-    topRefH: Float,
-    includeRightAndCorner: Boolean,
-    colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
-) {
-    // 1. Primary 1:1 album art below top reflection
-    drawImage(
-        image = bitmap,
-        srcOffset = IntOffset(cropX, cropY),
-        srcSize = IntSize(side, side),
-        dstOffset = IntOffset(0, topRefH.roundToInt()),
-        dstSize = IntSize(realArtW.roundToInt(), realArtH.roundToInt()),
-        colorFilter = colorFilter,
-    )
-    // 2. Flipped 1/8 top reflection
-    scale(scaleX = 1f, scaleY = -1f, pivot = Offset(realArtW / 2f, topRefH / 2f)) {
-        drawImage(
-            image = bitmap,
-            srcOffset = IntOffset(cropX, cropY),
-            srcSize = IntSize(side, eighth),
-            dstOffset = IntOffset.Zero,
-            dstSize = IntSize(realArtW.roundToInt(), topRefH.roundToInt()),
-            colorFilter = colorFilter,
-        )
-    }
-    if (!includeRightAndCorner) return
-    val rightRefW = size.width - realArtW
-    // 3. Flipped 1/8 right reflection
-    scale(scaleX = -1f, scaleY = 1f, pivot = Offset(realArtW + rightRefW / 2f, topRefH + realArtH / 2f)) {
-        drawImage(
-            image = bitmap,
-            srcOffset = IntOffset(cropX + side - eighth, cropY),
-            srcSize = IntSize(eighth, side),
-            dstOffset = IntOffset(realArtW.roundToInt(), topRefH.roundToInt()),
-            dstSize = IntSize(rightRefW.roundToInt(), realArtH.roundToInt()),
-            colorFilter = colorFilter,
-        )
-    }
-    // 4. Flipped 1/8 corner reflection
-    scale(scaleX = -1f, scaleY = -1f, pivot = Offset(realArtW + rightRefW / 2f, topRefH / 2f)) {
-        drawImage(
-            image = bitmap,
-            srcOffset = IntOffset(cropX + side - eighth, cropY),
-            srcSize = IntSize(eighth, eighth),
-            dstOffset = IntOffset(realArtW.roundToInt(), 0),
-            dstSize = IntSize(rightRefW.roundToInt(), topRefH.roundToInt()),
-            colorFilter = colorFilter,
-        )
-    }
-}
-
-@Composable
-internal fun ExpandedDominantGlowLayer(
-    accentColor: Color,
-    glowSides: OverlayPreferences.ExpandedGlowSides,
-    glowAlphaProvider: () -> Float,
-    modifier: Modifier,
-) {
-    Box(
-        modifier = modifier.drawWithCache {
-            val leftGradient = Brush.horizontalGradient(
-                colorStops = arrayOf(0.00f to accentColor, 0.40f to Color.Transparent)
-            )
-            val rightGradient = Brush.horizontalGradient(
-                colorStops = arrayOf(0.60f to Color.Transparent, 1.00f to accentColor)
-            )
-            val bottomGradient = Brush.verticalGradient(
-                colorStops = arrayOf(0.40f to Color.Transparent, 1.00f to accentColor)
-            )
-            val topGradient = Brush.verticalGradient(
-                colorStops = arrayOf(0.00f to accentColor, 0.40f to Color.Transparent)
-            )
-            onDrawBehind {
-                val alpha = glowAlphaProvider()
-                if (glowSides.left) drawRect(leftGradient, alpha = alpha)
-                if (glowSides.right) drawRect(rightGradient, alpha = alpha)
-                if (glowSides.bottom) drawRect(bottomGradient, alpha = alpha)
-                if (glowSides.top) drawRect(topGradient, alpha = alpha)
-            }
-        }
-    )
-}
-
-private val ExpandedVerticalBlendedAlphaStops = arrayOf(
-    0.00f to Color.Transparent,
-    0.20f to Color.Transparent,
-    0.50f to Color.White.copy(alpha = 0.45f),
-    0.80f to Color.White.copy(alpha = 0.85f),
-    1.00f to Color.White,
-)
-private val ExpandedVerticalFadedAlphaStops = arrayOf(
-    0.00f to Color.Transparent,
-    0.20f to Color.Transparent,
-    0.50f to Color.White.copy(alpha = 0.30f),
-    0.80f to Color.White.copy(alpha = 0.65f),
-    1.00f to Color.White.copy(alpha = 0.70f),
-)
-private val ExpandedHorizontalBlendedColors = listOf(Color.White, Color.Transparent)
-private val ExpandedHorizontalFadedStops = arrayOf(
-    0.00f to Color.White.copy(alpha = 0.65f),
-    1.00f to Color.Transparent,
-)
 private val ExpandedHighlightShape8 = RoundedCornerShape(8.dp)
 private val ExpandedHighlightShape10 = RoundedCornerShape(10.dp)
 
@@ -877,6 +555,7 @@ private fun ExpandedMusicHeader(
     artistStyle: TextStyle,
     fixedWidth: Dp,
     showsInlineBpm: Boolean = p.showsInlineBpm,
+    showsHeaderVisualizer: Boolean = p.showsVisualizer,
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable RowScope.(visualizerMaxWidth: Dp) -> Unit,
@@ -890,10 +569,10 @@ private fun ExpandedMusicHeader(
     val album = p.mediaInfo.displayAlbum.takeIf { trackStyle.showAlbum && it.isNotBlank() }
     val inlineAlbum = trackStyle.albumBesideArtist && artist != null && album != null
     val desiredTrackWidth = remember(
-        textMeasurer, density, p.showsVisualizer, trackStyle.showTitle, titleText, titleStyle,
+        textMeasurer, density, showsHeaderVisualizer, trackStyle.showTitle, titleText, titleStyle,
         artist, album, inlineAlbum, artistStyle, albumTextStyle, showsInlineBpm, p.audioOutputInTrackInfo, p.showsAudioOutputChip,
     ) {
-        if (!p.showsVisualizer) return@remember 0.dp
+        if (!showsHeaderVisualizer) return@remember 0.dp
         fun textWidth(text: String, style: TextStyle): Dp = with(density) {
             textMeasurer.measure(text, style, maxLines = 1, softWrap = false).size.width.toDp()
         }
@@ -963,6 +642,7 @@ private fun ExpandedSpeedChip(p: ExpandedLayoutParams) {
     val highlightedSpeed = kotlin.math.abs(speed - 1.0f) > 0.01f
     Box(
         modifier = Modifier
+            .islandSpringPress(enabled = p.onPlaybackSpeedClick != null || (canSet && p.onPlaybackControlsClick == null))
             .clip(RoundedCornerShape(50))
             .background(
                 if (highlightedSpeed) p.accentColor.copy(alpha = 0.22f)
@@ -989,12 +669,11 @@ private fun ExpandedSpeedChip(p: ExpandedLayoutParams) {
             .padding(horizontal = 9.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
+        RollingCounterText(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = if (highlightedSpeed) p.accentColor else Color.White.copy(alpha = 0.88f),
-            maxLines = 1,
         )
     }
 }
@@ -1069,6 +748,7 @@ internal fun AdjacentSessionPeekIsland(
     }
     Box(
         modifier = modifier
+            .islandSpringPress(pressedScale = 0.92f)
             .clip(shape)
             .background(backgroundColor.copy(alpha = backgroundAlpha), shape)
             .then(
@@ -1116,6 +796,7 @@ private fun ExpandedBpmChip(p: ExpandedLayoutParams) {
         bpm = bpm,
         showBackground = p.bpmChipBackground,
         modifier = Modifier
+            .islandSpringPress(enabled = p.onBpmChipClick != null)
             .then(
                 if (p.highlightBpmChip) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape8)
                 else Modifier
@@ -1145,6 +826,11 @@ private fun ExpandedSessionActionButton(
     val appIcon = remember(action.iconPackageName, action.iconResourceId) {
         loadMediaSessionActionIcon(context, action.iconPackageName, action.iconResourceId)?.asImageBitmap()
     } ?: return
+    val animatedTint by animateIslandColor(
+        targetColor = if (action.active) accentColor else Color.White.copy(alpha = inactiveAlpha),
+        baseDurationMs = 220,
+        label = "session_action_tint",
+    )
     IconButton(
         onClick = {
             if (onPreviewClick != null) {
@@ -1155,6 +841,7 @@ private fun ExpandedSessionActionButton(
             }
         },
         modifier = modifier
+            .islandSpringPress(pressedScale = 0.90f)
             .size(buttonSize)
             .then(
                 if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape10)
@@ -1165,9 +852,7 @@ private fun ExpandedSessionActionButton(
         Image(
             bitmap = appIcon,
             contentDescription = action.label,
-            colorFilter = ColorFilter.tint(
-                if (action.active) accentColor else Color.White.copy(alpha = inactiveAlpha)
-            ),
+            colorFilter = ColorFilter.tint(animatedTint),
             modifier = Modifier.size(iconSize),
         )
     }
@@ -1298,11 +983,86 @@ private fun quickSeekHandler(p: ExpandedLayoutParams, deltaMs: Long): (() -> Uni
     } else null
 
 @OptIn(ExperimentalFoundationApi::class)
+internal data class ExpandedTopChipSlots(
+    val leftSlotWidthDp: Float,
+    val centerGapDp: Float,
+    val rightSlotWidthDp: Float,
+    val belowCamera: Boolean,
+)
+
+internal fun computeExpandedTopChipSlots(
+    cardWidthDp: Float,
+    horizontalPaddingDp: Float,
+    topContentInsetDp: Float,
+    cutoutStartDp: Float,
+    cutoutSpanDp: Float,
+    hasTopLeft: Boolean,
+    hasTopRight: Boolean,
+    cameraMarginDp: Float = 8f,
+    minChipSlotDp: Float = 60f,
+): ExpandedTopChipSlots {
+    val innerWidth = (cardWidthDp - horizontalPaddingDp * 2f).coerceAtLeast(0f)
+    if (innerWidth <= 0f) {
+        return ExpandedTopChipSlots(0f, 0f, 0f, belowCamera = false)
+    }
+    if (topContentInsetDp > 0f && cutoutSpanDp > 0f) {
+        val cutoutEndDp = cutoutStartDp + cutoutSpanDp
+        val leftRoom = (cutoutStartDp - horizontalPaddingDp - cameraMarginDp).coerceIn(0f, innerWidth)
+        val rightRoom = ((cardWidthDp - horizontalPaddingDp) - (cutoutEndDp + cameraMarginDp)).coerceIn(0f, innerWidth)
+        val leftFits = !hasTopLeft || leftRoom >= minChipSlotDp
+        val rightFits = !hasTopRight || rightRoom >= minChipSlotDp
+        if (leftFits && rightFits && leftRoom + rightRoom <= innerWidth) {
+            return ExpandedTopChipSlots(
+                leftSlotWidthDp = leftRoom,
+                centerGapDp = (innerWidth - leftRoom - rightRoom).coerceAtLeast(0f),
+                rightSlotWidthDp = rightRoom,
+                belowCamera = false,
+            )
+        }
+        // Corner cutout overlaps the requested top slot: place the chip row cleanly below the cutout.
+        val gap = if (hasTopLeft && hasTopRight) 8f else 0f
+        val left = when {
+            hasTopLeft && hasTopRight -> ((innerWidth - gap) / 2f).coerceAtLeast(0f)
+            hasTopLeft -> innerWidth
+            else -> 0f
+        }
+        val right = when {
+            hasTopLeft && hasTopRight -> (innerWidth - gap - left).coerceAtLeast(0f)
+            hasTopRight -> innerWidth
+            else -> 0f
+        }
+        return ExpandedTopChipSlots(
+            leftSlotWidthDp = left,
+            centerGapDp = (innerWidth - left - right).coerceAtLeast(0f),
+            rightSlotWidthDp = right,
+            belowCamera = true,
+        )
+    }
+    val gap = if (hasTopLeft && hasTopRight) 8f else 0f
+    val left = when {
+        hasTopLeft && hasTopRight -> ((innerWidth - gap) / 2f).coerceAtLeast(0f)
+        hasTopLeft -> innerWidth
+        else -> 0f
+    }
+    val right = when {
+        hasTopLeft && hasTopRight -> (innerWidth - gap - left).coerceAtLeast(0f)
+        hasTopRight -> innerWidth
+        else -> 0f
+    }
+    return ExpandedTopChipSlots(
+        leftSlotWidthDp = left,
+        centerGapDp = (innerWidth - left - right).coerceAtLeast(0f),
+        rightSlotWidthDp = right,
+        belowCamera = false,
+    )
+}
+
 @Composable
 private fun ExpandedAudioOutputControl(
     p: ExpandedLayoutParams,
     modifier: Modifier = Modifier,
     compactButtonSize: Dp = 36.dp,
+    maxChipWidth: Dp = 132.dp,
 ) {
     val onClick = p.onAudioOutputClick ?: {
         AudioOutputTracker.openOutputSwitcher(p.context, p.mediaInfo.playerPackageName)
@@ -1314,6 +1074,7 @@ private fun ExpandedAudioOutputControl(
             modifier = modifier,
             highlighted = p.highlightAudioOutput,
             showBackground = p.audioOutputBackground,
+            maxWidth = maxChipWidth,
         )
     } else {
         AudioOutputButton(
@@ -1411,6 +1172,29 @@ private fun ExpandedPlayerArtwork(
 }
 
 @Composable
+private fun ExpandedVisualizerChip(
+    p: ExpandedLayoutParams,
+    roundedBars: Boolean,
+    maxWidth: Dp,
+    height: Dp = 20.dp,
+    contentAlignment: Alignment = if (roundedBars) Alignment.Center else Alignment.CenterEnd,
+    modifier: Modifier = Modifier,
+) {
+    ExpandedVisualizerSlot(
+        mediaInfo = p.mediaInfo,
+        waveformBandCount = p.waveformBandCount,
+        minHeight = if (roundedBars) 4.dp else 3.dp,
+        barCornerRadius = if (roundedBars) 2.dp else 1.5.dp,
+        highlight = p.highlightVisualizer,
+        onClick = p.onVisualizerClick,
+        visualizerAnchor = p.visualizerAnchor,
+        contentAlignment = contentAlignment,
+        hidden = p.isVisualizerHidden,
+        modifier = modifier.widthIn(max = maxWidth).height(height),
+    )
+}
+
+@Composable
 private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean) {
     val density = LocalDensity.current
     val artworkSizeOption by OverlayPreferences.expandedArtworkSizeFlow.collectAsState()
@@ -1418,6 +1202,7 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
     val bpmPosition by OverlayPreferences.expandedBpmPositionFlow.collectAsState()
     val trackTextSize by OverlayPreferences.expandedTrackTextSizeFlow.collectAsState()
     val visualizerStyle by OverlayPreferences.expandedVisualizerStyleFlow.collectAsState()
+    val visualizerPosition by OverlayPreferences.expandedVisualizerPositionFlow.collectAsState()
     val artworkOnTop = p.showsArtwork && artworkAbove
     val artworkBeside = p.showsArtwork && !artworkAbove
     val smallArtwork = artworkSizeOption == OverlayPreferences.ExpandedArtworkSize.SMALL
@@ -1433,8 +1218,21 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
     val audioInTrackInfo = p.audioOutputInTrackInfo
     val audioWithActions = p.audioOutputPosition == OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_APP_ACTIONS
 
-    val hasTopLeft = bpmTopLeft || audioTopLeft
-    val hasTopRight = bpmTopRight || audioTopRight
+    val visualizerInHeader = p.showsVisualizer && visualizerPosition == OverlayPreferences.ExpandedVisualizerPosition.HEADER
+    val visualizerTopLeft = p.showsVisualizer && visualizerPosition == OverlayPreferences.ExpandedVisualizerPosition.TOP_LEFT
+    val visualizerTopRight = p.showsVisualizer && visualizerPosition == OverlayPreferences.ExpandedVisualizerPosition.TOP_RIGHT
+    val visualizerInTrackInfo = p.showsVisualizer && visualizerPosition == OverlayPreferences.ExpandedVisualizerPosition.BESIDE_ARTIST
+    val visualizerBesideHeaderPlay = p.showsVisualizer &&
+        visualizerPosition == OverlayPreferences.ExpandedVisualizerPosition.BESIDE_PLAYBACK &&
+        playInHeader
+    val visualizerBesidePlaybackRow = p.showsVisualizer &&
+        visualizerPosition == OverlayPreferences.ExpandedVisualizerPosition.BESIDE_PLAYBACK &&
+        !playInHeader
+    val visualizerWithActions = p.showsVisualizer &&
+        visualizerPosition == OverlayPreferences.ExpandedVisualizerPosition.BESIDE_APP_ACTIONS
+
+    val hasTopLeft = bpmTopLeft || audioTopLeft || visualizerTopLeft
+    val hasTopRight = bpmTopRight || audioTopRight || visualizerTopRight
     val hasTopRow = hasTopLeft || hasTopRight
     val largeText = trackTextSize == OverlayPreferences.ExpandedTrackTextSize.LARGE
     val roundedBars = visualizerStyle == OverlayPreferences.ExpandedVisualizerStyle.ROUNDED
@@ -1442,18 +1240,27 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
     val artistStyle = if (largeText) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
     val titleArtistSpacing = if (largeText) 4.dp else 3.dp
     val startPadding = if (p.cardWidth < 280.dp) 16.dp else 22.dp
-    val hasTrackInfo = p.showsTrackText || audioInTrackInfo || inlineBpm
-    val hasRightColumn = p.showsVisualizer || playInHeader
+    val hasTrackInfo = p.showsTrackText || audioInTrackInfo || inlineBpm || visualizerInTrackInfo
+    val hasRightColumn = visualizerInHeader || visualizerBesideHeaderPlay || playInHeader
     val hasHeader = artworkBeside || hasTrackInfo || hasRightColumn
-    val overlaysTopRow = hasTopRow && !hasTopLeft && hasHeader && !artworkOnTop && p.cardWidth >= 280.dp
-    val topRowHeight = maxOf(32.dp, p.topContentInset)
+    val topChipSlots = computeExpandedTopChipSlots(
+        cardWidthDp = p.cardWidth.value,
+        horizontalPaddingDp = startPadding.value,
+        topContentInsetDp = p.topContentInset.value,
+        cutoutStartDp = p.cutoutStart.value,
+        cutoutSpanDp = p.cutoutSpan.value,
+        hasTopLeft = hasTopLeft,
+        hasTopRight = hasTopRight,
+    )
+    val overlaysTopRow = hasTopRow && !topChipSlots.belowCamera && !hasTopLeft && hasHeader && !artworkOnTop && p.cardWidth >= 280.dp
+    val topRowHeight = if (topChipSlots.belowCamera) 32.dp else maxOf(32.dp, p.topContentInset)
     val estimatedInfoHeight = if (hasTrackInfo) {
         rememberEstimatedTrackInfoHeightDp(
             p = p,
             titleTextStyle = titleStyle,
             artistTextStyle = artistStyle,
             titleArtistSpacing = titleArtistSpacing,
-            showFooterRow = audioInTrackInfo || inlineBpm,
+            showFooterRow = audioInTrackInfo || inlineBpm || visualizerInTrackInfo,
         )
     } else 0.dp
     var measuredInfoHeight by remember(
@@ -1463,19 +1270,21 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
         audioInTrackInfo,
         p.audioOutputStyle,
         inlineBpm,
+        visualizerInTrackInfo,
         trackTextSize,
         p.highlightTrackInfo,
     ) { mutableStateOf<Dp?>(null) }
     val infoHeight = if (hasTrackInfo) (measuredInfoHeight ?: estimatedInfoHeight) else 0.dp
-    val utilityWidth = if (p.showsVisualizer) 22.dp else 0.dp
+    val utilityWidth = if (visualizerInHeader) 22.dp else 0.dp
     val headerPlayWidth = if (playInHeader) {
-        if (p.highlightPlaybackControls) 70.dp else 64.dp
+        (if (p.highlightPlaybackControls) 70.dp else 64.dp) + (if (visualizerBesideHeaderPlay) 48.dp else 0.dp)
     } else 0.dp
     val rightMinWidth = maxOf(utilityWidth, headerPlayWidth)
     val artInfoGap = if (artworkBeside && hasTrackInfo) 14.dp else 0.dp
     val infoRightGap = if (hasTrackInfo && hasRightColumn) 12.dp else 0.dp
     val topRightReserved = (if (bpmTopRight) with(density) { 76.sp.toDp() } else 0.dp) +
-        (if (audioTopRight) if (p.showsAudioOutputChip) 96.dp else 34.dp else 0.dp)
+        (if (audioTopRight) if (p.showsAudioOutputChip) 96.dp else 34.dp else 0.dp) +
+        (if (visualizerTopRight) 56.dp else 0.dp)
     val infoBelowTopRow = overlaysTopRow && rightMinWidth + infoRightGap < topRightReserved
     val minTrackInfoWidth = if (hasTrackInfo) 96.dp else 0.dp
     val maxWidthForArtwork = (p.cardWidth - startPadding * 2 - rightMinWidth - artInfoGap - infoRightGap - minTrackInfoWidth)
@@ -1505,18 +1314,20 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
     }
     val rightMinHeight = if (artworkBeside) (artworkTop + artworkSize - rightTop).coerceAtLeast(0.dp) else infoHeight
     val topChipRow: @Composable () -> Unit = {
-        val cutoutClearance = if (hasTopLeft && hasTopRight && p.topContentInset > 0.dp) {
-            (p.cutoutSpan + 12.dp).coerceAtMost(((p.cardWidth - startPadding * 2) * 0.35f).coerceAtLeast(8.dp))
-        } else 8.dp
+        val leftSlotWidth = topChipSlots.leftSlotWidthDp.dp
+        val centerGapWidth = topChipSlots.centerGapDp.dp
+        val rightSlotWidth = topChipSlots.rightSlotWidthDp.dp
+        val leftMaxChipWidth = minOf(leftSlotWidth, 132.dp)
+        val rightMaxChipWidth = minOf(rightSlotWidth, 132.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(topRowHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (hasTopLeft) {
+            if (hasTopLeft && leftSlotWidth > 0.dp) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.width(leftSlotWidth),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1524,35 +1335,55 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
                         p,
                         modifier = Modifier.weight(1f, fill = false),
                         compactButtonSize = 28.dp,
+                        maxChipWidth = leftMaxChipWidth,
                     )
                     if (bpmTopLeft) ExpandedBpmChip(p)
+                    if (visualizerTopLeft) ExpandedVisualizerChip(
+                        p = p,
+                        roundedBars = roundedBars,
+                        maxWidth = minOf(leftSlotWidth, 56.dp),
+                        height = 18.dp,
+                        contentAlignment = Alignment.CenterStart,
+                    )
                 }
-            } else {
-                Spacer(Modifier.weight(1f))
+            } else if (leftSlotWidth > 0.dp) {
+                Spacer(Modifier.width(leftSlotWidth))
             }
-            if (hasTopLeft && hasTopRight) {
-                Spacer(Modifier.width(cutoutClearance))
+            if (centerGapWidth > 0.dp) {
+                Spacer(Modifier.width(centerGapWidth))
             }
-            if (hasTopRight) {
+            if (hasTopRight && rightSlotWidth > 0.dp) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.width(rightSlotWidth),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (visualizerTopRight) ExpandedVisualizerChip(
+                        p = p,
+                        roundedBars = roundedBars,
+                        maxWidth = minOf(rightSlotWidth, 56.dp),
+                        height = 18.dp,
+                        contentAlignment = Alignment.CenterEnd,
+                    )
                     if (bpmTopRight) ExpandedBpmChip(p)
                     if (audioTopRight) ExpandedAudioOutputControl(
                         p,
                         modifier = Modifier.weight(1f, fill = false),
                         compactButtonSize = 28.dp,
+                        maxChipWidth = rightMaxChipWidth,
                     )
                 }
-            } else {
-                Spacer(Modifier.weight(1f))
+            } else if (rightSlotWidth > 0.dp) {
+                Spacer(Modifier.width(rightSlotWidth))
             }
         }
     }
     val columnTopPadding = when {
-        hasTopRow -> if (p.topContentInset > 0.dp) 0.dp else 10.dp
+        hasTopRow -> when {
+            topChipSlots.belowCamera -> maxOf(p.topContentInset, 10.dp)
+            p.topContentInset > 0.dp -> 0.dp
+            else -> 10.dp
+        }
         hasHeader && !artworkOnTop -> 0.dp
         else -> maxOf(startPadding, p.topContentInset)
     }
@@ -1579,6 +1410,7 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
             p, titleStyle, artistStyle,
             fixedWidth = (if (artworkBeside) artworkSize + artInfoGap else 0.dp) + infoRightGap,
             showsInlineBpm = inlineBpm,
+            showsHeaderVisualizer = visualizerInHeader || visualizerBesideHeaderPlay,
             verticalAlignment = Alignment.Top,
             overlay = if (overlaysTopRow) { { topChipRow() } } else null,
         ) { visualizerMaxWidth ->
@@ -1594,7 +1426,7 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
                 artistTextStyle = artistStyle,
                 artistAlpha = if (largeText) 0.80f else 0.62f,
                 titleArtistSpacing = titleArtistSpacing,
-                footerContent = if (audioInTrackInfo || inlineBpm) {
+                footerContent = if (audioInTrackInfo || inlineBpm || visualizerInTrackInfo) {
                     {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1609,6 +1441,15 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
                             }
                             if (inlineBpm) {
                                 ExpandedBpmChip(p)
+                            }
+                            if (visualizerInTrackInfo) {
+                                ExpandedVisualizerChip(
+                                    p = p,
+                                    roundedBars = roundedBars,
+                                    maxWidth = 52.dp,
+                                    height = 18.dp,
+                                    contentAlignment = Alignment.CenterStart,
+                                )
                             }
                         }
                     }
@@ -1629,24 +1470,39 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
             if (hasTrackInfo && hasRightColumn) {
                 Spacer(Modifier.width(12.dp))
             }
-            if (hasRightColumn) Column(
-                modifier = Modifier.padding(top = rightTop).heightIn(min = rightMinHeight),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-            ) {
-                if (p.showsVisualizer) ExpandedVisualizerSlot(
-                    mediaInfo = p.mediaInfo,
-                    waveformBandCount = p.waveformBandCount,
-                    minHeight = if (roundedBars) 4.dp else 3.dp,
-                    barCornerRadius = if (roundedBars) 2.dp else 1.5.dp,
-                    highlight = p.highlightVisualizer,
-                    onClick = p.onVisualizerClick,
-                    visualizerAnchor = p.visualizerAnchor,
-                    contentAlignment = if (roundedBars) Alignment.Center else Alignment.CenterEnd,
-                    hidden = p.isVisualizerHidden,
-                    modifier = Modifier.widthIn(max = visualizerMaxWidth).height(20.dp),
-                )
-                if (playInHeader) ExpandedPlayerButtons(p, showPlay = true, showPrev = false, showNext = false, header = true)
+            if (hasRightColumn) {
+                if (visualizerBesideHeaderPlay) {
+                    Row(
+                        modifier = Modifier.padding(top = rightTop).heightIn(min = rightMinHeight),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ExpandedVisualizerChip(
+                            p = p,
+                            roundedBars = roundedBars,
+                            maxWidth = minOf(visualizerMaxWidth, 44.dp),
+                            height = 20.dp,
+                            contentAlignment = Alignment.Center,
+                        )
+                        ExpandedPlayerButtons(p, showPlay = true, showPrev = false, showNext = false, header = true)
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.padding(top = rightTop).heightIn(min = rightMinHeight),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                    ) {
+                        if (visualizerInHeader) {
+                            ExpandedVisualizerChip(
+                                p = p,
+                                roundedBars = roundedBars,
+                                maxWidth = visualizerMaxWidth,
+                                height = 20.dp,
+                            )
+                        }
+                        if (playInHeader) ExpandedPlayerButtons(p, showPlay = true, showPrev = false, showNext = false, header = true)
+                    }
+                }
             }
         }
 
@@ -1654,136 +1510,128 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
             p = p,
             playInHeader = playInHeader,
             contentWidth = p.cardWidth - startPadding * 2,
+            roundedBars = roundedBars,
             bpmWithActions = bpmWithActions,
             audioWithActions = audioWithActions,
+            visualizerBesidePlayback = visualizerBesidePlaybackRow,
+            visualizerWithActions = visualizerWithActions,
         )
-
-        if (p.showsUpNext) {
-            p.displayUpNext?.let { upNext ->
-                ExpandedUpNextBlock(
-                    p = p,
-                    upNext = upNext,
-                )
-            }
-        }
     }
 }
 
-internal fun resolveUpNextAccentColor(
-    upNextColors: ArtworkColors?,
-    fallbackAccent: Color,
-): Color = upNextColors?.primary ?: fallbackAccent
+internal val UP_NEXT_ISLAND_GAP_DP = 8.dp
+internal val UP_NEXT_ISLAND_DEFAULT_HEIGHT_DP = 58.dp
+
+internal fun computeUpNextWidthDp(
+    mainWidthDp: Float,
+    mainCornerRadiusDp: Float,
+): Float {
+    val safeMain = mainWidthDp.coerceAtLeast(0f)
+    if (safeMain <= 0f) return 0f
+    // Narrower than the main island so it tucks cleanly inside the main card's rounded corners.
+    val horizontalInset = maxOf(16f, mainCornerRadiusDp * 0.65f).coerceAtMost(28f)
+    val minWidth = minOf(safeMain, 160f)
+    return (safeMain - horizontalInset * 2f).coerceAtLeast(minWidth)
+}
+
+internal fun resolvePreviewUpNextTrack(
+    mediaInfo: MediaTrackInfo,
+    showUpNext: Boolean,
+    showHiddenElements: Boolean,
+): ca.saboor.larpdot.media.UpNextTrackInfo? = when {
+    mediaInfo.upNext != null && (showUpNext || showHiddenElements) -> mediaInfo.upNext
+    showHiddenElements -> ca.saboor.larpdot.media.UpNextTrackInfo(
+        title = "Up Next Track",
+        artist = "Next Artist",
+    )
+    else -> null
+}
 
 @Composable
-private fun ExpandedUpNextBlock(
-    p: ExpandedLayoutParams,
+internal fun ExpandedUpNextIsland(
     upNext: ca.saboor.larpdot.media.UpNextTrackInfo,
+    shape: Shape,
+    backgroundColor: Color,
+    backgroundAlpha: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    hidden: Boolean = false,
+    backdropBlur: (@Composable BoxScope.() -> Unit)? = null,
 ) {
-    val blockShape = RoundedCornerShape(14.dp)
-    val artShape = RoundedCornerShape(9.dp)
+    val artShape = RoundedCornerShape(10.dp)
     val artwork = upNext.albumArt?.takeUnless(Bitmap::isRecycled)
-    val extractedColors by produceState(
-        initialValue = upNext.artworkColors,
-        artwork,
-        upNext.artworkColors,
-    ) {
-        value = upNext.artworkColors ?: artwork?.let { bitmap ->
-            withContext(Dispatchers.Default) {
-                DominantColorExtractor.extractArtworkColors(bitmap)
-            }
-        }
-    }
-    val upNextColors = extractedColors ?: p.musicColors
-    val upNextAccent = resolveUpNextAccentColor(extractedColors, p.accentColor)
-    val titleColor = upNextColors.forMusicElement(p.visibleTrackInfoStyle.titleColorMode).primary
-    val detailColor = upNextColors.forMusicElement(p.visibleTrackInfoStyle.detailsColorMode).primary
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(blockShape)
-            .background(
-                if (artwork != null) Color.Black.copy(alpha = 0.28f)
-                else Color.White.copy(alpha = 0.08f)
-            )
+        modifier = modifier
+            .islandSpringPress(pressedScale = 0.965f)
+            .clip(shape)
             .then(
-                if (p.highlightUpNext) {
-                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, blockShape)
+                if (highlighted) {
+                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
                 } else {
                     Modifier
                 }
             )
-            .then(
-                when {
-                    p.onUpNextClick != null -> Modifier.clickable(onClick = p.onUpNextClick)
-                    p.onPlaybackControlsClick == null -> Modifier.clickable {
-                        p.hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
-                        MediaPlaybackState.playUpNext()
-                    }
-                    else -> Modifier
-                }
-            )
-            .hiddenPreview(p.isUpNextHidden),
+            .clickable(onClick = onClick)
+            .hiddenPreview(hidden),
     ) {
-        if (artwork != null) {
-            if (supportsRenderBlur()) {
-                Image(
-                    bitmap = remember(artwork) { artwork.asImageBitmap() },
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer {
-                            scaleX = 1.45f
-                            scaleY = 1.45f
-                            alpha = 0.30f
-                        }
-                        .blur(18.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    upNextAccent.copy(alpha = 0.22f),
-                                    upNextAccent.copy(alpha = 0.08f),
-                                ),
-                            ),
-                        ),
-                )
-            }
+        backdropBlur?.invoke(this)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(backgroundColor.copy(alpha = backgroundAlpha), shape),
+        )
+        if (artwork != null && supportsRenderBlur()) {
+            Image(
+                bitmap = remember(artwork) { artwork.asImageBitmap() },
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = 1.45f
+                        scaleY = 1.45f
+                        alpha = 0.30f
+                    }
+                    .blur(18.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
+            )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (artwork != null) {
-                Image(
-                    bitmap = remember(artwork) { artwork.asImageBitmap() },
-                    contentDescription = upNext.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(artShape),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(artShape)
-                        .background(Color.White.copy(alpha = 0.10f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = LarpIcons.MusicNote,
-                        contentDescription = null,
-                        tint = upNextAccent.copy(alpha = 0.85f),
-                        modifier = Modifier.size(18.dp),
+            AnimatedContent(
+                targetState = artwork,
+                transitionSpec = { islandIconSwapTransition(220) },
+                label = "up_next_artwork",
+            ) { currentArtwork ->
+                if (currentArtwork != null) {
+                    Image(
+                        bitmap = remember(currentArtwork) { currentArtwork.asImageBitmap() },
+                        contentDescription = upNext.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(artShape),
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(artShape)
+                            .background(Color.White.copy(alpha = 0.10f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = LarpIcons.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.80f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
             Column(
@@ -1798,20 +1646,20 @@ private fun ExpandedUpNextBlock(
                         letterSpacing = 0.6.sp,
                     ),
                     fontWeight = FontWeight.SemiBold,
-                    color = upNextAccent.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.65f),
                     maxLines = 1,
                 )
-                MarqueeText(
+                RollingMarqueeText(
                     text = upNext.title,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = titleColor,
+                    color = Color.White,
                     textAlign = TextAlign.Start,
                 )
                 if (upNext.artist.isNotBlank()) {
-                    MarqueeText(
+                    RollingMarqueeText(
                         text = upNext.artist,
                         style = MaterialTheme.typography.bodySmall,
-                        color = detailColor.copy(alpha = 0.72f),
+                        color = Color.White.copy(alpha = 0.72f),
                         textAlign = TextAlign.Start,
                     )
                 }
@@ -1819,7 +1667,7 @@ private fun ExpandedUpNextBlock(
             Icon(
                 imageVector = LarpIcons.SkipNext,
                 contentDescription = "Play next track",
-                tint = upNextAccent.copy(alpha = 0.75f),
+                tint = Color.White.copy(alpha = 0.75f),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -1831,8 +1679,11 @@ private fun ExpandedPlayerControls(
     p: ExpandedLayoutParams,
     playInHeader: Boolean,
     contentWidth: Dp,
+    roundedBars: Boolean,
     bpmWithActions: Boolean = false,
     audioWithActions: Boolean = false,
+    visualizerBesidePlayback: Boolean = false,
+    visualizerWithActions: Boolean = false,
 ) {
     val skipPosition by OverlayPreferences.expandedSkipPositionFlow.collectAsState()
     val appActionsPosition by OverlayPreferences.expandedAppActionsPositionFlow.collectAsState()
@@ -1845,12 +1696,14 @@ private fun ExpandedPlayerControls(
     val skipPrevInRow = p.showsPrevious && !skipPrevBesideProgress
     val skipNextInRow = p.showsNext && !skipNextBesideProgress
     val hasPlaybackRow = playInRow || skipPrevInRow || skipNextInRow
+    val visualizerInPlaybackRow = visualizerBesidePlayback && hasPlaybackRow
+    val effectiveVisualizerWithActions = visualizerWithActions || (visualizerBesidePlayback && !hasPlaybackRow)
     val sessionActions = p.sessionActions.take(3)
     val placeholderActions = if (p.showsPlaceholderAppActions) listOf(LarpIcons.StarBorder, LarpIcons.Shuffle) else emptyList()
     val actionCount = sessionActions.size + placeholderActions.size
     val showSpeedChip = p.showsPlaybackSpeed
     val hasActionsOrUtility = actionCount > 0 || showSpeedChip
-    val hasChipsWithActions = bpmWithActions || audioWithActions
+    val hasChipsWithActions = bpmWithActions || audioWithActions || effectiveVisualizerWithActions
     if (!p.showsProgress && !hasPlaybackRow && !hasActionsOrUtility && !hasChipsWithActions) return
 
     val actionButton: @Composable (Int, Dp) -> Unit = { index, size ->
@@ -1887,9 +1740,13 @@ private fun ExpandedPlayerControls(
     val actionsWidth = 30.dp * actionCount +
         utilityWidth +
         (if (actionCount > 0 && showSpeedChip) 6.dp else 0.dp)
+    val chipSlotCount = (if (bpmWithActions) 1 else 0) +
+        (if (audioWithActions) 1 else 0) +
+        (if (effectiveVisualizerWithActions) 1 else 0)
     val chipsWidth = (if (bpmWithActions) 68.dp else 0.dp) +
         (if (audioWithActions) (if (p.showsAudioOutputChip) 96.dp else 32.dp) else 0.dp) +
-        (if (bpmWithActions && audioWithActions) 6.dp else 0.dp)
+        (if (effectiveVisualizerWithActions) 52.dp else 0.dp) +
+        (if (chipSlotCount > 1) 6.dp * (chipSlotCount - 1) else 0.dp)
     val actionsClusterWidth = actionsWidth +
         chipsWidth +
         (if (hasActionsOrUtility && hasChipsWithActions) 6.dp else 0.dp)
@@ -1905,9 +1762,11 @@ private fun ExpandedPlayerControls(
         (if (showSpeedChip) 44.dp else 0.dp) +
         (if (endActionsCount > 0 && showSpeedChip) 4.dp else 0.dp)
     val sideWidth = maxOf(startSideWidth, endSideWidth)
+    val playbackVizReserve = if (visualizerInPlaybackRow) 58.dp else 0.dp
     val minPlaybackWidth = (if (playInRow) 54.dp else 0.dp) +
         (if (skipPrevInRow) 40.dp else 0.dp) +
-        (if (skipNextInRow) 40.dp else 0.dp)
+        (if (skipNextInRow) 40.dp else 0.dp) +
+        playbackVizReserve
     val actionsBesidePlayback = !hasChipsWithActions && hasPlaybackRow && (actionCount > 0 || showSpeedChip) &&
         appActionsPosition == OverlayPreferences.ExpandedAppActionsPosition.BESIDE &&
         contentWidth >= minPlaybackWidth + sideWidth * 2
@@ -1935,20 +1794,42 @@ private fun ExpandedPlayerControls(
                 if (actionsBesideProgress && showSpeedChip) ExpandedSpeedChip(p)
                 if (bpmWithActions) ExpandedBpmChip(p)
                 if (audioWithActions) ExpandedAudioOutputControl(p, compactButtonSize = 30.dp)
+                if (effectiveVisualizerWithActions) ExpandedVisualizerChip(
+                    p = p,
+                    roundedBars = roundedBars,
+                    maxWidth = 48.dp,
+                    height = 18.dp,
+                    contentAlignment = Alignment.Center,
+                )
             }
         } else {
             ExpandedTrackProgress(p, Modifier.fillMaxWidth())
         }
     }
     if (hasPlaybackRow) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        ExpandedPlayerButtons(
-            p = p,
-            showPlay = playInRow,
-            showPrev = skipPrevInRow,
-            showNext = skipNextInRow,
-            availableWidth = if (actionsBesidePlayback) contentWidth - sideWidth * 2 else contentWidth,
-            spacing = if (actionsBesidePlayback) 4.dp else 12.dp,
-        )
+        val playbackAvailableWidth = (if (actionsBesidePlayback) contentWidth - sideWidth * 2 else contentWidth) - playbackVizReserve
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ExpandedPlayerButtons(
+                p = p,
+                showPlay = playInRow,
+                showPrev = skipPrevInRow,
+                showNext = skipNextInRow,
+                availableWidth = playbackAvailableWidth.coerceAtLeast(1.dp),
+                spacing = if (actionsBesidePlayback) 4.dp else 12.dp,
+            )
+            if (visualizerInPlaybackRow) {
+                ExpandedVisualizerChip(
+                    p = p,
+                    roundedBars = roundedBars,
+                    maxWidth = 48.dp,
+                    height = 20.dp,
+                    contentAlignment = Alignment.Center,
+                )
+            }
+        }
         if (actionsBesidePlayback) {
             if (actionCount >= 1) {
                 Box(Modifier.align(Alignment.CenterStart)) { actionButton(0, 34.dp) }
@@ -1988,6 +1869,15 @@ private fun ExpandedPlayerControls(
                     compactButtonSize = 32.dp,
                 )
             }
+            if (showBottomChips && effectiveVisualizerWithActions) {
+                ExpandedVisualizerChip(
+                    p = p,
+                    roundedBars = roundedBars,
+                    maxWidth = 52.dp,
+                    height = 18.dp,
+                    contentAlignment = Alignment.Center,
+                )
+            }
         }
     }
 }
@@ -2021,6 +1911,7 @@ private fun ExpandedPlayerButtons(
 ) {
     val buttonCount = (if (showPlay) 1 else 0) + (if (showPrev) 1 else 0) + (if (showNext) 1 else 0)
     if (buttonCount == 0) return
+    val controlActions = LocalIslandControlFeedback.current
     val colorMode by OverlayPreferences.playPauseColorModeFlow.collectAsState()
     val style = p.playbackControlsStyle.copy(playPauseAccentColor = colorMode != MusicColorMode.WHITE)
     val gradient = p.musicColors.takeIf { colorMode == MusicColorMode.GRADIENT }
@@ -2047,7 +1938,13 @@ private fun ExpandedPlayerButtons(
         defaultSpacing = spacing,
         bpmPulseScale = p.bpmPulseScale,
         onPrevious = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipPrevious() },
-        onPlayPause = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.togglePlayPause() },
+        onPlayPause = {
+            when {
+                p.onPlaybackControlsClick != null -> p.onPlaybackControlsClick.invoke()
+                controlActions != null -> controlActions.togglePlayback()
+                else -> MediaPlaybackState.togglePlayPause()
+            }
+        },
         onNext = { p.onPlaybackControlsClick?.invoke() ?: MediaPlaybackState.skipNext() },
         onLongPressPrevious = quickSeekHandler(p, -p.quickSeekStepMs),
         onLongPressNext = quickSeekHandler(p, p.quickSeekStepMs),
@@ -2101,7 +1998,7 @@ private fun ExpandedTrackInfoColumn(
             .clickable(onClick = onClick),
     ) {
         if (trackInfoStyle.showTitle) {
-            MarqueeText(
+            RollingMarqueeText(
                 text = mediaInfo.title.ifEmpty { "No Media Playing" },
                 style = titleTextStyle,
                 color = titleColor,
@@ -2111,7 +2008,7 @@ private fun ExpandedTrackInfoColumn(
         }
         if (showArtist) {
             if (trackInfoStyle.showTitle) Spacer(Modifier.height(titleArtistSpacing))
-            MarqueeText(
+            RollingMarqueeText(
                 text = if (inlineAlbum) "${mediaInfo.artist} • ${mediaInfo.displayAlbum}" else mediaInfo.artist,
                 style = artistTextStyle,
                 color = detailColor.copy(alpha = artistAlpha),
@@ -2121,7 +2018,7 @@ private fun ExpandedTrackInfoColumn(
         }
         if (showSeparateAlbum) {
             if (trackInfoStyle.showTitle || showArtist) Spacer(Modifier.height(2.dp))
-            MarqueeText(
+            RollingMarqueeText(
                 text = mediaInfo.displayAlbum,
                 style = MaterialTheme.typography.bodySmall,
                 color = detailColor.copy(alpha = 0.58f),

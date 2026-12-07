@@ -34,6 +34,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
@@ -218,6 +220,15 @@ fun MarqueeText(
                 style = resolvedStyle,
                 maxLines = 1,
                 softWrap = false,
+                modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+            )
+        } else if (LocalIslandReducedMotion.current) {
+            Text(
+                text = text,
+                style = mergedStyle.copy(textAlign = textAlign),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             )
         } else {

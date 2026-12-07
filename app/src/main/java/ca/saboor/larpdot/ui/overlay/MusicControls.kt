@@ -1,7 +1,27 @@
 package ca.saboor.larpdot.ui.overlay
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
+import ca.saboor.larpdot.ui.components.RollingCounterText
 import ca.saboor.larpdot.ui.theme.LarpIcons
-import androidx.compose.animation.Crossfade
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Context
@@ -226,12 +246,10 @@ internal fun MediaTimeLabel(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
-    Text(
+    RollingCounterText(
         text = format(positionState.value),
         style = style,
         color = Color.White.copy(alpha = 0.55f),
-        maxLines = 1,
-        softWrap = false,
         modifier = modifier.then(if (onClick != null) {
             Modifier.clickable(onClick = onClick)
         } else {
@@ -279,12 +297,34 @@ internal fun PlaybackIcon(
         )
         return
     }
-    Crossfade(playing, animationSpec = LarpMotion.fade(145), label = "play_pause") { isPlaying ->
+    val rotation by animateFloatAsState(
+        targetValue = if (playing) 0f else -12f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
+        label = "play_pause_tilt",
+    )
+    AnimatedContent(
+        targetState = playing,
+        transitionSpec = {
+            ContentTransform(
+                targetContentEnter = fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+                    scaleIn(
+                        initialScale = 0.65f,
+                        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
+                    ),
+                initialContentExit = fadeOut(tween(110, easing = FastOutSlowInEasing)) +
+                    scaleOut(targetScale = 0.65f, animationSpec = tween(110)),
+            )
+        },
+        label = "play_pause_morph",
+    ) { isPlaying ->
         Icon(
             imageVector = if (isPlaying) LarpIcons.Pause else LarpIcons.PlayArrow,
             contentDescription = if (isPlaying) "Pause" else "Play",
             tint = tint,
-            modifier = Modifier.size(size).musicGradientMask(gradient),
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer { rotationZ = rotation }
+                .musicGradientMask(gradient),
         )
     }
 }
@@ -327,9 +367,17 @@ internal fun ExpandedMusicProgressBar(
     highlight: Boolean = false,
     hidden: Boolean = false,
 ) {
-    val activeColor = colors.forMusicElement(colorMode).primary
+    val rawActiveColor = colors.forMusicElement(colorMode).primary
+    val activeColor by animateIslandColor(rawActiveColor, label = "progress_active_color")
     val trackColor = activeColor.copy(alpha = if (colorMode == MusicColorMode.WHITE) 0.22f else 0.28f)
     val gradient = colors.takeIf { colorMode == MusicColorMode.GRADIENT }
+    var isScrubbing by remember { mutableStateOf(false) }
+    val reducedMotion = LocalIslandReducedMotion.current
+    val scrubBloom by animateFloatAsState(
+        targetValue = if (isScrubbing) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+        label = "scrub_bloom",
+    )
     Box(
         modifier = modifier
             .height(28.dp)
@@ -354,11 +402,18 @@ internal fun ExpandedMusicProgressBar(
                             var latestFraction = 0f
                             detectHorizontalDragGestures(
                                 onDragStart = { offset ->
+                                    isScrubbing = true
                                     latestFraction = (offset.x / size.width).coerceIn(0f, 1f)
                                     onDragStart(latestFraction)
                                 },
-                                onDragEnd = { onDragEnd(latestFraction) },
-                                onDragCancel = onDragCancel,
+                                onDragEnd = {
+                                    isScrubbing = false
+                                    onDragEnd(latestFraction)
+                                },
+                                onDragCancel = {
+                                    isScrubbing = false
+                                    onDragCancel()
+                                },
                                 onHorizontalDrag = { change, _ ->
                                     change.consume()
                                     latestFraction = (change.position.x / size.width).coerceIn(0f, 1f)
@@ -379,9 +434,31 @@ internal fun ExpandedMusicProgressBar(
                 .musicGradientMask(gradient),
             color = activeColor,
             trackColor = trackColor,
-            amplitude = { if (showSquiggles) if (isPlaying) 0.5f else 0.12f else 0f },
+            amplitude = {
+                if (reducedMotion || !showSquiggles) 0f
+                else if (isScrubbing) 0.72f
+                else if (isPlaying) 0.5f
+                else 0.12f
+            },
             wavelength = 24.dp,
         )
+        if (!reducedMotion && scrubBloom > 0.01f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val frac = activeFractionProvider().coerceIn(0f, 1f)
+                val cx = (size.width * frac).coerceIn(6.dp.toPx(), (size.width - 6.dp.toPx()).coerceAtLeast(6.dp.toPx()))
+                val cy = size.height / 2f
+                drawCircle(
+                    color = activeColor.copy(alpha = 0.28f * scrubBloom),
+                    radius = 11.dp.toPx() * scrubBloom,
+                    center = Offset(cx, cy),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.95f * scrubBloom),
+                    radius = 5.dp.toPx() * (0.6f + 0.4f * scrubBloom),
+                    center = Offset(cx, cy),
+                )
+            }
+        }
     }
 }
 
@@ -544,11 +621,21 @@ internal fun ExpandedPlaybackControlsRow(
     playPauseGradient: ArtworkColors? = null,
     isBuffering: Boolean = false,
 ) {
-    val visuals = resolvePlaybackButtonVisuals(style, accentColor)
+    val animatedAccent by animateIslandColor(accentColor, label = "playback_accent")
+    val visuals = resolvePlaybackButtonVisuals(style, animatedAccent)
     val isGroup = style.material3ButtonGroup
     val innerRadius = (style.cornerRadiusDp * 0.35f).coerceIn(3f, 8f).dp
+    val expressivePlayRadius by animateDpAsState(
+        targetValue = resolveExpressivePlayCornerDp(isPlaying, style.cornerRadiusDp, playHeight.value).dp,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "play_button_corner_morph",
+    )
     val prevShape = groupedButtonShape(isGroup, hasBefore = false, hasAfter = showPlayPause || showNext, visuals.outerRadius, innerRadius)
-    val playShape = groupedButtonShape(isGroup, hasBefore = showPrevious, hasAfter = showNext, visuals.outerRadius, innerRadius)
+    val playShape = if (isGroup) {
+        groupedButtonShape(true, hasBefore = showPrevious, hasAfter = showNext, expressivePlayRadius, innerRadius)
+    } else {
+        RoundedCornerShape(expressivePlayRadius)
+    }
     val nextShape = groupedButtonShape(isGroup, hasBefore = showPrevious || showPlayPause, hasAfter = false, visuals.outerRadius, innerRadius)
 
     Row(
@@ -573,6 +660,7 @@ internal fun ExpandedPlaybackControlsRow(
             enabled = enabled,
             modifier = Modifier
                 .size(width = playWidth, height = playHeight)
+                .islandSpringPress(enabled = enabled, pressedScale = 0.91f)
                 .hiddenPreview(!hidden && playPauseHidden)
                 .graphicsLayer {
                     val scale = bpmPulseScale()
@@ -618,10 +706,26 @@ internal fun ExpandedSkipButton(
     enabled: Boolean = true,
 ) {
     val shape = if (next) visuals.nextShape else visuals.prevShape
+    val density = LocalDensity.current
+    val (kickDpState, triggerKick) = rememberDirectionalIconKick(if (next) 1 else -1)
     Surface(
-        modifier = modifier.size(width, height).clip(shape).combinedClickable(
-            enabled = enabled, onClick = onClick, onLongClick = onLongClick,
-        ),
+        modifier = modifier
+            .size(width, height)
+            .islandSpringPress(enabled = enabled, pressedScale = 0.90f)
+            .clip(shape)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = {
+                    triggerKick()
+                    onClick()
+                },
+                onLongClick = onLongClick?.let { longAction ->
+                    {
+                        triggerKick()
+                        longAction()
+                    }
+                },
+            ),
         shape = shape,
         color = visuals.skipBgColor,
     ) {
@@ -630,7 +734,11 @@ internal fun ExpandedSkipButton(
                 imageVector = if (next) LarpIcons.SkipNext else LarpIcons.SkipPrevious,
                 contentDescription = if (next) "Next track" else "Previous track",
                 tint = Color.White,
-                modifier = Modifier.size(iconSize),
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer {
+                        translationX = with(density) { kickDpState.value.dp.toPx() }
+                    },
             )
         }
     }

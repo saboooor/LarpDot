@@ -64,13 +64,14 @@ import ca.saboor.larpdot.ui.overlay.rememberCustomIslandDominantColor
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandOutlineAccent
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandPlaceholderValues
 import ca.saboor.larpdot.ui.overlay.secondaryBubbleIconSize
+import ca.saboor.larpdot.ui.overlay.withoutBlankWingText
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
 private val CustomExpandedWingPreviewShape = RoundedCornerShape(12.dp)
 
 @Composable
 internal fun CustomIslandPreview(
-    island: CustomIsland,
+    configuredIsland: CustomIsland,
     cutoutInfo: CutoutInfo,
     selected: CustomIslandPosition?,
     selectedComponentId: String?,
@@ -78,13 +79,15 @@ internal fun CustomIslandPreview(
     onAddComponent: () -> Unit,
     onSelect: (CustomIslandPosition) -> Unit,
 ) {
-    val sources = customIslandSources(island)
-    val dominantColor = rememberCustomIslandDominantColor(island, sources).first
-    val placeholderValues = if (island.left.text != null || island.right.text != null ||
-        island.expandedLeft.text != null || island.expandedRight.text != null
-    ) {
-        rememberCustomIslandPlaceholderValues(island, sources, preview = true)
-    } else emptyMap()
+    val sources = customIslandSources(configuredIsland)
+    val dominantColor = rememberCustomIslandDominantColor(configuredIsland, sources).first
+    val placeholderValues = rememberCustomIslandPlaceholderValues(configuredIsland, sources, preview = true)
+    val island = configuredIsland.copy(
+        left = configuredIsland.left.withoutBlankWingText(placeholderValues),
+        right = configuredIsland.right.withoutBlankWingText(placeholderValues),
+        expandedLeft = configuredIsland.expandedLeft.withoutBlankWingText(placeholderValues),
+        expandedRight = configuredIsland.expandedRight.withoutBlankWingText(placeholderValues),
+    )
     val appOverride = island.tapAppPackage.takeIf { island.tapAction == CustomIslandTapAction.OPEN_APP }
     val density = LocalDensity.current
     val backgroundColor = rememberExpandedIslandColor(IslandType.CUSTOM, custom = island)
@@ -360,7 +363,6 @@ private fun CustomSlotPreview(
         slot.text != null -> CustomWingText(
             slot = slot,
             placeholderValues = placeholderValues,
-            preview = true,
             maxLines = 1,
             dominantColor = dominantColor,
             modifier = Modifier,

@@ -7,6 +7,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,8 +38,14 @@ import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.overlay.CompactMediaWings
 import ca.saboor.larpdot.ui.overlay.CompactNotificationActivityContent
+import ca.saboor.larpdot.ui.overlay.ExpandedActivityPanel
+import ca.saboor.larpdot.ui.overlay.ExpandedActivitySideActions
+import ca.saboor.larpdot.ui.overlay.activitySideActionsGap
+import ca.saboor.larpdot.ui.overlay.activitySideActionsWidth
+import ca.saboor.larpdot.ui.overlay.activitySideSwipe
 import ca.saboor.larpdot.ui.overlay.ExpandedNotificationActivityContent
 import ca.saboor.larpdot.ui.overlay.expandedActivitySize
+import ca.saboor.larpdot.ui.overlay.expandedIslandVerticalGestures
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberCompactActivityExtraDp
 import ca.saboor.larpdot.ui.overlay.rememberActivityAccentColor
@@ -251,13 +260,20 @@ fun LiveActivitiesPreview(
 
     val screenWidthDp = configuration.screenWidthDp.dp
     val maxExpandedWidth = (screenWidthDp - 32.dp).coerceAtLeast(180.dp)
+    var panel by remember(sampleActivity.key) { mutableStateOf(ExpandedActivityPanel.NONE) }
+    val revealActions: (() -> Unit)? = if (panel == ExpandedActivityPanel.NONE && sampleActivity.actions.isNotEmpty()) {
+        { panel = ExpandedActivityPanel.ACTIONS }
+    } else null
+    val showActions = panel == ExpandedActivityPanel.ACTIONS
+    val sideWidth = activitySideActionsWidth(maxExpandedWidth)
     val expandedSize = expandedActivitySize(
         activity = sampleActivity,
-        maxWidth = maxExpandedWidth,
+        maxWidth = if (showActions) maxExpandedWidth - sideWidth - activitySideActionsGap else maxExpandedWidth,
         maxHeight = 260.dp,
         topInset = cutoutDiameterDp + 8.dp,
         cutoutDiameterDp = cutoutDiameterDp,
-        spanIconLeftOfCutout = true,
+        spanIconLeftOfCutout = !showActions,
+        compactHeader = showActions,
     )
     val animatedCardWidth by animateDpAsState(
         targetValue = expandedSize.width,
@@ -335,10 +351,10 @@ fun LiveActivitiesPreview(
             }
         }
 
-        // Expanded Card Preview
-        Box(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
+            horizontalArrangement = Arrangement.spacedBy(activitySideActionsGap, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.Top,
         ) {
             ExpandedIslandPreviewSurface(
                 modifier = Modifier
@@ -356,15 +372,28 @@ fun LiveActivitiesPreview(
                 attachedToEdge = cutoutMode.attachesToEdge,
             ) {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .activitySideSwipe(
+                            identity = sampleActivity.key,
+                            onReveal = revealActions,
+                            onHide = if (showActions) ({ panel = ExpandedActivityPanel.NONE }) else null,
+                        )
+                        .expandedIslandVerticalGestures(
+                            identity = sampleActivity.key,
+                            enabled = revealActions != null,
+                            onSwipeDown = revealActions,
+                        ),
                     contentAlignment = Alignment.TopStart,
                 ) {
                     ExpandedNotificationActivityContent(
                         activity = sampleActivity,
                         cardWidth = expandedSize.width,
                         topContentInset = cutoutDiameterDp + 8.dp,
-                        spanIconLeftOfCutout = true,
+                        spanIconLeftOfCutout = !showActions,
+                        compactHeader = showActions,
                         backgroundShape = containerShape,
+                        onRevealActions = revealActions,
                     )
                     PreviewCameraCutout(
                         diameter = cutoutDiameterDp,
@@ -374,6 +403,18 @@ fun LiveActivitiesPreview(
                             .offset(y = if (cutoutMode.attachesToEdge) 0.dp else 6.dp),
                     )
                 }
+            }
+            if (showActions) {
+                ExpandedActivitySideActions(
+                    activity = sampleActivity,
+                    backgroundColor = backgroundColor.copy(alpha = chrome.backgroundOpacity),
+                    showReply = false,
+                    onRequestKeyboardFocus = {},
+                    onAction = {},
+                    modifier = Modifier
+                        .width(sideWidth)
+                        .heightIn(max = 260.dp),
+                )
             }
         }
     }

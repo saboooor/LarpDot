@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
@@ -142,11 +143,12 @@ fun rememberBpmPulse(
     isPlaying: Boolean,
     enabled: Boolean = true,
 ): State<Float> {
+    val reducedMotion = LocalIslandReducedMotion.current
     val pulseState = remember { mutableFloatStateOf(0f) }
     val latestPositionProvider by rememberUpdatedState(positionMsProvider)
 
-    LaunchedEffect(isPlaying, enabled, bpm) {
-        if (!isPlaying || !enabled || bpm == null || bpm <= 0f) {
+    LaunchedEffect(isPlaying, enabled, bpm, reducedMotion) {
+        if (reducedMotion || !isPlaying || !enabled || bpm == null || bpm <= 0f) {
             pulseState.floatValue = 0f
             return@LaunchedEffect
         }
@@ -212,7 +214,7 @@ fun BpmChip(
             modifier = Modifier.size(12.dp),
         )
         Spacer(Modifier.width(4.dp))
-        Text(
+        ca.saboor.larpdot.ui.components.RollingCounterText(
             text = "${bpm.toInt()} BPM",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,

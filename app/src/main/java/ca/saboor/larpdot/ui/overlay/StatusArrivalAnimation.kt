@@ -14,22 +14,24 @@ import ca.saboor.larpdot.notification.NotificationActivityKind
 import kotlin.math.PI
 import kotlin.math.sin
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 
 /** A brief burst of horizontal motion for each newly posted vibrate-mode event. */
 @Composable
 internal fun rememberStatusArrivalOffset(activity: NotificationActivityInfo?, enabled: Boolean = true): State<Float> {
+    val animate = enabled && !LocalIslandReducedMotion.current
     val arrival = remember { Animatable(1f) }
     val distance = with(LocalDensity.current) { 1.dp.toPx() }
-    LaunchedEffect(activity?.key, activity?.postedAtMillis) {
-        if (activity?.kind == NotificationActivityKind.SOUND_MODE &&
+    LaunchedEffect(activity?.key, activity?.postedAtMillis, animate) {
+        if (animate && activity?.kind == NotificationActivityKind.SOUND_MODE &&
             activity.title.contains("Vibrate", ignoreCase = true)) {
             arrival.snapTo(0f)
             arrival.animateTo(1f, LarpMotion.timing(360, easing = LinearEasing))
         } else arrival.snapTo(1f)
     }
-    return remember(enabled, distance) {
+    return remember(animate, distance) {
         derivedStateOf {
-            if (!enabled) 0f else {
+            if (!animate) 0f else {
                 val phase = arrival.value
                 val envelope = sin(PI * phase).toFloat() * (1f - phase)
                 distance * 1.7f * envelope * sin(8 * PI * phase).toFloat()

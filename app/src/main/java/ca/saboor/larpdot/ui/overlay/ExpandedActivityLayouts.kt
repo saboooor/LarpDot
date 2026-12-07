@@ -5,11 +5,15 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,15 +35,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -57,27 +66,34 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
-import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivityState
+import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.BatteryStatusFormatter
 import ca.saboor.larpdot.service.SystemEventManager
+import ca.saboor.larpdot.ui.components.RollingCounterText
+import ca.saboor.larpdot.ui.components.RollingText
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -112,6 +128,13 @@ internal fun classifyActivityActionRole(
             t.contains("stop") || t.contains("dismiss") || t.contains("delete") || t.contains("cancel") ->
                 ActivitySemanticActionRole.DESTRUCTIVE
             t.contains("resume") || t.contains("start") || t.contains("pause") ->
+                ActivitySemanticActionRole.POSITIVE
+            else -> ActivitySemanticActionRole.NEUTRAL
+        }
+        NotificationActivityKind.SCREEN_RECORDING -> when {
+            t.contains("stop") || t.contains("disconnect") || t.contains("end") || t.contains("cancel") ->
+                ActivitySemanticActionRole.DESTRUCTIVE
+            t.contains("pause") || t.contains("resume") ->
                 ActivitySemanticActionRole.POSITIVE
             else -> ActivitySemanticActionRole.NEUTRAL
         }
@@ -177,10 +200,13 @@ internal fun ActivityMetaPill(
     containerColor: Color = Color.White.copy(alpha = 0.12f),
     onClick: (() -> Unit)? = null,
 ) {
+    val animatedTint by animateIslandColor(tint, baseDurationMs = 220, label = "meta_pill_tint")
+    val animatedContainer by animateIslandColor(containerColor, baseDurationMs = 220, label = "meta_pill_container")
     Row(
         modifier = modifier
+            .islandSpringPress(enabled = onClick != null, pressedScale = 0.94f)
             .clip(RoundedCornerShape(50))
-            .background(containerColor)
+            .background(animatedContainer)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -190,18 +216,19 @@ internal fun ActivityMetaPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = tint,
+                tint = animatedTint,
                 modifier = Modifier.size(13.dp),
             )
         }
-        Text(
+        RollingText(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.SemiBold,
-            color = tint,
+            color = animatedTint,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
+            autoOdometer = true,
         )
     }
 }
@@ -247,10 +274,9 @@ internal fun parseNavigationTripMetrics(
 internal fun ExpandedNavigationStrip(
     metrics: NavigationTripMetrics,
     accentColor: Color,
-    inlineAction: NotificationActivityAction?,
     modifier: Modifier = Modifier,
 ) {
-    if (!metrics.hasAny && inlineAction == null) return
+    if (!metrics.hasAny) return
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -275,28 +301,6 @@ internal fun ExpandedNavigationStrip(
                 NavigationMetricColumn(label = "ARRIVAL", value = eta, valueColor = Color.White.copy(alpha = 0.88f))
             }
         }
-        if (inlineAction != null) {
-            val isEnd = classifyActivityActionRole(NotificationActivityKind.NAVIGATION, inlineAction.title) ==
-                ActivitySemanticActionRole.DESTRUCTIVE
-            Button(
-                onClick = { NotificationActivityState.perform(inlineAction) },
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isEnd) Color(0xFFD9383A) else accentColor,
-                    contentColor = Color.White,
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier.heightIn(min = 34.dp),
-            ) {
-                Text(
-                    text = inlineAction.title,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
     }
 }
 
@@ -317,7 +321,7 @@ private fun NavigationMetricColumn(
             color = Color.White.copy(alpha = 0.52f),
             maxLines = 1,
         )
-        Text(
+        RollingText(
             text = value,
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = FontWeight.Bold,
@@ -327,6 +331,7 @@ private fun NavigationMetricColumn(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
+            autoOdometer = true,
         )
     }
 }
@@ -380,7 +385,7 @@ internal fun ExpandedBatteryDashboard(
     val limitFraction = activity.batteryChargeLimitPercent
         ?.takeIf { it in 50..99 }
         ?.let { it / 100f }
-    val shimmerProgressState = if (isCharging) {
+    val shimmerProgressState = if (isCharging && !LocalIslandReducedMotion.current) {
         val transition = rememberInfiniteTransition(label = "battery_shimmer")
         transition.animateFloat(
             initialValue = -0.35f,
@@ -611,11 +616,32 @@ private fun EarbudPodTile(
     accentColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val ringColor = if (charging) {
+    val targetRingColor = if (charging) {
         Color(0xFF4CAF50)
     } else {
         batteryGaugeColor(NotificationActivityKind.BLUETOOTH, percent, accentColor)
     }
+    val ringColor by animateIslandColor(targetRingColor, baseDurationMs = 280, label = "earbud_ring_color")
+    val animatedFractionState = animateFloatAsState(
+        targetValue = percent.coerceIn(0, 100) / 100f,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessLow,
+        ),
+        label = "earbud_ring_sweep",
+    )
+    val chargingPulseState = if (charging && !LocalIslandReducedMotion.current) {
+        val pulseTransition = rememberInfiniteTransition(label = "earbud_charging_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "earbud_charging_bolt",
+        )
+    } else null
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
@@ -634,8 +660,8 @@ private fun EarbudPodTile(
                     .drawWithCache {
                         val ringStroke = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
                         val trackColor = Color.White.copy(alpha = 0.16f)
-                        val sweep = 360f * (percent.coerceIn(0, 100) / 100f)
                         onDrawBehind {
+                            val sweep = 360f * animatedFractionState.value
                             drawArc(
                                 color = trackColor,
                                 startAngle = 0f,
@@ -657,17 +683,27 @@ private fun EarbudPodTile(
                 imageVector = if (charging) LarpIcons.BatteryChargingFull else icon,
                 contentDescription = null,
                 tint = if (charging) Color(0xFF69F0AE) else Color.White.copy(alpha = 0.90f),
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer {
+                        val p = chargingPulseState?.value
+                        if (p != null) {
+                            val s = 0.92f + 0.16f * p
+                            scaleX = s
+                            scaleY = s
+                            alpha = 0.68f + 0.32f * p
+                        }
+                    },
             )
         }
-        Text(
+        RollingCounterText(
             text = "$percent%",
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum",
             ),
             color = Color.White,
-            maxLines = 1,
+            shrinkPercentSymbol = true,
         )
         Text(
             text = label,
@@ -747,16 +783,18 @@ internal fun CallAvatarPulseRing(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val transition = rememberInfiniteTransition(label = "call_avatar_pulse")
-    val pulseState = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "call_avatar_ring",
-    )
+    val pulseState = if (!LocalIslandReducedMotion.current) {
+        val transition = rememberInfiniteTransition(label = "call_avatar_pulse")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "call_avatar_ring",
+        )
+    } else null
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Spacer(
             Modifier
@@ -766,7 +804,7 @@ internal fun CallAvatarPulseRing(
                     val maxRadius = size.minDimension * 0.54f
                     val ringStroke = Stroke(width = 2.dp.toPx())
                     onDrawBehind {
-                        val pulse = pulseState.value
+                        val pulse = pulseState?.value ?: 0f
                         drawCircle(
                             color = accentColor.copy(alpha = (1f - pulse) * 0.55f),
                             radius = baseRadius + (maxRadius - baseRadius) * pulse,
@@ -801,6 +839,22 @@ internal fun rememberLiveChronometerText(
     return formatChronometerDuration(deltaMs)
 }
 
+@Composable
+internal fun rememberIsTimerUrgent(
+    baseElapsedRealtime: Long?,
+    countsDown: Boolean,
+): Boolean {
+    if (!countsDown || baseElapsedRealtime == null) return false
+    var now by remember(baseElapsedRealtime) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(baseElapsedRealtime) {
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            delay(500L)
+        }
+    }
+    return isTimerUrgent(baseElapsedRealtime, countsDown = true, nowElapsedRealtime = now)
+}
+
 internal fun formatChronometerDuration(durationMs: Long): String {
     val totalSeconds = (durationMs.coerceAtLeast(0L) / 1000L).toInt()
     val hours = totalSeconds / 3600
@@ -821,26 +875,35 @@ internal fun ExpandedExpressiveProgressSection(
     accentColor: Color,
     modifier: Modifier = Modifier,
 ) {
+    val reducedMotion = LocalIslandReducedMotion.current
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (indeterminate || progressFraction == null) {
-            LinearWavyProgressIndicator(
+        val progress = progressFraction?.coerceIn(0f, 1f)?.takeUnless { indeterminate }
+        when {
+            reducedMotion -> LinearProgressIndicator(
+                progress = { progress ?: 0f },
                 modifier = Modifier.weight(1f),
                 color = accentColor,
                 trackColor = Color.White.copy(alpha = 0.20f),
             )
-        } else {
-            LinearWavyProgressIndicator(
-                progress = { progressFraction.coerceIn(0f, 1f) },
+            progress == null -> LinearWavyProgressIndicator(
                 modifier = Modifier.weight(1f),
                 color = accentColor,
                 trackColor = Color.White.copy(alpha = 0.20f),
             )
+            else -> LinearWavyProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.weight(1f),
+                color = accentColor,
+                trackColor = Color.White.copy(alpha = 0.20f),
+            )
+        }
+        if (progress != null || reducedMotion) {
             Text(
-                text = "${(progressFraction.coerceIn(0f, 1f) * 100f).roundToInt()}%",
+                text = if (progress == null) "In progress" else "${(progress * 100f).roundToInt()}%",
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
@@ -878,7 +941,10 @@ internal fun ExpandedDndSection(
                 contentColor = if (isActive) Color.Black else Color.White,
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+            modifier = Modifier
+                .weight(1f)
+                .islandSpringPress(pressedScale = 0.94f)
+                .heightIn(min = 38.dp),
         ) {
             Icon(LarpIcons.DoNotDisturbOn, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
@@ -899,7 +965,9 @@ internal fun ExpandedDndSection(
                 contentColor = Color.White,
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            modifier = Modifier.heightIn(min = 38.dp),
+            modifier = Modifier
+                .islandSpringPress(pressedScale = 0.94f)
+                .heightIn(min = 38.dp),
         ) {
             Icon(LarpIcons.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(5.dp))
@@ -981,5 +1049,264 @@ internal fun ExpandedSystemStatusSection(
                 },
             )
         }
+    }
+}
+
+@Composable
+internal fun ExpandedScreenRecordingSection(
+    activity: NotificationActivityInfo,
+    modifier: Modifier = Modifier,
+) {
+    val combined = remember(activity.title, activity.text) {
+        "${activity.title} ${activity.text.orEmpty()}".lowercase()
+    }
+    val isCasting = combined.contains("cast") || combined.contains("mirror") || combined.contains("sharing")
+    val liveRed = Color(0xFFFF453A)
+    val pulseAlpha = if (!LocalIslandReducedMotion.current) {
+        val pulseTransition = rememberInfiniteTransition(label = "screen_rec_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "screen_rec_dot",
+        )
+    } else null
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(liveRed.copy(alpha = 0.18f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Spacer(
+                modifier = Modifier
+                    .size(8.dp)
+                    .drawWithCache {
+                        onDrawBehind {
+                            drawCircle(color = liveRed.copy(alpha = pulseAlpha?.value ?: 1f))
+                        }
+                    },
+            )
+            Text(
+                text = if (isCasting) "CASTING" else "RECORDING",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = liveRed,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ExpandedQuickReplySection(
+    activity: NotificationActivityInfo,
+    accentColor: Color,
+    onRequestKeyboardFocus: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val controlActions = LocalIslandControlFeedback.current
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val replyAction = activity.replyAction ?: return
+    var replyDraft by remember(activity.key) { mutableStateOf("") }
+    var isComposing by remember(activity.key) { mutableStateOf(false) }
+    var sentFeedback by remember(activity.key) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(isComposing) {
+        if (isComposing) onRequestKeyboardFocus(true)
+        onDispose {
+            if (isComposing) onRequestKeyboardFocus(false)
+        }
+    }
+
+    fun submitReply(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+        if (NotificationActivityState.sendQuickReply(context, replyAction, clean)) {
+            sentFeedback = clean
+            replyDraft = ""
+            isComposing = false
+            onRequestKeyboardFocus(false)
+        } else controlActions?.replyFailed()
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (activity.recentMessages.size > 1) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                activity.recentMessages.forEach { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        if (activity.smartReplies.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                activity.smartReplies.forEach { suggestion ->
+                    val isSent = sentFeedback == suggestion
+                    ActivityMetaPill(
+                        text = if (isSent) "Sent" else suggestion,
+                        icon = if (isSent) LarpIcons.Check else null,
+                        tint = if (isSent) Color(0xFF66BB6A) else Color.White,
+                        containerColor = if (isSent) Color(0xFF66BB6A).copy(alpha = 0.22f) else accentColor.copy(alpha = 0.22f),
+                        onClick = { submitReply(suggestion) },
+                    )
+                }
+            }
+        }
+
+        if (isComposing) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BasicTextField(
+                    value = replyDraft,
+                    onValueChange = { replyDraft = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                    cursorBrush = SolidColor(accentColor),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submitReply(replyDraft) }),
+                    decorationBox = { inner ->
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                            if (replyDraft.isEmpty()) {
+                                Text(
+                                    text = "${replyAction.label}…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .islandSpringPress(enabled = replyDraft.isNotBlank(), pressedScale = 0.90f)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(if (replyDraft.isNotBlank()) accentColor else Color.White.copy(alpha = 0.14f))
+                        .clickable(enabled = replyDraft.isNotBlank()) { submitReply(replyDraft) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = LarpIcons.ArrowForwardIos,
+                        contentDescription = "Send reply",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ActivityMetaPill(
+                    text = sentFeedback?.let { "Replied • Send another" } ?: replyAction.label,
+                    icon = LarpIcons.ChatBubble,
+                    tint = Color.White,
+                    containerColor = Color.White.copy(alpha = 0.15f),
+                    onClick = {
+                        haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                        isComposing = true
+                    },
+                )
+            }
+        }
+    }
+}
+
+internal val expandedActivityMuteOptionHeight = 32.dp
+internal val expandedActivityMuteOptionSpacing = 6.dp
+
+@Composable
+internal fun ExpandedActivityMuteOptions(
+    activity: NotificationActivityInfo,
+    onCancel: () -> Unit,
+    onDismissed: () -> Unit,
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val optionModifier = Modifier.heightIn(min = expandedActivityMuteOptionHeight)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(expandedActivityMuteOptionSpacing),
+        horizontalAlignment = Alignment.End,
+    ) {
+        ActivityMetaPill(
+            text = "Snooze 1h",
+            modifier = optionModifier,
+            icon = LarpIcons.Timer,
+            tint = Color.White,
+            containerColor = Color.White.copy(alpha = 0.16f),
+            onClick = {
+                haptic.performIslandHaptic(HapticFeedbackType.LongPress)
+                ActivityMuteStore.snoozeActivity(activity.key)
+                onDismissed()
+            },
+        )
+        if (!activity.channelId.isNullOrBlank()) {
+            ActivityMetaPill(
+                text = "Mute channel",
+                modifier = optionModifier,
+                icon = LarpIcons.Block,
+                tint = Color(0xFFFF8A80),
+                containerColor = Color(0xFFD9383A).copy(alpha = 0.24f),
+                onClick = {
+                    haptic.performIslandHaptic(HapticFeedbackType.LongPress)
+                    ActivityMuteStore.muteChannel(context, activity.packageName, activity.channelId)
+                    onDismissed()
+                },
+            )
+        }
+        ActivityMetaPill(
+            text = "Cancel",
+            modifier = optionModifier,
+            tint = Color.White.copy(alpha = 0.65f),
+            containerColor = Color.White.copy(alpha = 0.08f),
+            onClick = onCancel,
+        )
     }
 }

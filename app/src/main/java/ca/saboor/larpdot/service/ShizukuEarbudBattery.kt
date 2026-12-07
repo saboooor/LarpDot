@@ -59,19 +59,17 @@ internal object ShizukuEarbudBattery {
     }
 
     fun refreshStatus() {
-        _status.value = runCatching {
-            when {
-                !Shizuku.pingBinder() -> ShizukuBatteryStatus.NOT_RUNNING
-                Shizuku.isPreV11() -> ShizukuBatteryStatus.UNSUPPORTED
-                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
-                    if (Shizuku.shouldShowRequestPermissionRationale()) ShizukuBatteryStatus.PERMISSION_DENIED
-                    else ShizukuBatteryStatus.NEEDS_PERMISSION
-                Shizuku.checkRemotePermission(BLUETOOTH_PRIVILEGED) != PackageManager.PERMISSION_GRANTED ||
-                    Shizuku.checkRemotePermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED ->
-                    ShizukuBatteryStatus.UNSUPPORTED
-                else -> ShizukuBatteryStatus.READY
-            }
-        }.getOrDefault(ShizukuBatteryStatus.NOT_RUNNING)
+        _status.value = when (
+            ShizukuCompat.checkState(
+                listOf(BLUETOOTH_PRIVILEGED, Manifest.permission.BLUETOOTH_CONNECT),
+            )
+        ) {
+            ShizukuAccessState.NOT_RUNNING -> ShizukuBatteryStatus.NOT_RUNNING
+            ShizukuAccessState.UNSUPPORTED -> ShizukuBatteryStatus.UNSUPPORTED
+            ShizukuAccessState.NEEDS_PERMISSION -> ShizukuBatteryStatus.NEEDS_PERMISSION
+            ShizukuAccessState.PERMISSION_DENIED -> ShizukuBatteryStatus.PERMISSION_DENIED
+            ShizukuAccessState.READY -> ShizukuBatteryStatus.READY
+        }
     }
 
     fun requestPermission() {
@@ -81,10 +79,7 @@ internal object ShizukuEarbudBattery {
         }
     }
 
-    fun managerLaunchIntent(context: Context): Intent? {
-        val packages = listOf("af.shizuku.plus.api", "moe.shizuku.privileged.api")
-        return packages.firstNotNullOfOrNull { context.packageManager.getLaunchIntentForPackage(it) }
-    }
+    fun managerLaunchIntent(context: Context): Intent? = ShizukuCompat.managerLaunchIntent(context)
 
     suspend fun readMissingLevels(
         context: Context,

@@ -679,16 +679,13 @@ internal object ShizukuLiveUpdateSuppressor {
     }
 
     fun refreshStatus() {
-        _status.value = runCatching {
-            when {
-                !Shizuku.pingBinder() -> ShizukuLiveUpdateStatus.NOT_RUNNING
-                Shizuku.isPreV11() -> ShizukuLiveUpdateStatus.UNSUPPORTED_API
-                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
-                    if (Shizuku.shouldShowRequestPermissionRationale()) ShizukuLiveUpdateStatus.PERMISSION_DENIED
-                    else ShizukuLiveUpdateStatus.NEEDS_PERMISSION
-                else -> ShizukuLiveUpdateStatus.READY
-            }
-        }.getOrDefault(ShizukuLiveUpdateStatus.NOT_RUNNING)
+        _status.value = when (ShizukuCompat.checkState()) {
+            ShizukuAccessState.NOT_RUNNING -> ShizukuLiveUpdateStatus.NOT_RUNNING
+            ShizukuAccessState.UNSUPPORTED -> ShizukuLiveUpdateStatus.UNSUPPORTED_API
+            ShizukuAccessState.NEEDS_PERMISSION -> ShizukuLiveUpdateStatus.NEEDS_PERMISSION
+            ShizukuAccessState.PERMISSION_DENIED -> ShizukuLiveUpdateStatus.PERMISSION_DENIED
+            ShizukuAccessState.READY -> ShizukuLiveUpdateStatus.READY
+        }
     }
 
     fun requestPermission() {

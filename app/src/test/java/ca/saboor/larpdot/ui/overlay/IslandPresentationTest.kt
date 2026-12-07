@@ -37,12 +37,13 @@ class IslandPresentationTest {
     }
 
     @Test fun expandedMusicWidthsFitNarrowPortraitWindows() {
-        val compact = OverlayPreferences.ExpandedPlayerWidth.COMPACT
-        val full = OverlayPreferences.ExpandedPlayerWidth.FULL
+        val compact = 0f
+        val full = 1f
         assertEquals(232.dp, expandedMediaCardWidth(compact, 280.dp, 16.dp))
         assertEquals(232.dp, expandedMediaCardWidth(compact, 320.dp, 16.dp))
         assertEquals(248.dp, expandedMediaCardWidth(compact, 360.dp, 16.dp))
         assertEquals(248.dp, expandedMediaCardWidth(compact, 448.dp, 16.dp))
+        assertEquals(260.dp, expandedMediaCardWidth(0.5f, 320.dp, 16.dp))
         assertEquals(288.dp, expandedMediaCardWidth(full, 320.dp, 16.dp))
     }
 

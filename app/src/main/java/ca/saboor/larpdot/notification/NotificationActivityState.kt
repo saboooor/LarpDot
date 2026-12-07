@@ -4,6 +4,7 @@ import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Person
+import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -30,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.getApplicationInfoCompat
 
@@ -39,6 +41,8 @@ enum class NotificationActivityKind {
     NAVIGATION,
     CALL,
     TIMER,
+    SCREEN_RECORDING,
+    MESSAGE,
     BATTERY_CHARGING,
     BATTERY_LOW,
     SOUND_MODE,
@@ -83,6 +87,8 @@ data class NotificationActivitySettings(
     val navigation: Boolean = true,
     val calls: Boolean = true,
     val timers: Boolean = true,
+    val screenRecording: Boolean = true,
+    val messages: Boolean = false,
     val batteryCharging: Boolean = true,
     val batteryLow: Boolean = true,
     val soundMode: Boolean = true,
@@ -106,6 +112,8 @@ data class NotificationActivitySettings(
     val autoExpandNavigation: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandCalls: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandTimers: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandScreenRecording: AutoAlertMode = AutoAlertMode.OFF,
+    val autoExpandMessages: AutoAlertMode = AutoAlertMode.ANNOUNCE,
     val autoExpandCharging: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandLowBattery: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandChargeLimit: AutoAlertMode = AutoAlertMode.OFF,
@@ -138,6 +146,8 @@ data class NotificationActivitySettings(
             NotificationActivityKind.NAVIGATION -> "navigation"
             NotificationActivityKind.CALL -> "calls"
             NotificationActivityKind.TIMER -> "timers"
+            NotificationActivityKind.SCREEN_RECORDING -> "screen_recording"
+            NotificationActivityKind.MESSAGE -> "messages"
             NotificationActivityKind.BATTERY_CHARGING ->
                 if (info.key == "system_battery_charge_limit") "charge_limit" else "charging"
             NotificationActivityKind.BATTERY_LOW -> "low_battery"
@@ -166,6 +176,8 @@ data class NotificationActivitySettings(
         NotificationActivityKind.NAVIGATION -> navigation
         NotificationActivityKind.CALL -> calls
         NotificationActivityKind.TIMER -> timers
+        NotificationActivityKind.SCREEN_RECORDING -> screenRecording
+        NotificationActivityKind.MESSAGE -> messages
         NotificationActivityKind.BATTERY_CHARGING -> batteryCharging
         NotificationActivityKind.BATTERY_LOW -> batteryLow
         NotificationActivityKind.SOUND_MODE -> soundMode
@@ -181,6 +193,8 @@ data class NotificationActivitySettings(
         NotificationActivityKind.NAVIGATION -> autoExpandNavigation
         NotificationActivityKind.CALL -> autoExpandCalls
         NotificationActivityKind.TIMER -> autoExpandTimers
+        NotificationActivityKind.SCREEN_RECORDING -> autoExpandScreenRecording
+        NotificationActivityKind.MESSAGE -> autoExpandMessages
         NotificationActivityKind.BATTERY_CHARGING ->
             if (info.key == "system_battery_charge_limit") autoExpandChargeLimit else autoExpandCharging
         NotificationActivityKind.BATTERY_LOW -> autoExpandLowBattery
@@ -193,6 +207,7 @@ data class NotificationActivitySettings(
 
     fun alertModeOnUpdate(info: NotificationActivityInfo): AutoAlertMode = when (info.kind) {
         NotificationActivityKind.LIVE_UPDATE -> autoExpandLiveUpdatesOnChange
+        NotificationActivityKind.MESSAGE -> autoExpandMessages
         NotificationActivityKind.SOUND_MODE -> autoExpandSoundMode
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
         NotificationActivityKind.DND -> autoExpandDnd
@@ -218,6 +233,12 @@ data class NotificationActivitySettings(
 
 data class NotificationActivityAction(
     val title: String,
+    internal val pendingIntent: PendingIntent,
+)
+
+data class NotificationReplyAction(
+    val label: String,
+    internal val remoteInput: RemoteInput,
     internal val pendingIntent: PendingIntent,
 )
 
@@ -255,6 +276,10 @@ data class NotificationActivityInfo(
     val batteryTimeRemainingMs: Long? = null,
     val batteryChargeLimitPercent: Int? = null,
     val isDndActive: Boolean = false,
+    val channelId: String? = null,
+    val replyAction: NotificationReplyAction? = null,
+    val smartReplies: List<String> = emptyList(),
+    val recentMessages: List<String> = emptyList(),
 ) {
     internal val isSystemActivity: Boolean
         get() = packageName == "android" && key.startsWith("system_")
@@ -351,22 +376,31 @@ object NotificationActivityState {
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
-        // Hydrate blacklist flows once so high-frequency notification updates read strictly from memory.
+        // Hydrate blacklist & muted channel flows once so high-frequency notification updates read strictly from memory.
         OverlayPreferences.isAppBlacklistEnabled(appContext!!)
+        OverlayPreferences.getMutedNotificationChannels(appContext!!)
         if (!isBlacklistObserverStarted) {
             isBlacklistObserverStarted = true
             scope.launch {
                 combine(
                     OverlayPreferences.appBlacklistEnabledFlow,
                     OverlayPreferences.blacklistedPackagesFlow,
-                ) { enabled, blacklisted ->
-                    enabled to blacklisted
+                    OverlayPreferences.mutedNotificationChannelsFlow,
+                    ActivityMuteStore.versionFlow,
+                ) { enabled, blacklisted, mutedChannels, version ->
+                    Triple(enabled, blacklisted, mutedChannels.size.toLong() xor version)
                 }.collectLatest {
                     synchronized(lock) {
                         publishBestLocked()
                     }
                 }
             }
+        }
+    }
+
+    fun refreshVisibility() {
+        synchronized(lock) {
+            publishBestLocked()
         }
     }
 
@@ -401,10 +435,31 @@ object NotificationActivityState {
         synchronized(lock) {
             progressSamples.remove(key)
             if (activities.remove(key) != null) {
+                ActivityMuteStore.pruneRemovedKeys(activities.keys)
                 publishBestLocked()
             }
         }
         ca.saboor.larpdot.service.IslandAnnouncementState.onLiveUpdateRemoved(key)
+    }
+
+    fun sendQuickReply(
+        context: Context,
+        replyAction: NotificationReplyAction,
+        replyText: String,
+    ): Boolean {
+        val trimmed = replyText.trim()
+        if (trimmed.isEmpty()) return false
+        return runCatching {
+            val fillInIntent = Intent()
+            val results = Bundle().apply {
+                putCharSequence(replyAction.remoteInput.resultKey, trimmed)
+            }
+            RemoteInput.addResultsToIntent(arrayOf(replyAction.remoteInput), fillInIntent, results)
+            replyAction.pendingIntent.send(context, 0, fillInIntent)
+            true
+        }.onFailure {
+            Log.w("NotificationActivity", "Could not send quick reply", it)
+        }.getOrDefault(false)
     }
 
     internal fun clearNotificationActivities() {
@@ -434,9 +489,11 @@ object NotificationActivityState {
         }.getOrDefault(false)
     }
 
-    fun perform(action: NotificationActivityAction) {
+    fun perform(action: NotificationActivityAction, onUnavailable: (() -> Unit)? = null) {
         val context = appContext
-        if (!send(action.pendingIntent, context) && context != null) {
+        if (send(action.pendingIntent, context)) return
+        if (onUnavailable != null) onUnavailable()
+        else if (context != null) {
             Toast.makeText(context, "This notification action is no longer available", Toast.LENGTH_SHORT).show()
         }
     }
@@ -504,7 +561,10 @@ object NotificationActivityState {
         val eligible = ArrayList<NotificationActivityInfo>(activities.size)
         val shortTerm = ArrayList<NotificationActivityInfo>()
         for (info in activities.values) {
-            if (settings.allows(info.kind) && !isPackageBlacklisted(info.packageName)) {
+            if (settings.allows(info.kind) &&
+                !isPackageBlacklisted(info.packageName) &&
+                !ActivityMuteStore.isMutedOrSnoozed(info.key, info.packageName, info.channelId)
+            ) {
                 eligible.add(info)
                 if (info.isSystemActivity) shortTerm.add(info)
             }
@@ -532,6 +592,7 @@ object NotificationActivityState {
 
     private fun priority(kind: NotificationActivityKind): Int = when (kind) {
         NotificationActivityKind.CALL -> 6
+        NotificationActivityKind.SCREEN_RECORDING -> 6
         NotificationActivityKind.BATTERY_LOW -> 5
         NotificationActivityKind.BATTERY_CHARGING -> 5
         NotificationActivityKind.SOUND_MODE -> 4
@@ -541,6 +602,7 @@ object NotificationActivityState {
         NotificationActivityKind.SYSTEM_STATUS -> 4
         NotificationActivityKind.NAVIGATION -> 3
         NotificationActivityKind.LIVE_UPDATE -> 3
+        NotificationActivityKind.MESSAGE -> 3
         NotificationActivityKind.TIMER -> 2
         NotificationActivityKind.PROGRESS -> 1
     }
@@ -640,21 +702,45 @@ object NotificationActivityState {
         val shortCriticalText = extractShortCriticalText(notification)
         val isLiveUpdate = isLiveUpdateNotification(notification, shortCriticalText, isOngoing) ||
             ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor.isTrackedKey(sbn.key)
+        val channelId = notification.channelId?.trim()?.takeIf(String::isNotEmpty)
+        val rawActions = notification.actions.orEmpty()
+        val replyAction = rawActions.firstNotNullOfOrNull { action ->
+            val remoteInput = action.remoteInputs?.firstOrNull { it.allowFreeFormInput } ?: return@firstNotNullOfOrNull null
+            val intent = action.actionIntent ?: return@firstNotNullOfOrNull null
+            val label = action.title?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                ?: remoteInput.label?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                ?: "Reply"
+            NotificationReplyAction(label = label, remoteInput = remoteInput, pendingIntent = intent)
+        }
+        val rawTitle = firstText(
+            extras.getCharSequence(Notification.EXTRA_TITLE),
+            extras.getCharSequence(Notification.EXTRA_TITLE_BIG),
+        )
+        val rawText = firstText(
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
+            extras.getCharSequence(Notification.EXTRA_TEXT),
+            extras.getCharSequence(Notification.EXTRA_SUB_TEXT),
+        )
+        val rawActionTitles = rawActions.mapNotNull { it.title?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+        val isScreenRecording = isOngoing && isScreenRecordingNotification(rawTitle, rawText, channelId, rawActionTitles)
+        val isReplyableMessage = !isOngoing &&
+            replyAction != null &&
+            (notification.category == Notification.CATEGORY_MESSAGE ||
+                extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MessagingStyle", ignoreCase = true) == true)
 
         val kind = when {
             notification.category == Notification.CATEGORY_CALL && isOngoing -> NotificationActivityKind.CALL
+            isScreenRecording -> NotificationActivityKind.SCREEN_RECORDING
             notification.category == Notification.CATEGORY_NAVIGATION && isOngoing -> NotificationActivityKind.NAVIGATION
             usesChronometer && isOngoing -> NotificationActivityKind.TIMER
             isLiveUpdate -> NotificationActivityKind.LIVE_UPDATE
             hasProgress && (isOngoing || !sbn.isClearable) -> NotificationActivityKind.PROGRESS
+            isReplyableMessage -> NotificationActivityKind.MESSAGE
             else -> return null
         }
 
         val appName = getOrLoadAppLabel(context, sbn.packageName)
-        val title = firstText(
-            extras.getCharSequence(Notification.EXTRA_TITLE),
-            extras.getCharSequence(Notification.EXTRA_TITLE_BIG),
-        ) ?: appName
+        val title = rawTitle ?: appName
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
         val baseText = deduplicateNotificationText(
             title,
@@ -663,7 +749,11 @@ object NotificationActivityState {
             subText,
             extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT),
         )
-        val textWithSub = appendDistinctSubText(baseText, title, subText)
+        val inboxLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty()
+            .mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+            .distinct()
+            .joinToString("\n")
+        val textWithSub = appendDistinctSubText(inboxLines.ifBlank { baseText.orEmpty() }.takeIf { it.isNotBlank() }, title, subText)
         val progressStyle = if (kind == NotificationActivityKind.LIVE_UPDATE || kind == NotificationActivityKind.PROGRESS) {
             extractProgressStyleData(context, notification)
         } else null
@@ -702,9 +792,11 @@ object NotificationActivityState {
             }.getOrNull()
         } else null
         val isVideoCall = kind == NotificationActivityKind.CALL && isVideoCallNotification(extras, title, text)
-        val callerAvatar = if (kind == NotificationActivityKind.CALL) {
+        val callerAvatar = if (kind == NotificationActivityKind.CALL || kind == NotificationActivityKind.MESSAGE) {
             extractCallerAvatar(context, notification, extras)
         } else null
+        val smartReplies = extractSmartReplies(replyAction, rawActions)
+        val recentMessages = extractRecentMessagingLines(extras)
 
         return NotificationActivityInfo(
             key = sbn.key,
@@ -716,11 +808,14 @@ object NotificationActivityState {
             progress = effectiveProgress.takeIf { effectiveHasProgress && !effectiveIndeterminate },
             progressMax = effectiveProgressMax.takeIf { it > 0 },
             progressIndeterminate = effectiveIndeterminate,
-            chronometerBaseElapsedRealtime = whenElapsed.takeIf { usesChronometer || kind == NotificationActivityKind.CALL },
+            chronometerBaseElapsedRealtime = whenElapsed.takeIf {
+                usesChronometer || kind == NotificationActivityKind.CALL || kind == NotificationActivityKind.SCREEN_RECORDING
+            },
             chronometerCountsDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false),
             postedAtMillis = sbn.postTime,
             contentIntent = notification.contentIntent,
-            actions = notification.actions.orEmpty().mapNotNull { action ->
+            actions = rawActions.mapNotNull { action ->
+                if (action.remoteInputs?.any { it.allowFreeFormInput } == true) return@mapNotNull null
                 val label = action.title?.toString()?.trim().orEmpty()
                 if (label.isEmpty() || action.actionIntent == null) null
                 else NotificationActivityAction(label, action.actionIntent)
@@ -733,7 +828,74 @@ object NotificationActivityState {
             isVideoCall = isVideoCall,
             callerAvatar = callerAvatar,
             progressStyle = progressStyle,
+            channelId = channelId,
+            replyAction = replyAction,
+            smartReplies = smartReplies,
+            recentMessages = recentMessages,
         )
+    }
+
+    internal fun isScreenRecordingNotification(
+        title: String?,
+        text: String?,
+        channelId: String?,
+        actionTitles: List<String>,
+    ): Boolean {
+        val combined = "${title.orEmpty()} ${text.orEmpty()} ${channelId.orEmpty()}".lowercase()
+        val matchesKeyword = combined.contains("screen record") ||
+            combined.contains("recording screen") ||
+            combined.contains("screen_record") ||
+            combined.contains("screenrecord") ||
+            combined.contains("casting screen") ||
+            combined.contains("screen cast") ||
+            combined.contains("screencast") ||
+            combined.contains("sharing screen") ||
+            combined.contains("sharing your screen") ||
+            combined.contains("media projection") ||
+            combined.contains("mirroring screen")
+        if (!matchesKeyword) return false
+        if (actionTitles.isEmpty()) return true
+        return actionTitles.any { titleAction ->
+            val lower = titleAction.lowercase()
+            lower.contains("stop") || lower.contains("disconnect") || lower.contains("pause") || lower.contains("cancel")
+        } || combined.contains("recording") || combined.contains("casting") || combined.contains("sharing")
+    }
+
+    private fun extractSmartReplies(
+        replyAction: NotificationReplyAction?,
+        rawActions: Array<out Notification.Action>,
+    ): List<String> {
+        if (replyAction == null) return emptyList()
+        val choices = replyAction.remoteInput.choices.orEmpty()
+            .mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+        if (choices.isNotEmpty()) return choices.distinct().take(4)
+        return rawActions.asSequence()
+            .filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }
+            .mapNotNull { it.title?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+            .filter { label ->
+                val lower = label.lowercase()
+                lower != "reply" && lower != "mark as read" && lower != "mute" && lower != "delete" && label.length <= 28
+            }
+            .distinct()
+            .take(3)
+            .toList()
+    }
+
+    private fun extractRecentMessagingLines(extras: Bundle): List<String> {
+        val parcelables = runCatching {
+            BundleCompat.getParcelableArray(extras, Notification.EXTRA_MESSAGES, Bundle::class.java)
+        }.getOrNull() ?: return emptyList()
+        return parcelables.mapNotNull { parcelable ->
+            val msgBundle = parcelable as? Bundle ?: return@mapNotNull null
+            val msgText = msgBundle.getCharSequence("text")?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                ?: return@mapNotNull null
+            val sender = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                BundleCompat.getParcelable(msgBundle, "sender_person", Person::class.java)?.name?.toString()?.trim()
+            } else {
+                null
+            } ?: msgBundle.getCharSequence("sender")?.toString()?.trim()
+            if (!sender.isNullOrBlank()) "$sender: $msgText" else msgText
+        }.takeLast(3)
     }
 
     private fun updateAndEstimateProgressEta(

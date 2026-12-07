@@ -132,6 +132,16 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".service.AutomationBroadcastReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="ca.saboor.larpdot.ACTION_SHOW_ISLAND" />
+                <action android:name="ca.saboor.larpdot.ACTION_DISMISS_ISLAND" />
+                <action android:name="ca.saboor.larpdot.ACTION_SET_OVERLAY_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Quick Settings Tile to toggle the Dynamic Island overlay -->
         <service
             android:name=".service.IslandTileService"

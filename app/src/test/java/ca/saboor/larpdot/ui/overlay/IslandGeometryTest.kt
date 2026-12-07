@@ -101,6 +101,29 @@ class IslandGeometryTest {
         assertEquals(188.dp, customIslandCompactExtra(shortText, 32.dp, rightTextWidth = 80.dp))
     }
 
+    @Test fun blankResolvedWingTextReservesNoSpace() {
+        val island = CustomIsland("test", "Test island")
+        val text = island.right.copy(text = "{description}", width = 80)
+        val empty = text.withoutBlankWingText(mapOf("description" to "  "))
+        assertFalse(empty.hasContent)
+        assertEquals(0.dp, customSlotWingWidth(empty, 32.dp))
+        assertEquals(
+            0f,
+            secondaryCustomRightInfoExtentDp(
+                island.copy(left = island.left.copy(icon = CustomIslandIcon.STAR), right = empty),
+                thicknessDp = 32f,
+            ),
+            0.01f,
+        )
+
+        val iconFallback = text.copy(icon = CustomIslandIcon.STAR)
+            .withoutBlankWingText(mapOf("description" to ""))
+        assertEquals(CustomIslandIcon.STAR, iconFallback.icon)
+        assertNull(iconFallback.text)
+        assertEquals(text, text.withoutBlankWingText(mapOf("description" to "Available")))
+        assertFalse(text.copy(text = "").withoutBlankWingText(emptyMap()).hasContent)
+    }
+
     @Test fun expandedCustomPaddingCountsCameraClearanceTowardYPadding() {
         val beneathCamera = customIslandExpandedPadding(10.dp, y = 20.dp)
         assertEquals(20.dp, beneathCamera.calculateTopPadding())
@@ -837,5 +860,69 @@ class IslandGeometryTest {
             CompactMusicRightInfo.NONE,
             compactMusicRightInfoForSide(OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART, hasTitle = true),
         )
+    }
+
+    @Test fun expandedTopChipSlotsDodgeCenterAndCornerCutouts() {
+        // Center punch-hole: even when only top-right chip is present, it stays strictly right of the camera.
+        val topRightOnly = computeExpandedTopChipSlots(
+            cardWidthDp = 360f,
+            horizontalPaddingDp = 22f,
+            topContentInsetDp = 36f,
+            cutoutStartDp = 167f,
+            cutoutSpanDp = 26f,
+            hasTopLeft = false,
+            hasTopRight = true,
+        )
+        assertFalse(topRightOnly.belowCamera)
+        assertEquals(137f, topRightOnly.leftSlotWidthDp, 0.001f)
+        assertEquals(42f, topRightOnly.centerGapDp, 0.001f)
+        assertEquals(137f, topRightOnly.rightSlotWidthDp, 0.001f)
+
+        // Wide pill cutout shrinks both top slots so neither touches the camera pill.
+        val widePill = computeExpandedTopChipSlots(
+            cardWidthDp = 360f,
+            horizontalPaddingDp = 22f,
+            topContentInsetDp = 36f,
+            cutoutStartDp = 135f,
+            cutoutSpanDp = 90f,
+            hasTopLeft = true,
+            hasTopRight = true,
+        )
+        assertFalse(widePill.belowCamera)
+        assertEquals(105f, widePill.leftSlotWidthDp, 0.001f)
+        assertEquals(106f, widePill.centerGapDp, 0.001f)
+        assertEquals(105f, widePill.rightSlotWidthDp, 0.001f)
+
+        // Left-corner cutout colliding with a requested top-left chip drops the chip row cleanly below the camera.
+        val cornerCutout = computeExpandedTopChipSlots(
+            cardWidthDp = 360f,
+            horizontalPaddingDp = 22f,
+            topContentInsetDp = 36f,
+            cutoutStartDp = 20f,
+            cutoutSpanDp = 26f,
+            hasTopLeft = true,
+            hasTopRight = false,
+        )
+        assertTrue(cornerCutout.belowCamera)
+        assertEquals(316f, cornerCutout.leftSlotWidthDp, 0.001f)
+        assertEquals(0f, cornerCutout.centerGapDp, 0.001f)
+
+        // No camera overlap at top (e.g., landscape): full width available without a center gap.
+        val noCutout = computeExpandedTopChipSlots(
+            cardWidthDp = 360f,
+            horizontalPaddingDp = 22f,
+            topContentInsetDp = 0f,
+            cutoutStartDp = 167f,
+            cutoutSpanDp = 26f,
+            hasTopLeft = false,
+            hasTopRight = true,
+        )
+        assertFalse(noCutout.belowCamera)
+        assertEquals(0f, noCutout.leftSlotWidthDp, 0.001f)
+        assertEquals(316f, noCutout.rightSlotWidthDp, 0.001f)
+
+        // Detached Up Next island tucks cleanly inside the main card's rounded corners
+        assertEquals(298.4f, computeUpNextWidthDp(mainWidthDp = 340f, mainCornerRadiusDp = 32f), 0.01f)
+        assertEquals(160f, computeUpNextWidthDp(mainWidthDp = 180f, mainCornerRadiusDp = 28f), 0.01f)
     }
 }

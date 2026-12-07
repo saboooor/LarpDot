@@ -1,6 +1,15 @@
 package ca.saboor.larpdot.ui.overlay
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clipToBounds
+import ca.saboor.larpdot.ui.components.inferRollDirection
+import ca.saboor.larpdot.ui.components.rollingDurationMs
+import ca.saboor.larpdot.ui.components.rollingVerticalTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -358,22 +367,47 @@ internal fun RadialProgressGauge(
             strokeWidth = strokeWidth,
             modifier = Modifier.fillMaxSize(),
         )
-        val label = remember(text, showPercentSymbol) {
-            if (showPercentSymbol) formatCompactStatus("$text%") else AnnotatedString(text)
+        val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
+        var previousText by remember { mutableStateOf(text) }
+        var rollDirection by remember { mutableIntStateOf(1) }
+        if (text != previousText) {
+            rollDirection = inferRollDirection(previousText, text)
         }
-        Text(
-            text = label,
-            color = color,
-            autoSize = TextAutoSize.StepBased(
-                minFontSize = 4.sp,
-                maxFontSize = if (hasThreeOrMoreDigits) maxFontSize * 0.8f else maxFontSize,
-                stepSize = 0.5.sp,
-            ),
-            modifier = Modifier.padding(horizontal = labelPadding, vertical = strokeWidth),
-            fontWeight = FontWeight.Bold,
-            style = NoFontPaddingTextStyle,
-            maxLines = 1,
-            softWrap = false,
-        )
+        SideEffect { previousText = text }
+        val rollDuration = rollingDurationMs(210, speedMultiplier.durationMultiplier)
+
+        AnimatedContent(
+            targetState = text,
+            modifier = Modifier
+                .padding(horizontal = labelPadding, vertical = strokeWidth)
+                .clipToBounds(),
+            contentAlignment = Alignment.Center,
+            transitionSpec = {
+                rollingVerticalTransition(
+                    direction = rollDirection,
+                    durationMs = rollDuration,
+                    travelFraction = 0.85f,
+                    withSubtleScale = false,
+                )
+            },
+            label = "radial_gauge_text",
+        ) { targetText ->
+            val label = remember(targetText, showPercentSymbol) {
+                if (showPercentSymbol) formatCompactStatus("$targetText%") else AnnotatedString(targetText)
+            }
+            Text(
+                text = label,
+                color = color,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 4.sp,
+                    maxFontSize = if (targetText.length >= 3) maxFontSize * 0.8f else maxFontSize,
+                    stepSize = 0.5.sp,
+                ),
+                fontWeight = FontWeight.Bold,
+                style = NoFontPaddingTextStyle.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }

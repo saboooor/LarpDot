@@ -1,9 +1,18 @@
 package ca.saboor.larpdot.ui.screens
 
+import android.content.Context
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,14 +35,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.AppTourStep
+import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpListItem
-import ca.saboor.larpdot.ui.components.LarpSubPageTopBar
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -118,26 +130,53 @@ internal fun IslandsScreen(
                 },
             )
         } else {
-            BackHandler { activeBuiltIn = null }
-            Column(modifier = Modifier.fillMaxSize()) {
-                LarpSubPageTopBar(
+            val context = LocalContext.current
+            val enabled = island.enabled()
+            var showBehaviour by rememberSaveable(island) { mutableStateOf(false) }
+            if (island == activeBuiltIn) {
+                BackHandler { activeBuiltIn = null }
+                BindSubPageTopBar(
+                    key = "builtin_${island.name}",
                     title = island.title,
                     subtitle = island.subtitle,
                     onBack = { activeBuiltIn = null },
+                    actions = {
+                        IconButton(onClick = { showBehaviour = true }) {
+                            Icon(LarpIcons.Tune, contentDescription = "${island.title} behaviour")
+                        }
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { island.setEnabled(context, it) },
+                            modifier = Modifier.padding(end = 8.dp).semantics {
+                                contentDescription = "Show ${island.title} in island"
+                            },
+                        )
+                    },
                 )
-                when (island) {
-                    BuiltInIsland.MUSIC -> MusicScreen(
-                        cutoutInfo = cutoutInfo,
-                        modifier = Modifier.weight(1f),
-                    )
-                    BuiltInIsland.LIVE_ACTIVITIES -> LiveActivitiesScreen(
-                        cutoutInfo = cutoutInfo,
-                        modifier = Modifier.weight(1f),
-                    )
-                    BuiltInIsland.FLASHLIGHT -> FlashlightScreen(
-                        cutoutInfo = cutoutInfo,
-                        modifier = Modifier.weight(1f),
-                    )
+            }
+            val behaviourOpen = showBehaviour && island == activeBuiltIn
+            when (island) {
+                BuiltInIsland.MUSIC -> MusicScreen(
+                    cutoutInfo = cutoutInfo,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                BuiltInIsland.LIVE_ACTIVITIES -> LiveActivitiesScreen(
+                    cutoutInfo = cutoutInfo,
+                    modifier = Modifier.fillMaxSize(),
+                    showBehaviour = behaviourOpen,
+                    onDismissBehaviour = { showBehaviour = false },
+                )
+                BuiltInIsland.FLASHLIGHT -> FlashlightScreen(
+                    cutoutInfo = cutoutInfo,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (behaviourOpen && island != BuiltInIsland.LIVE_ACTIVITIES) {
+                IslandBehaviourDialog("${island.title} behaviour", onDismiss = { showBehaviour = false }) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (island == BuiltInIsland.MUSIC) MusicBehaviourSettings()
+                        else FlashlightBehaviourSettings()
+                    }
                 }
             }
         }
@@ -149,15 +188,6 @@ private fun BuiltInIslandsSection(
     onOpen: (BuiltInIsland) -> Unit,
 ) {
     val context = LocalContext.current
-    val showMusicIsland by OverlayPreferences.showMusicIslandFlow.collectAsState()
-    val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
-    val showFlashlightIsland by OverlayPreferences.showFlashlightIslandFlow.collectAsState()
-
-    LaunchedEffect(Unit) {
-        OverlayPreferences.isShowMusicIslandEnabled(context)
-        OverlayPreferences.getNotificationActivitySettings(context)
-        OverlayPreferences.isShowFlashlightIslandEnabled(context)
-    }
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -166,77 +196,65 @@ private fun BuiltInIslandsSection(
         Text("Islands", style = MaterialTheme.typography.titleLarge)
         LarpCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LarpListItem(
-                    title = BuiltInIsland.MUSIC.title,
-                    subtitle = BuiltInIsland.MUSIC.subtitle,
-                    icon = BuiltInIsland.MUSIC.icon,
-                    highlighted = showMusicIsland,
-                    modifier = Modifier.appTourTarget(AppTourStep.MUSIC),
-                    onClick = { onOpen(BuiltInIsland.MUSIC) },
-                    trailing = {
-                        Switch(
-                            checked = showMusicIsland,
-                            onCheckedChange = { enabled ->
-                                OverlayPreferences.setShowMusicIslandEnabled(context, enabled)
-                            },
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            imageVector = LarpIcons.ArrowForwardIos,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 4.dp).size(14.dp),
-                        )
-                    },
-                )
-                LarpListItem(
-                    title = BuiltInIsland.LIVE_ACTIVITIES.title,
-                    subtitle = BuiltInIsland.LIVE_ACTIVITIES.subtitle,
-                    icon = BuiltInIsland.LIVE_ACTIVITIES.icon,
-                    highlighted = activitySettings.enabled,
-                    onClick = { onOpen(BuiltInIsland.LIVE_ACTIVITIES) },
-                    trailing = {
-                        Switch(
-                            checked = activitySettings.enabled,
-                            onCheckedChange = { enabled ->
-                                OverlayPreferences.setNotificationActivitySettings(
-                                    context,
-                                    activitySettings.copy(enabled = enabled),
-                                )
-                            },
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            imageVector = LarpIcons.ArrowForwardIos,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 4.dp).size(14.dp),
-                        )
-                    },
-                )
-                LarpListItem(
-                    title = BuiltInIsland.FLASHLIGHT.title,
-                    subtitle = BuiltInIsland.FLASHLIGHT.subtitle,
-                    icon = BuiltInIsland.FLASHLIGHT.icon,
-                    highlighted = showFlashlightIsland,
-                    onClick = { onOpen(BuiltInIsland.FLASHLIGHT) },
-                    trailing = {
-                        Switch(
-                            checked = showFlashlightIsland,
-                            onCheckedChange = { enabled ->
-                                OverlayPreferences.setShowFlashlightIslandEnabled(context, enabled)
-                            },
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            imageVector = LarpIcons.ArrowForwardIos,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 4.dp).size(14.dp),
-                        )
-                    },
-                )
+                BuiltInIsland.entries.forEach { island ->
+                    val enabled = island.enabled()
+                    LarpListItem(
+                        title = island.title,
+                        subtitle = island.subtitle,
+                        icon = island.icon,
+                        highlighted = enabled,
+                        modifier = if (island == BuiltInIsland.MUSIC) Modifier.appTourTarget(AppTourStep.MUSIC) else Modifier,
+                        onClick = { onOpen(island) },
+                        trailing = {
+                            Switch(
+                                checked = enabled,
+                                onCheckedChange = { island.setEnabled(context, it) },
+                                modifier = Modifier.semantics { contentDescription = "Show ${island.title} in island" },
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = LarpIcons.ArrowForwardIos,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 4.dp).size(14.dp),
+                            )
+                        },
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun BuiltInIsland.enabled(): Boolean = when (this) {
+    BuiltInIsland.MUSIC -> OverlayPreferences.showMusicIslandFlow.collectAsState().value
+    BuiltInIsland.LIVE_ACTIVITIES -> OverlayPreferences.notificationActivitySettingsFlow.collectAsState().value.enabled
+    BuiltInIsland.FLASHLIGHT -> OverlayPreferences.showFlashlightIslandFlow.collectAsState().value
+}
+
+private fun BuiltInIsland.setEnabled(context: Context, enabled: Boolean) {
+    when (this) {
+        BuiltInIsland.MUSIC -> OverlayPreferences.setShowMusicIslandEnabled(context, enabled)
+        BuiltInIsland.LIVE_ACTIVITIES -> OverlayPreferences.setNotificationActivitySettings(
+            context,
+            OverlayPreferences.notificationActivitySettingsFlow.value.copy(enabled = enabled),
+        )
+        BuiltInIsland.FLASHLIGHT -> OverlayPreferences.setShowFlashlightIslandEnabled(context, enabled)
+    }
+}
+
+@Composable
+internal fun IslandBehaviourDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.62f
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Box(Modifier.heightIn(max = maxHeight)) { content() } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }

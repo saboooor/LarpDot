@@ -44,7 +44,8 @@ enum class FlashlightPreviewElement {
 
 /**
  * Authentic live preview of the Flashlight Dynamic Island
- * (both compact pill and morphing expanded card) directly inside the app.
+ * (compact pill and morphing expanded card isolated in separate scopes so animating the
+ * expanded card never recomposes the compact pill).
  */
 @Composable
 fun FlashlightIslandPreview(
@@ -53,31 +54,118 @@ fun FlashlightIslandPreview(
     selectedElement: FlashlightPreviewElement? = null,
     onElementClick: ((FlashlightPreviewElement) -> Unit)? = null,
 ) {
-    val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-
-    val leftSide by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
-    val rightSide by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
-    val hasRadial = leftSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS ||
-        rightSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS
-    val beamStyle by OverlayPreferences.flashlightBeamStyleFlow.collectAsState()
-    val orientation by OverlayPreferences.flashlightOrientationFlow.collectAsState()
-    val backgroundColor = rememberExpandedIslandColor(IslandType.FLASHLIGHT)
     val chrome = rememberIslandPreviewChromeState(cutoutInfo)
-    val cutoutMode = chrome.cutoutMode
-    val cutoutDiameterDp = chrome.cutoutDiameterDp
-    val cutoutSpan = chrome.cutoutSpan
     val clickHandlers = remember(onElementClick) {
         if (onElementClick == null) emptyMap()
         else FlashlightPreviewElement.entries.associateWith { element -> { onElementClick(element) } }
     }
 
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        FlashlightCompactPreview(
+            cutoutInfo = cutoutInfo,
+            chrome = chrome,
+            selectedElement = selectedElement,
+            clickHandlers = clickHandlers,
+        )
+        FlashlightExpandedPreview(
+            cutoutInfo = cutoutInfo,
+            chrome = chrome,
+            selectedElement = selectedElement,
+            clickHandlers = clickHandlers,
+        )
+        if (onElementClick != null) {
+            Text(
+                text = "Tap any element or empty space to customize; tap the flashlight icon to toggle, drag to adjust brightness",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FlashlightCompactPreview(
+    cutoutInfo: CutoutInfo,
+    chrome: IslandPreviewChromeState,
+    selectedElement: FlashlightPreviewElement?,
+    clickHandlers: Map<FlashlightPreviewElement, () -> Unit>,
+) {
+    val leftSide by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
+    val rightSide by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
+    val hasRadial = leftSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS ||
+        rightSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS
+    val cutoutMode = chrome.cutoutMode
+    val cutoutDiameterDp = chrome.cutoutDiameterDp
+    val cutoutSpan = chrome.cutoutSpan
     val flashlightStatus = rememberCompactFlashlightStatus()
     val compactExtraDp = maxOf(
         if (hasRadial) compactRadialGaugeExtraDp(cutoutDiameterDp) else 0.dp,
         rememberCompactStatusExtraDp(flashlightStatus).coerceAtLeast(56.dp),
     )
     val compactWidth = cutoutSpan + compactExtraDp
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        MinimizedIslandPreviewSurface(
+            cutoutInfo = cutoutInfo,
+            cutoutMode = cutoutMode,
+            width = compactWidth,
+            height = cutoutDiameterDp,
+            cornerRadius = chrome.compactCornerRadius,
+            outlineColor = chrome.outline,
+            selected = selectedElement == FlashlightPreviewElement.MINIMIZED_PILL,
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CompactFlashlightContent(
+                    cutoutDiameterDp = cutoutDiameterDp,
+                    cutoutSpan = cutoutSpan,
+                    status = flashlightStatus,
+                    leftSide = leftSide,
+                    rightSide = rightSide,
+                    onIconClick = clickHandlers[FlashlightPreviewElement.MINIMIZED_PILL],
+                    onRadialClick = clickHandlers[FlashlightPreviewElement.MINIMIZED_RADIAL],
+                    onBackgroundClick = clickHandlers[FlashlightPreviewElement.MINIMIZED_PILL],
+                    highlightIcon = selectedElement == FlashlightPreviewElement.MINIMIZED_PILL,
+                    highlightRadial = selectedElement == FlashlightPreviewElement.MINIMIZED_RADIAL,
+                )
+                PreviewCameraCutout(
+                    diameter = cutoutDiameterDp,
+                    mode = cutoutMode,
+                    span = cutoutSpan,
+                    modifier = Modifier.align(if (cutoutMode.attachesToEdge) Alignment.TopCenter else Alignment.Center),
+                    minimized = true,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlashlightExpandedPreview(
+    cutoutInfo: CutoutInfo,
+    chrome: IslandPreviewChromeState,
+    selectedElement: FlashlightPreviewElement?,
+    clickHandlers: Map<FlashlightPreviewElement, () -> Unit>,
+) {
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val beamStyle by OverlayPreferences.flashlightBeamStyleFlow.collectAsState()
+    val orientation by OverlayPreferences.flashlightOrientationFlow.collectAsState()
+    val backgroundColor = rememberExpandedIslandColor(IslandType.FLASHLIGHT)
+    val cutoutMode = chrome.cutoutMode
+    val cutoutDiameterDp = chrome.cutoutDiameterDp
+    val cutoutSpan = chrome.cutoutSpan
 
     val screenWidthDp = configuration.screenWidthDp.dp
     val isHorizontal = orientation == OverlayPreferences.FlashlightOrientation.HORIZONTAL
@@ -115,121 +203,60 @@ fun FlashlightIslandPreview(
         punchHoleCenterYDp + cutoutDiameterDp / 2f
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
     ) {
-        // Compact Pill Live Preview
-        Box(
+        ExpandedIslandPreviewSurface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            contentAlignment = Alignment.Center,
+                .width(previewCardWidth)
+                .height(previewCardHeight)
+                .islandFluidProgressBorder(
+                    progressFraction = 0f,
+                    cornerRadius = expandedCornerRadiusDp,
+                    shape = containerShape,
+                    strokeWidth = if (selectedElement == FlashlightPreviewElement.EXPANDED_BACKGROUND) 1.5.dp else 0.75.dp,
+                    trackColor = when {
+                        selectedElement == FlashlightPreviewElement.EXPANDED_BACKGROUND -> MaterialTheme.colorScheme.primary
+                        else -> chrome.outline
+                    },
+                    progressColor = Color.Transparent,
+                ),
+            shape = containerShape,
+            color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
+            attachedToEdge = cutoutMode.attachesToEdge,
         ) {
-            // The camera spans the full thickness; padding belongs to the wing content.
-            MinimizedIslandPreviewSurface(
-                cutoutInfo = cutoutInfo,
-                cutoutMode = cutoutMode,
-                width = compactWidth,
-                height = cutoutDiameterDp,
-                cornerRadius = chrome.compactCornerRadius,
-                outlineColor = chrome.outline,
-                selected = selectedElement == FlashlightPreviewElement.MINIMIZED_PILL,
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopStart,
             ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CompactFlashlightContent(
-                        cutoutDiameterDp = cutoutDiameterDp,
-                        cutoutSpan = cutoutSpan,
-                        status = flashlightStatus,
-                        leftSide = leftSide,
-                        rightSide = rightSide,
-                        onIconClick = clickHandlers[FlashlightPreviewElement.MINIMIZED_PILL],
-                        onRadialClick = clickHandlers[FlashlightPreviewElement.MINIMIZED_RADIAL],
-                        onBackgroundClick = clickHandlers[FlashlightPreviewElement.MINIMIZED_PILL],
-                        highlightIcon = selectedElement == FlashlightPreviewElement.MINIMIZED_PILL,
-                        highlightRadial = selectedElement == FlashlightPreviewElement.MINIMIZED_RADIAL,
-                    )
-                    // Hardware camera cutout visualizer centered between wings
-                    PreviewCameraCutout(
-                        diameter = cutoutDiameterDp,
-                        mode = cutoutMode,
-                        span = cutoutSpan,
-                        modifier = Modifier.align(if (cutoutMode.attachesToEdge) Alignment.TopCenter else Alignment.Center),
-                        minimized = true,
-                    )
-                }
-            }
-        }
+                ExpandedFlashlightContent(
+                    topContentInset = topContentInsetDp,
+                    onBackgroundClick = clickHandlers[FlashlightPreviewElement.EXPANDED_BACKGROUND],
+                    onBeamClick = clickHandlers[FlashlightPreviewElement.EXPANDED_BEAM],
+                    onButtonClick = clickHandlers[FlashlightPreviewElement.EXPANDED_BUTTON],
+                    highlightBeam = selectedElement == FlashlightPreviewElement.EXPANDED_BEAM,
+                    highlightButton = selectedElement == FlashlightPreviewElement.EXPANDED_BUTTON,
+                    backgroundShape = containerShape,
+                )
 
-        // Expanded Card Live Preview
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            ExpandedIslandPreviewSurface(
-                modifier = Modifier
-                    .width(previewCardWidth)
-                    .height(previewCardHeight)
-                    .islandFluidProgressBorder(
-                        progressFraction = 0f,
-                        cornerRadius = expandedCornerRadiusDp,
-                        shape = containerShape,
-                        strokeWidth = if (selectedElement == FlashlightPreviewElement.EXPANDED_BACKGROUND) 1.5.dp else 0.75.dp,
-                        trackColor = when {
-                            selectedElement == FlashlightPreviewElement.EXPANDED_BACKGROUND -> MaterialTheme.colorScheme.primary
-                            else -> chrome.outline
-                        },
-                        progressColor = Color.Transparent,
+                val orientedCenterXDp = with(density) { cutoutInfo.centerX.toDp() } - previewHorizontalMarginDp
+                val punchHoleCenterXDp = orientedCenterXDp.coerceIn(
+                    cutoutDiameterDp / 2f,
+                    (previewCardWidth - cutoutDiameterDp / 2f).coerceAtLeast(cutoutDiameterDp / 2f),
+                )
+                val markerWidth = cutoutSpan.coerceAtMost(previewCardWidth)
+
+                PreviewCameraCutout(
+                    diameter = cutoutDiameterDp,
+                    mode = cutoutMode,
+                    span = cutoutSpan,
+                    modifier = Modifier.offset(
+                        x = (punchHoleCenterXDp - markerWidth / 2f).coerceIn(0.dp, (previewCardWidth - markerWidth).coerceAtLeast(0.dp)),
+                        y = if (cutoutMode.attachesToEdge) 0.dp else punchHoleCenterYDp - cutoutDiameterDp / 2f,
                     ),
-                shape = containerShape,
-                color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
-                attachedToEdge = cutoutMode.attachesToEdge,
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.TopStart,
-                ) {
-                    ExpandedFlashlightContent(
-                        topContentInset = topContentInsetDp,
-                        onBackgroundClick = clickHandlers[FlashlightPreviewElement.EXPANDED_BACKGROUND],
-                        onBeamClick = clickHandlers[FlashlightPreviewElement.EXPANDED_BEAM],
-                        onButtonClick = clickHandlers[FlashlightPreviewElement.EXPANDED_BUTTON],
-                        highlightBeam = selectedElement == FlashlightPreviewElement.EXPANDED_BEAM,
-                        highlightButton = selectedElement == FlashlightPreviewElement.EXPANDED_BUTTON,
-                        backgroundShape = containerShape,
-                    )
-
-                    // Hardware camera cutout punch hole positioned accurately
-                    val orientedCenterXDp = with(density) { cutoutInfo.centerX.toDp() } - previewHorizontalMarginDp
-                    val punchHoleCenterXDp = orientedCenterXDp.coerceIn(
-                        cutoutDiameterDp / 2f,
-                        (previewCardWidth - cutoutDiameterDp / 2f).coerceAtLeast(cutoutDiameterDp / 2f),
-                    )
-                    val markerWidth = cutoutSpan.coerceAtMost(previewCardWidth)
-
-                    PreviewCameraCutout(
-                        diameter = cutoutDiameterDp,
-                        mode = cutoutMode,
-                        span = cutoutSpan,
-                        modifier = Modifier.offset(
-                            x = (punchHoleCenterXDp - markerWidth / 2f).coerceIn(0.dp, (previewCardWidth - markerWidth).coerceAtLeast(0.dp)),
-                            y = if (cutoutMode.attachesToEdge) 0.dp else punchHoleCenterYDp - cutoutDiameterDp / 2f,
-                        ),
-                    )
-                }
+                )
             }
-        }
-
-        if (onElementClick != null) {
-            Text(
-                text = "Tap any element or empty space to customize; tap the flashlight icon to toggle, drag to adjust brightness",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
         }
     }
 }

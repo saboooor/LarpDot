@@ -1,13 +1,12 @@
 package ca.saboor.larpdot.ui.overlay
 
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.rememberUpdatedState
-import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -18,9 +17,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
@@ -104,10 +108,13 @@ internal fun rememberIslandPressFeedback(
     pressedScale: Float = 1.035f,
     pressDurationMs: Int? = null,
 ): IslandPressFeedback {
-    var pressed by remember(identity, enabled) { mutableStateOf(false) }
+    val animatePress = enabled && !LocalIslandReducedMotion.current
+    var pressed by remember(identity, animatePress) { mutableStateOf(false) }
     val scaleAnim = remember(identity) { Animatable(1f) }
-    LaunchedEffect(pressed, pressDurationMs, pressedScale) {
-        if (pressed) {
+    LaunchedEffect(pressed, pressDurationMs, pressedScale, animatePress) {
+        if (!animatePress) {
+            scaleAnim.snapTo(1f)
+        } else if (pressed) {
             if (pressDurationMs != null) {
                 // Compensate for system animator scale so press growth matches the real hold timer 1:1.
                 val scaleFactor = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
@@ -123,8 +130,8 @@ internal fun rememberIslandPressFeedback(
             scaleAnim.animateTo(targetValue = 1f, animationSpec = LarpMotion.release)
         }
     }
-    val modifier = Modifier.pointerInput(identity, enabled) {
-        if (enabled) awaitEachGesture {
+    val modifier = Modifier.pointerInput(identity, animatePress) {
+        if (animatePress) awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             pressed = true
             try {
@@ -144,7 +151,35 @@ internal data class IslandPressFeedback(val scaleState: State<Float>, val modifi
     val scale: Float get() = scaleState.value
 }
 
-/** One tap/hold implementation for every slot. A completed hold never also fires a tap. */
+internal enum class IslandPressOutcome {
+    NONE,
+    TAP,
+    HOLD,
+}
+
+/**
+ * Classifies a compact island / secondary bubble press.
+ * - Reaching [holdDurationMs] (by timeout or pointer event timestamp) always produces [IslandPressOutcome.HOLD].
+ * - Releasing near the hold threshold (when [holdDurationMs] >= 260ms) cancels instead of misfiring [IslandPressOutcome.TAP].
+ */
+internal fun classifyIslandPressOutcome(
+    pressDurationMs: Long,
+    holdDurationMs: Long,
+    timedOut: Boolean,
+    cancelled: Boolean,
+): IslandPressOutcome {
+    if (cancelled) return IslandPressOutcome.NONE
+    val safeHoldMs = holdDurationMs.coerceAtLeast(1L)
+    if (timedOut || pressDurationMs >= safeHoldMs) return IslandPressOutcome.HOLD
+    val maxTapMs = if (safeHoldMs >= 260L) {
+        minOf(safeHoldMs - 1L, maxOf(190L, (safeHoldMs * 0.68f).toLong()))
+    } else {
+        safeHoldMs - 1L
+    }
+    return if (pressDurationMs <= maxTapMs) IslandPressOutcome.TAP else IslandPressOutcome.NONE
+}
+
+/** One tap/hold implementation for every slot. Single-coroutine timeout ensures a hold never races with tap. */
 @Composable
 internal fun Modifier.islandTapGestures(
     identity: Any,
@@ -155,40 +190,74 @@ internal fun Modifier.islandTapGestures(
     onExpand: () -> Unit,
     onFeedback: () -> Unit,
     onPress: () -> Unit = {},
+    activateLabel: String = when (model.type) {
+        IslandType.MEDIA -> "Open music player"
+        IslandType.FLASHLIGHT -> "Toggle flashlight"
+        IslandType.NOTIFICATION_ACTIVITY -> "Open activity"
+        IslandType.CUSTOM -> "Run island action"
+    },
+    expandLabel: String = "Expand island",
 ): Modifier {
     val currentModel by rememberUpdatedState(model)
     val currentExpand by rememberUpdatedState(onExpand)
     val currentFeedback by rememberUpdatedState(onFeedback)
     val currentPress by rememberUpdatedState(onPress)
     val currentHoldDurationMs by rememberUpdatedState(holdDurationMs)
-    return pointerInput(identity, enabled, tapToExpand) {
-        if (enabled) {
-            var held = false
-            detectTapGestures(
-                onPress = {
-                    held = false
-                    currentPress()
-                    kotlinx.coroutines.coroutineScope {
-                        val holdJob = launch {
-                            kotlinx.coroutines.delay(currentHoldDurationMs.toLong())
-                            held = true
-                            currentFeedback()
-                            currentModel.hold(tapToExpand, currentExpand)
-                        }
-                        try {
-                            tryAwaitRelease()
-                        } finally {
-                            holdJob.cancel()
-                        }
+    val accessible = if (enabled) semantics(mergeDescendants = true) {
+        onClick(label = if (tapToExpand) expandLabel else activateLabel) {
+            currentModel.tap(tapToExpand, currentExpand)
+            true
+        }
+        onLongClick(label = if (tapToExpand) activateLabel else expandLabel) {
+            currentModel.hold(tapToExpand, currentExpand)
+            true
+        }
+    } else this
+    return accessible.pointerInput(identity, enabled, tapToExpand) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = true)
+            down.consume()
+            currentPress()
+            val holdTimeoutMs = currentHoldDurationMs.toLong().coerceAtLeast(1L)
+            var timedOut = false
+            var cancelled = false
+            val up = try {
+                withTimeout(holdTimeoutMs) {
+                    waitForUpOrCancellation().also { if (it == null) cancelled = true }
+                }
+            } catch (_: PointerEventTimeoutCancellationException) {
+                timedOut = true
+                null
+            }
+            val pressDurationMs = if (up != null) {
+                (up.uptimeMillis - down.uptimeMillis).coerceAtLeast(0L)
+            } else {
+                holdTimeoutMs
+            }
+            when (
+                classifyIslandPressOutcome(
+                    pressDurationMs = pressDurationMs,
+                    holdDurationMs = holdTimeoutMs,
+                    timedOut = timedOut,
+                    cancelled = cancelled,
+                )
+            ) {
+                IslandPressOutcome.HOLD -> {
+                    up?.consume()
+                    if (!tapToExpand || currentModel.type != IslandType.FLASHLIGHT) currentFeedback()
+                    currentModel.hold(tapToExpand, currentExpand)
+                    if (timedOut) {
+                        waitForUpOrCancellation()?.consume()
                     }
-                },
-                onTap = {
-                    if (!held) {
-                        currentFeedback()
-                        currentModel.tap(tapToExpand, currentExpand)
-                    }
-                },
-            )
+                }
+                IslandPressOutcome.TAP -> {
+                    up?.consume()
+                    if (tapToExpand || currentModel.type != IslandType.FLASHLIGHT) currentFeedback()
+                    currentModel.tap(tapToExpand, currentExpand)
+                }
+                IslandPressOutcome.NONE -> Unit
+            }
         }
     }
 }

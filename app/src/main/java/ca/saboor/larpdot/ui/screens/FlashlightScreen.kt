@@ -26,7 +26,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +36,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.IslandGesturePracticeButton
 import ca.saboor.larpdot.ui.components.FlashlightPreviewElement
 import ca.saboor.larpdot.ui.components.IslandPreview
 import ca.saboor.larpdot.ui.components.IslandPreviewInspectorHeader
@@ -48,12 +48,9 @@ import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpOptionGroupRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.SectionHeader
+import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.motionItem
-
-private enum class FlashlightSettingsSection(val label: String) {
-    PREVIEW("Tap to Edit"), ISLAND("Island"), HARDWARE("Hardware"),
-}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -62,7 +59,6 @@ fun FlashlightScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var settingsSection by rememberSaveable { mutableStateOf(FlashlightSettingsSection.PREVIEW) }
     var selectedPreviewElement by remember { mutableStateOf<FlashlightPreviewElement?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -77,16 +73,6 @@ fun FlashlightScreen(
     LaunchedEffect(Unit) {
         FlashlightController.init(context)
         FlashlightController.refreshHardware()
-        OverlayPreferences.getFlashlightBeamStyle(context)
-        OverlayPreferences.getFlashlightOrientation(context)
-        OverlayPreferences.isShowFlashlightIslandEnabled(context)
-        OverlayPreferences.getMinimizedFlashlightLeftSide(context)
-        OverlayPreferences.getMinimizedFlashlightRightSide(context)
-        OverlayPreferences.isShowExpandedFlashlightOutlineEnabled(context)
-        OverlayPreferences.isShowFlashlightStepDotsEnabled(context)
-        OverlayPreferences.isFlashlightAlwaysShowSecondaryInfoEnabled(context)
-        OverlayPreferences.isFlashlightCollapseRightWingEnabled(context)
-        OverlayPreferences.isFlashlightBoostEnabled(context)
     }
 
     val scrollState = rememberLazyListState()
@@ -102,55 +88,24 @@ fun FlashlightScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "settings_sections") {
-            LarpConnectedButtons(
-                options = FlashlightSettingsSection.entries.map { section ->
-                    val icon = when (section) {
-                        FlashlightSettingsSection.PREVIEW -> LarpIcons.FlashlightOn
-                        FlashlightSettingsSection.ISLAND -> LarpIcons.Tune
-                        FlashlightSettingsSection.HARDWARE -> LarpIcons.WbSunny
-                    }
-                    LarpButtonOption(section.label, checked = settingsSection == section, icon = icon) {
-                        settingsSection = section
-                    }
-                },
-            )
-        }
-        when (settingsSection) {
-            FlashlightSettingsSection.PREVIEW -> Unit
-            FlashlightSettingsSection.ISLAND -> {
-                motionItem(key = "minimized_controls") {
-                    FlashlightIslandSettingsCard()
-                }
-            }
-            FlashlightSettingsSection.HARDWARE -> {
-                motionItem(key = "hardware_controls") {
-                    FlashlightHardwareSection()
-                }
-            }
-        }
-
         item(key = "preview") {
             IslandPreview(
                 cutoutInfo = cutoutInfo,
                 type = IslandPreviewType.FLASHLIGHT,
                 selectedFlashlightElement = selectedPreviewElement,
                 onFlashlightElementClick = { element ->
-                    selectedPreviewElement = if (element == FlashlightPreviewElement.EXPANDED_BUTTON) {
-                        FlashlightPreviewElement.EXPANDED_BUTTON
-                    } else if (selectedPreviewElement == element) {
-                        null
-                    } else {
-                        element
-                    }
+                    selectedPreviewElement = if (
+                        element == selectedPreviewElement && element != FlashlightPreviewElement.EXPANDED_BUTTON
+                    ) null else element
                 },
             )
+            IslandGesturePracticeButton(IslandType.FLASHLIGHT)
         }
 
-        selectedPreviewElement?.let { activeElement ->
-            motionItem(key = "flashlight_inspector_${activeElement.name}") {
+        selectedPreviewElement?.let { element ->
+            motionItem(key = "flashlight_inspector_${element.name}") {
                 FlashlightPreviewInspectorCard(
-                    element = activeElement,
+                    element = element,
                     onDismiss = { selectedPreviewElement = null },
                 )
             }
@@ -251,51 +206,23 @@ private fun FlashlightPreviewInspectorCard(
 }
 
 @Composable
-private fun FlashlightIslandSettingsCard() {
+internal fun FlashlightBehaviourSettings() {
     val context = LocalContext.current
-    val showInIsland by OverlayPreferences.showFlashlightIslandFlow.collectAsState()
-    val showStepDots by OverlayPreferences.showFlashlightStepDotsFlow.collectAsState()
     val alwaysShowSecondaryInfo by OverlayPreferences.flashlightAlwaysShowSecondaryInfoFlow.collectAsState()
     val collapseRightWing by OverlayPreferences.flashlightCollapseRightWingFlow.collectAsState()
 
-    SectionHeader(title = "Island")
-    LarpCard {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            LarpSwitchRow(
-                title = "Show in Island",
-                icon = LarpIcons.BrightnessMedium,
-                checked = showInIsland,
-                onCheckedChange = { OverlayPreferences.setShowFlashlightIslandEnabled(context, it) },
-            )
-
-            LarpDivider()
-
-            LarpSwitchRow(
-                title = "Brightness Dots",
-                subtitle = "Show step dots along the brightness control",
-                checked = showStepDots,
-                onCheckedChange = { OverlayPreferences.setShowFlashlightStepDotsEnabled(context, it) },
-            )
-
-            LarpDivider()
-
-            SecondaryBubbleBehaviorSwitches(
-                alwaysShowSecondaryInfo = alwaysShowSecondaryInfo,
-                collapseRightWing = collapseRightWing,
-                secondaryInfoSubtitle = "Keep brightness info visible when Flashlight is in a secondary dot",
-                onAlwaysShowSecondaryInfoChange = {
-                    OverlayPreferences.setFlashlightAlwaysShowSecondaryInfoEnabled(context, it)
-                },
-                onCollapseRightWingChange = {
-                    OverlayPreferences.setFlashlightCollapseRightWingEnabled(context, it)
-                },
-                showDividerBetween = true,
-                titleCase = true,
-            )
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SecondaryBubbleBehaviorSwitches(
+            alwaysShowSecondaryInfo = alwaysShowSecondaryInfo,
+            collapseRightWing = collapseRightWing,
+            secondaryInfoSubtitle = "Keep brightness info visible when Flashlight is in a secondary dot",
+            onAlwaysShowSecondaryInfoChange = { OverlayPreferences.setFlashlightAlwaysShowSecondaryInfoEnabled(context, it) },
+            onCollapseRightWingChange = { OverlayPreferences.setFlashlightCollapseRightWingEnabled(context, it) },
+            showDividerBetween = true,
+            titleCase = true,
+        )
+        LarpDivider()
+        FlashlightHardwareSection()
     }
 }
 

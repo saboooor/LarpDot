@@ -7,13 +7,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -22,13 +22,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.service.AudioOutputDevice
 import ca.saboor.larpdot.service.AudioOutputKind
 import ca.saboor.larpdot.service.AudioOutputTracker
+import androidx.compose.animation.AnimatedContent
+import ca.saboor.larpdot.ui.overlay.islandIconSwapTransition
+import ca.saboor.larpdot.ui.overlay.islandSpringPress
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -76,33 +79,45 @@ fun AudioOutputChip(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     showBackground: Boolean = true,
+    maxWidth: Dp = 132.dp,
 ) {
     val activeOutput = rememberDisplayedAudioOutput()
+    val boundedModifier = if (maxWidth != Dp.Unspecified) modifier.widthIn(max = maxWidth) else modifier
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         Surface(
             onClick = onClick,
             shape = CircleShape,
             color = if (showBackground) Color.White.copy(alpha = 0.22f) else Color.Transparent,
-            modifier = if (highlighted) modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape) else modifier,
+            modifier = (if (highlighted) boundedModifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape) else boundedModifier)
+                .islandSpringPress(pressedScale = 0.94f),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = if (showBackground) 10.dp else 2.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = audioOutputIcon(activeOutput),
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp),
-                )
+                AnimatedContent(
+                    targetState = audioOutputIcon(activeOutput),
+                    transitionSpec = { islandIconSwapTransition(180) },
+                    label = "audio_output_chip_icon",
+                ) { outputIcon ->
+                    Icon(
+                        imageVector = outputIcon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
                 Spacer(Modifier.width(5.dp))
-                Text(
+                RollingMarqueeText(
                     text = activeOutput.name,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = MaterialTheme.typography.bodyMedium.fontWeight,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = MaterialTheme.typography.bodyMedium.fontWeight,
+                    ),
                     color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Start,
+                    fadeWidth = 8.dp,
+                    fillWidth = false,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
         }
@@ -125,17 +140,26 @@ internal fun AudioOutputButton(
             onClick = onClick,
             shape = AudioOutputButtonShape,
             color = if (showBackground) Color.White.copy(alpha = 0.22f) else Color.Transparent,
-            modifier = modifier.size(buttonSize).then(
-                if (highlighted) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, AudioOutputButtonShape) else Modifier,
-            ),
+            modifier = modifier
+                .size(buttonSize)
+                .islandSpringPress(pressedScale = 0.90f)
+                .then(
+                    if (highlighted) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, AudioOutputButtonShape) else Modifier,
+                ),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = audioOutputIcon(activeOutput),
-                    contentDescription = "Playing on ${activeOutput.name}",
-                    tint = Color.White,
-                    modifier = Modifier.size(if (buttonSize <= 30.dp) 16.dp else 18.dp),
-                )
+                AnimatedContent(
+                    targetState = audioOutputIcon(activeOutput),
+                    transitionSpec = { islandIconSwapTransition(180) },
+                    label = "audio_output_btn_icon",
+                ) { outputIcon ->
+                    Icon(
+                        imageVector = outputIcon,
+                        contentDescription = "Playing on ${activeOutput.name}",
+                        tint = Color.White,
+                        modifier = Modifier.size(if (buttonSize <= 30.dp) 16.dp else 18.dp),
+                    )
+                }
             }
         }
     }

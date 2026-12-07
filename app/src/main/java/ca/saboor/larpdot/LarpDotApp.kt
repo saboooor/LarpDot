@@ -4,11 +4,16 @@ import ca.saboor.larpdot.ui.theme.LarpIcons
 
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
@@ -41,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +59,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +79,10 @@ import ca.saboor.larpdot.ui.components.AppTourOverlay
 import ca.saboor.larpdot.ui.components.AppTourState
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.LocalAppTour
+import ca.saboor.larpdot.ui.components.LocalSubPageTopBarOwner
 import ca.saboor.larpdot.ui.components.PermissionsSetupDialog
+import ca.saboor.larpdot.ui.components.SubPageTopBarOwner
+import ca.saboor.larpdot.ui.components.SubPageTopBarState
 import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.hasNotificationAccess
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
@@ -79,16 +90,26 @@ import ca.saboor.larpdot.ui.screens.HomeScreen
 import ca.saboor.larpdot.ui.screens.IslandsScreen
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
+private class TabTopBarEntry(
+    val token: Any,
+    val state: SubPageTopBarState,
+)
+
+private val SubPageTopBarTitleShape = RoundedCornerShape(8.dp)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LarpDotApp() {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val tabTravel = with(LocalDensity.current) { 14.dp.roundToPx() }
+    val topBarTravel = with(LocalDensity.current) { 12.dp.roundToPx() }
 
-    var selectedDestinationName by rememberSaveable { mutableStateOf(Destination.Home.name) }
-    val selectedDestination = Destination.entries.firstOrNull { it.name == selectedDestinationName } ?: Destination.Home
+    var selectedDestinationName by rememberSaveable { mutableStateOf(Destination.Islands.name) }
+    val selectedDestination = Destination.entries.firstOrNull { it.name == selectedDestinationName } ?: Destination.Islands
     var islandsResetTick by rememberSaveable { mutableIntStateOf(0) }
+    var settingsResetTick by rememberSaveable { mutableIntStateOf(0) }
+    val tabTopBars = remember { mutableStateMapOf<Destination, TabTopBarEntry>() }
     val tour = remember { AppTourState() }
 
     val isEnabled by OverlayPreferences.isEnabledFlow.collectAsState()
@@ -167,79 +188,160 @@ fun LarpDotApp() {
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
-                    TopAppBar(
-                        title = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = colorResource(R.color.ic_launcher_background),
-                                    border = BorderStroke(
-                                        width = 0.75.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                    ),
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                                        contentDescription = null,
-                                        modifier = Modifier.fillMaxSize().scale(1.5f),
-                                    )
-                                }
-                                Text(
-                                    text = "LarpDot",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
+                    val activeSubPage = tabTopBars[selectedDestination]?.state
+                    AnimatedContent(
+                        targetState = activeSubPage,
+                        contentKey = { it?.key },
+                        transitionSpec = {
+                            val dir = when {
+                                targetState != null && initialState == null -> 1
+                                targetState == null && initialState != null -> -1
+                                else -> 0
+                            }
+                            if (dir != 0) {
+                                LarpMotion.horizontalSlideTransition(dir, topBarTravel)
+                            } else {
+                                fadeIn(LarpMotion.fade(160)) togetherWith fadeOut(LarpMotion.fade(120))
                             }
                         },
-                        actions = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                FilledTonalButton(
-                                    onClick = { showSetupDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(32.dp).appTourTarget(AppTourStep.SETUP),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Icon(
-                                        imageVector = LarpIcons.Settings,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = "Setup",
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                    if (needsCoreSetup) {
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.error),
+                        label = "dynamic_top_bar",
+                    ) { subPage ->
+                        if (subPage != null) {
+                            TopAppBar(
+                                navigationIcon = {
+                                    IconButton(onClick = subPage.onBack) {
+                                        Icon(
+                                            imageVector = LarpIcons.ArrowBack,
+                                            contentDescription = "Back",
                                         )
                                     }
-                                }
+                                },
+                                title = {
+                                    val onTitleClick = subPage.onTitleClick
+                                    Column(
+                                        modifier = if (onTitleClick != null) {
+                                            Modifier
+                                                .clip(SubPageTopBarTitleShape)
+                                                .clickable(onClick = onTitleClick)
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        } else Modifier,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = subPage.title,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (onTitleClick != null) {
+                                                Icon(
+                                                    imageVector = LarpIcons.Edit,
+                                                    contentDescription = "Rename",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                        if (subPage.subtitle.isNotBlank()) {
+                                            Text(
+                                                text = subPage.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                },
+                                actions = {
+                                    subPage.actions?.invoke(this)
+                                },
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            )
+                        } else {
+                            TopAppBar(
+                                title = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = colorResource(R.color.ic_launcher_background),
+                                            border = BorderStroke(
+                                                width = 0.75.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                            ),
+                                            modifier = Modifier.size(28.dp),
+                                        ) {
+                                            Image(
+                                                painter = painterResource(R.drawable.ic_launcher_foreground),
+                                                contentDescription = null,
+                                                modifier = Modifier.fillMaxSize().scale(1.5f),
+                                            )
+                                        }
+                                        Text(
+                                            text = "LarpDot",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                },
+                                actions = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { showSetupDialog = true },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(32.dp).appTourTarget(AppTourStep.SETUP),
+                                            shape = MaterialTheme.shapes.small,
+                                        ) {
+                                            Icon(
+                                                imageVector = LarpIcons.Settings,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = stringResource(R.string.action_setup),
+                                                style = MaterialTheme.typography.labelMedium,
+                                            )
+                                            if (needsCoreSetup) {
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.error),
+                                                )
+                                            }
+                                        }
 
-                                Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
 
-                                Switch(
-                                    checked = isEnabled,
-                                    onCheckedChange = { handleToggle(it) },
-                                    modifier = Modifier.padding(end = 12.dp).appTourTarget(AppTourStep.ENABLE),
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    )
+                                        Switch(
+                                            checked = isEnabled,
+                                            onCheckedChange = { handleToggle(it) },
+                                            modifier = Modifier.padding(end = 12.dp).appTourTarget(AppTourStep.ENABLE),
+                                        )
+                                    }
+                                },
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            )
+                        }
+                    }
                 },
                 bottomBar = {
                     ShortNavigationBar {
@@ -248,19 +350,24 @@ fun LarpDotApp() {
                                 Destination.Islands -> AppTourStep.ISLANDS
                                 else -> null
                             }
+                            val itemLabel = stringResource(item.labelRes)
                             ShortNavigationBarItem(
                                 selected = item == selectedDestination,
                                 onClick = {
-                                    if (item == Destination.Islands && selectedDestination == Destination.Islands) {
-                                        islandsResetTick++
+                                    if (item == selectedDestination) {
+                                        when (item) {
+                                            Destination.Islands -> islandsResetTick++
+                                            Destination.Settings -> settingsResetTick++
+                                            Destination.Appearance -> Unit
+                                        }
                                     }
                                     selectedDestinationName = item.name
                                     tourStep?.let(tour::activate)
                                 },
                                 modifier = tourStep?.let { Modifier.appTourTarget(it) } ?: Modifier,
-                                icon = { Icon(item.icon, contentDescription = item.label) },
+                                icon = { Icon(item.icon, contentDescription = itemLabel) },
                                 label = {
-                                    Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(itemLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 },
                             )
                         }
@@ -276,15 +383,27 @@ fun LarpDotApp() {
                         LarpMotion.horizontalSlideTransition(direction, tabTravel, enterDelayMillis = 30)
                     },
                 ) { destination ->
-                    when (destination) {
-                        Destination.Home -> HomeScreen(
-                            onStartTour = tour::start,
-                        )
-                        Destination.Appearance -> AppearanceScreen()
-                        Destination.Islands -> IslandsScreen(
-                            cutoutInfo = cutoutInfo,
-                            resetTick = islandsResetTick,
-                        )
+                    val topBarOwner = remember(destination) {
+                        SubPageTopBarOwner { token, state ->
+                            if (state != null) {
+                                tabTopBars[destination] = TabTopBarEntry(token, state)
+                            } else if (tabTopBars[destination]?.token === token) {
+                                tabTopBars.remove(destination)
+                            }
+                        }
+                    }
+                    CompositionLocalProvider(LocalSubPageTopBarOwner provides topBarOwner) {
+                        when (destination) {
+                            Destination.Islands -> IslandsScreen(
+                                cutoutInfo = cutoutInfo,
+                                resetTick = islandsResetTick,
+                            )
+                            Destination.Appearance -> AppearanceScreen()
+                            Destination.Settings -> HomeScreen(
+                                onStartTour = tour::start,
+                                resetTick = settingsResetTick,
+                            )
+                        }
                     }
                 }
             }

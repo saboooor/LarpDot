@@ -90,12 +90,6 @@ fun AppearanceScreen(
     val configuration = LocalConfiguration.current
     val cutout = remember(context, configuration) { CutoutDetector.detect(context) }
 
-    LaunchedEffect(Unit) {
-        OverlayPreferences.loadIslandAppearance(context)
-        OverlayPreferences.getSmallerBubblesMode(context)
-        OverlayPreferences.getIslandSpacingDp(context)
-    }
-
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
@@ -605,6 +599,19 @@ private fun BackupAppearanceCard() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showResetDialog by remember { mutableStateOf(false) }
+    var includeCustomIslands by remember { mutableStateOf(true) }
+    var includeBlacklist by remember { mutableStateOf(true) }
+    var includeCutout by remember { mutableStateOf(true) }
+
+    fun formatRestoreMessage(summary: ca.saboor.larpdot.service.BackupRestoreSummary): String {
+        val extras = buildList {
+            if (summary.restoredCustomIslands > 0) add("${summary.restoredCustomIslands} custom islands")
+            if (summary.restoredBlacklistedApps > 0) add("${summary.restoredBlacklistedApps} blacklisted apps")
+            if (summary.restoredMutedChannels > 0) add("${summary.restoredMutedChannels} muted channels")
+            if (summary.restoredCutoutProfiles > 1) add("${summary.restoredCutoutProfiles} display profiles")
+        }
+        return if (extras.isEmpty()) "Backup imported" else "Backup imported (${extras.joinToString(", ")})"
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -613,7 +620,12 @@ private fun BackupAppearanceCard() {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val json = IslandConfigurationBackup.exportFromPreferences(context)
+                    val json = IslandConfigurationBackup.exportFromPreferences(
+                        context = context,
+                        includeCustomIslands = includeCustomIslands,
+                        includeBlacklist = includeBlacklist,
+                        includeCutout = includeCutout,
+                    )
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
                     }
@@ -640,19 +652,43 @@ private fun BackupAppearanceCard() {
                     IslandConfigurationBackup.fromJson(json)
                 }.getOrNull()
             }
-            if (config != null) {
-                IslandConfigurationBackup.applyToPreferences(context, config, includeCutout = true)
+            val message = if (config != null) {
+                val summary = IslandConfigurationBackup.applyToPreferences(
+                    context = context,
+                    config = config,
+                    includeCutout = includeCutout,
+                    includeCustomIslands = includeCustomIslands,
+                    includeBlacklist = includeBlacklist,
+                )
+                formatRestoreMessage(summary)
+            } else {
+                "Invalid backup file"
             }
-            Toast.makeText(
-                context,
-                if (config != null) "Backup imported" else "Invalid backup file",
-                Toast.LENGTH_SHORT,
-            ).show()
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
 
     LarpCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LarpSwitchRow(
+                title = "Include custom islands",
+                subtitle = "Backs up portable custom islands (device widgets excluded)",
+                checked = includeCustomIslands,
+                onCheckedChange = { includeCustomIslands = it },
+            )
+            LarpSwitchRow(
+                title = "Include blacklist & muted channels",
+                subtitle = "Includes hidden apps and muted notification channels",
+                checked = includeBlacklist,
+                onCheckedChange = { includeBlacklist = it },
+            )
+            LarpSwitchRow(
+                title = "Include display cutout profiles",
+                subtitle = "Includes saved manual cutout offsets per screen size",
+                checked = includeCutout,
+                onCheckedChange = { includeCutout = it },
+            )
+            LarpDivider()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -680,7 +716,12 @@ private fun BackupAppearanceCard() {
                     icon = LarpIcons.ContentCopy,
                     label = "Copy",
                     onClick = {
-                        val json = IslandConfigurationBackup.exportFromPreferences(context)
+                        val json = IslandConfigurationBackup.exportFromPreferences(
+                            context = context,
+                            includeCustomIslands = includeCustomIslands,
+                            includeBlacklist = includeBlacklist,
+                            includeCutout = includeCutout,
+                        )
                         copyTextToClipboard(context, "LarpDot Backup", json)
                         Toast.makeText(context, "Backup copied", Toast.LENGTH_SHORT).show()
                     },
@@ -694,8 +735,14 @@ private fun BackupAppearanceCard() {
                         val pasted = readTextFromClipboard(context)
                         val config = IslandConfigurationBackup.fromJson(pasted)
                         if (config != null) {
-                            IslandConfigurationBackup.applyToPreferences(context, config, includeCutout = true)
-                            Toast.makeText(context, "Backup imported", Toast.LENGTH_SHORT).show()
+                            val summary = IslandConfigurationBackup.applyToPreferences(
+                                context = context,
+                                config = config,
+                                includeCutout = includeCutout,
+                                includeCustomIslands = includeCustomIslands,
+                                includeBlacklist = includeBlacklist,
+                            )
+                            Toast.makeText(context, formatRestoreMessage(summary), Toast.LENGTH_SHORT).show()
                         } else {
                             Toast.makeText(context, "Invalid backup data", Toast.LENGTH_SHORT).show()
                         }
@@ -721,7 +768,7 @@ private fun BackupAppearanceCard() {
             title = { Text("Reset settings?") },
             text = {
                 Text(
-                    "This restores default appearance, music, flashlight, and priority settings. Your camera cutout calibration will be kept.",
+                    "This restores default appearance, music, flashlight, and priority settings. Your camera cutout calibration and custom islands will be kept.",
                 )
             },
             confirmButton = {
@@ -731,6 +778,8 @@ private fun BackupAppearanceCard() {
                             context = context,
                             config = IslandBackupConfig(),
                             includeCutout = false,
+                            includeCustomIslands = false,
+                            includeBlacklist = false,
                         )
                         showResetDialog = false
                         Toast.makeText(context, "Reset to defaults", Toast.LENGTH_SHORT).show()

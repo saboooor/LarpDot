@@ -2,11 +2,11 @@ package ca.saboor.larpdot.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,7 +19,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -27,9 +26,12 @@ import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +41,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.notification.NotificationActivityState
@@ -364,74 +365,44 @@ internal fun LarpAppIcon(
     }
 }
 
-private val SubPageTitleShape = RoundedCornerShape(8.dp)
+internal data class SubPageTopBarState(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val onBack: () -> Unit,
+    val onTitleClick: (() -> Unit)? = null,
+    val actions: (@Composable RowScope.() -> Unit)? = null,
+)
 
-/** Standardized sub-page navigation header with back button, title/subtitle, and optional trailing action. */
+internal fun interface SubPageTopBarOwner {
+    fun update(token: Any, state: SubPageTopBarState?)
+}
+
+internal val LocalSubPageTopBarOwner = staticCompositionLocalOf<SubPageTopBarOwner?> { null }
+
+/** Binds a non-root sub-page's header (back button, title, description, actions) into the app's main TopAppBar. */
 @Composable
-fun LarpSubPageTopBar(
+internal fun BindSubPageTopBar(
+    key: String,
     title: String,
     subtitle: String,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier,
     onTitleClick: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
+    actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = LarpIcons.ArrowBack,
-                    contentDescription = "Back",
-                )
-            }
-            Column(
-                modifier = if (onTitleClick != null) {
-                    Modifier
-                        .clip(SubPageTitleShape)
-                        .clickable(onClick = onTitleClick)
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                } else Modifier,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (onTitleClick != null) {
-                        Icon(
-                            imageVector = LarpIcons.Edit,
-                            contentDescription = "Rename",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        trailing?.invoke()
+    val owner = LocalSubPageTopBarOwner.current ?: return
+    val token = remember(key) { Any() }
+    val state = SubPageTopBarState(
+        key = key,
+        title = title,
+        subtitle = subtitle,
+        onBack = onBack,
+        onTitleClick = onTitleClick,
+        actions = actions,
+    )
+    SideEffect { owner.update(token, state) }
+    DisposableEffect(owner, token) {
+        onDispose { owner.update(token, null) }
     }
 }
 
