@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.DominantColorExtractor
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityState
+import ca.saboor.larpdot.notification.reuseUnchangedNotificationBitmap
 import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
@@ -157,19 +158,34 @@ internal fun rememberCustomIslandImageBitmap(
             }
             icon
         } else null
-        CustomIslandImage.NOTIFICATION_ICON -> if (notificationSmallIcon != null) key(notificationSmallIcon) {
-            val smallBitmap by produceState<Bitmap?>(null, context, notificationSmallIcon) {
-                value = withContext(Dispatchers.IO) { loadNotificationSmallIconBitmap(context, notificationSmallIcon) }
+        CustomIslandImage.NOTIFICATION_ICON -> if (notificationSmallIcon != null) {
+            rememberNotificationImage(sources.notificationKey, notificationSmallIcon) {
+                loadNotificationSmallIconBitmap(context, notificationSmallIcon)
             }
-            smallBitmap
         } else null
-        CustomIslandImage.NOTIFICATION_IMAGE -> if (notificationArtwork != null) key(notificationArtwork) {
-            val picture by produceState<Bitmap?>(null, context, notificationArtwork) {
-                value = withContext(Dispatchers.IO) { runCatching { notificationArtwork.load(context) }.getOrNull() }
+        CustomIslandImage.NOTIFICATION_IMAGE -> if (notificationArtwork != null) {
+            rememberNotificationImage(sources.notificationKey, notificationArtwork) {
+                runCatching { notificationArtwork.load(context) }.getOrNull()
             }
-            picture
         } else null
     }?.takeUnless(Bitmap::isRecycled)
+}
+
+@Composable
+private fun rememberNotificationImage(
+    notificationKey: String?,
+    source: Any,
+    load: () -> Bitmap?,
+): Bitmap? {
+    val context = LocalContext.current
+    return key(context, notificationKey) {
+        // Reposts replace the source object. Keep the rendered image while decoding the update.
+        val bitmap by produceState<Bitmap?>(null, source) {
+            val previous = value
+            value = withContext(Dispatchers.IO) { reuseUnchangedNotificationBitmap(previous, load()) }
+        }
+        bitmap
+    }
 }
 
 @Composable

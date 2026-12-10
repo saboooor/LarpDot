@@ -9,6 +9,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import ca.saboor.larpdot.notification.NotificationActivityInfo
+import ca.saboor.larpdot.notification.NotificationActivityKind
 
 internal val LocalIslandAccessibility = staticCompositionLocalOf<IslandAccessibility?> { null }
 
@@ -115,9 +117,15 @@ internal fun RegisterIslandAccessibility(
     SideEffect { bridge.update(owner, description, actions) }
 }
 
-internal fun islandAccessibilityName(type: IslandType, customName: String? = null): String = when (type) {
+internal fun islandAccessibilityName(
+    type: IslandType,
+    customName: String? = null,
+    activity: NotificationActivityInfo? = null,
+): String = when (type) {
     IslandType.MEDIA -> "Music"
     IslandType.FLASHLIGHT -> "Flashlight"
-    IslandType.NOTIFICATION_ACTIVITY -> "Live Activity"
+    IslandType.NOTIFICATION_ACTIVITY -> activity
+        ?.takeIf { it.kind == NotificationActivityKind.LIVE_UPDATE }
+        ?.title?.takeIf(String::isNotBlank) ?: "Live Activity"
     IslandType.CUSTOM -> customName?.takeIf { it.isNotBlank() } ?: "Custom Island"
 }

@@ -957,7 +957,9 @@ internal fun CompactIslandOverlay(
     val primaryDragActions = dragActions(activeDisplayType, secondary = false, slot = primarySlot)
     val primaryModel = islandModel(activeDisplayType)
     if (isPillActive && !isExpanded) {
-        val name = islandAccessibilityName(activeDisplayType, displayCustomIsland?.name)
+        val name = islandAccessibilityName(
+            activeDisplayType, displayCustomIsland?.name, displayPrimaryActivity.takeUnless { deviceLocked },
+        )
         RegisterIslandAccessibility(
             owner = PrimaryIslandAccessibilityOwner,
             description = name,
@@ -1314,7 +1316,7 @@ internal fun CompactIslandOverlay(
         )
         val bubbleModel = islandModel(type.type, slot = type, activity = slotActivity, customIsland = slotCustom)
         if (isActive && !isExpanded) {
-            val name = islandAccessibilityName(type.type, slotCustom?.name)
+            val name = islandAccessibilityName(type.type, slotCustom?.name, slotActivity.takeUnless { deviceLocked })
             RegisterIslandAccessibility(
                 owner = type,
                 description = name,

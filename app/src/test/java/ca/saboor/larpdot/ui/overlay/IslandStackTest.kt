@@ -1,5 +1,8 @@
 package ca.saboor.larpdot.ui.overlay
 
+import ca.saboor.larpdot.notification.NotificationActivityInfo
+import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandIcon
@@ -90,6 +93,27 @@ class IslandStackTest {
             listOf(IslandSlot(IslandType.CUSTOM, customIslandId = conditional.id), IslandSlot(IslandType.FLASHLIGHT)),
             match.ordered.map { it.content },
         )
+    }
+
+    @Test fun ongoingLiveUpdatesShareTheStackAndKeepTheirPositionsOnRefresh() {
+        val first = NotificationActivityInfo(
+            key = "first", packageName = "example.delivery", appName = "Delivery", title = "On the way", text = "Soon",
+            kind = NotificationActivityKind.LIVE_UPDATE,
+            progress = null, progressMax = null, progressIndeterminate = false,
+            chronometerBaseElapsedRealtime = null, chronometerCountsDown = false,
+            postedAtMillis = 1L, contentIntent = null, actions = emptyList(),
+        )
+        val second = first.copy(key = "second", postedAtMillis = 2L, startedAtMillis = 2L)
+        val refreshedFirst = first.copy(text = "Arriving", postedAtMillis = 3L)
+        val eligible = listOf(refreshedFirst, second)
+        val primary = NotificationActivityState.selectBestActivity(eligible)
+        assertEquals(second, primary)
+
+        val stack = builtInIslandSlots(false, false, primary, emptyList(), eligibleActivities = eligible)
+        assertEquals(listOf("second", "first"), stack.ordered.map { it.content.activityKey })
+
+        val afterDismissal = builtInIslandSlots(false, false, null, emptyList(), eligibleActivities = listOf(first))
+        assertEquals("first", afterDismissal.primary?.content?.activityKey)
     }
 
     @Test fun simultaneousStatusesUseDistinctSecondarySlotsAlongsideOtherProviders() {

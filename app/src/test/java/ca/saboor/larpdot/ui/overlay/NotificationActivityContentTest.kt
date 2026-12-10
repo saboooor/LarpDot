@@ -563,12 +563,12 @@ class NotificationActivityContentTest {
             ) { false },
         )
 
-        // Live Updates support separate start and on-update alert modes
+        // A refresh can announce, and only a new Live Update can auto-expand.
         val liveStartOnly = NotificationActivitySettings(
             autoExpandLiveUpdates = AutoAlertMode.EXPAND,
             autoExpandLiveUpdatesOnChange = AutoAlertMode.OFF,
         )
-        val liveUpdatesOnChange = NotificationActivitySettings(
+        val legacyExpandOnChange = NotificationActivitySettings(
             autoExpandLiveUpdates = AutoAlertMode.OFF,
             autoExpandLiveUpdatesOnChange = AutoAlertMode.EXPAND,
         )
@@ -579,11 +579,17 @@ class NotificationActivityContentTest {
         val liveSig = autoExpandActivitySignature(liveUpdate)
         val liveChanged = liveUpdate.copy(title = "Driver on the way", shortCriticalText = "5 min")
         val liveProgressOnly = liveUpdate.copy(progress = 60, progressMax = 100)
+        assertEquals("Driver arriving • 5 min", activitySubtitle(liveChanged.copy(text = "Driver arriving")))
+        assertEquals("Arrives in 5 min", activitySubtitle(liveChanged.copy(text = "Arrives in 5 min")))
+        assertEquals(
+            emptyList<NotificationActivityInfo>(),
+            selectAutoAnnounceActivities(listOf(liveChanged), mapOf(liveUpdate.key to liveSig), NotificationActivitySettings()) { false },
+        )
         assertEquals(liveUpdate, selectAutoExpandActivity(listOf(liveUpdate), emptyMap(), liveStartOnly) { false })
         assertEquals(null, selectAutoExpandActivity(listOf(liveChanged), mapOf(liveUpdate.key to liveSig), liveStartOnly) { false })
-        assertEquals(null, selectAutoExpandActivity(listOf(liveUpdate), emptyMap(), liveUpdatesOnChange) { false })
-        assertEquals(liveChanged, selectAutoExpandActivity(listOf(liveChanged), mapOf(liveUpdate.key to liveSig), liveUpdatesOnChange) { false })
-        assertEquals(null, selectAutoExpandActivity(listOf(liveProgressOnly), mapOf(liveUpdate.key to liveSig), liveUpdatesOnChange) { false })
+        assertEquals(null, selectAutoExpandActivity(listOf(liveUpdate), emptyMap(), legacyExpandOnChange) { false })
+        assertEquals(null, selectAutoExpandActivity(listOf(liveChanged), mapOf(liveUpdate.key to liveSig), legacyExpandOnChange) { false })
+        assertEquals(null, selectAutoExpandActivity(listOf(liveProgressOnly), mapOf(liveUpdate.key to liveSig), legacyExpandOnChange) { false })
         assertEquals(listOf(liveChanged), selectAutoAnnounceActivities(listOf(liveChanged), mapOf(liveUpdate.key to liveSig), liveAnnounceOnChange) { false })
 
         // Permanent short-term detection respects per-alert pin flags

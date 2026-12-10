@@ -73,8 +73,8 @@ private data class ActivityListItem(
     val onCheckedChange: (Boolean) -> Unit,
     val autoExpand: AutoAlertMode,
     val onAutoExpandChange: (AutoAlertMode) -> Unit,
-    val expandOnUpdates: AutoAlertMode? = null,
-    val onExpandOnUpdatesChange: ((AutoAlertMode) -> Unit)? = null,
+    val announceUpdates: Boolean? = null,
+    val onAnnounceUpdatesChange: ((Boolean) -> Unit)? = null,
     val permanent: Boolean? = null,
     val onPermanentChange: ((Boolean) -> Unit)? = null,
     val extraContent: (@Composable () -> Unit)? = null,
@@ -123,8 +123,11 @@ fun LiveActivitiesScreen(
                 onCheckedChange = { updateSettings { copy(liveUpdates = it) } },
                 autoExpand = settings.autoExpandLiveUpdates,
                 onAutoExpandChange = { updateSettings { copy(autoExpandLiveUpdates = it) } },
-                expandOnUpdates = settings.autoExpandLiveUpdatesOnChange,
-                onExpandOnUpdatesChange = { updateSettings { copy(autoExpandLiveUpdatesOnChange = it) } },
+                announceUpdates = settings.announceLiveUpdateChanges,
+                onAnnounceUpdatesChange = { announce ->
+                    val mode = if (announce) AutoAlertMode.ANNOUNCE else AutoAlertMode.OFF
+                    updateSettings { copy(autoExpandLiveUpdatesOnChange = mode) }
+                },
             ),
             ActivityListItem(
                 id = "progress",
@@ -532,7 +535,7 @@ private fun ActivityListRow(
         item.checked,
         item.permanent,
         item.autoExpand,
-        item.expandOnUpdates,
+        item.announceUpdates,
         alwaysShowSecondaryInfo,
         collapseRightWing,
     ) {
@@ -547,11 +550,7 @@ private fun ActivityListRow(
                     AutoAlertMode.ANNOUNCE -> add("Announce")
                     AutoAlertMode.OFF -> Unit
                 }
-                when (item.expandOnUpdates) {
-                    AutoAlertMode.EXPAND -> add("Expand on updates")
-                    AutoAlertMode.ANNOUNCE -> add("Announce on updates")
-                    AutoAlertMode.OFF, null -> Unit
-                }
+                if (item.announceUpdates == true) add("Announce on updates")
                 if (alwaysShowSecondaryInfo) add("Secondary info")
                 if (collapseRightWing) add("Collapse right wing")
             }.joinToString(" · ")
@@ -610,19 +609,15 @@ private fun ActivityListRow(
                             onCheckedChange = item.onPermanentChange,
                         )
                     }
-                    if (item.expandOnUpdates != null && item.onExpandOnUpdatesChange != null) {
-                        val updateMode = item.expandOnUpdates
+                    if (item.announceUpdates != null && item.onAnnounceUpdatesChange != null) {
+                        val announce = item.announceUpdates
                         ActivityQuickIconToggle(
-                            icon = if (updateMode == AutoAlertMode.ANNOUNCE) {
-                                LarpIcons.NotificationsActive
-                            } else {
-                                LarpIcons.RestartAlt
-                            },
-                            checked = updateMode != AutoAlertMode.OFF,
+                            icon = LarpIcons.NotificationsActive,
+                            checked = announce,
                             enabled = item.checked,
-                            contentDescription = "${item.title} on updates: ${updateMode.label}",
-                            stateLabel = updateMode.label,
-                            onClick = { item.onExpandOnUpdatesChange.invoke(updateMode.next()) },
+                            contentDescription = "${item.title} announcements on updates",
+                            stateLabel = if (announce) "On" else "Off",
+                            onClick = { item.onAnnounceUpdatesChange.invoke(!announce) },
                         )
                     }
                     ActivityQuickIconToggle(
@@ -664,13 +659,13 @@ private fun ActivityListRow(
                         enabled = item.checked,
                         onModeChange = item.onAutoExpandChange,
                     )
-                    if (item.expandOnUpdates != null && item.onExpandOnUpdatesChange != null) {
-                        AutoAlertModeSelectorRow(
-                            title = "On updates",
-                            subtitle = "Expand or announce whenever live update content changes",
-                            mode = item.expandOnUpdates,
+                    if (item.announceUpdates != null && item.onAnnounceUpdatesChange != null) {
+                        LarpSwitchRow(
+                            title = "Announce on updates",
+                            subtitle = "Briefly show changes in the compact island",
+                            checked = item.announceUpdates,
                             enabled = item.checked,
-                            onModeChange = item.onExpandOnUpdatesChange,
+                            onCheckedChange = item.onAnnounceUpdatesChange,
                         )
                     }
                     if (item.permanent != null && item.onPermanentChange != null) {

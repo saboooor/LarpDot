@@ -914,7 +914,11 @@ internal object CustomIslandNotifications {
             pictureIcon = if (Build.VERSION.SDK_INT >= 31) extras?.let {
                 BundleCompat.getParcelable(it, Notification.EXTRA_PICTURE_ICON, Icon::class.java)
             } else null,
-            largeIcon = notification.getLargeIcon(),
+            largeIcon = extras?.let {
+                BundleCompat.getParcelable(it, Notification.EXTRA_LARGE_ICON_BIG, Icon::class.java)
+                    ?: BundleCompat.getParcelable(it, Notification.EXTRA_LARGE_ICON_BIG, Bitmap::class.java)
+                        ?.let(Icon::createWithBitmap)
+            } ?: notification.getLargeIcon(),
             attachmentUri = attachmentUri,
         ).takeIf { it.picture != null || it.pictureIcon != null || it.largeIcon != null || it.attachmentUri != null }
     }

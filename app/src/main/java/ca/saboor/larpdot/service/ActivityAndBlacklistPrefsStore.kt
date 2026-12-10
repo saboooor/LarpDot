@@ -139,7 +139,7 @@ internal object ActivityAndBlacklistPrefsStore {
                 permanentAudioOutput = prefs.getBoolean(KEY_PERMANENT_AUDIO_OUTPUT, false),
                 permanentSystemStatus = prefs.getBoolean(KEY_PERMANENT_SYSTEM_STATUS, false),
                 autoExpandLiveUpdates = prefs.getAlertMode(KEY_AUTO_EXPAND_LIVE_UPDATES, AutoAlertMode.ANNOUNCE),
-                autoExpandLiveUpdatesOnChange = prefs.getAlertMode(KEY_AUTO_EXPAND_LIVE_UPDATES_ON_CHANGE, AutoAlertMode.ANNOUNCE),
+                autoExpandLiveUpdatesOnChange = prefs.getAlertMode(KEY_AUTO_EXPAND_LIVE_UPDATES_ON_CHANGE, AutoAlertMode.OFF),
                 autoExpandProgress = prefs.getAlertMode(KEY_AUTO_EXPAND_PROGRESS),
                 autoExpandNavigation = prefs.getAlertMode(KEY_AUTO_EXPAND_NAVIGATION),
                 autoExpandCalls = prefs.getAlertMode(KEY_AUTO_EXPAND_CALLS),

@@ -167,7 +167,7 @@ data class IslandBackupConfig(
     val activityPermanentAudioOutput: Boolean = false,
     val activityPermanentSystemStatus: Boolean = false,
     val activityAutoExpandLiveUpdates: AutoAlertMode = AutoAlertMode.ANNOUNCE,
-    val activityAutoExpandLiveUpdatesOnChange: AutoAlertMode = AutoAlertMode.ANNOUNCE,
+    val activityAutoExpandLiveUpdatesOnChange: AutoAlertMode = AutoAlertMode.OFF,
     val activityAutoExpandProgress: AutoAlertMode = AutoAlertMode.OFF,
     val activityAutoExpandNavigation: AutoAlertMode = AutoAlertMode.OFF,
     val activityAutoExpandCalls: AutoAlertMode = AutoAlertMode.OFF,

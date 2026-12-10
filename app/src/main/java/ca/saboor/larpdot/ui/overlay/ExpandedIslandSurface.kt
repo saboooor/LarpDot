@@ -78,6 +78,7 @@ import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.media.UpNextTrackInfo
 import ca.saboor.larpdot.notification.NotificationActivityInfo
+import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandTapAction
 import ca.saboor.larpdot.service.ActivityMuteStore
@@ -377,7 +378,10 @@ internal fun IslandSurfaceOverlay(
     val actionCardWidth = activitySideActionsWidth(activityMaxWidth)
     val actionCardGap = activitySideActionsGap
     val actionSlot = if (activityActionsOpen) actionCardWidth + actionCardGap else 0.dp
-    val activityArtwork = rememberActivityArtwork(rememberActivityNotification(notificationActivity))
+    val activityArtwork = rememberActivityArtwork(
+        notification = rememberActivityNotification(notificationActivity),
+        includeLargeIcon = notificationActivity?.kind == NotificationActivityKind.LIVE_UPDATE,
+    )
     val bodyPanel = if (activityPanel == ExpandedActivityPanel.MUTE) activityPanel else ExpandedActivityPanel.NONE
     val activitySize = if (expandedType == IslandType.NOTIFICATION_ACTIVITY) {
         expandedActivitySize(

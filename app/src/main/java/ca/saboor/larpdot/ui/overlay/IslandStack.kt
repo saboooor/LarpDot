@@ -300,6 +300,20 @@ internal fun builtInIslandSlots(
     )
     val autoDismissSecondaryPriority = islandPriorityScore(IslandPriorityItem.SHORT_TERM_ALERTS, normalized) - 5
     val pinnedSecondaryPriority = islandPriorityScore(IslandPriorityItem.PINNED_SHORT_TERM, normalized) - 5
+    val primaryLiveScore = base.ordered.firstOrNull { it.content == IslandType.NOTIFICATION_ACTIVITY }
+        ?.priority?.takeIf { activity?.kind == NotificationActivityKind.LIVE_UPDATE }
+    val liveScore = islandPriorityScore(IslandPriorityItem.LIVE_ACTIVITIES, normalized)
+    val musicScore = islandPriorityScore(IslandPriorityItem.MEDIA, normalized)
+    val ongoingUpdates = eligibleActivities.filter { item ->
+        item.kind == NotificationActivityKind.LIVE_UPDATE && item.key != activity?.key && shortTerms.none { it.key == item.key }
+    }.distinctBy { it.key }.map { item ->
+        val score = if (hasCompactStatusContent(item)) liveScore else minOf(liveScore, musicScore - 10)
+        IslandCandidate(
+            id = "live-update|${item.key}",
+            priority = if (primaryLiveScore != null) minOf(score, primaryLiveScore - 1) else score,
+            content = IslandSlot(IslandType.NOTIFICATION_ACTIVITY, item.key),
+        )
+    }
     val candidates = base.ordered.map {
         IslandCandidate(it.id, it.priority, IslandSlot(it.content,
             if (it.content == IslandType.NOTIFICATION_ACTIVITY) activity?.key else null))
@@ -307,10 +321,11 @@ internal fun builtInIslandSlots(
         val score = if (item.isPinnedShortTerm) pinnedSecondaryPriority else autoDismissSecondaryPriority
         IslandCandidate(item.key, score, IslandSlot(IslandType.NOTIFICATION_ACTIVITY, item.key))
     }
+    val allBuiltIns = candidates + ongoingUpdates
     val customCandidates = customIslands.mapNotNull { island ->
         val showCustom = when (island.visibility) {
             CustomIslandVisibility.SWIPE_DOWN -> false
-            CustomIslandVisibility.IDLE -> candidates.isEmpty()
+            CustomIslandVisibility.IDLE -> allBuiltIns.isEmpty()
             CustomIslandVisibility.ALWAYS -> true
             CustomIslandVisibility.CONDITIONAL -> when (island.condition) {
                 CustomIslandCondition.MUSIC -> music
@@ -343,5 +358,5 @@ internal fun builtInIslandSlots(
             IslandCandidate("custom|${island.id}", priority, IslandSlot(IslandType.CUSTOM, customIslandId = island.id))
         }
     }
-    return resolveIslandStack(candidates + customCandidates)
+    return resolveIslandStack(allBuiltIns + customCandidates)
 }

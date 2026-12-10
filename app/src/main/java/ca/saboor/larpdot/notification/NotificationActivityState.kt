@@ -35,6 +35,13 @@ import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.getApplicationInfoCompat
 
+/** Keep the instance used by the icon transition when a repost renders the same pixels. */
+internal fun reuseUnchangedNotificationBitmap(previous: Bitmap?, updated: Bitmap?): Bitmap? {
+    if (previous == null || updated == null || previous.isRecycled || updated.isRecycled) return updated
+    if (previous === updated) return previous
+    return if (runCatching { previous.sameAs(updated) }.getOrDefault(false)) previous else updated
+}
+
 enum class NotificationActivityKind {
     LIVE_UPDATE,
     PROGRESS,
@@ -107,7 +114,7 @@ data class NotificationActivitySettings(
     val permanentAudioOutput: Boolean = false,
     val permanentSystemStatus: Boolean = false,
     val autoExpandLiveUpdates: AutoAlertMode = AutoAlertMode.ANNOUNCE,
-    val autoExpandLiveUpdatesOnChange: AutoAlertMode = AutoAlertMode.ANNOUNCE,
+    val autoExpandLiveUpdatesOnChange: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandProgress: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandNavigation: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandCalls: AutoAlertMode = AutoAlertMode.OFF,
@@ -205,8 +212,12 @@ data class NotificationActivitySettings(
         NotificationActivityKind.SYSTEM_STATUS -> autoExpandSystemStatus
     }
 
+    val announceLiveUpdateChanges: Boolean
+        get() = autoExpandLiveUpdatesOnChange == AutoAlertMode.ANNOUNCE
+
     fun alertModeOnUpdate(info: NotificationActivityInfo): AutoAlertMode = when (info.kind) {
-        NotificationActivityKind.LIVE_UPDATE -> autoExpandLiveUpdatesOnChange
+        NotificationActivityKind.LIVE_UPDATE ->
+            if (announceLiveUpdateChanges) AutoAlertMode.ANNOUNCE else AutoAlertMode.OFF
         NotificationActivityKind.MESSAGE -> autoExpandMessages
         NotificationActivityKind.SOUND_MODE -> autoExpandSoundMode
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
@@ -280,6 +291,7 @@ data class NotificationActivityInfo(
     val replyAction: NotificationReplyAction? = null,
     val smartReplies: List<String> = emptyList(),
     val recentMessages: List<String> = emptyList(),
+    internal val startedAtMillis: Long = postedAtMillis,
 ) {
     internal val isSystemActivity: Boolean
         get() = packageName == "android" && key.startsWith("system_")
@@ -337,7 +349,7 @@ object NotificationActivityState {
     private val MEDIA_PACKAGE_HINTS = listOf("music", "youtube", "audio", "podcast", "spotify", "player")
     private val ACTIVITY_COMPARATOR = compareBy<NotificationActivityInfo> {
         if (it.isPinnedShortTerm) 0 else priority(it.kind)
-    }.thenBy { it.postedAtMillis }
+    }.thenBy { if (it.kind == NotificationActivityKind.LIVE_UPDATE) it.startedAtMillis else it.postedAtMillis }
 
     private data class ProgressRateSample(
         val startProgress: Int,
@@ -426,7 +438,13 @@ object NotificationActivityState {
             if (!allowAnnouncement && !activities.containsKey(sbn.key)) {
                 suppressedInitialAlertKeys.add(sbn.key)
             }
-            activities[sbn.key] = parsed
+            val previous = activities[sbn.key]
+            activities[sbn.key] = if (previous == null) parsed else parsed.copy(
+                startedAtMillis = if (previous.kind == parsed.kind) previous.startedAtMillis else parsed.postedAtMillis,
+                notificationIcon = reuseUnchangedNotificationBitmap(previous.notificationIcon, parsed.notificationIcon),
+                maneuverIcon = reuseUnchangedNotificationBitmap(previous.maneuverIcon, parsed.maneuverIcon),
+                callerAvatar = reuseUnchangedNotificationBitmap(previous.callerAvatar, parsed.callerAvatar),
+            )
             publishBestLocked()
         }
     }

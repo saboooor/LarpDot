@@ -99,6 +99,7 @@ import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivityState
+import ca.saboor.larpdot.notification.reuseUnchangedNotificationBitmap
 import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.CustomIslandNotifications
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -162,6 +163,9 @@ internal fun activitySubtitle(
         return parts.joinToString(" • ")
     }
     val raw = activity.text?.takeIf { it.isNotBlank() } ?: activity.appName
+    if (activity.kind == NotificationActivityKind.LIVE_UPDATE) {
+        return NotificationActivityState.appendDistinctSubText(raw, activity.title, activity.shortCriticalText) ?: raw
+    }
     if (activity.kind == NotificationActivityKind.CALL && !callAudioStatus.isNullOrBlank()) {
         return if (raw.contains(callAudioStatus, ignoreCase = true)) raw else "$raw • $callAudioStatus"
     }
@@ -397,22 +401,47 @@ internal fun rememberActivityNotification(activity: NotificationActivityInfo?): 
     return activeNotifications[activity.key]?.takeIf { !locked || it.isVisibleOnLockScreen(policy) }
 }
 
-@Composable
-internal fun rememberActivityArtwork(notification: CustomNotification?): Bitmap? {
-    val artwork = notification?.artwork?.takeIf {
-        it.picture != null || it.pictureIcon != null || it.attachmentUri != null
-    } ?: return null
-    val context = LocalContext.current
-    return key(artwork) {
-        val bitmap by produceState<Bitmap?>(null, artwork, context) {
-            value = withContext(Dispatchers.IO) { artwork.copy(largeIcon = null).load(context) }
-        }
-        bitmap
+internal data class ExpandedActivityArtwork(val bitmap: Bitmap, val isThumbnail: Boolean) {
+    fun height(contentWidth: Dp): Dp {
+        if (isThumbnail) return 64.dp
+        return (contentWidth * (bitmap.height.toFloat() / bitmap.width)).coerceIn(64.dp, 160.dp)
     }
 }
 
-private fun activityArtworkHeight(bitmap: Bitmap, contentWidth: Dp): Dp =
-    (contentWidth * (bitmap.height.toFloat() / bitmap.width)).coerceIn(64.dp, 160.dp)
+internal fun loadExpandedActivityArtwork(
+    context: Context,
+    notification: CustomNotification,
+    includeLargeIcon: Boolean,
+): ExpandedActivityArtwork? {
+    val artwork = notification.artwork ?: return null
+    artwork.copy(largeIcon = null).load(context)?.let {
+        return ExpandedActivityArtwork(it, isThumbnail = false)
+    }
+    if (!includeLargeIcon || notification.customContentView != null) return null
+    return artwork.copy(picture = null, pictureIcon = null, attachmentUri = null).load(context)
+        ?.let { ExpandedActivityArtwork(it, isThumbnail = true) }
+}
+
+@Composable
+internal fun rememberActivityArtwork(
+    notification: CustomNotification?,
+    includeLargeIcon: Boolean,
+): ExpandedActivityArtwork? {
+    if (notification?.artwork == null) return null
+    val context = LocalContext.current
+    val hasCustomContent = notification.customContentView != null
+    return key(context, notification.key) {
+        val image by produceState<ExpandedActivityArtwork?>(null, notification.artwork, includeLargeIcon, hasCustomContent) {
+            val previous = value
+            value = withContext(Dispatchers.IO) {
+                val updated = runCatching { loadExpandedActivityArtwork(context, notification, includeLargeIcon) }.getOrNull()
+                val bitmap = reuseUnchangedNotificationBitmap(previous?.bitmap, updated?.bitmap)
+                if (updated != null && bitmap != null) updated.copy(bitmap = bitmap) else null
+            }
+        }
+        image
+    }
+}
 
 @Composable
 private fun rememberMeasuredRemoteViewHeightDp(
@@ -455,7 +484,7 @@ internal fun expandedActivitySize(
     cutoutDiameterDp: Dp = 26.dp,
     spanIconLeftOfCutout: Boolean = false,
     panel: ExpandedActivityPanel = ExpandedActivityPanel.NONE,
-    artwork: Bitmap? = null,
+    artwork: ExpandedActivityArtwork? = null,
     compactHeader: Boolean = false,
 ): DpSize {
     if (activity == null) return DpSize(maxWidth, 80.dp)
@@ -542,7 +571,7 @@ internal fun expandedActivitySize(
                 model.isScreenRecordingPanel -> 296.dp
                 model.isBluetoothPanel -> 292.dp
                 model.isBatteryDashboard -> 288.dp
-                model.isSoundMode || model.isDndPanel || model.isSystemStatusPanel || customContentHeight > 0.dp || artwork != null -> 280.dp
+                model.isSoundMode || model.isDndPanel || model.isSystemStatusPanel || customContentHeight > 0.dp || artwork?.isThumbnail == false -> 280.dp
                 model.showMuteOptions -> 200.dp
                 else -> 0.dp
             }
@@ -613,7 +642,7 @@ internal fun expandedActivitySize(
                 dndSectionHeight +
                 systemStatusHeight +
                 customContentSectionHeight +
-                (artwork?.let { 12.dp + activityArtworkHeight(it, width - horizontalPadding) } ?: 0.dp) +
+                (artwork?.let { 12.dp + it.height(width - horizontalPadding) } ?: 0.dp) +
                 soundModeSectionHeight +
                 muteOptionsHeight
             DpSize(width, height.coerceAtMost(maxHeight))
@@ -635,7 +664,7 @@ internal fun ExpandedNotificationActivityContent(
     backgroundShape: Shape = RectangleShape,
     drawAmbientGlow: Boolean = true,
     panel: ExpandedActivityPanel = ExpandedActivityPanel.NONE,
-    artwork: Bitmap? = null,
+    artwork: ExpandedActivityArtwork? = null,
     compactHeader: Boolean = false,
     onRevealActions: (() -> Unit)? = null,
     actionPull: VerticalIslandPull? = null,
@@ -838,14 +867,14 @@ internal fun ExpandedNotificationActivityContent(
                 )
             }
 
-            artwork?.takeUnless(Bitmap::isRecycled)?.let { image ->
+            artwork?.takeUnless { it.bitmap.isRecycled }?.let { image ->
                 Spacer(Modifier.height(12.dp))
                 Image(
-                    bitmap = remember(image) { image.asImageBitmap() },
+                    bitmap = remember(image.bitmap) { image.bitmap.asImageBitmap() },
                     contentDescription = "Notification image",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth()
-                        .height(activityArtworkHeight(image, cardWidth - startPadding - endPadding))
+                        .height(image.height(cardWidth - startPadding - endPadding))
                         .clip(RoundedCornerShape(12.dp)),
                 )
             }
