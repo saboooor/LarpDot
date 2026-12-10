@@ -55,6 +55,8 @@ Run local unit tests with:
 
 The main code is in `app/src/main/java/ca/saboor/larpdot/`: `ui/screens/` contains the settings screens, `ui/overlay/` renders the island, and `service/` handles overlay, notification, accessibility, and audio capture services. Build configuration is in `app/build.gradle.kts`.
 
-Release signing uses `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables configured in the app's Gradle build file.
+Release signing uses the `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables. Set them to the upload keystore credentials and run `./gradlew bundleRelease` to build `app/build/outputs/bundle/release/app-release.aab`.
+
+GitHub Actions signs App Bundles with the `larpdot-upload` alias using `BUNDLE_KEYSTORE_BASE64` and `BUNDLE_KEYSTORE_PASSWORD`. The password protects both the PKCS12 keystore and its key. Each run uploads the bundle as the `larpdot-release-bundle` artifact. GitHub Release APKs use the established APK signing key so users can update existing installations.
 
 Enable **Music → Hide in Music App** and grant **Usage Access** from the adjacent button or App Setup to hide the media island while its active player is open. Only the current media session owner is matched; flashlight and notification islands remain available. Usage events are checked while media is active and the screen is on. Accessibility tracking remains a fallback when usage access is unavailable.

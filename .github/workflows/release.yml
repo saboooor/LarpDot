@@ -25,17 +25,41 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode keystore
-        run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > ${{ github.workspace }}/keystore.jks
-
-      - name: Assemble Release
+      - name: Build signed APK
         env:
-          KEYSTORE_PATH: ${{ github.workspace }}/keystore.jks
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: |
+          umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/larpdot-apk.jks"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          ./gradlew assembleRelease
+
+      - name: Build signed App Bundle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BUNDLE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.BUNDLE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: larpdot-upload
+          KEY_PASSWORD: ${{ secrets.BUNDLE_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/larpdot-upload.p12"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          ./gradlew bundleRelease
+
+      - name: Upload signed App Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: larpdot-release-bundle
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          overwrite: true
 
       - name: Upload Release APK
         uses: softprops/action-gh-release@v2

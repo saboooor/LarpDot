@@ -267,7 +267,7 @@ fun PermissionsSetupDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = { uriHandler.openUri("$LARPDOT_CATALOG_BASE_URL/privacy.html") }) {
+            TextButton(onClick = { uriHandler.openUri("$LARPDOT_CATALOG_BASE_URL/privacy/") }) {
                 Text("Privacy policy")
             }
         },
