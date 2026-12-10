@@ -76,6 +76,7 @@ internal enum class BuiltInIsland(
 @Composable
 internal fun IslandsScreen(
     cutoutInfo: CutoutInfo,
+    onStartTour: () -> Unit,
     resetTick: Int = 0,
 ) {
     val tour = LocalAppTour.current
@@ -120,6 +121,7 @@ internal fun IslandsScreen(
                 resetTick = resetTick,
                 builtInSection = {
                     BuiltInIslandsSection(
+                        onStartTour = onStartTour,
                         onOpen = { target ->
                             activeBuiltIn = target
                             if (target == BuiltInIsland.MUSIC) {
@@ -185,6 +187,7 @@ internal fun IslandsScreen(
 
 @Composable
 private fun BuiltInIslandsSection(
+    onStartTour: () -> Unit,
     onOpen: (BuiltInIsland) -> Unit,
 ) {
     val context = LocalContext.current
@@ -221,6 +224,12 @@ private fun BuiltInIslandsSection(
                         },
                     )
                 }
+                LarpListItem(
+                    title = "Take a tour",
+                    subtitle = "Learn where to tap as you use the app",
+                    icon = LarpIcons.TouchApp,
+                    onClick = onStartTour,
+                )
             }
         }
     }

@@ -29,9 +29,9 @@ The app is built with Kotlin, Jetpack Compose, and Material 3 Expressive. It sup
 
    The APK is also available at `app/build/outputs/apk/debug/app-debug.apk`.
 
-4. Open LarpDot, tap **Setup**, grant the access needed for the features you want, and switch on the overlay in the top bar.
+4. Open LarpDot and follow **Setup** to grant the access needed for the features you want and check the cutout alignment. After setup, switch on the overlay in the top bar.
 
-The overlay works best on a device with a front camera cutout. Use **Home → Cutout Alignment** if the automatic position needs adjustment.
+The overlay works best on a device with a front camera cutout. Use **Settings → Larp configuration → Cutout alignment** if the automatic position needs adjustment.
 
 ## Permissions and feature access
 

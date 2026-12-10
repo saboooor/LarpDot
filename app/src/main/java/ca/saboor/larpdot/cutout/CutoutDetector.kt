@@ -16,13 +16,25 @@ import ca.saboor.larpdot.service.OverlayPreferences
 enum class IslandCutoutMode(val label: String) {
     AUTO("Auto"),
     ISLAND("Island"),
-    NOTCH("Notch"),
-    TEARDROP("Teardrop");
+    NOTCH("Notch");
 
-    val attachesToEdge get() = this == NOTCH || this == TEARDROP
+    val attachesToEdge get() = this == NOTCH
 }
 
 enum class CutoutEdge { TOP, BOTTOM, LEFT, RIGHT }
+
+enum class CompactContentAlignment(val label: String) {
+    AUTO("Auto"), LEFT("Left"), RIGHT("Right"),
+}
+
+internal fun manualCutoutHorizontalOffsetRange(
+    centerX: Float,
+    displayWidth: Float,
+    radius: Float,
+): ClosedFloatingPointRange<Float> {
+    val inset = radius.coerceIn(0f, displayWidth / 2f)
+    return minOf(0f, inset - centerX)..maxOf(0f, displayWidth - inset - centerX)
+}
 
 internal fun classifyIslandCutout(
     edgeDistance: Float,
@@ -36,9 +48,7 @@ internal fun classifyIslandCutout(
     if (edgeSpan == null || innerSpan == null) {
         return if (aspect >= 1.65f) IslandCutoutMode.NOTCH else IslandCutoutMode.ISLAND
     }
-    return if (aspect <= 2f && edgeSpan >= span * 0.65f && innerSpan <= edgeSpan * 0.75f) {
-        IslandCutoutMode.TEARDROP
-    } else IslandCutoutMode.NOTCH
+    return IslandCutoutMode.NOTCH
 }
 
 data class CutoutInfo(
@@ -54,6 +64,7 @@ data class CutoutInfo(
     val detectedMode: IslandCutoutMode = IslandCutoutMode.ISLAND,
     val edge: CutoutEdge = CutoutEdge.TOP,
     val hardwarePath: Path? = null,
+    val compactContentAlignment: CompactContentAlignment = CompactContentAlignment.AUTO,
 )
 
 object CutoutDetector {
@@ -72,7 +83,7 @@ object CutoutDetector {
         config: OverlayPreferences.CutoutConfig,
         density: Float,
     ): CutoutInfo {
-        if (!config.isManualEnabled) return hardware
+        if (!config.isManualEnabled) return hardware.copy(compactContentAlignment = config.compactContentAlignment)
         val safeDensity = density.coerceAtLeast(0.5f)
         val rad = if (config.customDiameterDp > 0f) {
             (config.customDiameterDp * safeDensity) / 2f
@@ -87,6 +98,7 @@ object CutoutDetector {
             manualOffsetX = config.offsetX,
             manualOffsetY = config.offsetY,
             manualDiameterDp = config.customDiameterDp,
+            compactContentAlignment = config.compactContentAlignment,
         )
     }
 

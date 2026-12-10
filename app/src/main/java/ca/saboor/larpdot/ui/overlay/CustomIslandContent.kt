@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -754,6 +755,7 @@ internal fun ExpandedCustomIslandContent(
     rightWingAnchor: IslandElementAnchor? = null,
     leftWingWidth: Dp = Dp.Unspecified,
     rightWingWidth: Dp = Dp.Unspecified,
+    contentBelowWings: Boolean = false,
     backgroundShape: Shape = RectangleShape,
 ) {
     val slot = island.main
@@ -802,76 +804,87 @@ internal fun ExpandedCustomIslandContent(
                 rememberCustomIslandPlaceholderValues(island, sources, preview = false)
             } else emptyMap()
             val appOverride = island.tapAppPackage.takeIf { island.tapAction == CustomIslandTapAction.OPEN_APP }
-            val centerTopPadding = if (slot.spanFullIsland) 0.dp else maxOf(slot.paddingY.dp, topInset)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .padding(
-                        start = slot.paddingX.dp,
-                        end = slot.paddingX.dp,
-                        top = if (slot.spanFullIsland) slot.paddingY.dp else 0.dp,
-                        bottom = slot.paddingY.dp,
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(expandedCustomWingSpacing),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (island.expandedLeft.hasContent) {
-                    val leftModifier = when {
-                        leftWingWidth.isSpecified -> Modifier.width(leftWingWidth)
-                        island.expandedLeft.text != null -> Modifier.widthIn(min = 24.dp, max = 140.dp)
-                        else -> Modifier.width(48.dp)
-                    }
-                    Box(
-                        modifier = leftModifier
-                            .padding(top = if (slot.spanFullIsland) 0.dp else slot.paddingY.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CustomExpandedWingIcon(
-                            island.expandedLeft,
-                            sources,
-                            appOverride,
-                            preview = false,
-                            placeholderValues = placeholderValues,
-                            dominantColor = dominantColor,
-                            anchor = leftWingAnchor,
-                        )
-                    }
+            @Composable
+            fun Wing(wing: CustomIslandSlot, width: Dp, anchor: IslandElementAnchor?) {
+                val wingModifier = when {
+                    width.isSpecified -> Modifier.width(width)
+                    wing.text != null -> Modifier.widthIn(min = 24.dp, max = 140.dp)
+                    else -> Modifier.width(48.dp)
                 }
-                if (island.expandedComponents.isNotEmpty()) {
-                    CustomExpandedComponents(
-                        island = island,
-                        modifier = Modifier.weight(1f).padding(top = centerTopPadding),
-                        interactive = interactive,
+                Box(wingModifier, contentAlignment = Alignment.Center) {
+                    CustomExpandedWingIcon(
+                        slot = wing,
+                        sources = sources,
+                        appOverride = appOverride,
                         preview = false,
+                        placeholderValues = placeholderValues,
+                        dominantColor = dominantColor,
+                        anchor = anchor,
                     )
-                } else {
-                    Spacer(Modifier.weight(1f))
                 }
-                if (island.expandedRight.hasContent) {
-                    val rightModifier = when {
-                        rightWingWidth.isSpecified -> Modifier.width(rightWingWidth)
-                        island.expandedRight.text != null -> Modifier.widthIn(min = 24.dp, max = 140.dp)
-                        else -> Modifier.width(48.dp)
-                    }
-                    Box(
-                        modifier = rightModifier
-                            .padding(top = if (slot.spanFullIsland) 0.dp else slot.paddingY.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CustomExpandedWingIcon(
-                            island.expandedRight,
-                            sources,
-                            appOverride,
-                            preview = false,
-                            placeholderValues = placeholderValues,
-                            dominantColor = dominantColor,
-                            anchor = rightWingAnchor,
-                        )
-                    }
+            }
+
+            CustomExpandedWingLayout(
+                slot = slot,
+                topInset = topInset,
+                contentBelowWings = contentBelowWings,
+                leftWing = if (island.expandedLeft.hasContent) {
+                    { Wing(island.expandedLeft, leftWingWidth, leftWingAnchor) }
+                } else null,
+                rightWing = if (island.expandedRight.hasContent) {
+                    { Wing(island.expandedRight, rightWingWidth, rightWingAnchor) }
+                } else null,
+            ) { centerModifier ->
+                if (island.expandedComponents.isNotEmpty()) {
+                    CustomExpandedComponents(island, centerModifier, interactive, preview = false)
+                } else {
+                    Spacer(centerModifier)
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun CustomExpandedWingLayout(
+    slot: CustomIslandSlot,
+    topInset: Dp,
+    contentBelowWings: Boolean,
+    leftWing: (@Composable () -> Unit)?,
+    rightWing: (@Composable () -> Unit)?,
+    content: @Composable (Modifier) -> Unit,
+) {
+    val paddingY = slot.paddingY.dp
+    val wingTop = if (slot.spanFullIsland) 0.dp else paddingY
+    val centerTop = if (slot.spanFullIsland) 0.dp else maxOf(paddingY, topInset)
+    val bodyModifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(
+        start = slot.paddingX.dp,
+        end = slot.paddingX.dp,
+        top = if (slot.spanFullIsland) paddingY else 0.dp,
+        bottom = paddingY,
+    )
+
+    @Composable
+    fun WingRow(modifier: Modifier, inline: Boolean) {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(expandedCustomWingSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leftWing != null) Box(Modifier.padding(top = wingTop)) { leftWing() }
+            if (inline) content(Modifier.weight(1f).padding(top = centerTop))
+            else Spacer(Modifier.weight(1f).heightIn(min = centerTop))
+            if (rightWing != null) Box(Modifier.padding(top = wingTop)) { rightWing() }
+        }
+    }
+
+    if (contentBelowWings) {
+        Column(bodyModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            WingRow(Modifier, inline = false)
+            content(Modifier.weight(1f, fill = false).fillMaxWidth())
+        }
+    } else {
+        WingRow(bodyModifier, inline = true)
     }
 }
 

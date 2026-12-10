@@ -1,10 +1,11 @@
 package ca.saboor.larpdot.service
 
-import ca.saboor.larpdot.cutout.IslandCutoutMode
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.view.WindowManager
+import ca.saboor.larpdot.cutout.CompactContentAlignment
+import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import com.google.gson.JsonObject
@@ -16,6 +17,12 @@ import kotlinx.coroutines.flow.asStateFlow
 object OverlayPreferences {
     const val AUTO_ISLAND_CORNER_RADIUS = -1f
     const val MAX_COMPACT_CORNER_RADIUS = 72f
+    const val DEFAULT_NOTCH_UPPER_CORNER_RADIUS = 12f
+    const val DEFAULT_NOTCH_LOWER_CORNER_RADIUS = 18f
+    const val DEFAULT_TEXT_SIZE_PERCENT = 100f
+    const val MIN_TEXT_SIZE_PERCENT = 70f
+    const val MAX_TEXT_SIZE_PERCENT = 130f
+    private const val NARROW_PLAYBACK_WIDTH_DP = 400
 
     private const val PREFS_NAME = "larpdot_overlay_prefs"
     private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
@@ -248,10 +255,22 @@ object OverlayPreferences {
         BELOW("Below playback"), BESIDE("Beside playback"), BESIDE_PROGRESS("Beside progress"),
     }
     enum class ExpandedPlayPausePosition(val label: String) {
-        HEADER("Beside track info"), PLAYBACK_ROW("Playback row"),
+        AUTO("Auto"), HEADER("Beside track info"), PLAYBACK_ROW("Playback row");
+
+        internal fun resolve(smallestWidthDp: Int): ExpandedPlayPausePosition = when {
+            this != AUTO -> this
+            smallestWidthDp in 1 until NARROW_PLAYBACK_WIDTH_DP -> PLAYBACK_ROW
+            else -> HEADER
+        }
     }
     enum class ExpandedSkipPosition(val label: String) {
-        BESIDE_PROGRESS("Beside progress"), PLAYBACK_ROW("Playback row"),
+        AUTO("Auto"), BESIDE_PROGRESS("Beside progress"), PLAYBACK_ROW("Playback row");
+
+        internal fun resolve(smallestWidthDp: Int): ExpandedSkipPosition = when {
+            this != AUTO -> this
+            smallestWidthDp in 1 until NARROW_PLAYBACK_WIDTH_DP -> PLAYBACK_ROW
+            else -> BESIDE_PROGRESS
+        }
     }
     enum class ExpandedBpmPosition(val label: String) {
         TOP_LEFT("Top left"),
@@ -275,8 +294,8 @@ object OverlayPreferences {
         val artworkPosition: ExpandedArtworkPosition = ExpandedArtworkPosition.BESIDE,
         val actionsPosition: ExpandedAppActionsPosition = ExpandedAppActionsPosition.BESIDE_PROGRESS,
         val artworkSize: ExpandedArtworkSize = ExpandedArtworkSize.SMALL,
-        val playPausePosition: ExpandedPlayPausePosition = ExpandedPlayPausePosition.HEADER,
-        val skipPosition: ExpandedSkipPosition = ExpandedSkipPosition.BESIDE_PROGRESS,
+        val playPausePosition: ExpandedPlayPausePosition = ExpandedPlayPausePosition.AUTO,
+        val skipPosition: ExpandedSkipPosition = ExpandedSkipPosition.AUTO,
         val bpmPosition: ExpandedBpmPosition = ExpandedBpmPosition.TOP_RIGHT,
         val trackTextSize: ExpandedTrackTextSize = ExpandedTrackTextSize.LARGE,
         val visualizerStyle: ExpandedVisualizerStyle = ExpandedVisualizerStyle.ROUNDED,
@@ -418,6 +437,7 @@ object OverlayPreferences {
         val offsetX: Float = 0f,
         val offsetY: Float = 0f,
         val customDiameterDp: Float = 0f,
+        val compactContentAlignment: CompactContentAlignment = CompactContentAlignment.AUTO,
     )
 
     enum class NestedAlbumArtShape(val label: String) {
@@ -474,6 +494,7 @@ object OverlayPreferences {
 
     // ---- Scalar / Enum PrefState instances ----
     private val overlayEnabledPref = BooleanPref(KEY_OVERLAY_ENABLED, false)
+    private val setupSeenPref = BooleanPref("setup_seen", false)
     private val tapToExpandPref = BooleanPref(KEY_TAP_TO_EXPAND, false)
     private val hapticsEnabledPref = BooleanPref(KEY_HAPTICS_ENABLED, true)
     private val expandedAutoCollapseSecondsPref = IntPref(
@@ -531,8 +552,8 @@ object OverlayPreferences {
     private val expandedArtworkPositionPref = enumByNamePref(KEY_EXPANDED_ARTWORK_POSITION, ExpandedArtworkPosition.BESIDE)
     private val expandedAppActionsPositionPref = enumByNamePref(KEY_EXPANDED_APP_ACTIONS_POSITION, ExpandedAppActionsPosition.BESIDE_PROGRESS)
     private val expandedArtworkSizePref = enumByNamePref("expanded_artwork_size", ExpandedArtworkSize.SMALL)
-    private val expandedPlayPausePositionPref = enumByNamePref("expanded_play_pause_position", ExpandedPlayPausePosition.HEADER)
-    private val expandedSkipPositionPref = enumByNamePref("expanded_skip_position", ExpandedSkipPosition.BESIDE_PROGRESS)
+    private val expandedPlayPausePositionPref = enumByNamePref("expanded_play_pause_position", ExpandedPlayPausePosition.AUTO)
+    private val expandedSkipPositionPref = enumByNamePref("expanded_skip_position", ExpandedSkipPosition.AUTO)
     private val expandedBpmPositionPref = enumByNamePref("expanded_bpm_position", ExpandedBpmPosition.TOP_RIGHT)
     private val expandedTrackTextSizePref = enumByNamePref("expanded_track_text_size", ExpandedTrackTextSize.LARGE)
     private val expandedVisualizerStylePref = enumByNamePref("expanded_visualizer_style", ExpandedVisualizerStyle.ROUNDED)
@@ -634,12 +655,21 @@ object OverlayPreferences {
     private val backdropBlurEnabledPref = BooleanPref("backdrop_blur_enabled", false)
     private val backdropBlurRadiusPref = FloatPref("backdrop_blur_radius", 40f, 5f, 120f)
     private val minimizedMaxWidthPercentPref = FloatPref("minimized_max_width_percent", 50f, 40f, 100f)
-    private val islandCutoutModePref = EnumPref(
-        "island_cutout_mode", IslandCutoutMode.AUTO,
-        parse = { saved -> IslandCutoutMode.entries.firstOrNull { it.name == saved } ?: IslandCutoutMode.AUTO },
+    private val textSizePercentPref = FloatPref(
+        "text_size_percent",
+        DEFAULT_TEXT_SIZE_PERCENT,
+        MIN_TEXT_SIZE_PERCENT,
+        MAX_TEXT_SIZE_PERCENT,
     )
+    private val islandCutoutModePref = enumByNamePref("island_cutout_mode", IslandCutoutMode.AUTO)
     private val attachSecondaryBubblesPref = BooleanPref("attach_secondary_bubbles", false)
     private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, MAX_COMPACT_CORNER_RADIUS)
+    private val notchUpperCornerRadiusPref = FloatPref(
+        "notch_upper_corner_radius", DEFAULT_NOTCH_UPPER_CORNER_RADIUS, 0f, MAX_COMPACT_CORNER_RADIUS,
+    )
+    private val notchLowerCornerRadiusPref = FloatPref(
+        "notch_lower_corner_radius", DEFAULT_NOTCH_LOWER_CORNER_RADIUS, 0f, MAX_COMPACT_CORNER_RADIUS,
+    )
     private val islandCornerRadiusPref = FloatPref("island_corner_radius", AUTO_ISLAND_CORNER_RADIUS, AUTO_ISLAND_CORNER_RADIUS, 100f)
     private val islandSquircleEnabledPref = BooleanPref("island_squircle_enabled", true)
     private val automationIntentsEnabledPref = BooleanPref(KEY_AUTOMATION_INTENTS_ENABLED, false)
@@ -730,9 +760,12 @@ object OverlayPreferences {
     val backdropBlurEnabled: StateFlow<Boolean> = backdropBlurEnabledPref.flow
     val backdropBlurRadius: StateFlow<Float> = backdropBlurRadiusPref.flow
     val minimizedMaxWidthPercent: StateFlow<Float> = minimizedMaxWidthPercentPref.flow
+    val textSizePercentFlow: StateFlow<Float> = textSizePercentPref.flow
     val islandCutoutModeFlow: StateFlow<IslandCutoutMode> = islandCutoutModePref.flow
     val attachSecondaryBubblesFlow: StateFlow<Boolean> = attachSecondaryBubblesPref.flow
     val compactCornerRadiusFlow: StateFlow<Float> = compactCornerRadiusPref.flow
+    val notchUpperCornerRadiusFlow: StateFlow<Float> = notchUpperCornerRadiusPref.flow
+    val notchLowerCornerRadiusFlow: StateFlow<Float> = notchLowerCornerRadiusPref.flow
     val islandCornerRadius: StateFlow<Float> = islandCornerRadiusPref.flow
     val islandSquircleEnabled: StateFlow<Boolean> = islandSquircleEnabledPref.flow
 
@@ -820,9 +853,12 @@ object OverlayPreferences {
     fun loadIslandAppearance(context: Context) {
         val prefs = getPrefs(context)
         minimizedMaxWidthPercentPref.reload(prefs)
+        textSizePercentPref.reload(prefs)
         islandCutoutModePref.reload(prefs)
         attachSecondaryBubblesPref.reload(prefs)
         compactCornerRadiusPref.reload(prefs)
+        notchUpperCornerRadiusPref.reload(prefs)
+        notchLowerCornerRadiusPref.reload(prefs)
         islandCornerRadiusPref.reload(prefs)
         islandSquircleEnabledPref.reload(prefs)
         tintIslandOutlinePref.reload(prefs)
@@ -902,6 +938,8 @@ object OverlayPreferences {
     // ---- Simple Preference Accessors ----
     fun isOverlayEnabled(context: Context): Boolean = overlayEnabledPref.get(getPrefs(context))
     fun setOverlayEnabled(context: Context, enabled: Boolean) = overlayEnabledPref.set(getPrefs(context), enabled)
+    fun hasSeenSetup(context: Context): Boolean = setupSeenPref.get(getPrefs(context))
+    fun markSetupSeen(context: Context) = setupSeenPref.set(getPrefs(context), true)
 
     fun isTapToExpandEnabled(context: Context): Boolean = tapToExpandPref.get(getPrefs(context))
     fun setTapToExpandEnabled(context: Context, enabled: Boolean) = tapToExpandPref.set(getPrefs(context), enabled)
@@ -1228,8 +1266,11 @@ object OverlayPreferences {
 
     fun setMinimizedMaxWidthPercent(context: Context, value: Float) = minimizedMaxWidthPercentPref.set(getPrefs(context), value)
     fun setIslandCutoutMode(context: Context, mode: IslandCutoutMode) = islandCutoutModePref.set(getPrefs(context), mode)
+    fun setTextSizePercent(context: Context, percent: Float) = textSizePercentPref.set(getPrefs(context), percent)
     fun setAttachSecondaryBubbles(context: Context, enabled: Boolean) = attachSecondaryBubblesPref.set(getPrefs(context), enabled)
     fun setCompactCornerRadius(context: Context, radius: Float) = compactCornerRadiusPref.set(getPrefs(context), radius)
+    fun setNotchUpperCornerRadius(context: Context, radius: Float) = notchUpperCornerRadiusPref.set(getPrefs(context), radius)
+    fun setNotchLowerCornerRadius(context: Context, radius: Float) = notchLowerCornerRadiusPref.set(getPrefs(context), radius)
     fun setIslandCornerRadius(context: Context, value: Float) = islandCornerRadiusPref.set(getPrefs(context), value)
     fun setIslandSquircleEnabled(context: Context, enabled: Boolean) = islandSquircleEnabledPref.set(getPrefs(context), enabled)
     fun setIslandBackgroundColorRgb(context: Context, rgb: Int) = islandBackgroundColorRgbPref.set(getPrefs(context), rgb and 0xFFFFFF)
@@ -1298,6 +1339,9 @@ object OverlayPreferences {
                     addProperty("x", if (cfg.offsetX.isFinite()) cfg.offsetX else 0f)
                     addProperty("y", if (cfg.offsetY.isFinite()) cfg.offsetY else 0f)
                     addProperty("d", if (cfg.customDiameterDp.isFinite()) cfg.customDiameterDp else 0f)
+                    if (cfg.compactContentAlignment != CompactContentAlignment.AUTO) {
+                        addProperty("contentAlignment", cfg.compactContentAlignment.name)
+                    }
                 }
                 root.add(key, obj)
             }
@@ -1317,7 +1361,18 @@ object OverlayPreferences {
                     val x = obj.get("x")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
                     val y = obj.get("y")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
                     val d = obj.get("d")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
-                    put(key, CutoutConfig(isManualEnabled = enabled, offsetX = x, offsetY = y, customDiameterDp = d))
+                    val alignment = obj.get("contentAlignment")?.takeIf { it.isJsonPrimitive }?.asString
+                    put(
+                        key,
+                        CutoutConfig(
+                            isManualEnabled = enabled,
+                            offsetX = x,
+                            offsetY = y,
+                            customDiameterDp = d,
+                            compactContentAlignment = CompactContentAlignment.entries.firstOrNull { it.name == alignment }
+                                ?: CompactContentAlignment.AUTO,
+                        ),
+                    )
                 }
             }
         }.getOrDefault(emptyMap())

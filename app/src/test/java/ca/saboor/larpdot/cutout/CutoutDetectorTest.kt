@@ -15,7 +15,7 @@ class CutoutDetectorTest {
         assertEquals(IslandCutoutMode.ISLAND, classifyIslandCutout(0f, 109f, 200f))
         assertEquals(IslandCutoutMode.NOTCH, classifyIslandCutout(0f, 360f, 90f))
         assertEquals(IslandCutoutMode.NOTCH, classifyIslandCutout(0f, 360f, 90f, 350f, 285f))
-        assertEquals(IslandCutoutMode.TEARDROP, classifyIslandCutout(0f, 105f, 75f, 95f, 52f))
+        assertEquals(IslandCutoutMode.NOTCH, classifyIslandCutout(0f, 105f, 75f, 95f, 52f))
     }
 
     @Test
@@ -33,6 +33,11 @@ class CutoutDetectorTest {
             customDiameterDp = 30f,
         )
         assertEquals(hw, CutoutDetector.applyManualCutoutConfig(hw, disabled, density = 3f))
+        val rightAligned = disabled.copy(compactContentAlignment = CompactContentAlignment.RIGHT)
+        assertEquals(
+            hw.copy(compactContentAlignment = CompactContentAlignment.RIGHT),
+            CutoutDetector.applyManualCutoutConfig(hw, rightAligned, density = 3f),
+        )
 
         val enabled = disabled.copy(isManualEnabled = true)
         val adjusted = CutoutDetector.applyManualCutoutConfig(hw, enabled, density = 3f)
@@ -52,6 +57,13 @@ class CutoutDetectorTest {
         assertEquals(36f, kept.radiusPx, 0.001f)
         assertEquals(534f, kept.centerX, 0.001f)
         assertEquals(78f, kept.centerY, 0.001f)
+    }
+
+    @Test
+    fun manualHorizontalOffsetsReachBothCornersWithoutMovingTheCutoutOffScreen() {
+        assertEquals(-208f..208f, manualCutoutHorizontalOffsetRange(224f, 448f, 16f))
+        assertEquals(-8f..408f, manualCutoutHorizontalOffsetRange(24f, 448f, 16f))
+        assertEquals(-408f..8f, manualCutoutHorizontalOffsetRange(424f, 448f, 16f))
     }
 
     @Test

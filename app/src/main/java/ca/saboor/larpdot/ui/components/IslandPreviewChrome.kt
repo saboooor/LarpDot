@@ -81,11 +81,12 @@ internal data class IslandPreviewChromeState(
         cardWidth: Dp? = null,
         cardHeight: Dp? = null,
     ): Dp {
+        if (cutoutMode.attachesToEdge) return compactCornerRadius
         val base = expandedIslandCornerRadius(
             preferredRadius = cornerRadius,
             displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
         ).dp
-        return if (cutoutMode.attachesToEdge || cardWidth == null || cardHeight == null) {
+        return if (cardWidth == null || cardHeight == null) {
             base
         } else {
             base.coerceAtMost(minOf(cardWidth, cardHeight) / 2f)
@@ -103,7 +104,9 @@ internal fun rememberIslandPreviewChromeState(
     val cameraGeometry = islandCameraGeometry(cutoutInfo.radiusPx, density.density)
     val cutoutDiameterDp = cameraGeometry.diameter.dp
     val cutoutSpan = previewCutoutSpan(cutoutInfo, cutoutMode, cutoutDiameterDp, density)
-    val compactCornerRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
+    val compactRadiusFlow = if (cutoutMode.attachesToEdge) OverlayPreferences.notchLowerCornerRadiusFlow
+        else OverlayPreferences.compactCornerRadiusFlow
+    val compactCornerRadius by compactRadiusFlow.collectAsState()
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
     val blurEnabled = rememberActiveBackdropBlur()
@@ -195,8 +198,8 @@ internal fun PreviewCameraCutout(
                 val shape = attachedIslandShape(
                     edge = CutoutEdge.TOP,
                     extensionPx = (if (minimized) MinimizedPreviewEdgeGap.toPx() else 0f) + strokeWidth,
-                    radiusPx = size.height * if (mode == IslandCutoutMode.TEARDROP) 0.5f else 0.3f,
-                    teardrop = mode == IslandCutoutMode.TEARDROP,
+                    lowerRadiusPx = size.height * 0.3f,
+                    upperRadiusPx = shoulder,
                     shoulderLimitPx = shoulder,
                 )
                 val body = Size(size.width - shoulder * 2f, size.height)
@@ -249,6 +252,7 @@ internal fun MinimizedIslandPreviewSurface(
     val bodyHeight = maxOf(height, with(density) { hardwareDepth.toDp() })
     // This is a portrait preview even while the settings window is in landscape.
     val edgeGap = MinimizedPreviewEdgeGap
+    val upperRadiusDp by OverlayPreferences.notchUpperCornerRadiusFlow.collectAsState()
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth()
             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -260,13 +264,13 @@ internal fun MinimizedIslandPreviewSurface(
         val shoulderLimitPx = with(density) { ((maxWidth - bodyWidth) / 2f).toPx() }
         val edgeGapPx = with(density) { edgeGap.toPx() }
         val radiusPx = with(density) { cornerRadius.toPx() }
-        val isTeardrop = cutoutMode == IslandCutoutMode.TEARDROP
-        val shape = remember(edgeGapPx, radiusPx, isTeardrop, shoulderLimitPx) {
+        val upperRadiusPx = with(density) { upperRadiusDp.dp.toPx() }
+        val shape = remember(edgeGapPx, radiusPx, upperRadiusPx, shoulderLimitPx) {
             attachedIslandShape(
                 edge = CutoutEdge.TOP,
                 extensionPx = edgeGapPx,
-                radiusPx = radiusPx,
-                teardrop = isTeardrop,
+                lowerRadiusPx = radiusPx,
+                upperRadiusPx = upperRadiusPx,
                 shoulderLimitPx = shoulderLimitPx,
             )
         }
@@ -317,23 +321,18 @@ internal fun previewCardShape(
     squircleEnabled: Boolean,
     blurEnabled: Boolean,
     cutoutMode: IslandCutoutMode,
-    compactDepth: Dp,
-    compactCornerRadius: Dp,
 ): Shape {
     val density = LocalDensity.current
     if (cutoutMode.attachesToEdge) {
         val radiusPx = with(density) { cornerRadiusDp.toPx() }
-        val compactDepthPx = with(density) { compactDepth.toPx() }
-        val compactRadiusPx = with(density) { compactCornerRadius.toPx() }
-        val isTeardrop = cutoutMode == IslandCutoutMode.TEARDROP
-        return remember(radiusPx, isTeardrop, compactDepthPx, compactRadiusPx) {
+        val upperRadiusDp by OverlayPreferences.notchUpperCornerRadiusFlow.collectAsState()
+        val upperRadiusPx = with(density) { upperRadiusDp.dp.toPx() }
+        return remember(radiusPx, upperRadiusPx) {
             attachedIslandShape(
                 edge = CutoutEdge.TOP,
                 extensionPx = 0f,
-                radiusPx = radiusPx,
-                teardrop = isTeardrop,
-                compactDepthPx = compactDepthPx,
-                compactRadiusPx = compactRadiusPx,
+                lowerRadiusPx = radiusPx,
+                upperRadiusPx = upperRadiusPx,
             )
         }
     }

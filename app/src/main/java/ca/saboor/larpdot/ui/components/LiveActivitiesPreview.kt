@@ -291,8 +291,6 @@ fun LiveActivitiesPreview(
         chrome.squircleEnabled,
         chrome.blurEnabled,
         cutoutMode,
-        cutoutDiameterDp,
-        chrome.compactCornerRadius,
     )
     val sampleOptions = remember(selectedSampleIndex) {
         LiveActivityPreviewSample.entries.mapIndexed { index, sample ->

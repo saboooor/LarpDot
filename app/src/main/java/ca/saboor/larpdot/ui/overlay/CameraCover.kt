@@ -36,18 +36,29 @@ import kotlin.math.ceil
 import kotlin.math.pow
 import kotlin.math.sin
 
-internal fun DrawScope.drawCameraCutoutOutline(center: Offset, radius: Float, outside: Boolean = false) {
+private val DefaultCutoutOutlineColor = Color(0x28FFFFFF)
+
+internal fun DrawScope.drawCameraCutoutOutline(
+    center: Offset,
+    radius: Float,
+    outside: Boolean = false,
+    color: Color = DefaultCutoutOutlineColor,
+) {
     val width = ceil(0.75.dp.toPx())
     val strokeRadius = if (outside) radius + width / 2f else radius - width / 2f
     if (strokeRadius > 0f) {
-        drawCircle(Color(0x28FFFFFF), radius = strokeRadius, center = center, style = Stroke(width))
+        drawCircle(color, radius = strokeRadius, center = center, style = Stroke(width))
     }
 }
 
-internal fun DrawScope.drawCameraCutoutOutline(cutout: CutoutInfo, mode: IslandCutoutMode) {
+internal fun DrawScope.drawCameraCutoutOutline(
+    cutout: CutoutInfo,
+    mode: IslandCutoutMode,
+    color: Color = DefaultCutoutOutlineColor,
+) {
     val center = Offset(cutout.centerX, cutout.centerY)
     if (!mode.attachesToEdge) {
-        drawCameraCutoutOutline(center, cutout.radiusPx, outside = true)
+        drawCameraCutoutOutline(center, cutout.radiusPx, outside = true, color = color)
         return
     }
 
@@ -57,7 +68,7 @@ internal fun DrawScope.drawCameraCutoutOutline(cutout: CutoutInfo, mode: IslandC
         val path = hardwarePath.asComposePath()
         // The inside of the cutout can be physically obscured by the display.
         clipPath(path, ClipOp.Difference) {
-            drawPath(path, Color(0x28FFFFFF), style = Stroke(strokeWidth * 2))
+            drawPath(path, color, style = Stroke(strokeWidth * 2))
         }
         return
     }
@@ -77,13 +88,13 @@ internal fun DrawScope.drawCameraCutoutOutline(cutout: CutoutInfo, mode: IslandC
     val shape = attachedIslandShape(
         edge = cutout.edge,
         extensionPx = extension.coerceAtLeast(0f) + strokeWidth,
-        radiusPx = minOf(width, height) * if (mode == IslandCutoutMode.TEARDROP) 0.5f else 0.3f,
-        teardrop = mode == IslandCutoutMode.TEARDROP,
+        lowerRadiusPx = minOf(width, height) * 0.3f,
+        upperRadiusPx = minOf(width, height) * 0.2f,
     )
     val path = (shape.createOutline(Size(width, height), layoutDirection, this) as Outline.Generic).path
     translate(left, top) {
         clipPath(path, ClipOp.Difference) {
-            drawPath(path, Color(0x28FFFFFF), style = Stroke(strokeWidth * 2))
+            drawPath(path, color, style = Stroke(strokeWidth * 2))
         }
     }
 }

@@ -47,13 +47,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import ca.saboor.larpdot.service.LARPDOT_CATALOG_BASE_URL
 
 /**
  * Checks if Notification Access (NotificationListenerService) is enabled for the app.
@@ -121,12 +119,9 @@ internal fun buildSystemHealthSummary(
 }
 
 @Composable
-fun PermissionsSetupDialog(
-    onDismiss: () -> Unit,
-) {
+internal fun SetupPermissions() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val uriHandler = LocalUriHandler.current
     val shizukuStatus by ShizukuEarbudBattery.status.collectAsState()
     var disclosure by rememberSaveable { mutableStateOf<PermissionDisclosure?>(null) }
 
@@ -170,110 +165,82 @@ fun PermissionsSetupDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Permissions",
-                style = MaterialTheme.typography.titleLarge,
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PermissionSetupCard(
+            title = "Notification Access",
+            description = "Read media playback and live notifications.",
+            icon = LarpIcons.NotificationsActive,
+            isGranted = notificationAccessGranted,
+            onGrantClick = { disclosure = PermissionDisclosure.NOTIFICATIONS },
+        )
+
+        PermissionSetupCard(
+            title = "Display Over Other Apps",
+            description = "Show the island on top of other apps.",
+            icon = LarpIcons.Layers,
+            isGranted = overlayGranted,
+            onGrantClick = {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    "package:${context.packageName}".toUri()
+                )
+                context.startActivity(intent)
+            },
+        )
+
+        PermissionSetupCard(
+            title = "Accessibility Service",
+            description = "Show on the lock screen and notification shade, detect fullscreen apps, and enable screen color sampling.",
+            icon = LarpIcons.Security,
+            isGranted = accessibilityGranted,
+            pendingStatus = "Optional",
+            onGrantClick = { disclosure = PermissionDisclosure.ACCESSIBILITY },
+        )
+
+        PermissionSetupCard(
+            title = "Usage Access",
+            description = "Hide music, live activities, and custom islands while their app is open.",
+            icon = LarpIcons.Apps,
+            isGranted = usageAccessGranted,
+            pendingStatus = "Optional",
+            onGrantClick = { ForegroundAppTracker.openUsageAccessSettings(context) },
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PermissionSetupCard(
+                title = "Nearby Devices",
+                description = "Show Bluetooth connections and battery levels.",
+                icon = LarpIcons.Bluetooth,
+                isGranted = bluetoothGranted,
+                pendingStatus = "Optional",
+                onGrantClick = {
+                    bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                },
             )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                PermissionSetupCard(
-                    title = "Notification Access",
-                    description = "Read media playback and live notifications.",
-                    icon = LarpIcons.NotificationsActive,
-                    isGranted = notificationAccessGranted,
-                    onGrantClick = { disclosure = PermissionDisclosure.NOTIFICATIONS },
-                )
+            ShizukuPermissionSetupCard(shizukuStatus)
+        }
 
-                PermissionSetupCard(
-                    title = "Display Over Other Apps",
-                    description = "Show the island on top of other apps.",
-                    icon = LarpIcons.Layers,
-                    isGranted = overlayGranted,
-                    onGrantClick = {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            "package:${context.packageName}".toUri()
-                        )
-                        context.startActivity(intent)
-                    },
+        PermissionSetupCard(
+            title = "Unrestricted Battery",
+            description = "Prevent Android from stopping the overlay in the background.",
+            icon = LarpIcons.BatterySaver,
+            isGranted = batteryUnrestricted,
+            pendingStatus = "Optional",
+            grantLabel = "Open Settings",
+            onGrantClick = {
+                val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                val fallbackIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    "package:${context.packageName}".toUri(),
                 )
-
-                PermissionSetupCard(
-                    title = "Accessibility Service",
-                    description = "Show on the lock screen and notification shade, detect fullscreen apps, and enable screen color sampling.",
-                    icon = LarpIcons.Security,
-                    isGranted = accessibilityGranted,
-                    pendingStatus = "Optional",
-                    onGrantClick = { disclosure = PermissionDisclosure.ACCESSIBILITY },
-                )
-
-                PermissionSetupCard(
-                    title = "Usage Access",
-                    description = "Hide music, live activities, and custom islands while their app is open.",
-                    icon = LarpIcons.Apps,
-                    isGranted = usageAccessGranted,
-                    pendingStatus = "Optional",
-                    onGrantClick = { ForegroundAppTracker.openUsageAccessSettings(context) },
-                )
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PermissionSetupCard(
-                        title = "Nearby Devices",
-                        description = "Show Bluetooth connections and battery levels.",
-                        icon = LarpIcons.Bluetooth,
-                        isGranted = bluetoothGranted,
-                        pendingStatus = "Optional",
-                        onGrantClick = {
-                            bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                        },
-                    )
-                    ShizukuPermissionSetupCard(shizukuStatus)
-                }
-
-                PermissionSetupCard(
-                    title = "Unrestricted Battery",
-                    description = "Prevent Android from stopping the overlay in the background.",
-                    icon = LarpIcons.BatterySaver,
-                    isGranted = batteryUnrestricted,
-                    pendingStatus = "Optional",
-                    grantLabel = "Open Settings",
-                    onGrantClick = {
-                        val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                        val fallbackIntent = Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            "package:${context.packageName}".toUri(),
-                        )
-                        runCatching { context.startActivity(batteryIntent) }
-                            .onFailure { runCatching { context.startActivity(fallbackIntent) } }
-                    },
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                shape = MaterialTheme.shapes.medium,
-            ) {
-                Text("Done")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { uriHandler.openUri("$LARPDOT_CATALOG_BASE_URL/privacy/") }) {
-                Text("Privacy policy")
-            }
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    )
+                runCatching { context.startActivity(batteryIntent) }
+                    .onFailure { runCatching { context.startActivity(fallbackIntent) } }
+            },
+        )
+    }
 
     disclosure?.let { selected ->
         PermissionDisclosureDialog(

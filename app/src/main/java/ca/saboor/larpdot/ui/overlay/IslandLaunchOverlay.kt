@@ -62,7 +62,7 @@ data class IslandLaunchRequest(
     val packageName: String? = null,
     val fromExpanded: Boolean = false,
     val attachedEdge: CutoutEdge? = null,
-    val teardrop: Boolean = false,
+    val startUpperCornerRadiusPx: Float = 0f,
 )
 
 /** Interpolated frame of the pure-black app-launch morph as it expands, blurs its edges away, and fades out. */
@@ -140,7 +140,6 @@ private data class LaunchPlayback(
     val screenWidthPx: Float,
     val screenHeightPx: Float,
     val displayCornerRadiusPx: Float,
-    val compactDepthPx: Float,
     val progress: Animatable<Float, *> = Animatable(0f),
 )
 
@@ -203,7 +202,6 @@ private fun IslandLaunchMorphContent(
 
     val progressState = playback.progress.asState()
 
-    val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
     // Pure-black Canvas + BlurMaskFilter draw phase: zero per-frame Compose recomposition or relayout.
     Canvas(modifier = Modifier.fillMaxSize()) {
         val p = progressState.value
@@ -243,10 +241,8 @@ private fun IslandLaunchMorphContent(
                 val shape = attachedIslandShape(
                     edge = attachedEdge,
                     extensionPx = edgeGap,
-                    radiusPx = frame.cornerRadiusPx,
-                    teardrop = request.teardrop,
-                    compactDepthPx = playback.compactDepthPx,
-                    compactRadiusPx = if (request.fromExpanded) compactRadius.dp.toPx() else request.startCornerRadiusPx,
+                    lowerRadiusPx = frame.cornerRadiusPx,
+                    upperRadiusPx = request.startUpperCornerRadiusPx,
                 )
                 val outline = shape.createOutline(Size(frame.widthPx, frame.heightPx), layoutDirection, this) as Outline.Generic
                 val checkpoint = nativeCanvas.save()
@@ -352,12 +348,6 @@ internal class IslandLaunchOverlayController(
         val translatedRequest = request.copy(
             sourceBounds = request.sourceBounds.translate(windowOffsetX.toFloat(), windowOffsetY.toFloat()),
         )
-        val horizontalEdge = request.attachedEdge == CutoutEdge.TOP || request.attachedEdge == CutoutEdge.BOTTOM
-        val density = context.resources.displayMetrics.density
-        val cameraDepth = islandCameraGeometry(cutout.radiusPx, density).thickness * density
-        val cutoutDepth = cutout.boundingRect?.let { if (horizontalEdge) it.height() else it.width() } ?: 0
-        val compactDepthPx = if (request.fromExpanded) maxOf(cameraDepth, cutoutDepth.toFloat())
-        else if (horizontalEdge) request.sourceBounds.height else request.sourceBounds.width
         safetyJob?.cancel()
         val generation = ++activeGeneration
         playbackState.value = LaunchPlayback(
@@ -366,7 +356,6 @@ internal class IslandLaunchOverlayController(
             screenWidthPx = screenW,
             screenHeightPx = screenH,
             displayCornerRadiusPx = cutout.displayCornerRadiusPx,
-            compactDepthPx = compactDepthPx,
         )
         if (view.visibility != View.VISIBLE) {
             view.visibility = View.VISIBLE

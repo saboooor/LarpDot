@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.os.Build
 import android.os.SystemClock
+import android.text.TextPaint
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
@@ -18,7 +20,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -49,11 +51,13 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.cutout.CutoutDetector
 import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.service.BreadcrumbEntry
 import ca.saboor.larpdot.service.BreadcrumbTracker
 import ca.saboor.larpdot.service.DotAccessibilityService
@@ -62,6 +66,7 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.theme.LarpDotTheme
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.withLarpDotTextScale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,16 +75,23 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private const val BREADCRUMB_HEIGHT_DP = 34f
 private const val BREADCRUMB_MIN_WIDTH_DP = 34f
+private val BreadcrumbIconSize = 10.5.dp
+private val BreadcrumbSpacing = 2.5.dp
+private val BreadcrumbEndPadding = 12.dp
+private val BreadcrumbFontSize = 13.sp
+private val BreadcrumbLineHeight = 15.sp
 
 /** Screen-space anchor and total width budget for the status-bar breadcrumb above the clock. */
 internal data class BreadcrumbLayoutSpec(
     val xPx: Int,
     val yPx: Int,
     val maxWidthDp: Float,
+    val touchHeightDp: Float,
 )
 
 /**
@@ -94,6 +106,9 @@ internal fun calculateBreadcrumbLayoutSpec(
     offsetXDp: Float = 0f,
     offsetYDp: Float = 0f,
     islandBoundsPx: List<Rect> = emptyList(),
+    labelHeightDp: Float = BreadcrumbLineHeight.value,
+    desiredWidthDp: Float = 0f,
+    attachedCutout: Boolean = false,
 ): BreadcrumbLayoutSpec {
     val safeDensity = density.coerceAtLeast(0.5f)
     val screenWidthDp = screenWidthPx / safeDensity
@@ -132,28 +147,48 @@ internal fun calculateBreadcrumbLayoutSpec(
 
     var startDp = (baseStartDp + offsetXDp).coerceIn(0f, (screenWidthDp - 48f).coerceAtLeast(0f))
     val topDp = (baseTopDp + offsetYDp).coerceAtLeast(0f)
+    val labelBottomDp = topDp + labelHeightDp
+    val canShiftLeft = attachedCutout && desiredWidthDp > 0f
+    var earliestStartDp = if (canShiftLeft) minOf(startDp, (cornerRadiusDp * 0.3f).coerceIn(8f, 16f)) else startDp
     val screenEndDp = (screenWidthDp - 8f).coerceAtLeast(0f)
     val obstacles = (islandBoundsPx + cameraBounds)
-        .filter { it.bottom > topDp * safeDensity && it.top < (topDp + BREADCRUMB_HEIGHT_DP) * safeDensity }
+        .filter { it.bottom > topDp * safeDensity && it.top < labelBottomDp * safeDensity }
         .sortedBy { it.left }
     var endDp = screenEndDp
     for (bounds in obstacles) {
         val right = bounds.right / safeDensity + 4f
-        if (right <= startDp) continue
+        if (right <= startDp) {
+            earliestStartDp = maxOf(earliestStartDp, right)
+            continue
+        }
         val left = bounds.left / safeDensity - 4f
-        if (left - startDp >= BREADCRUMB_MIN_WIDTH_DP) {
+        if (left - earliestStartDp >= BREADCRUMB_MIN_WIDTH_DP) {
             endDp = minOf(endDp, left)
             break
         }
         startDp = right
+        earliestStartDp = right
+    }
+    if (canShiftLeft) {
+        val desiredStart = endDp - maxOf(desiredWidthDp, BREADCRUMB_MIN_WIDTH_DP)
+        startDp = minOf(startDp, maxOf(earliestStartDp, desiredStart))
     }
     val availableWidth = endDp - startDp
-    val maxWidthDp = if (availableWidth >= BREADCRUMB_MIN_WIDTH_DP) minOf(availableWidth, 148f) else 0f
+    val maxWidthDp = if (availableWidth >= BREADCRUMB_MIN_WIDTH_DP) availableWidth else 0f
+    val preferredTouchHeight = maxOf(BREADCRUMB_HEIGHT_DP, labelHeightDp + 14f)
+    // Text can fit above a bubble while its extra touch padding would overlap that bubble.
+    val touchHeightDp = islandBoundsPx.fold(preferredTouchHeight) { height, bounds ->
+        val obstacleTop = bounds.top / safeDensity
+        if (obstacleTop >= labelBottomDp && bounds.right / safeDensity > startDp && bounds.left / safeDensity < endDp) {
+            minOf(height, obstacleTop - topDp)
+        } else height
+    }
 
     return BreadcrumbLayoutSpec(
         xPx = (startDp * safeDensity).roundToInt().coerceAtLeast(0),
         yPx = (topDp * safeDensity).roundToInt().coerceAtLeast(0),
         maxWidthDp = maxWidthDp,
+        touchHeightDp = touchHeightDp,
     )
 }
 
@@ -178,6 +213,7 @@ internal fun shouldTriggerBreadcrumbShadeSwipe(
 internal fun BreadcrumbChip(
     entry: BreadcrumbEntry?,
     maxWidth: Dp,
+    touchHeight: Dp,
     onClick: () -> Unit,
     onDismiss: () -> Unit,
     onSwipeDown: () -> Unit = {},
@@ -201,7 +237,7 @@ internal fun BreadcrumbChip(
         Box(
             modifier = Modifier
                 .widthIn(min = minOf(60.dp, maxWidth), max = maxWidth)
-                .heightIn(min = BREADCRUMB_HEIGHT_DP.dp)
+                .height(touchHeight)
                 .pointerInput(density) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -285,19 +321,19 @@ internal fun BreadcrumbChip(
                         }
                     }
                 }
-                .padding(end = 12.dp, bottom = 14.dp),
+                .padding(end = BreadcrumbEndPadding),
             contentAlignment = Alignment.TopStart,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                horizontalArrangement = Arrangement.spacedBy(BreadcrumbSpacing),
             ) {
                 Icon(
                     imageVector = LarpIcons.ArrowForwardIos,
                     contentDescription = "Back to ${visibleEntry.appLabel}",
                     tint = Color.White,
                     modifier = Modifier
-                        .size(10.5.dp)
+                        .size(BreadcrumbIconSize)
                         .rotate(180f),
                 )
                 Text(
@@ -307,8 +343,8 @@ internal fun BreadcrumbChip(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
-                        fontSize = 13.sp,
-                        lineHeight = 15.sp,
+                        fontSize = BreadcrumbFontSize,
+                        lineHeight = BreadcrumbLineHeight,
                         fontWeight = FontWeight.Bold,
                         shadow = Shadow(
                             color = Color.Black.copy(alpha = 0.65f),
@@ -347,6 +383,8 @@ class BreadcrumbOverlayController(
 
     private var activeEntry by mutableStateOf<BreadcrumbEntry?>(null)
     private var maxWidthDp by mutableStateOf(96.dp)
+    private var touchHeightDp by mutableStateOf(BREADCRUMB_HEIGHT_DP.dp)
+    private val labelPaint = TextPaint().apply { typeface = Typeface.DEFAULT_BOLD }
 
     fun show() {
         if (isVisibleAllowed) return
@@ -378,14 +416,16 @@ class BreadcrumbOverlayController(
                 OverlayPreferences.cutoutConfigFlow,
             ) { visibleEntry, _, _, _, _ ->
                 visibleEntry
-            }.collectLatest { visibleEntry ->
-                activeEntry = visibleEntry
-                if (visibleEntry != null) {
-                    attachOrUpdateWindow()
-                } else {
-                    detachWindow()
+            }.combine(OverlayPreferences.textSizePercentFlow) { visibleEntry, _ -> visibleEntry }
+                .combine(OverlayPreferences.islandCutoutModeFlow) { visibleEntry, _ -> visibleEntry }
+                .collectLatest { visibleEntry ->
+                    activeEntry = visibleEntry
+                    if (visibleEntry != null) {
+                        attachOrUpdateWindow()
+                    } else {
+                        detachWindow()
+                    }
                 }
-            }
         }
     }
 
@@ -422,22 +462,36 @@ class BreadcrumbOverlayController(
         val wm = windowManager ?: return
         val hardware = hardwareCutout ?: return
         val density = context.resources.displayMetrics.density
+        val configuration = context.resources.configuration
         val cutout = CutoutDetector.applyManualCutoutConfig(hardware, OverlayPreferences.cutoutConfigFlow.value, density)
-        val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val mode = OverlayPreferences.islandCutoutModeFlow.value
+        val attachedCutout = (if (mode == IslandCutoutMode.AUTO) cutout.detectedMode else mode).attachesToEdge
+        val textDensity = Density(density, configuration.fontScale)
+            .withLarpDotTextScale(OverlayPreferences.textSizePercentFlow.value)
+        val labelHeight = with(textDensity) { maxOf(BreadcrumbIconSize, BreadcrumbLineHeight.toDp()) }
+        val desiredWidth = if (attachedCutout) with(textDensity) {
+            labelPaint.textSize = BreadcrumbFontSize.toPx()
+            ceil(labelPaint.measureText(activeEntry?.appLabel.orEmpty())).toDp() +
+                BreadcrumbIconSize + BreadcrumbSpacing + BreadcrumbEndPadding
+        } else 0.dp
         val spec = calculateBreadcrumbLayoutSpec(
             cutout = cutout,
             screenWidthPx = screenWidthPx,
             density = density,
-            isLandscape = isLandscape,
+            isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
             offsetXDp = OverlayPreferences.breadcrumbOffsetXDpFlow.value,
             offsetYDp = OverlayPreferences.breadcrumbOffsetYDpFlow.value,
             islandBoundsPx = compactIslandBoundsPxFlow.value,
+            labelHeightDp = labelHeight.value,
+            desiredWidthDp = desiredWidth.value,
+            attachedCutout = attachedCutout,
         )
         if (spec.maxWidthDp <= 0f) {
             detachWindow()
             return
         }
         maxWidthDp = spec.maxWidthDp.dp
+        touchHeightDp = spec.touchHeightDp.dp
 
         val params = createOverlayWindowParams(
             width = WindowManager.LayoutParams.WRAP_CONTENT,
@@ -470,6 +524,7 @@ class BreadcrumbOverlayController(
                     BreadcrumbChip(
                         entry = activeEntry,
                         maxWidth = maxWidthDp,
+                        touchHeight = touchHeightDp,
                         onClick = {
                             if (activeEntry?.packageName.isNullOrEmpty()) {
                                 BreadcrumbTracker.setPositionPreviewActive(false)

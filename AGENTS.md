@@ -34,5 +34,8 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 12. **Camera & microphone privacy dots**
     - Do not add camera or microphone usage privacy indicator dots (`CameraManager.AvailabilityCallback` / `AudioManager.AudioRecordingCallback` status dots) inside the Dynamic Island.
 
+13. **Separate Teardrop mode**
+    - Do not restore a separate Teardrop cutout mode. Notch uses upper and lower corner radius controls.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

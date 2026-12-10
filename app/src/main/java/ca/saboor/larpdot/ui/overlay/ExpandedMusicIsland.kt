@@ -80,6 +80,7 @@ import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -1206,7 +1207,8 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
     val artworkOnTop = p.showsArtwork && artworkAbove
     val artworkBeside = p.showsArtwork && !artworkAbove
     val smallArtwork = artworkSizeOption == OverlayPreferences.ExpandedArtworkSize.SMALL
-    val playInHeader = p.showsPlayPause && playPausePosition == OverlayPreferences.ExpandedPlayPausePosition.HEADER
+    val playInHeader = p.showsPlayPause &&
+        playPausePosition.resolve(LocalConfiguration.current.smallestScreenWidthDp) == OverlayPreferences.ExpandedPlayPausePosition.HEADER
 
     val inlineBpm = bpmPosition == OverlayPreferences.ExpandedBpmPosition.BESIDE_ARTIST && p.showsInlineBpm
     val bpmTopLeft = p.showsBpm && bpmPosition == OverlayPreferences.ExpandedBpmPosition.TOP_LEFT
@@ -1685,7 +1687,8 @@ private fun ExpandedPlayerControls(
     visualizerBesidePlayback: Boolean = false,
     visualizerWithActions: Boolean = false,
 ) {
-    val skipPosition by OverlayPreferences.expandedSkipPositionFlow.collectAsState()
+    val skipPreference by OverlayPreferences.expandedSkipPositionFlow.collectAsState()
+    val skipPosition = skipPreference.resolve(LocalConfiguration.current.smallestScreenWidthDp)
     val appActionsPosition by OverlayPreferences.expandedAppActionsPositionFlow.collectAsState()
     val skipPrevBesideProgress = p.showsPrevious && p.showsProgress &&
         skipPosition == OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS

@@ -3,6 +3,7 @@ package ca.saboor.larpdot.ui.overlay
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandIcon
@@ -22,23 +23,26 @@ class IslandGeometryTest {
             bounds = Rect(20f, 8f, 100f, 32f),
             attachedBounds = Rect(12f, 0f, 110f, 32f),
             cornerRadiusDp = 12f,
+            upperCornerRadiusDp = 10f,
         )
         val target = CompactIslandFrame(
             bounds = Rect(32f, 12f, 80f, 36f),
             attachedBounds = Rect(30f, 0f, 84f, 36f),
             cornerRadiusDp = 24f,
+            upperCornerRadiusDp = 4f,
         )
         val halfway = source.toward(target, 0.5f)
         assertEquals(Rect(26f, 10f, 90f, 34f), halfway.bounds)
         assertEquals(5f to 7f, halfway.attachedShoulderWidths(CutoutEdge.TOP))
         assertEquals(18f, requireNotNull(halfway.cornerRadiusDp), 0f)
+        assertEquals(7f, requireNotNull(halfway.upperCornerRadiusDp), 0f)
         assertEquals(target, source.toward(target, 1f))
     }
 
-    @Test fun attachedTeardropCanUseFullBodyDepthForCornerRadius() {
-        assertEquals(16f, islandBodyCornerLimit(80f, 32f, teardrop = false), 0f)
-        assertEquals(32f, islandBodyCornerLimit(80f, 32f, teardrop = true), 0f)
-        assertEquals(20f, islandBodyCornerLimit(40f, 32f, teardrop = true), 0f)
+    @Test fun attachedNotchCanUseFullBodyDepthForCornerRadius() {
+        assertEquals(16f, islandBodyCornerLimit(80f, 32f, attached = false), 0f)
+        assertEquals(32f, islandBodyCornerLimit(80f, 32f, attached = true), 0f)
+        assertEquals(20f, islandBodyCornerLimit(40f, 32f, attached = true), 0f)
     }
 
     @Test fun albumArtStylesFallBackToEffectsAvailableOnTheDevice() {
@@ -79,6 +83,28 @@ class IslandGeometryTest {
         assertEquals(IslandPanelPlacement(0f, 568f), bottom)
     }
 
+    @Test fun expandedPanelUsesTheManualVerticalOffsetOnce() {
+        assertEquals(
+            44f, islandPanelPlacement(400f, 800f, 200f, 58f, 14f, 240f, 200f, false, manualOffsetY = 30f).top, 0f,
+        )
+        assertEquals(
+            30f, islandPanelPlacement(
+                400f, 800f, 200f, 58f, 14f, 240f, 200f, false, CutoutEdge.TOP, manualOffsetY = 30f,
+            ).top, 0f,
+        )
+        assertEquals(
+            0f, islandPanelPlacement(400f, 800f, 200f, 8f, 14f, 240f, 200f, false, manualOffsetY = -20f).top, 0f,
+        )
+        assertEquals(
+            588f, islandPanelPlacement(
+                400f, 800f, 200f, 800f, 12f, 240f, 200f, false, CutoutEdge.BOTTOM, manualOffsetY = 20f,
+            ).top, 0f,
+        )
+        assertEquals(
+            120f, islandPanelPlacement(1000f, 400f, 20f, 220f, 12f, 300f, 200f, true, manualOffsetY = 20f).top, 0f,
+        )
+    }
+
     @Test fun fittedCustomCardIncludesItsContentWingsAndPadding() {
         assertEquals(76.dp, fitCustomExpandedWidths(60.dp, 0.dp, 0.dp, 8.dp, 28.dp, 330.dp).card)
         val withWings = fitCustomExpandedWidths(100.dp, 32.dp, 48.dp, 8.dp, 28.dp, 330.dp)
@@ -86,6 +112,34 @@ class IslandGeometryTest {
         val constrained = fitCustomExpandedWidths(400.dp, 140.dp, 140.dp, 8.dp, 28.dp, 250.dp)
         assertEquals(250.dp, constrained.card)
         assertEquals(154f, (constrained.leftWing + constrained.rightWing).value, 0.01f)
+    }
+
+    @Test fun customButtonContentMovesBelowWingsOnlyWhenItWouldWrapBetweenThem() {
+        val sideBySide = fitCustomExpandedWidths(160.dp, 48.dp, 48.dp, 8.dp, 28.dp, 296.dp, buttonsWidth = 160.dp)
+        assertFalse(sideBySide.contentBelowWings)
+
+        val stacked = fitCustomExpandedWidths(160.dp, 48.dp, 48.dp, 8.dp, 28.dp, 260.dp, buttonsWidth = 160.dp)
+        assertTrue(stacked.contentBelowWings)
+        assertEquals(48.dp, stacked.leftWing)
+        assertEquals(48.dp, stacked.rightWing)
+
+        val fixed = fitCustomExpandedWidths(
+            160.dp, 0.dp, 48.dp, 8.dp, 28.dp, 330.dp, buttonsWidth = 160.dp, fixedWidth = 208.dp,
+        )
+        assertTrue(fixed.contentBelowWings)
+        assertEquals(208.dp, fixed.card)
+
+        val noWings = fitCustomExpandedWidths(160.dp, 0.dp, 0.dp, 8.dp, 28.dp, 140.dp, buttonsWidth = 160.dp)
+        assertFalse(noWings.contentBelowWings)
+    }
+
+    @Test fun customButtonRowsKeepEveryActionInOrderIncludingOversizeLabels() {
+        assertEquals(listOf(0..2), customButtonRows(listOf(48, 60, 48), maxWidth = 168, spacing = 6))
+        assertEquals(listOf(0..1, 2..2), customButtonRows(listOf(48, 60, 48), maxWidth = 167, spacing = 6))
+        assertEquals(
+            listOf(0..0, 1..1, 2..3),
+            customButtonRows(listOf(48, 250, 72, 48), maxWidth = 126, spacing = 6),
+        )
     }
 
     @Test fun customCompactWidthUsesTheLongestWingAndItsOuterInset() {
@@ -491,6 +545,8 @@ class IslandGeometryTest {
         assertEquals(CutoutEdge.RIGHT, right)
         assertNull(expandedCutoutFlushSide(400f, 2, 92))
         assertNull(expandedCutoutFlushSide(400f, 0, 400))
+        assertNull(expandedCutoutFlushSide(400f, 0, 90, horizontalOffsetPx = 40f))
+        assertEquals(CutoutEdge.RIGHT, expandedCutoutFlushSide(400f, 0, 90, horizontalOffsetPx = 310f))
 
         assertEquals(
             IslandPanelPlacement(-80f, 0f),
@@ -510,6 +566,8 @@ class IslandGeometryTest {
         assertEquals(CompactWingPlacement.TRAILING, compactWingPlacement(4f, 300f, 32f))
         assertEquals(CompactWingPlacement.LEADING, compactWingPlacement(300f, 4f, 32f))
         assertEquals(CompactWingPlacement.SPLIT, compactWingPlacement(100f, 100f, 32f))
+        assertEquals(CompactWingPlacement.LEADING, compactWingPlacement(80f, 100f, 32f, CompactContentAlignment.LEFT))
+        assertEquals(CompactWingPlacement.TRAILING, compactWingPlacement(100f, 80f, 32f, CompactContentAlignment.RIGHT))
         assertEquals(CompactMediaWings(20f, 40f), fitWingsOnOneSide(CompactMediaWings(40f, 80f), 60f))
     }
 

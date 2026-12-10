@@ -218,7 +218,39 @@ class BreadcrumbTrackerTest {
         )
 
         assertEquals(196, spec.xPx)
-        assertEquals(148f, spec.maxWidthDp, 0.01f)
+        assertEquals(156f, spec.maxWidthDp, 0.01f)
+    }
+
+    @Test
+    fun breadcrumbUsesTheSpaceAboveBubblesWithoutTakingTheirTouchArea() {
+        val cutout = CutoutInfo(centerX = 340f, centerY = 24f, radiusPx = 12f, isAutoDetected = true)
+        val spec = calculateBreadcrumbLayoutSpec(
+            cutout = cutout,
+            screenWidthPx = 360,
+            density = 1f,
+            isLandscape = false,
+            islandBoundsPx = listOf(Rect(70f, 23f, 240f, 55f)),
+        )
+
+        assertEquals(12, spec.xPx)
+        assertEquals(312f, spec.maxWidthDp, 0.01f)
+        assertEquals(19f, spec.touchHeightDp, 0.01f)
+    }
+
+    @Test
+    fun notchBreadcrumbShiftsLeftOnlyAsFarAsNeededAndStillClearsTheCorner() {
+        val cutout = CutoutInfo(130f, 10f, 18f, true, displayCornerRadiusPx = 36f)
+        val fitsAfterShift = calculateBreadcrumbLayoutSpec(
+            cutout, 360, 1f, false, desiredWidthDp = 94f, attachedCutout = true,
+        )
+        val needsEllipsis = calculateBreadcrumbLayoutSpec(
+            cutout, 360, 1f, false, desiredWidthDp = 120f, attachedCutout = true,
+        )
+
+        assertEquals(14, fitsAfterShift.xPx)
+        assertEquals(94f, fitsAfterShift.maxWidthDp, 0.01f)
+        assertEquals(11, needsEllipsis.xPx)
+        assertEquals(97.2f, needsEllipsis.maxWidthDp, 0.01f)
     }
 
     @Test

@@ -161,6 +161,7 @@ internal fun CompactIslandOverlay(
     onSecondaryStretchChanged: (IslandSlot, Float) -> Unit = { _, _ -> },
     onFlashlightToggle: () -> Unit = {},
     onAppLaunch: (IslandLaunchRequest) -> Unit = {},
+    preview: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -281,6 +282,8 @@ internal fun CompactIslandOverlay(
     val attachSecondaryBubbles by OverlayPreferences.attachSecondaryBubblesFlow.collectAsState()
     val secondaryBubblesAttached = cutoutMode.attachesToEdge && attachSecondaryBubbles
     val cornerRadiusSetting by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
+    val notchLowerCornerRadius by OverlayPreferences.notchLowerCornerRadiusFlow.collectAsState()
+    val notchUpperCornerRadius by OverlayPreferences.notchUpperCornerRadiusFlow.collectAsState()
     val hardwareBounds = cutoutInfo.boundingRect.takeIf { cutoutMode.attachesToEdge }
     val cutoutSpan = hardwareBounds?.let {
         with(density) { (if (isLandscape) it.height() else it.width()).toDp() }
@@ -288,8 +291,8 @@ internal fun CompactIslandOverlay(
     val mainThickness = hardwareBounds?.let {
         with(density) { (if (isLandscape) it.width() else it.height()).toDp() }
     }?.coerceAtLeast(compactPillThickness) ?: compactPillThickness
-    val compactRadiusLimit = if (cutoutMode == IslandCutoutMode.TEARDROP) mainThickness else mainThickness / 2f
-    val compactCornerRadius = cornerRadiusSetting.dp.coerceAtMost(compactRadiusLimit)
+    val compactCornerRadius = if (cutoutMode.attachesToEdge) notchLowerCornerRadius.dp.coerceAtMost(mainThickness)
+        else cornerRadiusSetting.dp.coerceAtMost(mainThickness / 2f)
     val activeActivityCount = (if (isPillActive) 1 else 0) + secondaryTypes.size
     val smallerBubblesMode by OverlayPreferences.smallerBubblesModeFlow.collectAsState()
     val smallerBubbles = smallerBubblesMode.shouldShrink(activeActivityCount)
@@ -309,10 +312,10 @@ internal fun CompactIslandOverlay(
     val waveformBandCount by OverlayPreferences.waveformBandCountFlow.collectAsState()
     val waveformBarWidth by OverlayPreferences.waveformBarWidthFlow.collectAsState()
     val waveformBarSpacing by OverlayPreferences.waveformBarSpacingFlow.collectAsState()
-    val isAnnouncing = isSongAnnouncement && showSongAnnouncement && isMusicActive &&
+    val isAnnouncing = !preview && isSongAnnouncement && showSongAnnouncement && isMusicActive &&
         activeDisplayType == IslandType.MEDIA && !isExpanded && !isExiting
     val activeActivityAnnouncement = liveUpdateAnnouncement?.takeIf {
-        activeDisplayType == IslandType.NOTIFICATION_ACTIVITY &&
+        !preview && activeDisplayType == IslandType.NOTIFICATION_ACTIVITY &&
             displayPrimaryActivity?.key == it.key &&
             !isExpanded &&
             !isExiting
@@ -324,7 +327,7 @@ internal fun CompactIslandOverlay(
             customNotifications.values
         },
     )
-    val activeCustomAnnouncement = if (activeDisplayType == IslandType.CUSTOM &&
+    val activeCustomAnnouncement = if (!preview && activeDisplayType == IslandType.CUSTOM &&
         displayCustomIsland != null && matchedPrimaryCustomNotif != null &&
         displayCustomIsland.effectiveAlertMode == ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE &&
         !isExpanded && !isExiting
@@ -336,7 +339,7 @@ internal fun CompactIslandOverlay(
         }
     } else null
     val isAnyAnnouncing = isAnnouncing || activeActivityAnnouncement != null || activeCustomAnnouncement != null
-    val secondaryAnnouncements = if (!isExpanded && !isExiting) {
+    val secondaryAnnouncements = if (!preview && !isExpanded && !isExiting) {
         val announcingCustomIds = announcingCustomIslandIds(
             customIslands = visibleCustomIslands,
             notifications = customNotifications.values,
@@ -467,7 +470,12 @@ internal fun CompactIslandOverlay(
     val leadingRoom = (axisCenter - cutoutSpan.value / 2f).coerceAtLeast(0f)
     val trailingRoom = (axisLength - axisCenter - cutoutSpan.value / 2f).coerceAtLeast(0f)
 
-    val wingPlacement = compactWingPlacement(leadingRoom, trailingRoom, maxOf(cutoutDiameterDp, secondaryDotSize + gapDp).value)
+    val wingPlacement = compactWingPlacement(
+        leadingRoom,
+        trailingRoom,
+        maxOf(cutoutDiameterDp, secondaryDotSize + gapDp).value,
+        cutoutInfo.compactContentAlignment,
+    )
     val oneSided = wingPlacement != CompactWingPlacement.SPLIT
     val openSideRoom = if (wingPlacement == CompactWingPlacement.LEADING) leadingRoom else trailingRoom
     val bubbleBudget = if (isPillActive) openSideRoom - minOf(cutoutDiameterDp.value * 2f, openSideRoom / 2f) else openSideRoom
@@ -706,6 +714,11 @@ internal fun CompactIslandOverlay(
         animationSpec = LarpMotion.islandResize(bubbleSpeedMult),
         label = "compact_corner",
     )
+    val currentUpperRadius by animateDpAsState(
+        targetValue = notchUpperCornerRadius.dp,
+        animationSpec = LarpMotion.islandResize(bubbleSpeedMult),
+        label = "notch_upper_corner",
+    )
     val mainShape = RoundedCornerShape(currentCornerRadius)
 
     val pillVisibility = rememberIslandVisibility(isPillActive, "compact_pill")
@@ -787,7 +800,7 @@ internal fun CompactIslandOverlay(
                     attachedEdge = cutoutInfo.edge.takeIf {
                         cutoutMode.attachesToEdge && (!frame.isSecondary || secondaryBubblesAttached)
                     },
-                    teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
+                    startUpperCornerRadiusPx = with(density) { (frame.upperCornerRadiusDp ?: 0f).dp.toPx() },
                 ),
             )
         }
@@ -851,7 +864,7 @@ internal fun CompactIslandOverlay(
     val holdToExpandDurationMs by OverlayPreferences.holdToExpandDurationMsFlow.collectAsState()
     val primaryPress = rememberIslandPressFeedback(
         identity = primarySlot ?: activeDisplayType,
-        enabled = isPillActive && !isExpanded,
+        enabled = !preview && isPillActive && !isExpanded,
         pressedScale = 1.10f,
         pressDurationMs = holdToExpandDurationMs,
     )
@@ -956,7 +969,7 @@ internal fun CompactIslandOverlay(
     val mainPillIdentity: Any = primarySlot ?: activeDisplayType
     val primaryDragActions = dragActions(activeDisplayType, secondary = false, slot = primarySlot)
     val primaryModel = islandModel(activeDisplayType)
-    if (isPillActive && !isExpanded) {
+    if (!preview && isPillActive && !isExpanded) {
         val name = islandAccessibilityName(
             activeDisplayType, displayCustomIsland?.name, displayPrimaryActivity.takeUnless { deviceLocked },
         )
@@ -969,7 +982,7 @@ internal fun CompactIslandOverlay(
             ) + primaryDragActions.accessibilityActions,
         )
     }
-    val mainPillModifier = if (isExpanded || !isPillActive) Modifier else Modifier
+    val mainPillModifier = if (preview || isExpanded || !isPillActive) Modifier else Modifier
         .then(primaryPress.modifier)
         .islandDragGestures(
             mainPillIdentity, true, dragOffsetAnim, maxDragOffsetPx,
@@ -996,8 +1009,8 @@ internal fun CompactIslandOverlay(
                 attachedIslandShape(
                     edge = cutoutInfo.edge,
                     extensionPx = edgeExtension.toPx(),
-                    radiusPx = currentCornerRadius.toPx(),
-                    teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
+                    lowerRadiusPx = currentCornerRadius.toPx(),
+                    upperRadiusPx = currentUpperRadius.toPx(),
                     shoulderLimitPx = if (shoulderLimit == Dp.Unspecified) Float.POSITIVE_INFINITY else shoulderLimit.toPx(),
                 )
             }
@@ -1016,6 +1029,7 @@ internal fun CompactIslandOverlay(
                         announcing = isAnyAnnouncing,
                         cutoutSpanDp = cutoutSpan.value,
                         cornerRadiusDp = currentCornerRadius.value,
+                        upperCornerRadiusDp = currentUpperRadius.value.takeIf { cutoutMode.attachesToEdge },
                         wingPlacement = wingPlacement,
                         wingGapDp = wingGap.value,
                     )
@@ -1259,7 +1273,7 @@ internal fun CompactIslandOverlay(
         val statusArrivalOffsetState = rememberStatusArrivalOffset(slotActivity, !isExpanded)
         val secondaryPress = rememberIslandPressFeedback(
             identity = type,
-            enabled = isActive && !isExpanded,
+            enabled = !preview && isActive && !isExpanded,
             pressedScale = 1.12f,
             pressDurationMs = holdToExpandDurationMs,
         )
@@ -1289,8 +1303,8 @@ internal fun CompactIslandOverlay(
                 attachedIslandShape(
                     edge = cutoutInfo.edge,
                     extensionPx = edgeExtension.toPx(),
-                    radiusPx = bubbleCornerRadius.toPx(),
-                    teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
+                    lowerRadiusPx = bubbleCornerRadius.toPx(),
+                    upperRadiusPx = (bubbleCornerRadius * 0.65f).toPx(),
                     shoulderLimitPx = shoulderLimit.toPx() * reveal.coerceIn(0f, 1f),
                 )
             }
@@ -1315,7 +1329,7 @@ internal fun CompactIslandOverlay(
             isMiniPill = isMiniPill, canShowMiniPill = canShowMiniPill,
         )
         val bubbleModel = islandModel(type.type, slot = type, activity = slotActivity, customIsland = slotCustom)
-        if (isActive && !isExpanded) {
+        if (!preview && isActive && !isExpanded) {
             val name = islandAccessibilityName(type.type, slotCustom?.name, slotActivity.takeUnless { deviceLocked })
             RegisterIslandAccessibility(
                 owner = type,
@@ -1329,7 +1343,7 @@ internal fun CompactIslandOverlay(
                 },
             )
         }
-        val gestures = if (isExpanded || !isActive) Modifier else Modifier
+        val gestures = if (preview || isExpanded || !isActive) Modifier else Modifier
                 .then(secondaryPress.modifier)
                 .islandDragGestures(
                     type,
@@ -1358,6 +1372,7 @@ internal fun CompactIslandOverlay(
                         bounds = bounds,
                         attachedBounds = attachedBounds(bounds, attachedBubbleShape),
                         cornerRadiusDp = bubbleCornerRadius.value,
+                        upperCornerRadiusDp = (bubbleCornerRadius.value * 0.65f).takeIf { secondaryBubblesAttached },
                         isMiniPill = isMiniPill,
                         smallerSecondary = smallerBubbles,
                         isSecondary = true,

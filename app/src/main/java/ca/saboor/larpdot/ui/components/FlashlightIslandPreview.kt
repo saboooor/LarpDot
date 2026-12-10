@@ -193,8 +193,6 @@ private fun FlashlightExpandedPreview(
         chrome.squircleEnabled,
         chrome.blurEnabled,
         cutoutMode,
-        cutoutDiameterDp,
-        chrome.compactCornerRadius,
     )
     val punchHoleCenterYDp = 18.dp
     val topContentInsetDp = if (cutoutMode.attachesToEdge) {

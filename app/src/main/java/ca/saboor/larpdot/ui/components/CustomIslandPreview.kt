@@ -43,13 +43,13 @@ import ca.saboor.larpdot.service.CustomIslandSlot
 import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomIslandTapAction
 import ca.saboor.larpdot.ui.overlay.customIslandSources
-import ca.saboor.larpdot.ui.overlay.expandedCustomWingSpacing
 import ca.saboor.larpdot.ui.overlay.rememberCustomExpandedWidths
 import ca.saboor.larpdot.ui.overlay.CustomIslandImageContent
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.overlay.CameraCover
 import ca.saboor.larpdot.ui.overlay.CustomExpandedWingIcon
+import ca.saboor.larpdot.ui.overlay.CustomExpandedWingLayout
 import ca.saboor.larpdot.ui.overlay.CustomIslandExpandedBackground
 import ca.saboor.larpdot.ui.overlay.CustomIslandWidget
 import ca.saboor.larpdot.ui.overlay.CustomIslandWings
@@ -109,7 +109,6 @@ internal fun CustomIslandPreview(
             placeholderValues = placeholderValues,
         )
         val compactWidth = (cutoutSpan + compactExtra).coerceAtMost(maxWidth)
-        val spanFull = island.main.spanFullIsland
         val widths = rememberCustomExpandedWidths(island, maxWidth, diameter, preview = true, previewSources = sources)
         val cardWidth = widths.card
         val fitContent = island.main.autoWidth
@@ -121,12 +120,10 @@ internal fun CustomIslandPreview(
             chrome.squircleEnabled,
             chrome.blurEnabled,
             cutoutMode,
-            diameter,
-            chrome.compactCornerRadius,
         )
 
         @Composable
-        fun ExpandedWing(slot: CustomIslandSlot, position: CustomIslandPosition, width: Dp, modifier: Modifier) {
+        fun ExpandedWing(slot: CustomIslandSlot, position: CustomIslandPosition, width: Dp) {
             CustomExpandedWingPreview(
                 slot = slot,
                 position = position,
@@ -136,7 +133,7 @@ internal fun CustomIslandPreview(
                 placeholderValues = placeholderValues,
                 appOverride = appOverride,
                 dominantColor = dominantColor,
-                modifier = if (width.isSpecified) modifier.width(width) else modifier,
+                modifier = if (width.isSpecified) Modifier.width(width) else Modifier,
             )
         }
 
@@ -203,29 +200,19 @@ internal fun CustomIslandPreview(
                         diameter = diameter,
                         modifier = Modifier.matchParentSize().clip(cardShape),
                     )
-                    val wingTopPadding = if (spanFull) 0.dp else island.main.paddingY.dp
-                    val centerTopPadding = if (spanFull) 0.dp else maxOf(island.main.paddingY.dp, cameraTop + diameter)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 64.dp)
-                            .padding(
-                                start = island.main.paddingX.dp,
-                                end = island.main.paddingX.dp,
-                                top = if (spanFull) island.main.paddingY.dp else 0.dp,
-                                bottom = island.main.paddingY.dp,
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(expandedCustomWingSpacing),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!fitContent || island.expandedLeft.hasContent) {
-                            ExpandedWing(
-                                island.expandedLeft, CustomIslandPosition.EXPANDED_LEFT,
-                                widths.leftWing, Modifier.padding(top = wingTopPadding),
-                            )
-                        }
+                    CustomExpandedWingLayout(
+                        slot = island.main,
+                        topInset = cameraTop + diameter,
+                        contentBelowWings = widths.contentBelowWings,
+                        leftWing = if (!fitContent || island.expandedLeft.hasContent) {
+                            { ExpandedWing(island.expandedLeft, CustomIslandPosition.EXPANDED_LEFT, widths.leftWing) }
+                        } else null,
+                        rightWing = if (!fitContent || island.expandedRight.hasContent) {
+                            { ExpandedWing(island.expandedRight, CustomIslandPosition.EXPANDED_RIGHT, widths.rightWing) }
+                        } else null,
+                    ) { centerModifier ->
                         Column(
-                            modifier = Modifier.weight(1f).padding(top = centerTopPadding),
+                            modifier = centerModifier,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             if (island.expandedComponents.isNotEmpty()) {
@@ -240,12 +227,6 @@ internal fun CustomIslandPreview(
                             }
                             if (!fitContent) addComponent()
                         }
-                        if (!fitContent || island.expandedRight.hasContent) {
-                            ExpandedWing(
-                                island.expandedRight, CustomIslandPosition.EXPANDED_RIGHT,
-                                widths.rightWing, Modifier.padding(top = wingTopPadding),
-                            )
-                        }
                     }
                     PreviewCameraCutout(
                         diameter = diameter,
@@ -259,11 +240,11 @@ internal fun CustomIslandPreview(
             if (fitContent) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (!island.expandedLeft.hasContent) {
-                        ExpandedWing(island.expandedLeft, CustomIslandPosition.EXPANDED_LEFT, Dp.Unspecified, Modifier)
+                        ExpandedWing(island.expandedLeft, CustomIslandPosition.EXPANDED_LEFT, Dp.Unspecified)
                     }
                     addComponent()
                     if (!island.expandedRight.hasContent) {
-                        ExpandedWing(island.expandedRight, CustomIslandPosition.EXPANDED_RIGHT, Dp.Unspecified, Modifier)
+                        ExpandedWing(island.expandedRight, CustomIslandPosition.EXPANDED_RIGHT, Dp.Unspecified)
                     }
                 }
             }

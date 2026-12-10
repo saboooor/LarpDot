@@ -105,6 +105,31 @@ class FeatureServicesTest {
         assertFalse(withoutRadius.tintIslandOutline)
     }
 
+    @Test fun automaticPositionsUseThePlaybackRowOnNarrowScreens() {
+        val defaults = IslandBackupConfig()
+        val playPause = defaults.expandedPlayPausePosition
+        val skip = defaults.expandedSkipPosition
+        assertEquals(OverlayPreferences.ExpandedPlayPausePosition.PLAYBACK_ROW, playPause.resolve(360))
+        assertEquals(OverlayPreferences.ExpandedSkipPosition.PLAYBACK_ROW, skip.resolve(360))
+        assertEquals(OverlayPreferences.ExpandedPlayPausePosition.HEADER, playPause.resolve(448))
+        assertEquals(OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS, skip.resolve(448))
+        assertEquals(
+            OverlayPreferences.ExpandedPlayPausePosition.HEADER,
+            OverlayPreferences.ExpandedPlayPausePosition.HEADER.resolve(360),
+        )
+        assertEquals(
+            OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS,
+            OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS.resolve(360),
+        )
+    }
+
+    @Test fun globalTextSizeSurvivesBackupAndDefaultsToSystemScale() {
+        val scaled = IslandBackupConfig(textSizePercent = 85f)
+        assertEquals(scaled, IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(scaled)))
+        val olderBackup = requireNotNull(IslandConfigurationBackup.fromJson("""{"islandSpacingDp": 4}"""))
+        assertEquals(100f, olderBackup.textSizePercent, 0f)
+    }
+
     @Test fun legacyExpandedPlayerLayoutsImportAsIndividualOptions() {
         val expressive = requireNotNull(
             IslandConfigurationBackup.fromJson("""{"expandedPlayerLayout":"MATERIAL_3_EXPRESSIVE"}"""),
@@ -350,13 +375,16 @@ class FeatureServicesTest {
         assertEquals(swappedSides, IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(swappedSides)))
 
         val notch = IslandBackupConfig(
-            islandCutoutMode = ca.saboor.larpdot.cutout.IslandCutoutMode.TEARDROP,
+            islandCutoutMode = ca.saboor.larpdot.cutout.IslandCutoutMode.NOTCH,
             attachSecondaryBubbles = true,
             compactCornerRadius = 9f,
+            notchUpperCornerRadius = 7f,
+            notchLowerCornerRadius = 40f,
         )
         assertEquals(notch, IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(notch)))
         val olderNotchBackup = IslandConfigurationBackup.fromJson("""{"islandCutoutMode":"TEARDROP"}""")
         assertEquals(false, requireNotNull(olderNotchBackup).attachSecondaryBubbles)
+        assertEquals(ca.saboor.larpdot.cutout.IslandCutoutMode.AUTO, olderNotchBackup.islandCutoutMode)
 
         // Animation speed scaling clamps cleanly
         assertEquals(259, ca.saboor.larpdot.ui.theme.LarpMotion.scaleIslandDuration(360, OverlayPreferences.AnimationSpeed.SNAPPY.durationMultiplier))

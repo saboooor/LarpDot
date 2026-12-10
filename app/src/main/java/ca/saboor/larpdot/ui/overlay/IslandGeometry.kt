@@ -2,6 +2,7 @@ package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.util.lerp
+import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.CutoutEdge
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -19,6 +20,7 @@ internal data class CompactIslandFrame(
     val isSecondary: Boolean = false,
     val cutoutSpanDp: Float? = null,
     val cornerRadiusDp: Float? = null,
+    val upperCornerRadiusDp: Float? = null,
     val wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     val attachedBounds: Rect? = null,
     val wingGapDp: Float = 0f,
@@ -40,6 +42,9 @@ internal data class CompactIslandFrame(
             cornerRadiusDp = if (cornerRadiusDp != null && target.cornerRadiusDp != null) {
                 lerp(cornerRadiusDp, target.cornerRadiusDp, fraction)
             } else cornerRadiusDp,
+            upperCornerRadiusDp = if (upperCornerRadiusDp != null && target.upperCornerRadiusDp != null) {
+                lerp(upperCornerRadiusDp, target.upperCornerRadiusDp, fraction)
+            } else upperCornerRadiusDp,
             trailingFraction = lerp(trailingFraction, target.trailingFraction, fraction),
             wingGapDp = lerp(wingGapDp, target.wingGapDp, fraction),
         )
@@ -54,8 +59,8 @@ internal data class CompactIslandFrame(
     }
 }
 
-internal fun islandBodyCornerLimit(span: Float, depth: Float, teardrop: Boolean): Float =
-    minOf(span / 2f, if (teardrop) depth else depth / 2f)
+internal fun islandBodyCornerLimit(span: Float, depth: Float, attached: Boolean): Float =
+    minOf(span / 2f, if (attached) depth else depth / 2f)
 
 fun islandTouchRegion(bounds: List<Rect>, paddingPx: Float): IslandTouchRegion? {
     val visible = bounds.filter { it.width > 0f && it.height > 0f }
@@ -243,11 +248,20 @@ fun islandCameraGeometry(radiusPx: Float, density: Float): IslandCameraGeometry 
 
 internal enum class CompactWingPlacement { SPLIT, LEADING, TRAILING }
 
-internal fun compactWingPlacement(leadingRoom: Float, trailingRoom: Float, minimumWingRoom: Float): CompactWingPlacement =
-    when {
-        leadingRoom < minimumWingRoom && trailingRoom >= minimumWingRoom -> CompactWingPlacement.TRAILING
-        trailingRoom < minimumWingRoom && leadingRoom >= minimumWingRoom -> CompactWingPlacement.LEADING
-        else -> CompactWingPlacement.SPLIT
+internal fun compactWingPlacement(
+    leadingRoom: Float,
+    trailingRoom: Float,
+    minimumWingRoom: Float,
+    alignment: CompactContentAlignment = CompactContentAlignment.AUTO,
+): CompactWingPlacement =
+    when (alignment) {
+        CompactContentAlignment.LEFT -> CompactWingPlacement.LEADING
+        CompactContentAlignment.RIGHT -> CompactWingPlacement.TRAILING
+        CompactContentAlignment.AUTO -> when {
+            leadingRoom < minimumWingRoom && trailingRoom >= minimumWingRoom -> CompactWingPlacement.TRAILING
+            trailingRoom < minimumWingRoom && leadingRoom >= minimumWingRoom -> CompactWingPlacement.LEADING
+            else -> CompactWingPlacement.SPLIT
+        }
     }
 
 internal fun fitWingsOnOneSide(requested: CompactMediaWings, available: Float): CompactMediaWings {
@@ -278,12 +292,20 @@ internal const val MIN_EXPANDED_SIDE_PADDING_DP = 14f
 fun islandSideMargin(cameraX: Float, screenWidth: Float, cameraRadius: Float): Float =
     (minOf(cameraX, screenWidth - cameraX) + cameraRadius + 8f).coerceAtLeast(MIN_EXPANDED_SIDE_PADDING_DP)
 
-internal fun expandedCutoutFlushSide(screenWidthPx: Float, leftPx: Int, rightPx: Int): CutoutEdge? =
+internal fun expandedCutoutFlushSide(
+    screenWidthPx: Float,
+    leftPx: Int,
+    rightPx: Int,
+    horizontalOffsetPx: Float = 0f,
+): CutoutEdge? =
     when {
-        leftPx <= 1 && rightPx < screenWidthPx - 1f -> CutoutEdge.LEFT
-        rightPx >= screenWidthPx - 1f && leftPx > 1 -> CutoutEdge.RIGHT
+        leftPx + horizontalOffsetPx <= 1f && rightPx + horizontalOffsetPx < screenWidthPx - 1f -> CutoutEdge.LEFT
+        rightPx + horizontalOffsetPx >= screenWidthPx - 1f && leftPx + horizontalOffsetPx > 1f -> CutoutEdge.RIGHT
         else -> null
     }
+
+internal fun expandedTopEdgePanelTop(attachedEdge: CutoutEdge?, manualOffsetY: Float): Float =
+    ((if (attachedEdge == CutoutEdge.TOP) 0f else 14f) + manualOffsetY).coerceAtLeast(0f)
 
 fun islandPanelPlacement(
     screenWidth: Float,
@@ -296,6 +318,7 @@ fun islandPanelPlacement(
     landscape: Boolean,
     attachedEdge: CutoutEdge? = null,
     flushSide: CutoutEdge? = null,
+    manualOffsetY: Float = 0f,
 ): IslandPanelPlacement {
     val flushOffset = when (flushSide) {
         CutoutEdge.LEFT -> (panelWidth - screenWidth) / 2f
@@ -308,9 +331,8 @@ fun islandPanelPlacement(
         val maxLeft = (screenWidth - panelWidth - rightPadding).coerceAtLeast(0f)
         val left = (cameraX - panelWidth / 2f).coerceIn(minOf(leftPadding, maxLeft), maxLeft)
         val top = when (attachedEdge) {
-            CutoutEdge.TOP -> 0f
             CutoutEdge.BOTTOM -> (cameraY - cameraRadius - panelHeight).coerceAtLeast(0f)
-            else -> 14f
+            else -> expandedTopEdgePanelTop(attachedEdge, manualOffsetY)
         }
         return IslandPanelPlacement(flushOffset ?: (left + (panelWidth - screenWidth) / 2f), top)
     }

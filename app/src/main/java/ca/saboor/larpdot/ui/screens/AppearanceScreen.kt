@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,11 +27,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -50,7 +46,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutDetector
-import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.service.CustomColorMode
@@ -70,10 +65,7 @@ import ca.saboor.larpdot.ui.components.PreviewCameraCutout
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.components.rememberIslandPreviewChromeState
 import ca.saboor.larpdot.ui.overlay.CameraCover
-import ca.saboor.larpdot.ui.overlay.attachedIslandShape
-import ca.saboor.larpdot.ui.overlay.drawAttachedIsland
 import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
-import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurAvailable
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -95,11 +87,6 @@ fun AppearanceScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "compact_island") {
-            SectionHeader(title = "Compact Island")
-            CompactIslandAppearanceCard(cutout = cutout)
-        }
-
         item(key = "expanded_background") {
             SectionHeader(title = "Expanded Background")
             ExpandedBackgroundAppearanceCard(cutout = cutout)
@@ -128,102 +115,6 @@ fun AppearanceScreen(
 }
 
 @Composable
-private fun CompactIslandAppearanceCard(cutout: CutoutInfo) {
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    val cutoutMode by OverlayPreferences.islandCutoutModeFlow.collectAsState()
-    val attachSecondaryBubbles by OverlayPreferences.attachSecondaryBubblesFlow.collectAsState()
-    val compactCornerRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
-
-    val resolvedMode = if (cutoutMode == IslandCutoutMode.AUTO) cutout.detectedMode else cutoutMode
-    val hardwareDepth = cutout.boundingRect?.takeIf { resolvedMode.attachesToEdge }?.let { bounds ->
-        if (cutout.edge == CutoutEdge.LEFT || cutout.edge == CutoutEdge.RIGHT) bounds.width() else bounds.height()
-    } ?: 0
-    val compactDepth = maxOf(islandCameraGeometry(cutout.radiusPx, density.density).thickness, hardwareDepth / density.density)
-    val maxCompactRadius = if (resolvedMode == IslandCutoutMode.TEARDROP) {
-        compactDepth.coerceAtMost(OverlayPreferences.MAX_COMPACT_CORNER_RADIUS)
-    } else (compactDepth / 2f).coerceAtMost(36f)
-    val visibleCompactRadius = compactCornerRadius.coerceAtMost(maxCompactRadius)
-
-    LarpCard {
-        LarpConnectedButtons(
-            options = IslandCutoutMode.entries.map { mode ->
-                LarpButtonOption(
-                    label = mode.label,
-                    checked = cutoutMode == mode,
-                    onCheckedChange = { OverlayPreferences.setIslandCutoutMode(context, mode) },
-                )
-            },
-            maxButtonsPerRow = 2,
-        )
-        if (cutoutMode == IslandCutoutMode.AUTO) {
-            Text("Detected ${resolvedMode.label.lowercase()} shape", style = MaterialTheme.typography.bodySmall)
-        }
-        if (resolvedMode.attachesToEdge) {
-            LarpSwitchRow(
-                title = "Attach secondary bubbles",
-                checked = attachSecondaryBubbles,
-                onCheckedChange = { OverlayPreferences.setAttachSecondaryBubbles(context, it) },
-            )
-        }
-        val previewDepth = compactDepth.coerceAtMost(56f).dp
-        val previewWidth = if (resolvedMode == IslandCutoutMode.TEARDROP) maxOf(68.dp, previewDepth * 2) else 116.dp
-        val previewGap = 12.dp
-        Box(
-            Modifier.fillMaxWidth().height(previewDepth + previewGap)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh).clipToBounds(),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            val previewColor = Color.Black
-            val previewShell = if (resolvedMode.attachesToEdge) {
-                val shape = remember(density, previewGap, visibleCompactRadius, resolvedMode) {
-                    with(density) {
-                        attachedIslandShape(
-                            edge = CutoutEdge.TOP,
-                            extensionPx = previewGap.toPx(),
-                            radiusPx = visibleCompactRadius.dp.toPx(),
-                            teardrop = resolvedMode == IslandCutoutMode.TEARDROP,
-                            shoulderLimitPx = (previewGap / 2f).toPx(),
-                        )
-                    }
-                }
-                Modifier.drawAttachedIsland(shape, previewColor)
-            } else Modifier.background(previewColor, RoundedCornerShape(visibleCompactRadius.dp))
-            Box(Modifier.width(previewWidth).height(previewDepth).then(previewShell))
-            if (resolvedMode.attachesToEdge) {
-                val bubbleSize = (previewDepth * 0.65f).coerceAtMost(28.dp)
-                val insetY = (previewDepth - bubbleSize) / 2f
-                val sideOffset = (previewWidth + bubbleSize) / 2f + previewGap
-                val bubbleShell = if (attachSecondaryBubbles) {
-                    val shape = remember(density, previewGap, insetY, bubbleSize, resolvedMode) {
-                        with(density) {
-                            attachedIslandShape(
-                                edge = CutoutEdge.TOP,
-                                extensionPx = (previewGap + insetY).toPx(),
-                                radiusPx = (bubbleSize / 2f).toPx(),
-                                teardrop = resolvedMode == IslandCutoutMode.TEARDROP,
-                                shoulderLimitPx = (previewGap / 2f - 1.dp).toPx(),
-                            )
-                        }
-                    }
-                    Modifier.drawAttachedIsland(shape, previewColor)
-                } else Modifier.background(previewColor, CircleShape)
-                Box(Modifier.absoluteOffset(x = -sideOffset, y = -insetY).size(bubbleSize).then(bubbleShell))
-                Box(Modifier.absoluteOffset(x = sideOffset, y = -insetY).size(bubbleSize).then(bubbleShell))
-            }
-        }
-        CutoutSliderRow(
-            label = "Compact corner radius",
-            value = visibleCompactRadius,
-            valueRange = 0f..maxCompactRadius,
-            unit = "dp",
-            onValueChange = { OverlayPreferences.setCompactCornerRadius(context, it) },
-            onNudge = { OverlayPreferences.setCompactCornerRadius(context, (visibleCompactRadius + it).coerceIn(0f, maxCompactRadius)) },
-        )
-    }
-}
-
-@Composable
 private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -244,26 +135,26 @@ private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
 
     LarpCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LarpSwitchRow(
-                title = "Automatic expanded corner radius",
-                checked = cornerRadius < 0f,
-                onCheckedChange = { automatic ->
-                    val autoRadius = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS
-                    val manualRadius = expandedIslandCornerRadius(autoRadius, cutout.displayCornerRadiusPx / density.density)
-                    OverlayPreferences.setIslandCornerRadius(context, if (automatic) autoRadius else manualRadius)
-                },
-            )
-            if (cornerRadius >= 0f) {
-                CutoutSliderRow(
-                    label = "Expanded corner radius",
-                    value = cornerRadius,
-                    valueRange = 0f..100f,
-                    unit = "dp",
-                    onValueChange = { OverlayPreferences.setIslandCornerRadius(context, it) },
-                    onNudge = { OverlayPreferences.setIslandCornerRadius(context, (cornerRadius + it).coerceIn(0f, 100f)) },
-                )
-            }
             if (resolvedMode == IslandCutoutMode.ISLAND) {
+                LarpSwitchRow(
+                    title = "Automatic expanded corner radius",
+                    checked = cornerRadius < 0f,
+                    onCheckedChange = { automatic ->
+                        val autoRadius = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS
+                        val manualRadius = expandedIslandCornerRadius(autoRadius, cutout.displayCornerRadiusPx / density.density)
+                        OverlayPreferences.setIslandCornerRadius(context, if (automatic) autoRadius else manualRadius)
+                    },
+                )
+                if (cornerRadius >= 0f) {
+                    CutoutSliderRow(
+                        label = "Expanded corner radius",
+                        value = cornerRadius,
+                        valueRange = 0f..100f,
+                        unit = "dp",
+                        onValueChange = { OverlayPreferences.setIslandCornerRadius(context, it) },
+                        onNudge = { OverlayPreferences.setIslandCornerRadius(context, (cornerRadius + it).coerceIn(0f, 100f)) },
+                    )
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -308,19 +199,19 @@ private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
                         )
                     }
                 }
-            }
-            LarpSwitchRow(
-                title = "Squircle corners",
-                checked = squircleEnabled && !blurEnabled,
-                enabled = !blurEnabled,
-                onCheckedChange = { OverlayPreferences.setIslandSquircleEnabled(context, it) },
-            )
-            AnimatedVisibility(blurEnabled, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
-                Text(
-                    "Turn off backdrop blur to use squircle corners.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                LarpSwitchRow(
+                    title = "Squircle corners",
+                    checked = squircleEnabled && !blurEnabled,
+                    enabled = !blurEnabled,
+                    onCheckedChange = { OverlayPreferences.setIslandSquircleEnabled(context, it) },
                 )
+                AnimatedVisibility(blurEnabled, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
+                    Text(
+                        "Turn off backdrop blur to use squircle corners.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -22,9 +22,12 @@ data class IslandBackupConfig(
     val smallerBubblesMode: OverlayPreferences.SmallerBubblesMode = OverlayPreferences.SmallerBubblesMode.OFF,
     val islandSpacingDp: Float = OverlayPreferences.DEFAULT_ISLAND_SPACING_DP,
     val minimizedMaxWidthPercent: Float = 72f,
+    val textSizePercent: Float = OverlayPreferences.DEFAULT_TEXT_SIZE_PERCENT,
     val islandCutoutMode: IslandCutoutMode = IslandCutoutMode.AUTO,
     val attachSecondaryBubbles: Boolean = false,
     val compactCornerRadius: Float = 18f,
+    val notchUpperCornerRadius: Float = OverlayPreferences.DEFAULT_NOTCH_UPPER_CORNER_RADIUS,
+    val notchLowerCornerRadius: Float = OverlayPreferences.DEFAULT_NOTCH_LOWER_CORNER_RADIUS,
     val islandCornerRadius: Float = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS,
     val islandSquircleEnabled: Boolean = true,
     val islandBackgroundColorRgb: Int = 0x000000,
@@ -56,8 +59,8 @@ data class IslandBackupConfig(
     val expandedArtworkPosition: OverlayPreferences.ExpandedArtworkPosition = OverlayPreferences.ExpandedArtworkPosition.BESIDE,
     val expandedAppActionsPosition: OverlayPreferences.ExpandedAppActionsPosition = OverlayPreferences.ExpandedAppActionsPosition.BESIDE_PROGRESS,
     val expandedArtworkSize: OverlayPreferences.ExpandedArtworkSize = OverlayPreferences.ExpandedArtworkSize.SMALL,
-    val expandedPlayPausePosition: OverlayPreferences.ExpandedPlayPausePosition = OverlayPreferences.ExpandedPlayPausePosition.HEADER,
-    val expandedSkipPosition: OverlayPreferences.ExpandedSkipPosition = OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS,
+    val expandedPlayPausePosition: OverlayPreferences.ExpandedPlayPausePosition = OverlayPreferences.ExpandedPlayPausePosition.AUTO,
+    val expandedSkipPosition: OverlayPreferences.ExpandedSkipPosition = OverlayPreferences.ExpandedSkipPosition.AUTO,
     val expandedBpmPosition: OverlayPreferences.ExpandedBpmPosition = OverlayPreferences.ExpandedBpmPosition.TOP_RIGHT,
     val expandedTrackTextSize: OverlayPreferences.ExpandedTrackTextSize = OverlayPreferences.ExpandedTrackTextSize.LARGE,
     val expandedVisualizerStyle: OverlayPreferences.ExpandedVisualizerStyle = OverlayPreferences.ExpandedVisualizerStyle.ROUNDED,
@@ -222,9 +225,12 @@ object IslandConfigurationBackup {
         OverlayPreferences.setTintIslandOutlineEnabled(context, config.tintIslandOutline)
         OverlayPreferences.setSmallerBubblesMode(context, config.smallerBubblesMode)
         OverlayPreferences.setIslandSpacingDp(context, config.islandSpacingDp)
+        OverlayPreferences.setTextSizePercent(context, config.textSizePercent)
         OverlayPreferences.setIslandCutoutMode(context, config.islandCutoutMode)
         OverlayPreferences.setAttachSecondaryBubbles(context, config.attachSecondaryBubbles)
         OverlayPreferences.setCompactCornerRadius(context, config.compactCornerRadius)
+        OverlayPreferences.setNotchUpperCornerRadius(context, config.notchUpperCornerRadius)
+        OverlayPreferences.setNotchLowerCornerRadius(context, config.notchLowerCornerRadius)
         OverlayPreferences.setIslandCornerRadius(context, config.islandCornerRadius)
         OverlayPreferences.setIslandSquircleEnabled(context, config.islandSquircleEnabled)
         OverlayPreferences.setIslandBackgroundColorRgb(context, config.islandBackgroundColorRgb)
@@ -347,9 +353,12 @@ object IslandConfigurationBackup {
             add("smallerBubblesMode" to quote(config.smallerBubblesMode.name))
             add("islandSpacingDp" to config.islandSpacingDp.toString())
             add("minimizedMaxWidthPercent" to config.minimizedMaxWidthPercent.toString())
+            add("textSizePercent" to config.textSizePercent.toString())
             add("islandCutoutMode" to quote(config.islandCutoutMode.name))
             add("attachSecondaryBubbles" to config.attachSecondaryBubbles.toString())
             add("compactCornerRadius" to config.compactCornerRadius.toString())
+            add("notchUpperCornerRadius" to config.notchUpperCornerRadius.toString())
+            add("notchLowerCornerRadius" to config.notchLowerCornerRadius.toString())
             add("islandCornerRadius" to config.islandCornerRadius.toString())
             add("islandSquircleEnabled" to config.islandSquircleEnabled.toString())
             add("islandBackgroundColorRgb" to (config.islandBackgroundColorRgb and 0xFFFFFF).toString())
@@ -581,9 +590,17 @@ object IslandConfigurationBackup {
             smallerBubblesMode = enumOrDefault(r["smallerBubblesMode"], defaults.smallerBubblesMode),
             islandSpacingDp = r.float("islandSpacingDp", defaults.islandSpacingDp, 0f, 24f),
             minimizedMaxWidthPercent = r.float("minimizedMaxWidthPercent", defaults.minimizedMaxWidthPercent, 40f, 100f),
+            textSizePercent = r.float(
+                "textSizePercent",
+                defaults.textSizePercent,
+                OverlayPreferences.MIN_TEXT_SIZE_PERCENT,
+                OverlayPreferences.MAX_TEXT_SIZE_PERCENT,
+            ),
             islandCutoutMode = enumOrDefault(r["islandCutoutMode"], defaults.islandCutoutMode),
             attachSecondaryBubbles = r.bool("attachSecondaryBubbles", defaults.attachSecondaryBubbles),
             compactCornerRadius = r.float("compactCornerRadius", defaults.compactCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
+            notchUpperCornerRadius = r.float("notchUpperCornerRadius", defaults.notchUpperCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
+            notchLowerCornerRadius = r.float("notchLowerCornerRadius", defaults.notchLowerCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
             islandCornerRadius = r.float("islandCornerRadius", defaults.islandCornerRadius, OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS, 100f),
             islandSquircleEnabled = r.bool("islandSquircleEnabled", defaults.islandSquircleEnabled),
             islandBackgroundColorRgb = r.int("islandBackgroundColorRgb", defaults.islandBackgroundColorRgb, 0x000000, 0xFFFFFF),
@@ -882,9 +899,12 @@ object IslandConfigurationBackup {
             smallerBubblesMode = OverlayPreferences.getSmallerBubblesMode(context),
             islandSpacingDp = OverlayPreferences.getIslandSpacingDp(context),
             minimizedMaxWidthPercent = OverlayPreferences.minimizedMaxWidthPercent.value,
+            textSizePercent = OverlayPreferences.textSizePercentFlow.value,
             islandCutoutMode = OverlayPreferences.islandCutoutModeFlow.value,
             attachSecondaryBubbles = OverlayPreferences.attachSecondaryBubblesFlow.value,
             compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.value,
+            notchUpperCornerRadius = OverlayPreferences.notchUpperCornerRadiusFlow.value,
+            notchLowerCornerRadius = OverlayPreferences.notchLowerCornerRadiusFlow.value,
             islandCornerRadius = OverlayPreferences.islandCornerRadius.value,
             islandSquircleEnabled = OverlayPreferences.islandSquircleEnabled.value,
             islandBackgroundColorRgb = OverlayPreferences.islandBackgroundColorRgb.value,

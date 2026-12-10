@@ -18,17 +18,18 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
 
@@ -114,6 +115,10 @@ private val AppShapes = Shapes(
 
 internal val LocalIslandReducedMotion = staticCompositionLocalOf { false }
 
+internal fun Density.withLarpDotTextScale(percent: Float): Density =
+    if (percent == OverlayPreferences.DEFAULT_TEXT_SIZE_PERCENT) this
+    else Density(density, fontScale * percent / 100f)
+
 @Composable
 private fun systemAnimationsDisabled(): Boolean {
     val resolver = LocalContext.current.contentResolver
@@ -141,6 +146,11 @@ fun LarpDotTheme(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val textSizePercent by OverlayPreferences.textSizePercentFlow.collectAsState()
+    val textDensity = remember(density, textSizePercent) {
+        density.withLarpDotTextScale(textSizePercent)
+    }
     val colorScheme: ColorScheme = remember(context, darkTheme, dynamicColor, configuration) {
         when {
             dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
@@ -151,7 +161,10 @@ fun LarpDotTheme(
         }
     }
 
-    CompositionLocalProvider(LocalIslandReducedMotion provides systemAnimationsDisabled()) {
+    CompositionLocalProvider(
+        LocalIslandReducedMotion provides systemAnimationsDisabled(),
+        LocalDensity provides textDensity,
+    ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = QuickExpressiveMotion,

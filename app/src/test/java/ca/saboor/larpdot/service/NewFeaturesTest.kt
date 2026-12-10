@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivityState
@@ -77,12 +78,17 @@ class NewFeaturesTest {
         assertEquals("2000×2000 (Square)", OverlayPreferences.formatDisplayProfileLabel("2000x2000"))
 
         val map = mapOf(
-            "1080x2400" to OverlayPreferences.CutoutConfig(true, 1.5f, -2f, 26f),
+            "1080x2400" to OverlayPreferences.CutoutConfig(true, 165f, -2f, 26f, CompactContentAlignment.RIGHT),
             "2208x1840" to OverlayPreferences.CutoutConfig(false, 0f, 0f, 0f),
         )
         val encoded = OverlayPreferences.encodeCutoutProfilesJson(map)
         val decoded = OverlayPreferences.decodeCutoutProfilesJson(encoded)
         assertEquals(map, decoded)
+        assertEquals(
+            map,
+            IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(IslandBackupConfig(cutoutProfiles = map)))
+                ?.cutoutProfiles,
+        )
         assertEquals(emptyMap<String, OverlayPreferences.CutoutConfig>(), OverlayPreferences.decodeCutoutProfilesJson("not-json"))
     }
 

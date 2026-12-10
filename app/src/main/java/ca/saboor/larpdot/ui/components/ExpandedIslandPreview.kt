@@ -243,8 +243,6 @@ fun ExpandedIslandPreview(
         chrome.squircleEnabled,
         chrome.blurEnabled,
         cutoutMode,
-        cutoutDiameterDp,
-        chrome.compactCornerRadius,
     )
     val peekCornerRadiusDp = minOf(expandedCornerRadiusDp, SESSION_PEEK_WIDTH_DP / 2f)
     val peekHeightDp = computeSessionPeekHeightDp(previewHeight.value, expandedCornerRadiusDp.value).dp

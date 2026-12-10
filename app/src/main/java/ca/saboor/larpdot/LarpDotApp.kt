@@ -80,7 +80,6 @@ import ca.saboor.larpdot.ui.components.AppTourState
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.LocalSubPageTopBarOwner
-import ca.saboor.larpdot.ui.components.PermissionsSetupDialog
 import ca.saboor.larpdot.ui.components.SubPageTopBarOwner
 import ca.saboor.larpdot.ui.components.SubPageTopBarState
 import ca.saboor.larpdot.ui.components.appTourTarget
@@ -88,6 +87,7 @@ import ca.saboor.larpdot.ui.components.hasNotificationAccess
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
 import ca.saboor.larpdot.ui.screens.HomeScreen
 import ca.saboor.larpdot.ui.screens.IslandsScreen
+import ca.saboor.larpdot.ui.screens.SetupScreen
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
 private class TabTopBarEntry(
@@ -115,7 +115,7 @@ fun LarpDotApp() {
     val isEnabled by OverlayPreferences.isEnabledFlow.collectAsState()
     val isAccessibilityConnected by DotAccessibilityService.isServiceConnected.collectAsState()
     val isListenerConnected by NotificationAccessService.isListenerConnected.collectAsState()
-    var showSetupDialog by remember { mutableStateOf(false) }
+    var setupOpen by rememberSaveable { mutableStateOf(!OverlayPreferences.hasSeenSetup(context)) }
     var permissionCheckTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -127,7 +127,7 @@ fun LarpDotApp() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val needsCoreSetup = remember(permissionCheckTick, isAccessibilityConnected, isListenerConnected, showSetupDialog) {
+    val needsCoreSetup = remember(permissionCheckTick, isAccessibilityConnected, isListenerConnected, setupOpen) {
         val hasNotif = isListenerConnected || hasNotificationAccess(context)
         val hasDisplay = isAccessibilityConnected ||
             DotAccessibilityService.isAccessibilityEnabled(context) ||
@@ -135,11 +135,12 @@ fun LarpDotApp() {
         !hasNotif || !hasDisplay
     }
 
-    LaunchedEffect(tour.step, showSetupDialog, needsCoreSetup, isEnabled) {
-        if (showSetupDialog) return@LaunchedEffect
+    LaunchedEffect(tour.step, setupOpen, needsCoreSetup, isEnabled, selectedDestination) {
+        if (setupOpen) return@LaunchedEffect
         when (tour.step) {
             AppTourStep.SETUP -> if (!needsCoreSetup) tour.activate(AppTourStep.SETUP)
             AppTourStep.ENABLE -> if (isEnabled) tour.activate(AppTourStep.ENABLE)
+            AppTourStep.ISLANDS -> if (selectedDestination == Destination.Islands) tour.activate(AppTourStep.ISLANDS)
             else -> Unit
         }
     }
@@ -152,7 +153,7 @@ fun LarpDotApp() {
         when {
             hasAccessibility -> DotOverlayService.stop(context)
             hasOverlay -> DotOverlayService.start(context)
-            promptIfMissing -> showSetupDialog = true
+            promptIfMissing -> setupOpen = true
         }
     }
 
@@ -173,14 +174,17 @@ fun LarpDotApp() {
         if (enabled) syncOverlayService(promptIfMissing = true)
     }
 
-    if (showSetupDialog) {
-        PermissionsSetupDialog(
-            onDismiss = {
-                showSetupDialog = false
+    if (setupOpen) {
+        SetupScreen(
+            cutoutInfo = cutoutInfo,
+            onClose = {
+                OverlayPreferences.markSetupSeen(context)
+                setupOpen = false
                 permissionCheckTick++
                 if (isEnabled) syncOverlayService()
-            }
+            },
         )
+        return
     }
 
     CompositionLocalProvider(LocalAppTour provides tour) {
@@ -300,7 +304,7 @@ fun LarpDotApp() {
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         FilledTonalButton(
-                                            onClick = { showSetupDialog = true },
+                                            onClick = { setupOpen = true },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                             modifier = Modifier.height(32.dp).appTourTarget(AppTourStep.SETUP),
                                             shape = MaterialTheme.shapes.small,
@@ -396,20 +400,18 @@ fun LarpDotApp() {
                         when (destination) {
                             Destination.Islands -> IslandsScreen(
                                 cutoutInfo = cutoutInfo,
+                                onStartTour = tour::start,
                                 resetTick = islandsResetTick,
                             )
                             Destination.Appearance -> AppearanceScreen()
                             Destination.Settings -> HomeScreen(
-                                onStartTour = tour::start,
                                 resetTick = settingsResetTick,
                             )
                         }
                     }
                 }
             }
-            if (!showSetupDialog) {
-                AppTourOverlay(tour) { selectedDestinationName = it.name }
-            }
+            AppTourOverlay(tour) { selectedDestinationName = it.name }
         }
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -596,17 +597,36 @@ private fun PlaybackControlsSettingsContent(context: Context) {
         LarpDivider()
         val playPausePosition by OverlayPreferences.expandedPlayPausePositionFlow.collectAsState()
         val skipPosition by OverlayPreferences.expandedSkipPositionFlow.collectAsState()
+        val smallestWidth = LocalConfiguration.current.smallestScreenWidthDp
         MusicOptionRow(
             "Play/Pause position", OverlayPreferences.ExpandedPlayPausePosition.entries, playPausePosition,
             label = { it.label },
-            icon = { if (it == OverlayPreferences.ExpandedPlayPausePosition.HEADER) LarpIcons.MusicNote else LarpIcons.PlayArrow },
+            icon = {
+                when (it) {
+                    OverlayPreferences.ExpandedPlayPausePosition.AUTO -> LarpIcons.Settings
+                    OverlayPreferences.ExpandedPlayPausePosition.HEADER -> LarpIcons.MusicNote
+                    OverlayPreferences.ExpandedPlayPausePosition.PLAYBACK_ROW -> LarpIcons.PlayArrow
+                }
+            },
             onSelected = { OverlayPreferences.setExpandedPlayPausePosition(context, it) },
+            subtitle = if (playPausePosition == OverlayPreferences.ExpandedPlayPausePosition.AUTO) {
+                "Auto uses ${playPausePosition.resolve(smallestWidth).label.lowercase()} on this screen"
+            } else null,
         )
         MusicOptionRow(
             "Skip buttons position", OverlayPreferences.ExpandedSkipPosition.entries, skipPosition,
             label = { it.label },
-            icon = { if (it == OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS) LarpIcons.Tune else LarpIcons.PlayArrow },
+            icon = {
+                when (it) {
+                    OverlayPreferences.ExpandedSkipPosition.AUTO -> LarpIcons.Settings
+                    OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS -> LarpIcons.Tune
+                    OverlayPreferences.ExpandedSkipPosition.PLAYBACK_ROW -> LarpIcons.PlayArrow
+                }
+            },
             onSelected = { OverlayPreferences.setExpandedSkipPosition(context, it) },
+            subtitle = if (skipPosition == OverlayPreferences.ExpandedSkipPosition.AUTO) {
+                "Auto uses ${skipPosition.resolve(smallestWidth).label.lowercase()} on this screen"
+            } else null,
         )
         LarpDivider()
         val playPauseColorMode by OverlayPreferences.playPauseColorModeFlow.collectAsState()
@@ -869,6 +889,7 @@ internal fun <T> MusicOptionRow(
     icon: (T) -> ImageVector,
     onSelected: (T) -> Unit,
     maxButtonsPerRow: Int = Int.MAX_VALUE,
+    subtitle: String? = null,
 ) {
     ca.saboor.larpdot.ui.components.LarpOptionGroupRow(
         title = title,
@@ -877,6 +898,7 @@ internal fun <T> MusicOptionRow(
         label = label,
         onSelected = onSelected,
         titleStyle = MaterialTheme.typography.titleSmall,
+        subtitle = subtitle,
         icon = icon,
         maxButtonsPerRow = maxButtonsPerRow,
     )

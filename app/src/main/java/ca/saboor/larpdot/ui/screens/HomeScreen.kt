@@ -36,14 +36,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import ca.saboor.larpdot.cutout.CutoutDetector
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.BreadcrumbTracker
 import ca.saboor.larpdot.service.CustomIsland
@@ -89,12 +87,10 @@ private val AUTO_COLLAPSE_OPTIONS = listOf(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
-    onStartTour: () -> Unit,
     resetTick: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     var activeSubPage by rememberSaveable { mutableStateOf(HomeSubPage.NONE) }
     var handledResetTick by rememberSaveable { mutableIntStateOf(resetTick) }
@@ -124,9 +120,6 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         FlashlightController.init(context)
     }
-
-    val hardwareCutout = remember(configuration) { CutoutDetector.detectHardwareCutout(context) }
-    val defaultDiameterDp = with(density) { (hardwareCutout.radiusPx * 2f).toDp() }.value.roundToInt()
 
     AnimatedContent(
         targetState = activeSubPage,
@@ -168,19 +161,28 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item(key = "tour") {
+                    item(key = "larp_configuration") {
+                        SectionHeader(title = LARP_CONFIGURATION_TITLE)
+                        LarpConfigurationCard()
+                    }
+                    item(key = "text_size") {
+                        val textSizePercent by OverlayPreferences.textSizePercentFlow.collectAsState()
+                        SectionHeader(title = "Text Size")
                         LarpCard {
-                            HomeSubPageRow(
-                                title = "Take a tour",
-                                subtitle = "Learn where to tap as you use the app",
-                                icon = LarpIcons.TouchApp,
-                                onClick = onStartTour,
+                            CutoutSliderRow(
+                                label = "Text scale",
+                                value = textSizePercent,
+                                valueRange = OverlayPreferences.MIN_TEXT_SIZE_PERCENT..OverlayPreferences.MAX_TEXT_SIZE_PERCENT,
+                                unit = "%",
+                                onValueChange = { OverlayPreferences.setTextSizePercent(context, it.roundToInt().toFloat()) },
+                                onNudge = { OverlayPreferences.setTextSizePercent(context, textSizePercent + it) },
+                            )
+                            Text(
+                                text = "Applies to LarpDot settings and islands",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    }
-                    item(key = "cutout") {
-                        SectionHeader(title = "Cutout Alignment")
-                        CutoutAlignmentCard(defaultDiameterDp = defaultDiameterDp)
                     }
                     item(key = "priority_and_blacklist") {
                         SectionHeader(title = "Island Priority")
@@ -823,118 +825,6 @@ private fun AdditionalFeaturesCard() {
                     ) {
                         Text("Copy Spec")
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CutoutAlignmentCard(
-    defaultDiameterDp: Int,
-) {
-    val context = LocalContext.current
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp, configuration.orientation) {
-        OverlayPreferences.syncCutoutProfileForDisplay(context)
-    }
-    val config by OverlayPreferences.cutoutConfigFlow.collectAsState()
-    val activeProfileKey by OverlayPreferences.activeCutoutProfileKeyFlow.collectAsState()
-    val savedProfiles by OverlayPreferences.cutoutProfilesFlow.collectAsState()
-    val onConfigChange: (OverlayPreferences.CutoutConfig) -> Unit = { newConfig ->
-        OverlayPreferences.setCutoutConfig(context, newConfig)
-    }
-
-    LarpCard {
-        LarpSwitchRow(
-            title = "Manual Alignment",
-            subtitle = activeProfileKey.takeIf { it.isNotBlank() }?.let { key ->
-                val base = "Display: ${OverlayPreferences.formatDisplayProfileLabel(key)}"
-                if (savedProfiles.size > 1) "$base • ${savedProfiles.size} profiles saved" else base
-            },
-            icon = LarpIcons.Tune,
-            checked = config.isManualEnabled,
-            onCheckedChange = { onConfigChange(config.copy(isManualEnabled = it)) },
-        )
-
-        LarpDivider()
-
-        val isDebugMode by OverlayPreferences.isDebugModeFlow.collectAsState()
-        LarpSwitchRow(
-            title = "Show Cutout Outline",
-            icon = LarpIcons.BugReport,
-            checked = isDebugMode,
-            onCheckedChange = { OverlayPreferences.setDebugModeEnabled(context, it) },
-        )
-
-        AnimatedVisibility(
-            visible = config.isManualEnabled,
-            enter = LarpMotion.reveal,
-            exit = LarpMotion.conceal,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                CutoutSliderRow(
-                    label = "Horizontal Offset",
-                    value = config.offsetX,
-                    valueRange = -80f..80f,
-                    unit = "dp",
-                    onValueChange = { onConfigChange(config.copy(offsetX = it)) },
-                    onNudge = { delta ->
-                        val newX = (config.offsetX + delta).coerceIn(-80f, 80f)
-                        onConfigChange(config.copy(offsetX = newX))
-                    },
-                )
-
-                CutoutSliderRow(
-                    label = "Vertical Offset",
-                    value = config.offsetY,
-                    valueRange = -40f..60f,
-                    unit = "dp",
-                    onValueChange = { onConfigChange(config.copy(offsetY = it)) },
-                    onNudge = { delta ->
-                        val newY = (config.offsetY + delta).coerceIn(-40f, 60f)
-                        onConfigChange(config.copy(offsetY = newY))
-                    },
-                )
-
-                val currentDiameter = if (config.customDiameterDp > 0f) config.customDiameterDp else defaultDiameterDp.toFloat()
-                CutoutSliderRow(
-                    label = "Cutout Diameter",
-                    value = currentDiameter,
-                    valueRange = 16f..40f,
-                    unit = "dp",
-                    onValueChange = { onConfigChange(config.copy(customDiameterDp = it)) },
-                    onNudge = { delta ->
-                        val newDiameter = (currentDiameter + delta).coerceIn(16f, 40f)
-                        onConfigChange(config.copy(customDiameterDp = newDiameter))
-                    },
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        onConfigChange(
-                            OverlayPreferences.CutoutConfig(
-                                isManualEnabled = true,
-                                offsetX = 0f,
-                                offsetY = 0f,
-                                customDiameterDp = defaultDiameterDp.toFloat(),
-                            )
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        imageVector = LarpIcons.RestartAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Reset to Default")
                 }
             }
         }

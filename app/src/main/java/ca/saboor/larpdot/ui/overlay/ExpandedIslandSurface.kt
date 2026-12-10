@@ -175,7 +175,8 @@ internal fun IslandSurfaceOverlay(
     val statusArrivalOffsetState = rememberStatusArrivalOffset(notificationActivity, !isExpanded && expandedType == IslandType.NOTIFICATION_ACTIVITY)
     val cutoutMode = islandCutoutMode(cutoutInfo)
     val attachedEdge = cutoutInfo.edge.takeIf { cutoutMode.attachesToEdge }
-    val teardrop = cutoutMode == IslandCutoutMode.TEARDROP
+    val notchUpperCornerRadius by OverlayPreferences.notchUpperCornerRadiusFlow.collectAsState()
+    val notchLowerCornerRadius by OverlayPreferences.notchLowerCornerRadiusFlow.collectAsState()
     val morphProgress = remember { Animatable(0f) }
     val contentProgress = remember { Animatable(0f) }
     val minimizeStretch = remember { Animatable(0f) }
@@ -302,7 +303,7 @@ internal fun IslandSurfaceOverlay(
     ).dp
     val cutoutCenterYDp = with(density) { cutoutInfo.centerY.toDp() }
     val flushSide = cutoutInfo.boundingRect?.takeIf { attachedEdge != null }?.let {
-        expandedCutoutFlushSide(drawWindowWidthPx, it.left, it.right)
+        expandedCutoutFlushSide(drawWindowWidthPx, it.left, it.right, with(density) { cutoutInfo.manualOffsetX.dp.toPx() })
     }
     fun compactAttachment(frame: CompactIslandFrame): Float =
         if (frame.isSecondary && frame.attachedBounds == null) 0f else 1f
@@ -315,10 +316,10 @@ internal fun IslandSurfaceOverlay(
         ?.coerceAtLeast(cutoutDiameterDp) ?: cutoutDiameterDp
     val expandedCutoutSpan = notchBounds?.let { with(density) { it.width().toDp() } }
         ?.coerceAtLeast(cutoutDiameterDp) ?: cutoutDiameterDp
-    // Only the physical cutout needs clearance when the shell starts at the top edge.
+    val portraitPanelTop = expandedTopEdgePanelTop(attachedEdge, cutoutInfo.manualOffsetY).dp
+    // Measure the clearance from the same top edge used to place the expanded panel.
     val expandedCutoutClearanceDp = if (isLandscape || attachedEdge == CutoutEdge.BOTTOM) 0.dp else {
-        val top = if (attachedEdge == CutoutEdge.TOP) 0.dp else 14.dp
-        (cutoutCenterYDp + cutoutDepth / 2f - top).coerceAtLeast(0.dp)
+        (cutoutCenterYDp + cutoutDepth / 2f - portraitPanelTop).coerceAtLeast(0.dp)
     }
 
     val musicLeftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
@@ -340,7 +341,7 @@ internal fun IslandSurfaceOverlay(
     val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
     val timestampPlacement by OverlayPreferences.progressTimestampPlacementFlow.collectAsState()
 
-    val topMarginDp = (cutoutCenterYDp - compactPillThickness / 2f).coerceAtLeast(0.dp)
+    val topMarginDp = (cutoutCenterYDp - cutoutInfo.manualOffsetY.dp - compactPillThickness / 2f).coerceAtLeast(0.dp)
     val drawWindowWidthDp = with(density) { drawWindowWidthPx.toDp() }
     val cutoutCenterXDp = with(density) { cutoutInfo.centerX.toDp() }
     val horizontalMarginDp = when {
@@ -439,10 +440,13 @@ internal fun IslandSurfaceOverlay(
         IslandType.MEDIA -> mainMediaCardWidth
     }
     var measuredMediaHeight by remember { mutableStateOf<Dp?>(null) }
-    val maxMediaHeight = expandedMediaCardMaxHeight(screenHeightDp, isLandscape)
+    val additionalTopSpace = if (isLandscape || attachedEdge == CutoutEdge.BOTTOM) 0.dp else {
+        (portraitPanelTop - 14.dp).coerceAtLeast(0.dp)
+    }
+    val maxMediaHeight = expandedMediaCardMaxHeight(screenHeightDp - additionalTopSpace, isLandscape)
     var measuredCustomHeight by remember(customIsland?.id) { mutableStateOf<Dp?>(null) }
     val maxCustomHeight = (minOf(screenHeightDp, with(density) { drawView.height.toDp() }
-        .takeIf { it > 0.dp } ?: 460.dp) - 28.dp).coerceAtLeast(1.dp)
+        .takeIf { it > 0.dp } ?: 460.dp) - 28.dp - additionalTopSpace).coerceAtLeast(1.dp)
     val cardHeight = when (expandedType) {
         IslandType.CUSTOM -> measuredCustomHeight ?: with(density) { sourceFrame.bounds.height.toDp() }
         IslandType.FLASHLIGHT -> if (horizontalFlashlight) {
@@ -515,14 +519,19 @@ internal fun IslandSurfaceOverlay(
     val panelPlacement = islandPanelPlacement(
         drawWindowWidthDp.value, placementHeight.value, cutoutCenterXDp.value,
         cutoutCenterYDp.value, placementRadius.value, placementClusterWidth.value, expandedHeight.value, isLandscape, attachedEdge, flushSide,
+        manualOffsetY = cutoutInfo.manualOffsetY,
     )
     val verticalAttachment = attachedEdge == CutoutEdge.LEFT || attachedEdge == CutoutEdge.RIGHT
     val expandedSpan = if (verticalAttachment) expandedHeight else expandedWidth
     val expandedDepth = if (verticalAttachment) expandedWidth else expandedHeight
-    val expandedCornerRadiusDp = expandedIslandCornerRadius(
-        preferredRadius = cornerRadius,
-        displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
-    ).coerceAtMost(islandBodyCornerLimit(expandedSpan.value, expandedDepth.value, teardrop)).dp
+    val expandedRadius = if (attachedEdge != null) notchLowerCornerRadius else {
+        expandedIslandCornerRadius(
+            preferredRadius = cornerRadius,
+            displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
+        )
+    }
+    val expandedCornerRadiusDp =
+        expandedRadius.coerceAtMost(islandBodyCornerLimit(expandedSpan.value, expandedDepth.value, attachedEdge != null)).dp
     val expandedOffsetX = panelPlacement.offsetX.dp + animatedMediaCenterShift - animatedActionSlot / 2
     val expandedOffsetY = panelPlacement.top.dp
     val elementPath = with(density) {
@@ -551,7 +560,6 @@ internal fun IslandSurfaceOverlay(
     val blurRadius by OverlayPreferences.backdropBlurRadius.collectAsState()
     val blurReveal = motionFraction(expansion, 0.12f, 0.88f)
     val useBackdropBlur = blurEnabled && blurReveal > 0f
-    val compactRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
     val edgeGap = when (attachedEdge) {
         CutoutEdge.TOP -> currentOffsetY
         CutoutEdge.BOTTOM -> placementHeight - currentOffsetY - currentHeight
@@ -560,25 +568,20 @@ internal fun IslandSurfaceOverlay(
         null -> 0.dp
     }.coerceAtLeast(0.dp)
     val containerShape = if (surfaceEdge != null) {
-        val compactDepth = if (verticalAttachment) startWidth else startHeight
-        val capDepth = androidx.compose.ui.unit.lerp(compactDepth, cutoutDepth, expansion)
-        val capRadius = androidx.compose.ui.unit.lerp(startCorner, compactRadius.dp, expansion)
+        val upperRadius = lerp(compactFrame.upperCornerRadiusDp ?: 0f, notchUpperCornerRadius, expansion).dp
         val outerSpan = if (verticalAttachment) placementHeight else drawWindowWidthDp
         val bodyStart = if (verticalAttachment) currentOffsetY else currentLeft
         val bodySpan = if (verticalAttachment) currentHeight else currentWidth
         val compactShoulders = compactFrame.attachedShoulderWidths(surfaceEdge)
         with(density) {
             // Return to the exact shoulder widths of the compact shell, including space reserved for bubbles.
-            val shoulderCap = maxOf(compactDepth, cutoutDepth).toPx()
-            val availableStart = (bodyStart - 2.dp).toPx().coerceIn(0f, shoulderCap)
-            val availableEnd = (outerSpan - bodyStart - bodySpan - 2.dp).toPx().coerceIn(0f, shoulderCap)
+            val availableStart = (bodyStart - 2.dp).toPx().coerceAtLeast(0f)
+            val availableEnd = (outerSpan - bodyStart - bodySpan - 2.dp).toPx().coerceAtLeast(0f)
             attachedIslandShape(
                 edge = surfaceEdge,
                 extensionPx = edgeGap.toPx(),
-                radiusPx = currentCornerRadius.toPx(),
-                teardrop = teardrop,
-                compactDepthPx = capDepth.toPx(),
-                compactRadiusPx = capRadius.toPx(),
+                lowerRadiusPx = currentCornerRadius.toPx(),
+                upperRadiusPx = upperRadius.toPx(),
                 shoulderLimitPx = lerp(compactShoulders?.first ?: availableStart, availableStart, expansion),
                 endShoulderLimitPx = lerp(compactShoulders?.second ?: availableEnd, availableEnd, expansion),
                 attachment = attachment,
@@ -617,10 +620,12 @@ internal fun IslandSurfaceOverlay(
     val targetExpandedBounds = remember(
         drawWindowWidthPx, placementHeight, cutoutCenterXDp, cutoutCenterYDp,
         placementRadius, targetBoundsWidth, cardHeight, targetBoundsHeight, isLandscape, density, attachedEdge, flushSide,
+        cutoutInfo.manualOffsetY,
     ) {
         val placement = islandPanelPlacement(
             drawWindowWidthDp.value, placementHeight.value, cutoutCenterXDp.value,
             cutoutCenterYDp.value, placementRadius.value, targetBoundsWidth.value, cardHeight.value, isLandscape, attachedEdge, flushSide,
+            manualOffsetY = cutoutInfo.manualOffsetY,
         )
         with(density) {
             val wPx = targetBoundsWidth.toPx()
@@ -749,7 +754,7 @@ internal fun IslandSurfaceOverlay(
                 packageName = packageName,
                 fromExpanded = true,
                 attachedEdge = attachedEdge,
-                teardrop = cutoutMode == IslandCutoutMode.TEARDROP,
+                startUpperCornerRadiusPx = with(density) { notchUpperCornerRadius.dp.toPx() },
             ),
         )
     }
@@ -1260,6 +1265,7 @@ internal fun IslandSurfaceOverlay(
                                     rightWingAnchor = expandedRightAnchor,
                                     leftWingWidth = customWidths?.leftWing ?: Dp.Unspecified,
                                     rightWingWidth = customWidths?.rightWing ?: Dp.Unspecified,
+                                    contentBelowWings = customWidths?.contentBelowWings == true,
                                     backgroundShape = expandedBackgroundShape,
                                 )
                             }

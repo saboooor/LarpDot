@@ -297,11 +297,6 @@ internal fun PlaybackIcon(
         )
         return
     }
-    val rotation by animateFloatAsState(
-        targetValue = if (playing) 0f else -12f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-        label = "play_pause_tilt",
-    )
     AnimatedContent(
         targetState = playing,
         transitionSpec = {
@@ -323,7 +318,6 @@ internal fun PlaybackIcon(
             tint = tint,
             modifier = Modifier
                 .size(size)
-                .graphicsLayer { rotationZ = rotation }
                 .musicGradientMask(gradient),
         )
     }

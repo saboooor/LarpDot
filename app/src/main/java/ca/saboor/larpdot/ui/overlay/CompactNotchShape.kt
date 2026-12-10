@@ -25,10 +25,8 @@ internal fun islandCutoutMode(cutoutInfo: CutoutInfo): IslandCutoutMode {
 internal fun attachedIslandShape(
     edge: CutoutEdge,
     extensionPx: Float,
-    radiusPx: Float,
-    teardrop: Boolean,
-    compactDepthPx: Float? = null,
-    compactRadiusPx: Float = radiusPx,
+    lowerRadiusPx: Float,
+    upperRadiusPx: Float,
     shoulderLimitPx: Float = Float.POSITIVE_INFINITY,
     attachment: Float = 1f,
     endShoulderLimitPx: Float = shoulderLimitPx,
@@ -39,18 +37,14 @@ internal fun attachedIslandShape(
         val bodyDepth = if (horizontal) size.height else size.width
         val extension = extensionPx * attachment
         val depth = bodyDepth + extension
-        val radiusLimit = islandBodyCornerLimit(span, bodyDepth, teardrop = false)
-        val attachedRadiusLimit = islandBodyCornerLimit(span, bodyDepth, teardrop)
-        val radius = radiusPx.coerceIn(0f, lerp(radiusLimit, attachedRadiusLimit, attachment))
-        val capDepth = minOf(bodyDepth, compactDepthPx ?: bodyDepth)
-        val capRadius = compactRadiusPx.coerceIn(0f, islandBodyCornerLimit(span, capDepth, teardrop))
-        val shoulder = if (teardrop) maxOf(capRadius, capDepth * 0.55f) else capRadius * 0.65f
+        val radiusLimit = islandBodyCornerLimit(span, bodyDepth, attached = false)
+        val attachedRadiusLimit = islandBodyCornerLimit(span, bodyDepth, attached = true)
+        val radius = lowerRadiusPx.coerceIn(0f, lerp(radiusLimit, attachedRadiusLimit, attachment))
+        val shoulder = upperRadiusPx.coerceIn(0f, attachedRadiusLimit)
         val startShoulder = minOf(shoulder, shoulderLimitPx)
         val endShoulder = minOf(shoulder, endShoulderLimitPx)
-        fun edgeDepth(shoulderWidth: Float): Float {
-            val shoulderDepth = if (teardrop) extension + capDepth * 0.32f else shoulderWidth
-            return lerp(radius, minOf(shoulderDepth, depth - radius), attachment)
-        }
+        fun edgeDepth(shoulderWidth: Float): Float =
+            lerp(radius, minOf(shoulderWidth, depth - radius), attachment)
         val startInset = lerp(radius, -startShoulder, attachment)
         val endInset = lerp(radius, -endShoulder, attachment)
         val startDepth = edgeDepth(startShoulder)
