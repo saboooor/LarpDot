@@ -22,7 +22,6 @@ import {
   formatComponentKindLabel,
   formatIconLabel,
   formatImageLabel,
-  formatShareJson,
   formatTapActionLabel,
   notificationRulePackages,
   formatVisibilityLabel,

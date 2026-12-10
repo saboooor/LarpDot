@@ -23,9 +23,9 @@ export const Footer = component$(() => {
         </div>
 
         <div class="text-lum-text-secondary flex flex-wrap items-center gap-4 text-sm">
-          <a href="/privacy.html" class="transition-colors hover:text-lum-text">
+          <Link href="/privacy/" class="hover:text-lum-text transition-colors">
             Privacy Policy
-          </a>
+          </Link>
           <Link href="/presets" class="transition-colors hover:text-lum-text">
             Preset Catalog
           </Link>
