@@ -17,8 +17,8 @@ import ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity
 import ca.saboor.larpdot.ui.overlay.normalizeIslandPriorityOrder
 
 data class IslandBackupConfig(
-    val islandOutlineMode: OverlayPreferences.IslandOutlineMode = OverlayPreferences.IslandOutlineMode.ON,
-    val tintIslandOutline: Boolean = false,
+    val islandOutlineMode: OverlayPreferences.IslandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,
+    val tintIslandOutline: Boolean = true,
     val smallerBubblesMode: OverlayPreferences.SmallerBubblesMode = OverlayPreferences.SmallerBubblesMode.OFF,
     val islandSpacingDp: Float = OverlayPreferences.DEFAULT_ISLAND_SPACING_DP,
     val minimizedMaxWidthPercent: Float = 72f,
@@ -39,7 +39,7 @@ data class IslandBackupConfig(
     val flashlightExpandedBackgroundColor: OverlayPreferences.IslandBackgroundColorSetting =
         OverlayPreferences.IslandBackgroundColorSetting(),
     val expandedBackgroundOpacity: Float = 1f,
-    val backdropBlurEnabled: Boolean = false,
+    val backdropBlurMode: OverlayPreferences.BackdropBlurMode = OverlayPreferences.BackdropBlurMode.OFF,
     val backdropBlurRadius: Float = 28f,
     val cameraCoverStyle: OverlayPreferences.CameraCoverStyle = OverlayPreferences.CameraCoverStyle.GRADIENT,
     val cameraCoverGradientEnd: Float = OverlayPreferences.DEFAULT_CAMERA_COVER_GRADIENT_END,
@@ -239,7 +239,7 @@ object IslandConfigurationBackup {
         OverlayPreferences.setActivityExpandedBackgroundColor(context, config.activityExpandedBackgroundColor)
         OverlayPreferences.setFlashlightExpandedBackgroundColor(context, config.flashlightExpandedBackgroundColor)
         OverlayPreferences.setExpandedBackgroundOpacity(context, config.expandedBackgroundOpacity)
-        OverlayPreferences.setBackdropBlurEnabled(context, config.backdropBlurEnabled)
+        OverlayPreferences.setBackdropBlurMode(context, config.backdropBlurMode)
         OverlayPreferences.setBackdropBlurRadius(context, config.backdropBlurRadius)
         OverlayPreferences.setCameraCoverStyle(context, config.cameraCoverStyle)
         OverlayPreferences.setCameraCoverGradientEnd(context, config.cameraCoverGradientEnd)
@@ -367,7 +367,8 @@ object IslandConfigurationBackup {
             add("activityExpandedBackgroundColor" to quote(config.activityExpandedBackgroundColor.serialize()))
             add("flashlightExpandedBackgroundColor" to quote(config.flashlightExpandedBackgroundColor.serialize()))
             add("expandedBackgroundOpacity" to config.expandedBackgroundOpacity.toString())
-            add("backdropBlurEnabled" to config.backdropBlurEnabled.toString())
+            add("backdropBlurMode" to quote(config.backdropBlurMode.name))
+            add("backdropBlurEnabled" to (config.backdropBlurMode != OverlayPreferences.BackdropBlurMode.OFF).toString())
             add("backdropBlurRadius" to config.backdropBlurRadius.toString())
             add("cameraCoverStyle" to quote(config.cameraCoverStyle.name))
             add("cameraCoverGradientEnd" to config.cameraCoverGradientEnd.toString())
@@ -612,7 +613,9 @@ object IslandConfigurationBackup {
             flashlightExpandedBackgroundColor = r["flashlightExpandedBackgroundColor"]?.let(OverlayPreferences.IslandBackgroundColorSetting::parse)
                 ?: defaults.flashlightExpandedBackgroundColor,
             expandedBackgroundOpacity = r.float("expandedBackgroundOpacity", defaults.expandedBackgroundOpacity, 0f, 1f),
-            backdropBlurEnabled = r.bool("backdropBlurEnabled", defaults.backdropBlurEnabled),
+            backdropBlurMode = OverlayPreferences.BackdropBlurMode.fromSavedValue(
+                r["backdropBlurMode"], r.bool("backdropBlurEnabled", false),
+            ),
             backdropBlurRadius = r.float("backdropBlurRadius", defaults.backdropBlurRadius, 5f, 120f),
             cameraCoverStyle = if (r["cameraCoverStyle"] == "CANOPY") {
                 OverlayPreferences.CameraCoverStyle.RADIAL
@@ -913,7 +916,7 @@ object IslandConfigurationBackup {
             activityExpandedBackgroundColor = OverlayPreferences.getActivityExpandedBackgroundColor(context),
             flashlightExpandedBackgroundColor = OverlayPreferences.getFlashlightExpandedBackgroundColor(context),
             expandedBackgroundOpacity = OverlayPreferences.expandedBackgroundOpacity.value,
-            backdropBlurEnabled = OverlayPreferences.backdropBlurEnabled.value,
+            backdropBlurMode = OverlayPreferences.backdropBlurMode.value,
             backdropBlurRadius = OverlayPreferences.backdropBlurRadius.value,
             cameraCoverStyle = OverlayPreferences.getCameraCoverStyle(context),
             cameraCoverGradientEnd = OverlayPreferences.getCameraCoverGradientEnd(context),

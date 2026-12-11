@@ -4,16 +4,11 @@ import android.app.AutomaticZenRule
 import android.app.Notification
 import android.content.Context
 import android.os.Build
-import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import android.service.notification.Condition
 import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.lsposed.hiddenapibypass.HiddenApiBypass
-import java.lang.reflect.Field
-import java.lang.reflect.Method
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,10 +34,8 @@ internal data class ActiveDndMode(
  * Gaming, or a custom mode) when Do Not Disturb is enabled.
  *
  * Resolution order:
- * 1. Direct `INotificationManager.getZenModeConfig()` via Shizuku (if permitted).
- * 2. `IBinder.dump("zen", "--noredact")` on the Notification service via Shizuku (works on
- *    standard ADB/wireless Shizuku as well as root).
- * 3. Ongoing system mode notifications visible to `NotificationAccessService` (works without Shizuku).
+ * 1. Notification service Zen dump through Shizuku.
+ * 2. Ongoing system mode notifications visible to [NotificationAccessService].
  */
 internal object DndModeResolver {
     private const val SHIZUKU_TIMEOUT_MS = 450L
@@ -57,29 +50,10 @@ internal object DndModeResolver {
         "com.android.systemui",
     )
 
-    private val notificationStubAsInterface: Method? by lazy {
-        runCatching {
-            HiddenApiBypass.getDeclaredMethod(
-                Class.forName("android.app.INotificationManager\$Stub"),
-                "asInterface",
-                IBinder::class.java,
-            ).apply { isAccessible = true }
-        }.getOrNull()
-    }
-
-    private val getZenModeConfigMethod: Method? by lazy {
-        runCatching {
-            HiddenApiBypass.getDeclaredMethod(
-                Class.forName("android.app.INotificationManager"),
-                "getZenModeConfig",
-            ).apply { isAccessible = true }
-        }.getOrNull()
-    }
-
     suspend fun resolveActiveMode(): ActiveDndMode? = withContext(Dispatchers.IO) {
         if (isShizukuReady()) {
             val fromShizuku = withTimeoutOrNull(SHIZUKU_TIMEOUT_MS) {
-                resolveViaZenModeConfigApi() ?: resolveViaZenDump()
+                resolveViaZenDump()
             }
             if (fromShizuku != null) return@withContext fromShizuku
         }
@@ -88,59 +62,6 @@ internal object DndModeResolver {
 
     private fun isShizukuReady(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ShizukuCompat.isBinderReadyAndPermitted()
-
-    private fun resolveViaZenModeConfigApi(): ActiveDndMode? {
-        val wrapped = ShizukuCompat.wrapSystemService(Context.NOTIFICATION_SERVICE) ?: return null
-        val service = runCatching {
-            notificationStubAsInterface?.invoke(null, wrapped)
-        }.getOrNull() ?: return null
-        val config = runCatching { getZenModeConfigMethod?.invoke(service) }.getOrNull() ?: return null
-        val rulesMap = readField(config, "automaticRules") as? Map<*, *> ?: return null
-        val activeRules = rulesMap.values.mapNotNull { ruleObj ->
-            if (ruleObj == null) return@mapNotNull null
-            val enabled = readField(ruleObj, "enabled") as? Boolean ?: false
-            val snoozing = readField(ruleObj, "snoozing") as? Boolean ?: false
-            if (!enabled || snoozing) return@mapNotNull null
-            val zenMode = readField(ruleObj, "zenMode") as? Int ?: 1
-            if (zenMode == 0) return@mapNotNull null
-            val condition = readField(ruleObj, "condition") as? Condition
-            val isActive = condition?.state == Condition.STATE_TRUE ||
-                runCatching {
-                    val m = ruleObj.javaClass.getMethod("isAutomaticActive")
-                    m.invoke(ruleObj) as? Boolean == true
-                }.getOrDefault(false)
-            if (!isActive) return@mapNotNull null
-
-            val rawName = readField(ruleObj, "name") as? String
-            val typeInt = readField(ruleObj, "type") as? Int
-            val cleanName = normalizeModeName(rawName) ?: defaultNameForRuleType(typeInt) ?: return@mapNotNull null
-            val conditionId = readField(ruleObj, "conditionId")?.toString()
-            val summary = extractZenEndTimeSummary(
-                conditionText = condition?.toString(),
-                conditionId = conditionId,
-                conditionSummary = condition?.summary,
-                conditionLine1 = condition?.line1,
-            )
-            ParsedZenRule(
-                id = readField(ruleObj, "id") as? String ?: cleanName,
-                name = cleanName,
-                category = categorizeZenRule(cleanName, typeInt),
-                triggerSummary = summary,
-            )
-        }
-        selectPrimaryActiveMode(activeRules)?.let { return it }
-        // Even for plain manual DND, surface a countdown end time (e.g. "Until 3:30 PM") if set.
-        val manualRule = readField(config, "manualRule") ?: return null
-        val manualCond = readField(manualRule, "condition") as? Condition
-        val manualCondId = readField(manualRule, "conditionId")?.toString()
-        val manualSummary = extractZenEndTimeSummary(
-            conditionText = manualCond?.toString(),
-            conditionId = manualCondId,
-            conditionSummary = manualCond?.summary,
-            conditionLine1 = manualCond?.line1,
-        ) ?: return null
-        return ActiveDndMode(name = "", category = DndModeCategory.GENERIC, triggerSummary = manualSummary)
-    }
 
     private fun resolveViaZenDump(): ActiveDndMode? {
         val wrapped = ShizukuCompat.wrapSystemService(Context.NOTIFICATION_SERVICE) ?: return null
@@ -188,30 +109,6 @@ internal object DndModeResolver {
             extractActiveModeFromNotification(sbn.packageName, title, text)
         }
         return selectPrimaryActiveMode(candidates)
-    }
-
-    private val instanceFieldCache = java.util.concurrent.ConcurrentHashMap<Class<*>, Map<String, Field>>()
-
-    private fun readField(target: Any, fieldName: String): Any? {
-        var clazz: Class<*>? = target.javaClass
-        while (clazz != null && clazz != Any::class.java) {
-            val fieldsByName = instanceFieldCache.getOrPut(clazz) {
-                runCatching {
-                    HiddenApiBypass.getInstanceFields(clazz)
-                        .filterIsInstance<Field>()
-                        .associateBy { it.name }
-                }.getOrDefault(emptyMap())
-            }
-            val field: Field? = fieldsByName[fieldName] ?: runCatching { clazz.getDeclaredField(fieldName) }.getOrNull()
-            if (field != null) {
-                return runCatching {
-                    field.isAccessible = true
-                    field.get(target)
-                }.getOrNull()
-            }
-            clazz = clazz.superclass
-        }
-        return null
     }
 }
 

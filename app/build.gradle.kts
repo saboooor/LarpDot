@@ -13,10 +13,20 @@ android {
         applicationId = "ca.saboor.larpdot"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
+        versionCode = 3
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("play") { dimension = "distribution" }
+        create("github") {
+            dimension = "distribution"
+            versionCode = providers.gradleProperty("githubReleaseVersionCode").orNull?.toInt()
+            proguardFile("src/github/proguard-rules.pro")
+        }
     }
 
     compileOptions {
@@ -59,8 +69,14 @@ android {
     }
 }
 
+tasks.register("installDebug") {
+    group = "install"
+    description = "Installs the GitHub debug build."
+    dependsOn("installGithubDebug")
+}
+
 dependencies {
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+    "githubImplementation"("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")

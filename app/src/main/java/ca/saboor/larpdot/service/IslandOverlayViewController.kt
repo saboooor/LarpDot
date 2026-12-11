@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -52,10 +53,12 @@ import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.ui.overlay.CompactIslandFrame
 import ca.saboor.larpdot.ui.overlay.CompactIslandOverlay
+import ca.saboor.larpdot.ui.overlay.ISLAND_TOUCH_PADDING_DP
 import ca.saboor.larpdot.ui.overlay.IslandDismissalTracker
 import ca.saboor.larpdot.ui.overlay.IslandLifecycle
 import ca.saboor.larpdot.ui.overlay.activeIslandTouchBounds
 import ca.saboor.larpdot.ui.overlay.cameraDotSwipeBounds
+import ca.saboor.larpdot.ui.overlay.compactIslandPressOffset
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.interactivePullProgress
@@ -66,7 +69,9 @@ import ca.saboor.larpdot.ui.overlay.shouldCommitSwipeDownPull
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.IslandSurfaceOverlay
 import ca.saboor.larpdot.ui.overlay.IslandAccessibility
+import ca.saboor.larpdot.ui.overlay.IslandBackdropBlurHost
 import ca.saboor.larpdot.ui.overlay.LocalIslandAccessibility
+import ca.saboor.larpdot.ui.overlay.LocalIslandBackdropBlurHost
 import ca.saboor.larpdot.ui.overlay.IslandControlActions
 import ca.saboor.larpdot.ui.overlay.IslandControlFeedbackChip
 import ca.saboor.larpdot.ui.overlay.LocalIslandControlFeedback
@@ -150,6 +155,7 @@ class IslandOverlayViewController(
     private var compactView: ComposeView? = null
     private var compactLifecycleOwner: OverlayLifecycleOwner? = null
     private var compactWindowParams: WindowManager.LayoutParams? = null
+    private var backdropBlurHost: IslandBackdropBlurHost? = null
 
     // Compact Island Touch Interception Window
     private var islandAccessibility: IslandAccessibility? = null
@@ -215,8 +221,20 @@ class IslandOverlayViewController(
         when (type) {
             IslandType.CUSTOM -> {
                 val targetId = slot?.customIslandId ?: currentStack().primary?.content?.customIslandId
-                if (targetId != null) CustomIslandStore.setIslandActive(targetId, false)
-                else CustomIslandStore.setActive(null)
+                val island = CustomIslandStore.settings.value.activeIslands.firstOrNull { it.id == targetId }
+                    ?: return
+                if (island.visibility == CustomIslandVisibility.CONDITIONAL &&
+                    island.condition == CustomIslandCondition.NOTIFICATION
+                ) {
+                    val notifications = CustomIslandNotifications.active.value.values.visibleForLockState(
+                        ScreenStateTracker.isDeviceLocked.value,
+                        ScreenStateTracker.lockScreenNotificationPolicy.value,
+                    )
+                    val matched = island.matchingNotification(notifications) ?: return
+                    dismissalTracker.dismissCustomNotification(island.id, matched.key)
+                } else {
+                    CustomIslandStore.setIslandActive(island.id, false)
+                }
             }
             IslandType.MEDIA -> mediaDismissToken(MediaPlaybackState.currentTrack.value)?.let(dismissalTracker::dismissMedia)
             IslandType.FLASHLIGHT -> dismissalTracker.dismissFlashlight(FlashlightController.lastFlashlightOnTime)
@@ -301,6 +319,7 @@ class IslandOverlayViewController(
             notifications = customNotifications,
             deviceLocked = deviceLocked,
             lockScreenPolicy = lockScreenPolicy,
+            isDismissed = dismissalTracker::isCustomNotificationDismissed,
         )
         val stack = builtInIslandSlots(
             music = musicEnabled && showMusic && track.hasMedia && !hideMedia && isMusicAllowed,
@@ -443,6 +462,7 @@ class IslandOverlayViewController(
         var trackingRightShadeSwipe = false
         var rightShadeTriggered = false
         var forwardedDownToCompact = false
+        var compactPressOffset = Offset.Zero
         var downRawX = 0f
         var downRawY = 0f
         var lastRawX = 0f
@@ -466,7 +486,10 @@ class IslandOverlayViewController(
             val cParams = compactWindowParams ?: return false
             val tParams = touchWindowParams ?: return false
             val copy = MotionEvent.obtain(event)
-            copy.offsetLocation((tParams.x - cParams.x).toFloat(), (tParams.y - cParams.y).toFloat())
+            copy.offsetLocation(
+                tParams.x - cParams.x + compactPressOffset.x,
+                tParams.y - cParams.y + compactPressOffset.y,
+            )
             val handled = comp.dispatchTouchEvent(copy)
             copy.recycle()
             return handled
@@ -494,21 +517,35 @@ class IslandOverlayViewController(
                     MotionEvent.ACTION_DOWN -> {
                         interactivePullActive = false
                         forwardedDownToCompact = false
+                        compactPressOffset = Offset.Zero
                         resetVelocityTracker()
                         val canSwipeDown = !isIslandExpanded &&
                             swipeDownPullProgress == null &&
                             (!isOverlayMorphing || isSwipeDownCustomExpanded)
-                        val isIdle = currentStack().ordered.isEmpty() && canSwipeDown
+                        val stack = currentStack()
+                        val isIdle = stack.ordered.isEmpty() && canSwipeDown
                         val swipeZone = if (canSwipeDown) {
                             currentSwipeDownZone(padded = true)
                         } else null
                         val screenX = event.rawX - (compactWindowParams?.x ?: 0)
                         val screenY = event.rawY - (compactWindowParams?.y ?: 0)
-                        val secondaryPadPx = 6f * density
+                        val touchPaddingPx = ISLAND_TOUCH_PADDING_DP * density
+                        if (!isIslandExpanded && !isOverlayMorphing) {
+                            val bounds = buildList {
+                                if (stack.primary != null) compactSurfaceFrame?.bounds?.let(::add)
+                                for (slot in stack.secondary) {
+                                    secondarySurfaceFrames[slot.content]?.bounds?.let(::add)
+                                }
+                            }
+                            // Use one translation for the entire gesture so pointer movement stays intact.
+                            compactPressOffset = compactIslandPressOffset(
+                                Offset(screenX, screenY), bounds, touchPaddingPx,
+                            )
+                        }
                         val touchedSecondary = secondarySurfaceFrames.values.any { frame ->
                             val b = frame.bounds
-                            screenX >= b.left - secondaryPadPx && screenX <= b.right + secondaryPadPx &&
-                                screenY >= b.top - secondaryPadPx && screenY <= b.bottom + secondaryPadPx
+                            screenX >= b.left - touchPaddingPx && screenX <= b.right + touchPaddingPx &&
+                                screenY >= b.top - touchPaddingPx && screenY <= b.bottom + touchPaddingPx
                         }
                         trackingSwipeDown = swipeZone != null && !touchedSecondary && (
                             isIdle || (
@@ -707,6 +744,9 @@ class IslandOverlayViewController(
         compactWindowParams = compParams
 
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                backdropBlurHost = IslandBackdropBlurHost.attach(context, windowType, compView)
+            }
             wm.addView(compView, compParams)
             isOverlayAdded = true
             launchOverlayController.attach()
@@ -761,6 +801,8 @@ class IslandOverlayViewController(
             }
             updateOverlayLayout()
         } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) backdropBlurHost?.close()
+            backdropBlurHost = null
             e.printStackTrace()
         }
 
@@ -879,6 +921,7 @@ class IslandOverlayViewController(
                 CompositionLocalProvider(
                     LocalIslandControlFeedback provides controlActions,
                     LocalIslandAccessibility provides islandAccessibility,
+                    LocalIslandBackdropBlurHost provides backdropBlurHost,
                 ) {
                     CompactIslandOverlay(
                         cutoutInfo = activeCutout,
@@ -1551,7 +1594,7 @@ class IslandOverlayViewController(
         }
         IslandBackdropLuminanceTracker.updateIslandRegion(samplePrimary, sampleExcluded)
         val region = islandTouchRegion(
-            bounds, 6f * context.resources.displayMetrics.density,
+            bounds, ISLAND_TOUCH_PADDING_DP * context.resources.displayMetrics.density,
         )
         if (region == null) {
             removeTouchWindow()
@@ -1879,6 +1922,7 @@ class IslandOverlayViewController(
                 settings to Triple(visibleCustomIslands, notifications, filteredEligible)
             }.collectLatest { (settings, payload) ->
                 val (visibleCustomIslands, notifications, _) = payload
+                dismissalTracker.pruneCustomNotifications(notifications.keys)
                 if (_expandedType.value == IslandType.CUSTOM) {
                     val expected = if (isSwipeDownCustomExpanded) {
                         settings.swipeDownIsland
@@ -1909,6 +1953,7 @@ class IslandOverlayViewController(
                     val mode = island.effectiveAlertMode
                     if (mode == AutoAlertMode.OFF) continue
                     val matched = island.matchingNotification(visibleNotifications) ?: continue
+                    if (dismissalTracker.isCustomNotificationDismissed(island.id, matched.key)) continue
                     val signature = customNotificationAnnouncementSignature(matched)
                     val previous = seenCustomNotifSignatures[matched.key]
                     if (previous != signature) {
@@ -2048,6 +2093,8 @@ class IslandOverlayViewController(
         isIslandExpanded = false
         isOverlayMorphing = false
         launchOverlayController.destroy()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) backdropBlurHost?.close()
+        backdropBlurHost = null
         _isExpandedOrMorphing.value = false
         _compactIslandRightEdgePx.value = 0f
         _compactIslandBoundsPx.value = emptyList()

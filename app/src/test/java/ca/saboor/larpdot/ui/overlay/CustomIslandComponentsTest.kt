@@ -38,6 +38,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CustomIslandComponentsTest {
+    @Test fun dismissingNotificationCustomIslandOnlyHidesItsCurrentNotification() {
+        val island = CustomIsland(
+            "first",
+            visibility = CustomIslandVisibility.CONDITIONAL,
+            condition = CustomIslandCondition.NOTIFICATION,
+            notificationRule = CustomNotificationRule(packageName = "source"),
+        )
+        val islands = listOf(island, island.copy(id = "second"))
+        val notification = CustomNotification("current", "source", "status", "Download", "Ready", 2, emptyList())
+        val older = notification.copy(key = "older", postedAt = 1)
+        val newer = notification.copy(key = "newer", postedAt = 3)
+        val tracker = IslandDismissalTracker()
+        fun visibleIds(vararg notifications: CustomNotification) = matchingCustomNotificationIds(
+            islands,
+            notifications.toList(),
+            deviceLocked = false,
+            isDismissed = tracker::isCustomNotificationDismissed,
+        )
+
+        tracker.dismissCustomNotification(island.id, notification.key)
+        assertEquals(setOf("second"), visibleIds(older, notification.copy(text = "Updated")))
+        assertEquals(setOf("first", "second"), visibleIds(notification, newer))
+        assertEquals(setOf("second"), visibleIds(notification))
+        tracker.pruneCustomNotifications(setOf(older.key))
+        assertEquals(setOf("first", "second"), visibleIds(notification))
+    }
+
     @Test fun notificationImagesUseTheMatchedSourceAndAreHiddenWhileLocked() {
         val artwork = CustomNotificationArtwork(null, null, null)
         val matching = CustomNotification("1", "source", "status", "Download", "Ready", 1, emptyList(), artwork = artwork)

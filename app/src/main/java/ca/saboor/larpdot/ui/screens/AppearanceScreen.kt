@@ -55,17 +55,20 @@ import ca.saboor.larpdot.service.IslandBackdropLuminanceTracker
 import ca.saboor.larpdot.service.IslandBackupConfig
 import ca.saboor.larpdot.service.IslandConfigurationBackup
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
+import ca.saboor.larpdot.ui.components.LarpOptionGroupRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.PreviewCameraCutout
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.components.rememberIslandPreviewChromeState
 import ca.saboor.larpdot.ui.overlay.CameraCover
 import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
+import ca.saboor.larpdot.ui.overlay.hasFullBackdropBlur
 import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurAvailable
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -128,10 +131,10 @@ private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
     val backgroundColorRgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
     val backgroundColorMaterialYou by OverlayPreferences.islandBackgroundColorMaterialYou.collectAsState()
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
-    val savedBlurSetting by OverlayPreferences.backdropBlurEnabled.collectAsState()
-    val blurRadius by OverlayPreferences.backdropBlurRadius.collectAsState()
+    val requestedBlur by OverlayPreferences.backdropBlurMode.collectAsState()
+    val blurMode = if (requestedBlur == BackdropBlurMode.FULL && !hasFullBackdropBlur) BackdropBlurMode.LITE else requestedBlur
     val blurAvailable = rememberBackdropBlurAvailable()
-    val blurEnabled = blurAvailable && savedBlurSetting
+    val blurEnabled = blurAvailable && blurMode != BackdropBlurMode.OFF
 
     LarpCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -256,36 +259,54 @@ private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
                 onValueChange = { OverlayPreferences.setExpandedBackgroundOpacity(context, it / 100f) },
                 onNudge = { OverlayPreferences.setExpandedBackgroundOpacity(context, backgroundOpacity + it / 100f) },
             )
-            if (blurAvailable) {
-                LarpSwitchRow(
-                    title = "Backdrop blur",
-                    checked = blurEnabled,
-                    onCheckedChange = { OverlayPreferences.setBackdropBlurEnabled(context, it) },
-                )
-                AnimatedVisibility(
-                    visible = blurEnabled,
-                    enter = LarpMotion.reveal,
-                    exit = LarpMotion.conceal,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CutoutSliderRow(
-                            label = "Blur amount",
-                            value = blurRadius,
-                            valueRange = 5f..120f,
-                            unit = "dp",
-                            onValueChange = { OverlayPreferences.setBackdropBlurRadius(context, it) },
-                            onNudge = { OverlayPreferences.setBackdropBlurRadius(context, blurRadius + it * 5f) },
-                        )
-                        if (backgroundOpacity >= 0.99f) {
-                            Text(
-                                "Lower background opacity to see the blur.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+            BackdropBlurOptions(blurMode, blurAvailable, backgroundOpacity)
+        }
+    }
+}
+
+@Composable
+private fun BackdropBlurOptions(selected: BackdropBlurMode, available: Boolean, backgroundOpacity: Float) {
+    val context = LocalContext.current
+    val radius by OverlayPreferences.backdropBlurRadius.collectAsState()
+
+    if (hasFullBackdropBlur) {
+        LarpOptionGroupRow(
+            title = "Backdrop blur",
+            titleStyle = MaterialTheme.typography.titleSmall,
+            options = BackdropBlurMode.entries,
+            selected = selected,
+            label = { it.label },
+            onSelected = { OverlayPreferences.setBackdropBlurMode(context, it) },
+        )
+    } else {
+        LarpSwitchRow(
+            title = "Lite backdrop blur",
+            checked = selected == BackdropBlurMode.LITE,
+            onCheckedChange = { enabled ->
+                OverlayPreferences.setBackdropBlurMode(context, if (enabled) BackdropBlurMode.LITE else BackdropBlurMode.OFF)
+            },
+        )
+    }
+    AnimatedVisibility(
+        visible = selected != BackdropBlurMode.OFF,
+        enter = LarpMotion.reveal,
+        exit = LarpMotion.conceal,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CutoutSliderRow(
+                label = "Blur amount",
+                value = radius,
+                valueRange = 5f..120f,
+                unit = "dp",
+                onValueChange = { OverlayPreferences.setBackdropBlurRadius(context, it) },
+                onNudge = { OverlayPreferences.setBackdropBlurRadius(context, radius + it * 5f) },
+            )
+            val note = when {
+                !available -> "Android backdrop blur is currently unavailable."
+                backgroundOpacity >= 0.99f -> "Lower background opacity to see the blur."
+                else -> null
             }
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }

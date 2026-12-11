@@ -96,13 +96,14 @@ class FeatureServicesTest {
         )
     }
 
-    @Test fun automaticExpandedRadiusSurvivesBackupAndDefaults() {
+    @Test fun automaticExpandedRadiusAndDynamicOutlineSurviveBackupAndDefaults() {
         val defaults = IslandBackupConfig()
         assertEquals(OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS, defaults.islandCornerRadius, 0f)
         assertEquals(defaults, IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(defaults)))
         val withoutRadius = IslandConfigurationBackup.fromJson("""{"compactCornerRadius": 12}""")
         assertEquals(defaults.islandCornerRadius, requireNotNull(withoutRadius).islandCornerRadius, 0f)
-        assertFalse(withoutRadius.tintIslandOutline)
+        assertEquals(OverlayPreferences.IslandOutlineMode.DYNAMIC, withoutRadius.islandOutlineMode)
+        assertTrue(withoutRadius.tintIslandOutline)
     }
 
     @Test fun automaticPositionsUseThePlaybackRowOnNarrowScreens() {
@@ -201,6 +202,18 @@ class FeatureServicesTest {
         assertFalse(json.contains("flashlightBeamAccentColor"))
     }
 
+    @Test fun backdropBlurModeMigratesTheLegacyToggle() {
+        val legacyEnabled = requireNotNull(IslandConfigurationBackup.fromJson("""{"backdropBlurEnabled":true}"""))
+        val legacyDisabled = requireNotNull(IslandConfigurationBackup.fromJson("""{"backdropBlurEnabled":false}"""))
+        val full = requireNotNull(
+            IslandConfigurationBackup.fromJson("""{"backdropBlurMode":"FULL","backdropBlurEnabled":false}"""),
+        )
+
+        assertEquals(OverlayPreferences.BackdropBlurMode.LITE, legacyEnabled.backdropBlurMode)
+        assertEquals(OverlayPreferences.BackdropBlurMode.OFF, legacyDisabled.backdropBlurMode)
+        assertEquals(OverlayPreferences.BackdropBlurMode.FULL, full.backdropBlurMode)
+    }
+
     @Test fun themePresetsRoundTripThroughJson() {
         val original = IslandBackupConfig(
             islandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,
@@ -227,7 +240,7 @@ class FeatureServicesTest {
             islandBackgroundColorRgb = 0x1A2233,
             islandBackgroundColorMaterialYou = true,
             expandedBackgroundOpacity = 0.6f,
-            backdropBlurEnabled = true,
+            backdropBlurMode = OverlayPreferences.BackdropBlurMode.FULL,
             backdropBlurRadius = 36f,
             cameraCoverStyle = OverlayPreferences.CameraCoverStyle.ELLIPTICAL,
             cameraCoverGradientEnd = 0.45f,

@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
 
@@ -107,7 +106,7 @@ internal object ShizukuEarbudBattery {
 
     /**
      * Reads the active A2DP audio codec (e.g. LDAC, aptX HD, AAC, SBC, LC3) for a connected audio device.
-     * Uses `BluetoothA2dp.getCodecStatus` via HiddenApiBypass; fails silently when unsupported.
+     * Uses the Bluetooth stack only when Android exposes the codec query.
      */
     suspend fun readActiveAudioCodec(context: Context, device: BluetoothDevice): String? = withContext(Dispatchers.IO) {
         if (!SystemEventManager.hasBluetoothPermission(context)) return@withContext null
@@ -132,15 +131,14 @@ internal object ShizukuEarbudBattery {
         val a2dp = withTimeoutOrNull(800L) { deferred.await() } ?: return@withContext null
         try {
             val getCodecStatus = runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    BluetoothA2dp::class.java,
+                BluetoothA2dp::class.java.getDeclaredMethod(
                     "getCodecStatus",
                     BluetoothDevice::class.java,
                 ).apply { isAccessible = true }
             }.getOrNull() ?: return@withContext null
             val codecStatus = runCatching { getCodecStatus.invoke(a2dp, device) }.getOrNull() ?: return@withContext null
             val codecConfig = runCatching {
-                val m = HiddenApiBypass.getDeclaredMethod(codecStatus.javaClass, "getCodecConfig")
+                val m = codecStatus.javaClass.getDeclaredMethod("getCodecConfig")
                     .apply { isAccessible = true }
                 m.invoke(codecStatus) as? BluetoothCodecConfig
             }.getOrNull() ?: return@withContext null
@@ -153,7 +151,7 @@ internal object ShizukuEarbudBattery {
             val codecType = readLegacyCodecType(codecConfig)
             val codecName = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val m = HiddenApiBypass.getDeclaredMethod(BluetoothCodecConfig::class.java, "getCodecName")
+                    val m = BluetoothCodecConfig::class.java.getDeclaredMethod("getCodecName")
                         .apply { isAccessible = true }
                     m.invoke(codecConfig) as? String
                 } else null
@@ -225,7 +223,7 @@ internal object ShizukuEarbudBattery {
     @RequiresApi(Build.VERSION_CODES.S)
     private object ShizukuBluetoothApi {
         val serviceMethod: Method by lazy {
-            HiddenApiBypass.getDeclaredMethods(BluetoothAdapter::class.java).filterIsInstance<Method>()
+            BluetoothAdapter::class.java.declaredMethods
                 .filter { it.name == "getBluetoothService" && it.parameterCount <= 1 }
                 .minBy { it.parameterCount }
                 .apply { isAccessible = true }
@@ -234,14 +232,14 @@ internal object ShizukuEarbudBattery {
             hiddenMethod(Class.forName("android.bluetooth.IBluetooth\$Stub"), "asInterface", IBinder::class.java)
         }
         val metadataMethod: Method by lazy {
-            HiddenApiBypass.getDeclaredMethods(Class.forName("android.bluetooth.IBluetooth")).filterIsInstance<Method>()
+            Class.forName("android.bluetooth.IBluetooth").declaredMethods
                 .filter { it.name == "getMetadata" && it.parameterCount in 3..4 }
                 .minBy { it.parameterCount }
                 .apply { isAccessible = true }
         }
 
         fun hiddenMethod(owner: Class<*>, name: String, vararg parameters: Class<*>): Method =
-            HiddenApiBypass.getDeclaredMethod(owner, name, *parameters).apply { isAccessible = true }
+            owner.getDeclaredMethod(name, *parameters).apply { isAccessible = true }
     }
 }
 

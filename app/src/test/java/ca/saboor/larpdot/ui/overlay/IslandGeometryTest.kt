@@ -18,6 +18,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IslandGeometryTest {
+    @Test fun compactPressPaddingRoutesToTheClosestIslandBody() {
+        val primary = Rect(20f, 10f, 100f, 42f)
+        val secondary = Rect(110f, 14f, 134f, 38f)
+        val bounds = listOf(primary, secondary)
+
+        assertEquals(Offset(9f, 0f), compactIslandPressOffset(Offset(17f, 26f), bounds, 12f))
+        assertEquals(Offset(10f, 0f), compactIslandPressOffset(Offset(106f, 26f), bounds, 12f))
+        assertEquals(Offset(0f, -9f), compactIslandPressOffset(Offset(120f, 41f), bounds, 12f))
+    }
+
+    @Test fun compactPressPaddingPreservesTouchesInsideAndBeyondTheHitArea() {
+        val bounds = listOf(Rect(20f, 10f, 100f, 42f), Rect(140f, 14f, 164f, 38f))
+
+        assertEquals(Offset.Zero, compactIslandPressOffset(Offset(21f, 26f), bounds, 12f))
+        assertEquals(Offset.Zero, compactIslandPressOffset(Offset(120f, 26f), bounds, 12f))
+    }
+
     @Test fun compactFrameHandoffInterpolatesAttachedShouldersAndRadius() {
         val source = CompactIslandFrame(
             bounds = Rect(20f, 8f, 100f, 32f),
@@ -52,15 +69,6 @@ class IslandGeometryTest {
         assertEquals(ExpandedBackgroundStyle.BLENDED, supportedExpandedArtworkStyle(ExpandedBackgroundStyle.BLENDED, sdk = 33))
         assertEquals(ExpandedBackgroundStyle.FULL_BACKGROUND, supportedExpandedArtworkStyle(ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, sdk = 30))
         assertEquals(ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, supportedExpandedArtworkStyle(ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, sdk = 31))
-    }
-
-    @Test fun backdropBlurRoundsOnlyTheInwardCornersOfAnAttachedIsland() {
-        assertEquals(BackdropBlurCorners(0f, 0f, 20f, 20f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.TOP))
-        assertEquals(BackdropBlurCorners(10f, 10f, 20f, 20f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.TOP, 0.5f))
-        assertEquals(BackdropBlurCorners(20f, 20f, 0f, 0f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.BOTTOM))
-        assertEquals(BackdropBlurCorners(0f, 20f, 0f, 20f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.LEFT))
-        assertEquals(BackdropBlurCorners(20f, 0f, 20f, 0f), backdropBlurCorners(20f, ca.saboor.larpdot.cutout.CutoutEdge.RIGHT))
-        assertEquals(BackdropBlurCorners(20f, 20f, 20f, 20f), backdropBlurCorners(20f, null))
     }
 
     @Test fun automaticExpandedRadiusSubtractsTheFixedMinimumSidePadding() {

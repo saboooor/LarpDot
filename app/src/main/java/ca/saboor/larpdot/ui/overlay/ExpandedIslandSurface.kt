@@ -10,6 +10,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -83,6 +84,7 @@ import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandTapAction
 import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
 import ca.saboor.larpdot.service.ScreenStateTracker
 import ca.saboor.larpdot.service.runTapAction
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -95,6 +97,8 @@ import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import kotlinx.coroutines.launch
 
 private const val ISLAND_MORPH_DURATION_MS = 430
+private const val BACKGROUND_REVEAL_MS = 180
+private const val BACKGROUND_CONCEAL_MS = 90
 private val minimizeStretchEasing = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
 private fun islandMinimizeStretch(speedMultiplier: Float = 1f) = keyframes {
     val scale = speedMultiplier.coerceIn(0.5f, 2.0f)
@@ -173,12 +177,18 @@ internal fun IslandSurfaceOverlay(
     val reducedMotion = LocalIslandReducedMotion.current
     val verticalPull = rememberVerticalIslandPull(expandedType)
     val statusArrivalOffsetState = rememberStatusArrivalOffset(notificationActivity, !isExpanded && expandedType == IslandType.NOTIFICATION_ACTIVITY)
+    val blurMode = rememberActiveBackdropBlurMode()
+    val blurEnabled = blurMode != BackdropBlurMode.OFF
+    val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
+    val hasTranslucentBackground = backgroundOpacity < 1f
+    val useBackdropBlur = blurEnabled && hasTranslucentBackground
     val cutoutMode = islandCutoutMode(cutoutInfo)
     val attachedEdge = cutoutInfo.edge.takeIf { cutoutMode.attachesToEdge }
     val notchUpperCornerRadius by OverlayPreferences.notchUpperCornerRadiusFlow.collectAsState()
     val notchLowerCornerRadius by OverlayPreferences.notchLowerCornerRadiusFlow.collectAsState()
     val morphProgress = remember { Animatable(0f) }
     val contentProgress = remember { Animatable(0f) }
+    val transparency = remember { Animatable(0f) }
     val minimizeStretch = remember { Animatable(0f) }
     var collapseFrom by remember { mutableStateOf<Float?>(null) }
     val isInteractive = interactiveProgress != null
@@ -195,6 +205,21 @@ internal fun IslandSurfaceOverlay(
     }
     val contentExpansion by remember(reducedMotion) {
         derivedStateOf { (if (reducedMotion) contentProgress.value else currentInteractiveProgressState.value ?: contentProgress.value).coerceIn(0f, 1f) }
+    }
+    val stationary = verticalPull.pixels == 0f && statusArrivalOffsetState.value == 0f
+    val readyForTransparency = !isInteractive && !morphProgress.isRunning && !contentProgress.isRunning &&
+        expansion >= 0.999f && contentExpansion >= 0.999f && stationary
+    LaunchedEffect(isExpanded, readyForTransparency, hasTranslucentBackground, reducedMotion) {
+        if (!isExpanded) return@LaunchedEffect
+        if (!readyForTransparency || !hasTranslucentBackground) {
+            transparency.snapTo(0f)
+        } else if (reducedMotion) {
+            transparency.snapTo(1f)
+        } else {
+            // Give the settled backdrop bounds a frame to reach the window before revealing it.
+            withFrameNanos { }
+            transparency.animateTo(1f, LarpMotion.fade(BACKGROUND_REVEAL_MS))
+        }
     }
 
     LaunchedEffect(isInteractive, reducedMotion) {
@@ -217,6 +242,7 @@ internal fun IslandSurfaceOverlay(
         if (isInteractive) return@LaunchedEffect
         if (reducedMotion) {
             val target = if (isExpanded) 1f else 0f
+            if (!isExpanded) transparency.snapTo(0f)
             morphProgress.snapTo(target)
             contentProgress.snapTo(target)
             minimizeStretch.snapTo(0f)
@@ -242,6 +268,10 @@ internal fun IslandSurfaceOverlay(
                 targetValue = target,
                 animationSpec = LarpMotion.islandVisibility(durationMillis = contentDuration),
             )
+        }
+        if (!isExpanded && transparency.value > 0f) {
+            transparency.animateTo(0f, LarpMotion.fade(BACKGROUND_CONCEAL_MS))
+            withFrameNanos { }
         }
         val stretchAnimation = if (!isExpanded && attachedEdge == null && currentClamped > 0.6f) launch {
             minimizeStretch.animateTo(0f, animationSpec = islandMinimizeStretch(speedMultiplier))
@@ -555,11 +585,8 @@ internal fun IslandSurfaceOverlay(
     val cameraCoverInContent = expandedType == IslandType.MEDIA || expandedType == IslandType.CUSTOM
     val anchorExpandedContent = attachedEdge == CutoutEdge.TOP && cameraCoverInContent
     val currentCornerRadius = androidx.compose.ui.unit.lerp(startCorner, expandedCornerRadiusDp, expansion)
-    val blurEnabled = rememberActiveBackdropBlur()
     val useRoundedCorners = !squircleEnabled || blurEnabled
     val blurRadius by OverlayPreferences.backdropBlurRadius.collectAsState()
-    val blurReveal = motionFraction(expansion, 0.12f, 0.88f)
-    val useBackdropBlur = blurEnabled && blurReveal > 0f
     val edgeGap = when (attachedEdge) {
         CutoutEdge.TOP -> currentOffsetY
         CutoutEdge.BOTTOM -> placementHeight - currentOffsetY - currentHeight
@@ -609,8 +636,10 @@ internal fun IslandSurfaceOverlay(
     val expandedColor = rememberExpandedIslandColor(expandedType, mediaInfo, notificationActivity, customIsland)
     val backgroundReveal = motionFraction(expansion, 0.08f, 0.94f)
     val backgroundColor = lerp(CompactIslandBackgroundColor, expandedColor, backgroundReveal)
-    val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
-    val backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, backgroundReveal)
+    val glassReveal = if (!stationary || isInteractive || (isExpanded && !readyForTransparency)) 0f else transparency.value
+    val showBackdrop = useBackdropBlur && stationary && (glassReveal > 0f || (isExpanded && readyForTransparency))
+    val backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, glassReveal)
+    val backdropRadiusPx = with(density) { blurRadius.dp.toPx() }
 
     val currentElevation = androidx.compose.ui.unit.lerp(4.dp, 12.dp, expansion)
 
@@ -786,6 +815,12 @@ internal fun IslandSurfaceOverlay(
     val leftPeekAlpha = (leftPeekPresence * morphPeekReveal).coerceIn(0f, 1f)
     val rightPeekAlpha = (rightPeekPresence * morphPeekReveal).coerceIn(0f, 1f)
     val upNextAlpha = (upNextPresence * morphPeekReveal).coerceIn(0f, 1f)
+    val upNextReadyForTransparency = upNextAlpha >= 0.999f && (glassReveal > 0f || (isExpanded && readyForTransparency))
+    val upNextGlassReveal by animateFloatAsState(
+        targetValue = if (upNextReadyForTransparency) 1f else 0f,
+        animationSpec = if (reducedMotion || !upNextReadyForTransparency) snap() else LarpMotion.fade(BACKGROUND_REVEAL_MS),
+        label = "up_next_backdrop",
+    )
     val peekCornerRadius = minOf(currentCornerRadius, SESSION_PEEK_WIDTH_DP / 2f)
     val upNextCornerRadius = minOf(currentCornerRadius, 22.dp)
     val peekHeight = computeSessionPeekHeightDp(currentHeight.value, currentCornerRadius.value).dp
@@ -899,6 +934,7 @@ internal fun IslandSurfaceOverlay(
         }
         val renderedUpNext = detachedUpNext ?: cachedUpNext
         if (expandedType == IslandType.MEDIA && upNextAlpha > 0.01f && renderedUpNext != null) {
+            val detachedGlassReveal = minOf(glassReveal, upNextGlassReveal)
             val aboveCard = attachedEdge == CutoutEdge.BOTTOM
             val upNextWidth = computeUpNextWidthDp(currentWidth.value, currentCornerRadius.value).dp
             val upNextOffsetX = if (flushSide == null) {
@@ -916,18 +952,20 @@ internal fun IslandSurfaceOverlay(
                 upNext = renderedUpNext,
                 shape = upNextShape,
                 backgroundColor = backgroundColor,
-                backgroundAlpha = backgroundAlpha,
+                backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, detachedGlassReveal),
                 onClick = {
                     hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                     MediaPlaybackState.playUpNext()
                 },
-                backdropBlur = if (useBackdropBlur) {
+                backdropBlur = if (showBackdrop && upNextReadyForTransparency) {
                     {
                         val upNextBlurCornerRadius = upNextCornerRadius.coerceAtMost(minOf(upNextWidth, measuredUpNextHeight) / 2f)
                         IslandBackdropBlur(
-                            radiusPx = with(density) { blurRadius.dp.toPx() } * blurReveal * upNextAlpha,
-                            corners = backdropBlurCorners(with(density) { upNextBlurCornerRadius.toPx() }, null, 0f),
-                            modifier = Modifier.matchParentSize().clip(upNextShape),
+                            region = BackdropBlurRegion.UP_NEXT,
+                            mode = blurMode,
+                            radiusPx = backdropRadiusPx,
+                            corners = backdropBlurCorners(with(density) { upNextBlurCornerRadius.toPx() }, null),
+                            modifier = Modifier.matchParentSize(),
                         )
                     }
                 } else null,
@@ -954,7 +992,10 @@ internal fun IslandSurfaceOverlay(
                                     enabled = true,
                                     color = outlineColor,
                                 )
-                                .shadow(currentElevation * upNextAlpha, upNextShape, clip = false)
+                                .then(
+                                    if (useBackdropBlur) Modifier
+                                    else Modifier.shadow(currentElevation * upNextAlpha, upNextShape, clip = false),
+                                )
                         } else Modifier,
                     ),
             )
@@ -1034,16 +1075,21 @@ internal fun IslandSurfaceOverlay(
                                 enabled = true,
                                 color = outlineColor,
                             )
-                            .shadow(currentElevation, containerShape, clip = false)
+                            .then(
+                                if (useBackdropBlur) Modifier
+                                else Modifier.shadow(currentElevation, containerShape, clip = false),
+                            )
                     } else Modifier,
                 ),
         ) {
-            if (useBackdropBlur) {
+            if (showBackdrop) {
                 val blurCornerRadius = currentCornerRadius.coerceAtMost(minOf(currentWidth, currentHeight) / 2f)
                 IslandBackdropBlur(
-                    radiusPx = with(density) { blurRadius.dp.toPx() } * blurReveal,
+                    region = BackdropBlurRegion.EXPANDED,
+                    mode = blurMode,
+                    radiusPx = backdropRadiusPx,
                     corners = backdropBlurCorners(with(density) { blurCornerRadius.toPx() }, surfaceEdge, attachment),
-                    modifier = Modifier.matchParentSize().clip(containerShape),
+                    modifier = Modifier.matchParentSize(),
                 )
             }
             Box(

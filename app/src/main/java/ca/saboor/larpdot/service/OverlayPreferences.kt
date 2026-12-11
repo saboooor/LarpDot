@@ -154,6 +154,17 @@ object OverlayPreferences {
         DYNAMIC("Dynamic"),
     }
 
+    enum class BackdropBlurMode(val label: String) {
+        OFF("Off"),
+        LITE("Lite"),
+        FULL("Full");
+
+        companion object {
+            fun fromSavedValue(mode: String?, legacyEnabled: Boolean): BackdropBlurMode =
+                entries.firstOrNull { it.name == mode } ?: if (legacyEnabled) LITE else OFF
+        }
+    }
+
     enum class SmallerBubblesMode(val label: String) {
         OFF("Off"),
         ALWAYS("Always"),
@@ -521,8 +532,8 @@ object OverlayPreferences {
         parse = AnimationSpeed::fromKey,
         serialize = { it.key },
     )
-    private val tintIslandOutlinePref = BooleanPref(KEY_TINT_ISLAND_OUTLINE, false)
-    private val islandOutlineModePref = enumByNamePref(KEY_ISLAND_OUTLINE_MODE, IslandOutlineMode.ON)
+    private val tintIslandOutlinePref = BooleanPref(KEY_TINT_ISLAND_OUTLINE, true)
+    private val islandOutlineModePref = enumByNamePref(KEY_ISLAND_OUTLINE_MODE, IslandOutlineMode.DYNAMIC)
     private val islandSpacingDpPref = FloatPref(KEY_ISLAND_SPACING_DP, DEFAULT_ISLAND_SPACING_DP, 0f, 24f)
     private val smallerBubblesModePref = enumByNamePref(KEY_SMALLER_BUBBLES_MODE, SmallerBubblesMode.OFF)
     private val minimizedMusicLeftSidePref = enumByNamePref("minimized_music_left_side", MinimizedMusicSideContent.ALBUM_ART)
@@ -652,7 +663,16 @@ object OverlayPreferences {
     private val activityExpandedBackgroundColorPref = BgColorPref("activity_expanded_background_color")
     private val flashlightExpandedBackgroundColorPref = BgColorPref("flashlight_expanded_background_color")
     private val expandedBackgroundOpacityPref = FloatPref("expanded_background_opacity", 1f, 0f, 1f)
-    private val backdropBlurEnabledPref = BooleanPref("backdrop_blur_enabled", false)
+    private val backdropBlurModePref = PrefState(
+        default = BackdropBlurMode.OFF,
+        read = { prefs -> BackdropBlurMode.fromSavedValue(
+            prefs.getString("backdrop_blur_mode", null), prefs.getBoolean("backdrop_blur_enabled", false),
+        ) },
+        write = { editor, mode ->
+            editor.putString("backdrop_blur_mode", mode.name)
+            editor.putBoolean("backdrop_blur_enabled", mode != BackdropBlurMode.OFF)
+        },
+    )
     private val backdropBlurRadiusPref = FloatPref("backdrop_blur_radius", 40f, 5f, 120f)
     private val minimizedMaxWidthPercentPref = FloatPref("minimized_max_width_percent", 50f, 40f, 100f)
     private val textSizePercentPref = FloatPref(
@@ -757,7 +777,7 @@ object OverlayPreferences {
     val activityExpandedBackgroundColorFlow: StateFlow<IslandBackgroundColorSetting> = activityExpandedBackgroundColorPref.flow
     val flashlightExpandedBackgroundColorFlow: StateFlow<IslandBackgroundColorSetting> = flashlightExpandedBackgroundColorPref.flow
     val expandedBackgroundOpacity: StateFlow<Float> = expandedBackgroundOpacityPref.flow
-    val backdropBlurEnabled: StateFlow<Boolean> = backdropBlurEnabledPref.flow
+    val backdropBlurMode: StateFlow<BackdropBlurMode> = backdropBlurModePref.flow
     val backdropBlurRadius: StateFlow<Float> = backdropBlurRadiusPref.flow
     val minimizedMaxWidthPercent: StateFlow<Float> = minimizedMaxWidthPercentPref.flow
     val textSizePercentFlow: StateFlow<Float> = textSizePercentPref.flow
@@ -869,7 +889,7 @@ object OverlayPreferences {
         activityExpandedBackgroundColorPref.reload(prefs)
         flashlightExpandedBackgroundColorPref.reload(prefs)
         expandedBackgroundOpacityPref.reload(prefs)
-        backdropBlurEnabledPref.reload(prefs)
+        backdropBlurModePref.reload(prefs)
         backdropBlurRadiusPref.reload(prefs)
         isTapToExpandEnabled(context)
         isHapticsEnabled(context)
@@ -1289,7 +1309,7 @@ object OverlayPreferences {
     fun setFlashlightExpandedBackgroundColor(context: Context, setting: IslandBackgroundColorSetting) =
         flashlightExpandedBackgroundColorPref.set(getPrefs(context), setting)
     fun setExpandedBackgroundOpacity(context: Context, value: Float) = expandedBackgroundOpacityPref.set(getPrefs(context), value)
-    fun setBackdropBlurEnabled(context: Context, enabled: Boolean) = backdropBlurEnabledPref.set(getPrefs(context), enabled)
+    fun setBackdropBlurMode(context: Context, mode: BackdropBlurMode) = backdropBlurModePref.set(getPrefs(context), mode)
     fun setBackdropBlurRadius(context: Context, value: Float) = backdropBlurRadiusPref.set(getPrefs(context), value)
 
     fun <R> withBatchEdit(context: Context, block: () -> R): R =

@@ -12,6 +12,8 @@
     <string name="nav_appearance">Appearance</string>
     <string name="nav_settings">Settings</string>
     <string name="action_setup">Setup</string>
+    <string name="action_open_github">Open LarpDot on GitHub</string>
+    <string name="error_open_github">Unable to open GitHub</string>
 
     <!-- Common Actions & Dialogs -->
     <string name="action_export">Export</string>

@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
@@ -1146,8 +1145,7 @@ internal object ShizukuLiveUpdateSuppressor {
     private object ShizukuPromotedApi {
         private val notificationStubAsInterface: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("android.app.INotificationManager\$Stub"),
+                Class.forName("android.app.INotificationManager\$Stub").getDeclaredMethod(
                     "asInterface",
                     IBinder::class.java,
                 ).apply { isAccessible = true }
@@ -1156,8 +1154,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val canBePromotedMethod: Method? by lazy {
             runCatching {
-                val methods = HiddenApiBypass.getDeclaredMethods(Class.forName("android.app.INotificationManager"))
-                    .filterIsInstance<Method>()
+                val methods = Class.forName("android.app.INotificationManager").declaredMethods
                 val preferredNames = listOf("appCanBePromoted", "canBePromoted", "canPostPromotedNotifications")
                 preferredNames.firstNotNullOfOrNull { name ->
                     methods.firstOrNull {
@@ -1172,8 +1169,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val setCanBePromotedMethod: Method? by lazy {
             runCatching {
-                val methods = HiddenApiBypass.getDeclaredMethods(Class.forName("android.app.INotificationManager"))
-                    .filterIsInstance<Method>()
+                val methods = Class.forName("android.app.INotificationManager").declaredMethods
                 val preferredNames = listOf("setCanBePromoted", "setCanPostPromotedNotifications")
                 preferredNames.firstNotNullOfOrNull { name ->
                     methods
@@ -1192,8 +1188,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val getChannelForPackageMethod: Method? by lazy {
             runCatching {
-                val methods = HiddenApiBypass.getDeclaredMethods(Class.forName("android.app.INotificationManager"))
-                    .filterIsInstance<Method>()
+                val methods = Class.forName("android.app.INotificationManager").declaredMethods
                 methods
                     .filter {
                         it.name == "getNotificationChannelForPackage" &&
@@ -1209,8 +1204,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val updateChannelForPackageMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("android.app.INotificationManager"),
+                Class.forName("android.app.INotificationManager").getDeclaredMethod(
                     "updateNotificationChannelForPackage",
                     String::class.java,
                     Int::class.javaPrimitiveType,
@@ -1221,8 +1215,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val lockChannelFieldsMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    NotificationChannel::class.java,
+                NotificationChannel::class.java.getDeclaredMethod(
                     "lockFields",
                     Int::class.javaPrimitiveType,
                 ).apply { isAccessible = true }
@@ -1231,8 +1224,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val unlockChannelFieldsMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    NotificationChannel::class.java,
+                NotificationChannel::class.java.getDeclaredMethod(
                     "unlockFields",
                     Int::class.javaPrimitiveType,
                 ).apply { isAccessible = true }
@@ -1241,8 +1233,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val appOpsStubAsInterface: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("com.android.internal.app.IAppOpsService\$Stub"),
+                Class.forName("com.android.internal.app.IAppOpsService\$Stub").getDeclaredMethod(
                     "asInterface",
                     IBinder::class.java,
                 ).apply { isAccessible = true }
@@ -1251,8 +1242,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val appOpsCheckOperationMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("com.android.internal.app.IAppOpsService"),
+                Class.forName("com.android.internal.app.IAppOpsService").getDeclaredMethod(
                     "checkOperation",
                     Int::class.javaPrimitiveType,
                     Int::class.javaPrimitiveType,
@@ -1263,8 +1253,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val appOpsSetModeMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("com.android.internal.app.IAppOpsService"),
+                Class.forName("com.android.internal.app.IAppOpsService").getDeclaredMethod(
                     "setMode",
                     Int::class.javaPrimitiveType,
                     Int::class.javaPrimitiveType,
@@ -1276,8 +1265,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val appOpsSetUidModeMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("com.android.internal.app.IAppOpsService"),
+                Class.forName("com.android.internal.app.IAppOpsService").getDeclaredMethod(
                     "setUidMode",
                     Int::class.javaPrimitiveType,
                     Int::class.javaPrimitiveType,
@@ -1288,8 +1276,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val strOpToOpMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    AppOpsManager::class.java,
+                AppOpsManager::class.java.getDeclaredMethod(
                     "strOpToOp",
                     String::class.java,
                 ).apply { isAccessible = true }
@@ -1298,8 +1285,7 @@ internal object ShizukuLiveUpdateSuppressor {
 
         private val permissionToOpCodeMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    AppOpsManager::class.java,
+                AppOpsManager::class.java.getDeclaredMethod(
                     "permissionToOpCode",
                     String::class.java,
                 ).apply { isAccessible = true }

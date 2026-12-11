@@ -3,6 +3,7 @@ package ca.saboor.larpdot
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -84,6 +86,7 @@ import ca.saboor.larpdot.ui.components.SubPageTopBarOwner
 import ca.saboor.larpdot.ui.components.SubPageTopBarState
 import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.hasNotificationAccess
+import ca.saboor.larpdot.ui.overlay.hasFullBackdropBlur
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
 import ca.saboor.larpdot.ui.screens.HomeScreen
 import ca.saboor.larpdot.ui.screens.IslandsScreen
@@ -96,6 +99,7 @@ private class TabTopBarEntry(
 )
 
 private val SubPageTopBarTitleShape = RoundedCornerShape(8.dp)
+private const val GITHUB_REPOSITORY_URL = "https://github.com/saboooor/LarpDot"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -296,6 +300,8 @@ fun LarpDotApp() {
                                             text = "LarpDot",
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 },
@@ -303,6 +309,21 @@ fun LarpDotApp() {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        if (!hasFullBackdropBlur) {
+                                            val uriHandler = LocalUriHandler.current
+                                            IconButton(onClick = {
+                                                runCatching { uriHandler.openUri(GITHUB_REPOSITORY_URL) }
+                                                    .onFailure {
+                                                        Toast.makeText(context, R.string.error_open_github, Toast.LENGTH_SHORT).show()
+                                                    }
+                                            }) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_github),
+                                                    contentDescription = stringResource(R.string.action_open_github),
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
                                         FilledTonalButton(
                                             onClick = { setupOpen = true },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),

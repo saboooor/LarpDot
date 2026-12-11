@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.util.lerp
 import ca.saboor.larpdot.cutout.CompactContentAlignment
@@ -9,6 +10,8 @@ import kotlin.math.floor
 
 /** Physical screen pixels, rounded outward so no part of an island loses touch input. */
 data class IslandTouchRegion(val left: Int, val top: Int, val width: Int, val height: Int)
+
+internal const val ISLAND_TOUCH_PADDING_DP = 6f
 
 /** Laid out compact bounds and the content split used to draw that same frame. */
 internal data class CompactIslandFrame(
@@ -70,6 +73,39 @@ fun islandTouchRegion(bounds: List<Rect>, paddingPx: Float): IslandTouchRegion? 
     val right = ceil(visible.maxOf { it.right } + paddingPx).toInt()
     val bottom = ceil(visible.maxOf { it.bottom } + paddingPx).toInt()
     return IslandTouchRegion(left, top, right - left, bottom - top)
+}
+
+/** Route a press in the touch window's padding to the closest compact pill or bubble. */
+internal fun compactIslandPressOffset(position: Offset, bounds: List<Rect>, paddingPx: Float): Offset {
+    if (bounds.any { it.contains(position) }) return Offset.Zero
+    var nearestBounds: Rect? = null
+    var nearestDistance = Float.POSITIVE_INFINITY
+    for (rect in bounds) {
+        if (rect.isEmpty || !rect.inflate(paddingPx).contains(position)) continue
+        val edge = Offset(
+            position.x.coerceIn(rect.left, rect.right),
+            position.y.coerceIn(rect.top, rect.bottom),
+        )
+        val distance = (edge - position).getDistanceSquared()
+        if (distance < nearestDistance) {
+            nearestBounds = rect
+            nearestDistance = distance
+        }
+    }
+    val target = nearestBounds ?: return Offset.Zero
+    // Leave room for small finger movements on the axis where the press started outside.
+    fun insideEdge(value: Float, start: Float, end: Float): Float {
+        val inset = minOf(paddingPx / 2f, (end - start) / 2f)
+        return when {
+            value < start -> start + inset
+            value >= end -> end - inset
+            else -> value
+        }
+    }
+    return Offset(
+        insideEdge(position.x, target.left, target.right),
+        insideEdge(position.y, target.top, target.bottom),
+    ) - position
 }
 
 /**

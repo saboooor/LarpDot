@@ -1,9 +1,13 @@
 package ca.saboor.larpdot.ui.screens
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -67,8 +71,20 @@ internal fun VisualizerSettingsContent(
     onRequestAudioPreviewWarning: () -> Unit,
 ) {
     val colorMode by OverlayPreferences.visualizerColorModeFlow.collectAsState()
-    val requestLiveAudioCapture: () -> Unit = {
+    val openProjectionConsent = {
         mediaProjectionManager?.createScreenCaptureIntent()?.let(screenCaptureLauncher::launch)
+    }
+    val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) openProjectionConsent()
+    }
+    val requestLiveAudioCapture: () -> Unit = {
+        if (mediaProjectionManager != null) {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                openProjectionConsent()
+            } else {
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
     }
     val selectDeviceAudio: () -> Unit = {
         if (!isLiveCapturing) {

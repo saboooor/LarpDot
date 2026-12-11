@@ -260,8 +260,9 @@ internal fun SetupPermissions() {
 private enum class PermissionDisclosure(val title: String, val explanation: String) {
     ACCESSIBILITY(
         "Accessibility access",
-        "LarpDot reads the active app and Android window information to position or hide the island, detect fullscreen apps, and show a shortcut back to your previous app.\n\n" +
-            "LarpDot can take temporary screenshots to sample screen colors and adjust the island outline. This screen data stays on your device. Enabled gestures can open or close the notification shade or pass a tap through the overlay.\n\n" +
+        "LarpDot uses Android’s Accessibility Service to display the island over the lock screen and notification shade. It reads which app is active and Android window details to position or hide the island, detect fullscreen apps and the notification shade, and offer a shortcut to your previous app.\n\n" +
+            "LarpDot can take temporary screenshots to adjust the island outline or pick a screen color you choose. It discards the screenshots after sampling. App and window information and screenshots are processed on your device and stay there.\n\n" +
+            "Enabled gestures can open the notification shade or Quick Settings, close the shade, or pass a tap through the overlay.\n\n" +
             "You can use Display Over Other Apps for the basic overlay instead, or turn off this service in Android settings at any time.",
     ),
     NOTIFICATIONS(

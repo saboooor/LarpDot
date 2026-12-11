@@ -165,6 +165,9 @@ fun HomeScreen(
                         SectionHeader(title = LARP_CONFIGURATION_TITLE)
                         LarpConfigurationCard()
                     }
+                    if (hasGithubUpdates) {
+                        item(key = "github_updates") { GithubUpdateSettings() }
+                    }
                     item(key = "text_size") {
                         val textSizePercent by OverlayPreferences.textSizePercentFlow.collectAsState()
                         SectionHeader(title = "Text Size")

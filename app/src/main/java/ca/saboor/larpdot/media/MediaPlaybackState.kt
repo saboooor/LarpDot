@@ -181,6 +181,7 @@ object MediaPlaybackState {
 
     private var musicGraceJob: Job? = null
     private var availableControllers: List<MediaController> = emptyList()
+    private var switchableControllers: List<MediaController> = emptyList()
     private var preferredSessionToken: MediaSession.Token? = null
     private var lastManualSessionSwitchMs: Long = 0L
     private var lastSessionSwitchDirection: Int = 0
@@ -642,6 +643,7 @@ object MediaPlaybackState {
         controller ?: return null
         val metadata = runCatching { controller.metadata }.getOrNull()
         val fields = extractMetadataFields(metadata)
+        val title = fields.title ?: return null
         val directArt = (
             metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
@@ -652,7 +654,7 @@ object MediaPlaybackState {
         val color = cached?.second ?: DominantColorExtractor.defaultColors.primary
         return AdjacentMediaSession(
             sessionIndex = index,
-            title = fields.title.orEmpty(),
+            title = title,
             artist = fields.artist.orEmpty(),
             albumArt = artwork,
             dominantColor = color,
@@ -663,10 +665,9 @@ object MediaPlaybackState {
 
     private fun resolveAdjacentSessions(
         activeSessionIndex: Int,
-        sessionCount: Int,
         current: MediaTrackInfo,
     ): Pair<AdjacentMediaSession?, AdjacentMediaSession?> {
-        val prevController = if (activeSessionIndex > 0) availableControllers.getOrNull(activeSessionIndex - 1) else null
+        val prevController = switchableControllers.getOrNull(activeSessionIndex - 1)
         val prevToken = prevController?.sessionToken
         val previousSession = if (
             prevToken != null &&
@@ -679,7 +680,7 @@ object MediaPlaybackState {
             buildAdjacentSession(prevController, activeSessionIndex - 1)
         }
 
-        val nextController = if (activeSessionIndex + 1 < sessionCount) availableControllers.getOrNull(activeSessionIndex + 1) else null
+        val nextController = switchableControllers.getOrNull(activeSessionIndex + 1)
         val nextToken = nextController?.sessionToken
         val nextSession = if (
             nextToken != null &&
@@ -788,12 +789,14 @@ object MediaPlaybackState {
     }
 
     fun switchToSession(targetIndex: Int) {
-        val sessions = availableControllers.filter { !isPackageBlacklisted(it.packageName) }
-        availableControllers = sessions
-        if (sessions.size <= 1 || targetIndex !in sessions.indices) return
+        val sessions = switchableControllers
+        val target = sessions.getOrNull(targetIndex) ?: return
         val currentIndex = sessions.indexOfFirst { it.sessionToken == activeController?.sessionToken }
-            .takeIf { it >= 0 } ?: 0
-        if (targetIndex == currentIndex) return
+        if (currentIndex < 0 || targetIndex == currentIndex) return
+        if (!target.hasTrackForSwitching()) {
+            refreshFromController()
+            return
+        }
         activeController?.sessionToken?.let { token ->
             val currentTrack = _currentTrack.value
             synchronized(sessionPreviewCache) {
@@ -802,14 +805,12 @@ object MediaPlaybackState {
         }
         lastSessionSwitchDirection = if (targetIndex > currentIndex) 1 else -1
         lastManualSessionSwitchMs = SystemClock.uptimeMillis()
-        val target = sessions[targetIndex]
         preferredSessionToken = target.sessionToken
         attachController(target, userSwitched = true)
     }
 
     fun switchSession(delta: Int = 1) {
-        val sessions = availableControllers.filter { !isPackageBlacklisted(it.packageName) }
-        availableControllers = sessions
+        val sessions = switchableControllers
         if (sessions.size <= 1) return
         val currentIndex = sessions.indexOfFirst { it.sessionToken == activeController?.sessionToken }
             .takeIf { it >= 0 } ?: 0
@@ -826,7 +827,10 @@ object MediaPlaybackState {
         if (active != null && active.sessionToken != controller.sessionToken &&
             (sessionPlaybackState.isActivelyPlayingOrBuffering() ||
                 !controller.playbackState.isActivelyPlayingOrBuffering())
-        ) return false
+        ) {
+            refreshFromController()
+            return false
+        }
         attachController(controller)
         return true
     }
@@ -901,9 +905,15 @@ object MediaPlaybackState {
         val mediaId: String? = null,
     )
 
+    private fun MediaMetadata?.trackTitle(): String? =
+        this?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+            ?: this?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() }
+
+    private fun MediaController.hasTrackForSwitching(): Boolean =
+        !isPackageBlacklisted(packageName) && runCatching { metadata.trackTitle() != null }.getOrDefault(false)
+
     private fun extractMetadataFields(metadata: MediaMetadata?): MetadataFields = MetadataFields(
-        title = (metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))?.takeIf { it.isNotBlank() },
+        title = metadata.trackTitle(),
         artist = (metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))?.takeIf { it.isNotBlank() },
         album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() },
@@ -1010,13 +1020,16 @@ object MediaPlaybackState {
             queueOverride = queueOverride,
             refreshQueue = !sameTrack,
         )
-        val activeSessionIndex = availableControllers
+        // Android can report active session tokens before they have any track metadata.
+        switchableControllers = availableControllers.filter {
+            it.sessionToken == controller.sessionToken || it.hasTrackForSwitching()
+        }
+        val activeSessionIndex = switchableControllers
             .indexOfFirst { it.sessionToken == controller.sessionToken }
             .coerceAtLeast(0)
-        val sessionCount = availableControllers.size.coerceAtLeast(1)
+        val sessionCount = switchableControllers.size
         val (previousSession, nextSession) = resolveAdjacentSessions(
             activeSessionIndex = activeSessionIndex,
-            sessionCount = sessionCount,
             current = current,
         )
         val sessionActions = buildSessionActions(
@@ -1554,6 +1567,7 @@ object MediaPlaybackState {
         controllerCallback = null
         activeController = null
         availableControllers = emptyList()
+        switchableControllers = emptyList()
         preferredSessionToken = null
         lastManualSessionSwitchMs = 0L
         lastSessionSwitchDirection = 0

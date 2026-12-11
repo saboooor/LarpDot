@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="github_update_check">Check for updates</string>
+    <string name="github_update_source">GitHub releases</string>
+    <string name="github_update_title">LarpDot updates</string>
+    <string name="github_update_checking">Checking GitHub for updates…</string>
+    <string name="github_update_unavailable">No update is available.</string>
+    <string name="github_update_check_failed">Couldn’t check for an update. Try again.</string>
+    <string name="github_update_available">Build %1$d is available.</string>
+    <string name="github_update_download">Download update</string>
+    <string name="github_update_downloading">Downloading and verifying the update…</string>
+    <string name="github_update_download_failed">Couldn’t download or verify the update. Try downloading it again.</string>
+    <string name="github_update_ready">The update is ready to install.</string>
+    <string name="github_update_allow_installs_explanation">Allow LarpDot to install updates in Android Settings, then return here to install the update.</string>
+    <string name="github_update_open_settings">Open Android Settings</string>
+    <string name="github_update_install">Install update</string>
+    <string name="github_update_install_failed">Couldn’t open the installer. Reopen the updater to download the update again.</string>
+    <string name="github_update_retry">Try again</string>
+    <string name="github_update_close">Close</string>
+</resources>

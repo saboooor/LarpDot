@@ -49,7 +49,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 /**
  * Listens for system events (smart battery charging, charge limit, low battery, sound mode,
@@ -86,10 +85,7 @@ object SystemEventManager {
     private val EARBUD_CANDIDATE_TYPES = setOf("Earbuds", "Headphones", "Headset", "Audio", "Bluetooth")
 
     private val btIsConnectedMethod by lazy {
-        runCatching { BluetoothDevice::class.java.getMethod("isConnected") }.getOrElse {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) null
-            else runCatching { HiddenApiBypass.getDeclaredMethod(BluetoothDevice::class.java, "isConnected") }.getOrNull()
-        }
+        runCatching { BluetoothDevice::class.java.getMethod("isConnected") }.getOrNull()
     }
     private val btGetBatteryLevelMethod by lazy {
         runCatching { BluetoothDevice::class.java.getMethod("getBatteryLevel") }.getOrNull()
@@ -966,7 +962,14 @@ object SystemEventManager {
         val bonded = try { adapter.bondedDevices.orEmpty() } catch (_: SecurityException) { emptySet() }
         for (device in bonded) {
             val connected = runCatching {
-                btIsConnectedMethod?.invoke(device) as? Boolean == true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+                    Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1
+                ) {
+                    device.isConnected(BluetoothDevice.TRANSPORT_BREDR) ||
+                        device.isConnected(BluetoothDevice.TRANSPORT_LE)
+                } else {
+                    btIsConnectedMethod?.invoke(device) as? Boolean == true
+                }
             }.getOrDefault(false)
             if (connected) {
                 val battery = readBluetoothBatteryReflection(device)

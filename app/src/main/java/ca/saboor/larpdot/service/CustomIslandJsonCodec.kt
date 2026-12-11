@@ -20,6 +20,7 @@ internal fun matchingCustomNotificationIds(
     deviceLocked: Boolean,
     lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
     isExiting: Boolean = false,
+    isDismissed: (islandId: String, notificationKey: String) -> Boolean = { _, _ -> false },
 ): Set<String> {
     if (isExiting || customIslands.isEmpty() || notifications.isEmpty()) {
         return emptySet()
@@ -28,7 +29,8 @@ internal fun matchingCustomNotificationIds(
     if (visibleNotifications.isEmpty()) return emptySet()
     return buildSet {
         for (island in customIslands) {
-            if (island.matchingNotification(visibleNotifications) != null) {
+            val matched = island.matchingNotification(visibleNotifications) ?: continue
+            if (!isDismissed(island.id, matched.key)) {
                 add(island.id)
             }
         }

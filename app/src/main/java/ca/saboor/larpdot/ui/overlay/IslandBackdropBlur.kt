@@ -1,64 +1,46 @@
 package ca.saboor.larpdot.ui.overlay
 
+import android.app.Dialog
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.util.Log
+import android.view.Display
+import android.view.Gravity
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onLayoutRectChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.spatial.RelativeLayoutBounds
+import androidx.compose.ui.unit.IntRect
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.service.OverlayPreferences
-import java.lang.reflect.Method
+import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
 import java.util.function.Consumer
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 import kotlin.math.roundToInt
 
-/** Resolve only the required blur methods, without process-wide hidden API exemptions.
- * Ordinary reflection can hide these methods even when the system supports backdrop blur.
- */
-private object BackdropBlurApi {
-    @RequiresApi(Build.VERSION_CODES.P)
-    private fun method(owner: Class<*>, name: String, vararg parameters: Class<*>): Method =
-        runCatching { owner.getMethod(name, *parameters) }.getOrElse {
-            HiddenApiBypass.getDeclaredMethod(owner, name, *parameters)
-        }
+internal enum class BackdropBlurRegion { EXPANDED, UP_NEXT }
 
-    val methods: Array<Method>? by lazy {
-        if (Build.VERSION.SDK_INT < 31) return@lazy null
-        runCatching {
-            val root = Class.forName("android.view.ViewRootImpl")
-            val drawable = Class.forName("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
-            arrayOf(
-                method(View::class.java, "getViewRootImpl"),
-                method(root, "createBackgroundBlurDrawable"),
-                method(drawable, "setBlurRadius", Int::class.javaPrimitiveType!!),
-                method(drawable, "setCornerRadius", Float::class.javaPrimitiveType!!),
-            )
-        }.onFailure {
-            Log.w("IslandBackdropBlur", "Backdrop blur method lookup failed; system support does not imply app API access", it)
-        }.getOrNull()
-    }
-
-    val setIndividualCorners: Method? by lazy {
-        val drawable = methods?.get(3)?.declaringClass ?: return@lazy null
-        val float = Float::class.javaPrimitiveType!!
-        runCatching { method(drawable, "setCornerRadius", float, float, float, float) }.getOrNull()
-    }
+internal data class BackdropBlurCorners(val topLeft: Float, val topRight: Float, val bottomLeft: Float, val bottomRight: Float) {
+    val maximum get() = maxOf(topLeft, topRight, bottomLeft, bottomRight)
 }
-
-internal data class BackdropBlurCorners(val topLeft: Float, val topRight: Float, val bottomLeft: Float, val bottomRight: Float)
 
 internal fun backdropBlurCorners(radius: Float, attachedEdge: CutoutEdge?, attachment: Float = 1f): BackdropBlurCorners {
     val outerRadius = radius * (1f - attachment)
@@ -71,9 +53,167 @@ internal fun backdropBlurCorners(radius: Float, attachedEdge: CutoutEdge?, attac
     }
 }
 
+internal val LocalIslandBackdropBlurHost = staticCompositionLocalOf<IslandBackdropBlurHost?> { null }
+
+/** Tracks the card bounds and draws rounded system blur windows underneath the overlay. */
+@RequiresApi(Build.VERSION_CODES.S)
+internal class IslandBackdropBlurHost private constructor(
+    context: Context,
+    private val windowType: Int,
+    private val drawView: View,
+) {
+    private val windowContext = if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+        val display = checkNotNull(context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY))
+        context.createWindowContext(display, windowType, null)
+    } else context
+    private val windows = mutableMapOf<BackdropBlurRegion, BackdropWindow>()
+    private val frames = mutableMapOf<BackdropBlurRegion, BlurFrame>()
+    private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+        drawBackdrops()
+        true
+    }
+    var available by mutableStateOf(false)
+        private set
+
+    companion object {
+        fun attach(context: Context, windowType: Int, drawView: View): IslandBackdropBlurHost? {
+            var host: IslandBackdropBlurHost? = null
+            return try {
+                host = IslandBackdropBlurHost(context, windowType, drawView)
+                BackdropBlurRegion.entries.forEach { host.windows[it] = host.BackdropWindow(it) }
+                drawView.viewTreeObserver.addOnPreDrawListener(host.preDrawListener)
+                host.available = true
+                host
+            } catch (error: RuntimeException) {
+                host?.close()
+                Log.w("IslandBackdropBlur", "Could not attach the backdrop windows", error)
+                null
+            }
+        }
+    }
+
+    fun update(region: BackdropBlurRegion, bounds: IntRect, radius: Float, corner: Float) {
+        if (!available) return
+        if (bounds.width <= 0 || bounds.height <= 0 || radius <= 0f) {
+            clear(region)
+            return
+        }
+        val frame = BlurFrame(bounds, radius, corner)
+        if (frames.put(region, frame) != frame) drawView.invalidate()
+    }
+
+    fun clear(region: BackdropBlurRegion) {
+        if (frames.remove(region) == null) return
+        if (drawView.isShown) drawView.invalidate() else drawBackdrops()
+    }
+
+    private fun drawBackdrops() {
+        if (!available) return
+        try {
+            windows.forEach { (region, window) ->
+                val frame = frames[region]
+                if (frame == null) window.hide() else window.update(frame)
+            }
+        } catch (error: RuntimeException) {
+            Log.w("IslandBackdropBlur", "Could not update the backdrop", error)
+            available = false
+            windows.values.forEach { runCatching { it.dialog.dismiss() } }
+            windows.clear()
+        }
+    }
+
+    fun close() {
+        available = false
+        drawView.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
+        windows.values.forEach { runCatching { it.dialog.dismiss() } }
+        windows.clear()
+        frames.clear()
+    }
+
+    private data class BlurFrame(val bounds: IntRect, val radius: Float, val corner: Float)
+
+    private inner class BackdropWindow(region: BackdropBlurRegion) {
+        val dialog = Dialog(windowContext, R.style.Theme_LarpDot_BackdropBlur)
+        private val window = checkNotNull(dialog.window)
+        private var bounds: IntRect? = null
+        private var radius = 0
+        private var corner = 0
+        // Keep a translucent backing so the compositor can draw the blur even at 0% card opacity.
+        private val background = GradientDrawable().apply { setColor(Color.argb(1, 0, 0, 0)) }
+
+        init {
+            dialog.setContentView(View(windowContext))
+            window.setType(windowType)
+            window.setBackgroundDrawable(background)
+            window.attributes = window.attributes.apply {
+                title = "LarpDot backdrop ${region.name}"
+                gravity = Gravity.TOP or Gravity.LEFT
+                width = 1
+                height = 1
+                alpha = 0f
+                flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                windowAnimations = 0
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                fitInsetsTypes = 0
+                fitInsetsSides = 0
+            }
+            dialog.show()
+        }
+
+        fun update(frame: BlurFrame) {
+            val newRadius = frame.radius.roundToInt()
+            if (newRadius <= 0) {
+                hide()
+                return
+            }
+            val newCorner = frame.corner.roundToInt()
+            val newBounds = frame.bounds
+            if (newBounds == bounds && newCorner == corner && newRadius == radius) return
+            if (newCorner != corner) {
+                corner = newCorner
+                background.cornerRadius = corner.toFloat()
+            }
+            if (newBounds != bounds) {
+                bounds = newBounds
+                window.attributes = window.attributes.apply {
+                    x = newBounds.left
+                    y = newBounds.top
+                    width = newBounds.width
+                    height = newBounds.height
+                    alpha = 1f
+                    if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+                        flags = flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                    }
+                }
+            }
+            if (newRadius != radius) {
+                radius = newRadius
+                window.setBackgroundBlurRadius(radius)
+            }
+            window.decorView.invalidate()
+        }
+
+        fun hide() {
+            if (bounds == null) return
+            bounds = null
+            radius = 0
+            window.setBackgroundBlurRadius(0)
+            window.attributes = window.attributes.apply {
+                width = 1
+                height = 1
+                alpha = 0f
+                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+        }
+    }
+}
+
 @Composable
 internal fun rememberBackdropBlurAvailable(): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || BackdropBlurApi.methods == null) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
 
     val context = LocalContext.current
     val wm = remember(context) { context.getSystemService(WindowManager::class.java) }
@@ -94,88 +234,50 @@ internal fun rememberBackdropBlurAvailable(): Boolean {
 }
 
 @Composable
-internal fun rememberActiveBackdropBlur(): Boolean =
-    OverlayPreferences.backdropBlurEnabled.collectAsState().value && rememberBackdropBlurAvailable()
-
-/** One native blur region. Android supports rounded corners here, not custom paths. */
-private class IslandBlurView(context: Context) : View(context) {
-    private var drawable: Drawable? = null
-    private var failed = false
-    private var radius = 0
-    private var corners = backdropBlurCorners(0f, null)
-    private var appliedRadius = -1
-    private var appliedCorners: BackdropBlurCorners? = null
-
-    init { setWillNotDraw(false) }
-
-    fun update(radiusPx: Float, cornerRadii: BackdropBlurCorners) {
-        val roundedRadius = radiusPx.roundToInt()
-        if (radius == roundedRadius && corners == cornerRadii) return
-        radius = roundedRadius
-        corners = cornerRadii
-        applyBlur()
+internal fun rememberActiveBackdropBlurMode(): BackdropBlurMode {
+    val requested by OverlayPreferences.backdropBlurMode.collectAsState()
+    if (requested == BackdropBlurMode.OFF || !rememberBackdropBlurAvailable()) return BackdropBlurMode.OFF
+    if (requested == BackdropBlurMode.FULL && hasFullBackdropBlur && isFullBackdropBlurAvailable()) {
+        return BackdropBlurMode.FULL
     }
-
-    private fun applyBlur() {
-        val api = BackdropBlurApi.methods ?: return
-        if (!isAttachedToWindow || failed) return
-        try {
-            val d = drawable ?: run {
-                val root = api[0].invoke(this) ?: return
-                (api[1].invoke(root) as Drawable).also { drawable = it; it.callback = this }
-            }
-            if (radius != appliedRadius) {
-                api[2].invoke(d, radius)
-                appliedRadius = radius
-            }
-            if (corners != appliedCorners) {
-                val (topLeft, topRight, bottomLeft, bottomRight) = corners
-                val maximum = maxOf(topLeft, topRight, bottomLeft, bottomRight)
-                val individual = BackdropBlurApi.setIndividualCorners
-                if (individual != null && corners != backdropBlurCorners(maximum, null)) {
-                    individual.invoke(d, topLeft, topRight, bottomLeft, bottomRight)
-                } else {
-                    api[3].invoke(d, maximum)
-                }
-                appliedCorners = corners
-            }
-            d.setBounds(0, 0, width, height)
-            invalidate()
-        } catch (error: ReflectiveOperationException) {
-            Log.w("IslandBackdropBlur", "Backdrop blur invocation failed", error)
-            clearBlur()
-            failed = true
-        } catch (error: RuntimeException) {
-            Log.w("IslandBackdropBlur", "Backdrop blur configuration failed", error)
-            clearBlur()
-            failed = true
-        }
-    }
-
-    fun clearBlur() {
-        drawable?.let { d ->
-            runCatching { BackdropBlurApi.methods?.get(2)?.invoke(d, 0) }
-            d.callback = null
-        }
-        drawable = null
-        appliedRadius = -1
-        appliedCorners = null
-        invalidate()
-    }
-
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); failed = false; applyBlur() }
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { applyBlur() }
-    override fun onDetachedFromWindow() { clearBlur(); super.onDetachedFromWindow() }
-    override fun onDraw(canvas: Canvas) { drawable?.draw(canvas) }
-    override fun verifyDrawable(who: Drawable): Boolean = who === drawable || super.verifyDrawable(who)
+    return if (LocalIslandBackdropBlurHost.current?.available == true) BackdropBlurMode.LITE else BackdropBlurMode.OFF
 }
 
 @Composable
-internal fun IslandBackdropBlur(radiusPx: Float, corners: BackdropBlurCorners, modifier: Modifier = Modifier) {
-    AndroidView(
-        factory = { IslandBlurView(it) },
-        modifier = modifier,
-        update = { it.update(radiusPx, corners) },
-        onRelease = { it.clearBlur() },
-    )
+internal fun rememberActiveBackdropBlur(): Boolean = rememberActiveBackdropBlurMode() != BackdropBlurMode.OFF
+
+@Composable
+internal fun IslandBackdropBlur(
+    region: BackdropBlurRegion,
+    mode: BackdropBlurMode,
+    radiusPx: Float,
+    corners: BackdropBlurCorners,
+    modifier: Modifier = Modifier,
+) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || mode == BackdropBlurMode.OFF) return
+    var fullUnavailable by remember(region, mode) { mutableStateOf(false) }
+    if (mode == BackdropBlurMode.FULL && !fullUnavailable) {
+        FullBackdropBlur(radiusPx, corners, modifier, onUnavailable = { fullUnavailable = true })
+        return
+    }
+    val host = LocalIslandBackdropBlurHost.current ?: return
+    val radius by rememberUpdatedState(radiusPx)
+    val corner by rememberUpdatedState(corners.maximum)
+    val geometry = remember(host, region) { BlurRegionGeometry() }
+    val onBoundsChanged = remember(host, region) {
+        { layout: RelativeLayoutBounds ->
+            val bounds = layout.boundsInScreen
+            geometry.bounds = bounds
+            host.update(region, bounds, radius, corner)
+        }
+    }
+    SideEffect {
+        geometry.bounds?.let { host.update(region, it, radius, corner) }
+    }
+    DisposableEffect(host, region) {
+        onDispose { host.clear(region) }
+    }
+    Box(modifier.onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0, callback = onBoundsChanged))
 }
+
+private class BlurRegionGeometry(var bounds: IntRect? = null)

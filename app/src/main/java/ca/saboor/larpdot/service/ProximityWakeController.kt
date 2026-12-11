@@ -32,7 +32,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
@@ -266,8 +265,7 @@ object ProximityWakeController {
 
         private val powerStubAsInterface: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("android.os.IPowerManager\$Stub"),
+                Class.forName("android.os.IPowerManager\$Stub").getDeclaredMethod(
                     "asInterface",
                     IBinder::class.java,
                 ).apply { isAccessible = true }
@@ -276,8 +274,7 @@ object ProximityWakeController {
 
         private val powerWakeUpMethod: Method? by lazy {
             runCatching {
-                val methods = HiddenApiBypass.getDeclaredMethods(Class.forName("android.os.IPowerManager"))
-                    .filterIsInstance<Method>()
+                val methods = Class.forName("android.os.IPowerManager").declaredMethods
                 (
                     methods.firstOrNull {
                         it.name == "wakeUp" &&
@@ -299,8 +296,7 @@ object ProximityWakeController {
 
         private val inputStubAsInterface: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("android.hardware.input.IInputManager\$Stub"),
+                Class.forName("android.hardware.input.IInputManager\$Stub").getDeclaredMethod(
                     "asInterface",
                     IBinder::class.java,
                 ).apply { isAccessible = true }
@@ -309,8 +305,7 @@ object ProximityWakeController {
 
         private val injectInputEventMethod: Method? by lazy {
             runCatching {
-                HiddenApiBypass.getDeclaredMethod(
-                    Class.forName("android.hardware.input.IInputManager"),
+                Class.forName("android.hardware.input.IInputManager").getDeclaredMethod(
                     "injectInputEvent",
                     InputEvent::class.java,
                     Int::class.javaPrimitiveType!!,

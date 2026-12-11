@@ -18,16 +18,16 @@ The app is built with Kotlin, Jetpack Compose, and Material 3 Expressive. It sup
 2. Open the repository root in Android Studio, or build from the command line:
 
    ```bash
-   ./gradlew assembleDebug
+   ./gradlew assemblePlayDebug
    ```
 
 3. Install the debug build on a connected device or emulator:
 
    ```bash
-   ./gradlew installDebug
+   ./gradlew installPlayDebug
    ```
 
-   The APK is also available at `app/build/outputs/apk/debug/app-debug.apk`.
+   The APK is also available at `app/build/outputs/apk/play/debug/app-play-debug.apk`.
 
 4. Open LarpDot and follow **Setup** to grant the access needed for the features you want and check the cutout alignment. After setup, switch on the overlay in the top bar.
 
@@ -55,8 +55,8 @@ Run local unit tests with:
 
 The main code is in `app/src/main/java/ca/saboor/larpdot/`: `ui/screens/` contains the settings screens, `ui/overlay/` renders the island, and `service/` handles overlay, notification, accessibility, and audio capture services. Build configuration is in `app/build.gradle.kts`.
 
-Release signing uses the `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables. Set them to the upload keystore credentials and run `./gradlew bundleRelease` to build `app/build/outputs/bundle/release/app-release.aab`.
+Release signing uses the `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables. Set them to the upload keystore credentials and run `./gradlew bundlePlayRelease` to build `app/build/outputs/bundle/playRelease/app-play-release.aab`.
 
-GitHub Actions signs App Bundles with the `larpdot-upload` alias using `BUNDLE_KEYSTORE_BASE64` and `BUNDLE_KEYSTORE_PASSWORD`. The password protects both the PKCS12 keystore and its key. Each run uploads the bundle as the `larpdot-release-bundle` artifact. GitHub Release APKs use the established APK signing key so users can update existing installations.
+GitHub Actions signs App Bundles with the `larpdot-upload` alias using `BUNDLE_KEYSTORE_BASE64` and `BUNDLE_KEYSTORE_PASSWORD`. The password protects both the PKCS12 keystore and its key. Each run uploads the bundle as the `larpdot-release-bundle` artifact. `assembleGithubRelease` builds the GitHub Release APK with Full backdrop blur. GitHub releases use the established APK signing key so users can update existing GitHub installations.
 
 Enable **Music → Hide in Music App** and grant **Usage Access** from the adjacent button or App Setup to hide the media island while its active player is open. Only the current media session owner is matched; flashlight and notification islands remain available. Usage events are checked while media is active and the screen is on. Accessibility tracking remains a fallback when usage access is unavailable.

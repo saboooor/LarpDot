@@ -40,6 +40,7 @@ class IslandDismissalTracker {
     private var dismissedMediaToken: String? = null
     private var dismissedFlashlightSession: Long? = null
     private val dismissedActivities = mutableSetOf<String>()
+    private val dismissedCustomNotifications = mutableMapOf<String, MutableSet<String>>()
 
     fun dismissMedia(token: String) {
         if (token.isNotBlank()) dismissedMediaToken = token
@@ -81,9 +82,21 @@ class IslandDismissalTracker {
         dismissedActivities.retainAll(activeKeys)
     }
 
+    fun dismissCustomNotification(islandId: String, notificationKey: String) {
+        dismissedCustomNotifications.getOrPut(notificationKey) { mutableSetOf() }.add(islandId)
+    }
+
+    fun isCustomNotificationDismissed(islandId: String, notificationKey: String): Boolean =
+        dismissedCustomNotifications[notificationKey]?.contains(islandId) == true
+
+    fun pruneCustomNotifications(activeKeys: Set<String>) {
+        dismissedCustomNotifications.keys.retainAll(activeKeys)
+    }
+
     fun clear() {
         dismissedMediaToken = null
         dismissedFlashlightSession = null
         dismissedActivities.clear()
+        dismissedCustomNotifications.clear()
     }
 }
