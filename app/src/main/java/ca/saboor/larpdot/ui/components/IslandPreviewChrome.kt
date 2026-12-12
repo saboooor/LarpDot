@@ -57,7 +57,7 @@ import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.islandOutlineColor
-import ca.saboor.larpdot.ui.overlay.rememberActiveBackdropBlur
+import ca.saboor.larpdot.ui.overlay.rememberExpandedSquircleEnabled
 import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
 import ca.saboor.larpdot.ui.overlay.squircleShape
@@ -71,7 +71,6 @@ internal data class IslandPreviewChromeState(
     val compactCornerRadius: Dp,
     val cornerRadius: Float,
     val squircleEnabled: Boolean,
-    val blurEnabled: Boolean,
     val backgroundOpacity: Float,
     val outline: Color,
 ) {
@@ -108,8 +107,7 @@ internal fun rememberIslandPreviewChromeState(
         else OverlayPreferences.compactCornerRadiusFlow
     val compactCornerRadius by compactRadiusFlow.collectAsState()
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
-    val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
-    val blurEnabled = rememberActiveBackdropBlur()
+    val squircleEnabled = rememberExpandedSquircleEnabled()
     val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val outline = previewIslandOutlineColor(
         cutoutMode = cutoutMode,
@@ -124,7 +122,6 @@ internal fun rememberIslandPreviewChromeState(
         compactCornerRadius = compactCornerRadius.dp,
         cornerRadius = cornerRadius,
         squircleEnabled = squircleEnabled,
-        blurEnabled = blurEnabled,
         backgroundOpacity = backgroundOpacity.coerceIn(0f, 1f),
         outline = outline,
     )
@@ -319,7 +316,6 @@ internal fun ExpandedIslandPreviewSurface(
 internal fun previewCardShape(
     cornerRadiusDp: Dp,
     squircleEnabled: Boolean,
-    blurEnabled: Boolean,
     cutoutMode: IslandCutoutMode,
 ): Shape {
     val density = LocalDensity.current
@@ -336,7 +332,7 @@ internal fun previewCardShape(
             )
         }
     }
-    if (!squircleEnabled || blurEnabled) {
+    if (!squircleEnabled) {
         return remember(cornerRadiusDp) { RoundedCornerShape(cornerRadiusDp) }
     }
     val radiusPx = with(density) { cornerRadiusDp.toPx() }

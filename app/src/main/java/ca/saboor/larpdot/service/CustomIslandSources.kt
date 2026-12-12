@@ -88,7 +88,7 @@ internal fun CustomIsland.resolveSources(
     )
 }
 
-private fun CustomIsland.currentSources(
+internal fun CustomIsland.currentSources(
     locked: Boolean,
     lockScreenPolicy: LockScreenNotificationPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value,
 ): CustomIslandSources = resolveSources(
@@ -101,15 +101,16 @@ private fun CustomIsland.currentSources(
 )
 
 internal fun CustomIsland.performCurrentNotificationAction(
+    context: Context,
     key: String?,
     action: NotificationActivityAction,
     onUnavailable: (() -> Unit)? = null,
 ) {
-    if (key == null || ScreenStateTracker.isDeviceLocked.value) return
-    val sources = currentSources(locked = false)
-    if (sources.notificationKey == key && action in sources.notificationActions) {
-        NotificationActivityState.perform(action, onUnavailable)
-    } else onUnavailable?.invoke()
+    if (key == null) return
+    NotificationActivityState.perform(context, onUnavailable) {
+        val sources = currentSources(locked = false)
+        action.takeIf { sources.notificationKey == key && it in sources.notificationActions }
+    }
 }
 
 internal fun CustomIsland.sendCurrentQuickReply(
@@ -117,7 +118,7 @@ internal fun CustomIsland.sendCurrentQuickReply(
     key: String?,
     replyText: String,
 ): Boolean {
-    if (key == null || ScreenStateTracker.isDeviceLocked.value) return false
+    if (key == null) return false
     val sources = currentSources(locked = false)
     val replyAction = sources.notificationReplyAction ?: return false
     if (sources.notificationKey != key) return false
@@ -155,16 +156,11 @@ internal fun CustomIsland.runTapAction(
             opened || isLocked
         }
         CustomIslandTapAction.RUN_NOTIFICATION_ACTION -> {
-            if (isLocked) true
-            else {
-                val title = notificationActionTitle.trim()
-                val action = currentSources(locked = false).notificationActions
-                    .firstOrNull { it.title.equals(title, ignoreCase = true) }
-                if (action != null) {
-                    NotificationActivityState.perform(action)
-                    true
-                } else false
-            }
+            val sources = currentSources(isLocked, lockPolicy)
+            val title = notificationActionTitle.trim()
+            val action = sources.notificationActions.firstOrNull { it.title.equals(title, ignoreCase = true) }
+            if (action != null) performCurrentNotificationAction(context, sources.notificationKey, action)
+            action != null || isLocked
         }
     }
     if (!handled && hasExpandedContent) {

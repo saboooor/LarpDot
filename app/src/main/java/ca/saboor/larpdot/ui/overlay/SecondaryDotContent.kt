@@ -185,9 +185,12 @@ internal fun SecondaryAnnouncementWings(
     } else {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             if (leadingExtent > 0.dp) {
-                Box(Modifier.width(leadingExtent).fillMaxHeight(), contentAlignment = Alignment.Center) { leading() }
+                Box(
+                    Modifier.width(leadingExtent).fillMaxHeight().swipeAnchoredWing(trailing = false),
+                    contentAlignment = Alignment.Center,
+                ) { leading() }
             }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).swipeAnchoredBubbleCenter(), contentAlignment = Alignment.Center) {
                 SecondaryAnnouncementLabel(
                     announcement,
                     accent,
@@ -197,7 +200,12 @@ internal fun SecondaryAnnouncementWings(
                 )
             }
             if (trailingExtent > 0.dp) {
-                Box(Modifier.width(trailingExtent).fillMaxHeight().padding(end = 4.dp), contentAlignment = Alignment.CenterEnd) {
+                Box(
+                    Modifier.width(trailingExtent).fillMaxHeight()
+                        .swipeAnchoredWing(trailing = true)
+                        .padding(end = 4.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
                     trailing()
                 }
             }
@@ -224,6 +232,7 @@ internal fun SecondaryDotContent(
     customIsland: CustomIsland? = null,
     announcement: CompactAnnouncementText? = null,
     announcementTrailingExtent: Dp = 0.dp,
+    artworkSwipe: TrackArtworkSwipe? = null,
 ) {
     if (type == IslandType.CUSTOM) {
         val bubbleIconSize = secondaryBubbleIconSize(bubbleThickness)
@@ -356,7 +365,7 @@ internal fun SecondaryDotContent(
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {
                     Box(
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f, fill = false).swipeAnchoredWing(trailing = false),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         CustomIslandWing(
@@ -370,7 +379,7 @@ internal fun SecondaryDotContent(
                         )
                     }
                     Box(
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f, fill = false).swipeAnchoredWing(trailing = true),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         CustomIslandWing(
@@ -392,7 +401,7 @@ internal fun SecondaryDotContent(
         val iconTint = if (dotSlot != null) {
             resolveCustomIslandColor(dotSlot.iconColor, MaterialTheme.colorScheme.primary, dominantColor)
         } else MaterialTheme.colorScheme.primary
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().swipeAnchoredBubbleCenter(), contentAlignment = Alignment.Center) {
             if (customIsland != null && dotSlot != null) {
                 CustomIslandWing(
                     slot = dotSlot,
@@ -423,6 +432,7 @@ internal fun SecondaryDotContent(
             isMiniPill = isMiniPill,
             isLandscape = isLandscape,
             artworkAnchor = artworkAnchor,
+            artworkSwipe = artworkSwipe,
             visualizerAnchor = visualizerAnchor,
             announcement = announcement,
             announcementTrailingExtent = announcementTrailingExtent,
@@ -713,6 +723,8 @@ private fun SecondaryStandardBubbleLayout(
             }
         }
     } else {
+        val leadingSwipe = if (isPillShaped) Modifier.swipeAnchoredWing(trailing = false)
+            else Modifier.swipeAnchoredBubbleCenter()
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -728,6 +740,7 @@ private fun SecondaryStandardBubbleLayout(
             Box(
                 modifier = Modifier
                     .size(leadingSlotSize)
+                    .then(leadingSwipe)
                     .scale(iconScale),
                 contentAlignment = Alignment.Center,
             ) {
@@ -735,7 +748,7 @@ private fun SecondaryStandardBubbleLayout(
             }
             if (isPillShaped) {
                 Box(
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f, fill = false).swipeAnchoredWing(trailing = true),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     rightContent()

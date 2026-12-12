@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -76,7 +77,6 @@ import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 
 enum class MusicPreviewElement {
     MINIMIZED_ALBUM_ART,
-    MINIMIZED_BACKGROUND,
     MINIMIZED_RIGHT_SIDE,
     EXPANDED_ALBUM_ART,
     EXPANDED_BACKGROUND,
@@ -90,6 +90,7 @@ enum class MusicPreviewElement {
     PLAYBACK_SPEED,
     SESSION_SWITCHER,
     UP_NEXT,
+    MISC,
 }
 
 /**
@@ -103,6 +104,7 @@ fun ExpandedIslandPreview(
     modifier: Modifier = Modifier,
     selectedElement: MusicPreviewElement? = null,
     onElementClick: ((MusicPreviewElement) -> Unit)? = null,
+    showHiddenElements: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -110,8 +112,8 @@ fun ExpandedIslandPreview(
     val screenWidthDp = configuration.screenWidthDp.dp
     var measuredPreviewWidth by remember { mutableStateOf<Dp?>(null) }
     val availablePreviewWidth = measuredPreviewWidth ?: (screenWidthDp - 32.dp).coerceAtLeast(1.dp)
-    var showMinimizedPreview by remember { mutableStateOf(true) }
-    var showExpandedPreview by remember { mutableStateOf(true) }
+    var showMinimizedPreview by rememberSaveable { mutableStateOf(true) }
+    var showExpandedPreview by rememberSaveable { mutableStateOf(true) }
 
     val nowPlaying by MediaPlaybackState.currentTrack.collectAsState()
     val showMinimizedProgressOutline by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
@@ -200,7 +202,8 @@ fun ExpandedIslandPreview(
 
     val expandedPlayerWidthFraction by OverlayPreferences.expandedPlayerWidthFractionFlow.collectAsState()
     val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
-    val isEditingPreview = onElementClick != null
+    val tourStep = LocalAppTour.current?.step
+    val revealHiddenElements = showHiddenElements || tourStep?.isExpandedMusicPreview == true
     val placeholderSecondaryColor = MaterialTheme.colorScheme.secondary
     val placeholderSecondSession = remember(placeholderSecondaryColor) {
         AdjacentMediaSession(
@@ -209,17 +212,10 @@ fun ExpandedIslandPreview(
             dominantColor = placeholderSecondaryColor,
         )
     }
-    val previewLeftSession = when {
-        isEditingPreview -> previewTrack.previousSession
-        expandedElementVisibility.sessionSwitcher -> previewTrack.previousSession
-        else -> null
-    }
-    val previewRightSession = when {
-        isEditingPreview -> previewTrack.nextSession
-            ?: if (previewTrack.previousSession == null) placeholderSecondSession else null
-        expandedElementVisibility.sessionSwitcher -> previewTrack.nextSession
-        else -> null
-    }
+    val showSessions = expandedElementVisibility.sessionSwitcher || revealHiddenElements
+    val previewLeftSession = previewTrack.previousSession.takeIf { showSessions }
+    val previewRightSession = previewTrack.nextSession.takeIf { showSessions }
+        ?: placeholderSecondSession.takeIf { revealHiddenElements && previewLeftSession == null }
 
     val screenHeightDp = configuration.screenHeightDp.dp
     val previewTotalWidth = expandedMediaCardWidth(
@@ -241,7 +237,6 @@ fun ExpandedIslandPreview(
     val containerShape = previewCardShape(
         expandedCornerRadiusDp,
         chrome.squircleEnabled,
-        chrome.blurEnabled,
         cutoutMode,
     )
     val peekCornerRadiusDp = minOf(expandedCornerRadiusDp, SESSION_PEEK_WIDTH_DP / 2f)
@@ -304,7 +299,6 @@ fun ExpandedIslandPreview(
         }
 
         // Compact Pill Live Preview
-        val tourStep = LocalAppTour.current?.step
         AnimatedVisibility(showMinimizedPreview || tourStep == AppTourStep.MUSIC_WING_PREVIEW, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
             Box(
                 modifier = Modifier
@@ -319,7 +313,6 @@ fun ExpandedIslandPreview(
                     height = chrome.compactThickness,
                     cornerRadius = chrome.compactCornerRadius,
                     outlineColor = chrome.outline,
-                    selected = selectedElement == MusicPreviewElement.MINIMIZED_BACKGROUND,
                     modifier = Modifier.appTourTarget(AppTourStep.MUSIC_WING_PREVIEW).graphicsLayer {
                         val pulse = bpmPulseState.value * pulseAmount
                         if (pulseEntireIsland && previewTrack.isPlaying && pulse > 0f) {
@@ -347,7 +340,6 @@ fun ExpandedIslandPreview(
                             progressProvider = previewProgressProvider,
                             onAlbumArtClick = clickHandlers[MusicPreviewElement.MINIMIZED_ALBUM_ART],
                             onRightWingClick = clickHandlers[MusicPreviewElement.MINIMIZED_RIGHT_SIDE],
-                            onBackgroundClick = clickHandlers[MusicPreviewElement.MINIMIZED_BACKGROUND],
                             highlightAlbumArt = selectedElement == MusicPreviewElement.MINIMIZED_ALBUM_ART,
                             highlightRightWing = selectedElement == MusicPreviewElement.MINIMIZED_RIGHT_SIDE,
                         )
@@ -374,7 +366,7 @@ fun ExpandedIslandPreview(
             val previewUpNext = resolvePreviewUpNextTrack(
                 mediaInfo = previewTrack,
                 showUpNext = expandedElementVisibility.upNext,
-                showHiddenElements = onElementClick != null,
+                showHiddenElements = revealHiddenElements,
             )
             val upNextCornerRadiusDp = minOf(expandedCornerRadiusDp, 22.dp)
             val upNextShape = RoundedCornerShape(upNextCornerRadiusDp)
@@ -474,7 +466,7 @@ fun ExpandedIslandPreview(
                                 highlightBpmChip = selectedElement == MusicPreviewElement.BPM_CHIP,
                                 highlightAppActions = selectedElement == MusicPreviewElement.APP_ACTIONS,
                                 highlightPlaybackSpeed = selectedElement == MusicPreviewElement.PLAYBACK_SPEED,
-                                showHiddenElements = onElementClick != null,
+                                showHiddenElements = revealHiddenElements,
                             )
 
                             Box(Modifier.matchParentSize()) {
@@ -545,14 +537,13 @@ fun ExpandedIslandPreview(
                 }
             }
         }
-            if (onElementClick != null) {
-                Text(
-                    text = "Tap any element (including grayed-out hidden ones) or empty space to customize",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-            }
+        if (onElementClick != null) {
+            Text(
+                text = "Tap an element or empty space to customize",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
         }
-
     }
+}

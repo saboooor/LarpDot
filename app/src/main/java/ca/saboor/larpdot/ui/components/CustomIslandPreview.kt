@@ -78,6 +78,7 @@ internal fun CustomIslandPreview(
     onSelectComponent: (String) -> Unit,
     onAddComponent: () -> Unit,
     onSelect: (CustomIslandPosition) -> Unit,
+    showHiddenElements: Boolean = false,
 ) {
     val sources = customIslandSources(configuredIsland)
     val dominantColor = rememberCustomIslandDominantColor(configuredIsland, sources).first
@@ -109,7 +110,12 @@ internal fun CustomIslandPreview(
             placeholderValues = placeholderValues,
         )
         val compactWidth = (cutoutSpan + compactExtra).coerceAtMost(maxWidth)
-        val widths = rememberCustomExpandedWidths(island, maxWidth, diameter, preview = true, previewSources = sources)
+        val widths = rememberCustomExpandedWidths(
+            island, maxWidth, diameter,
+            preview = true,
+            previewSources = sources,
+            showEmptyWings = showHiddenElements,
+        )
         val cardWidth = widths.card
         val fitContent = island.main.autoWidth
         val previewTop = if (cutoutMode.attachesToEdge) 0.dp else 14.dp
@@ -118,7 +124,6 @@ internal fun CustomIslandPreview(
         val cardShape = previewCardShape(
             radius,
             chrome.squircleEnabled,
-            chrome.blurEnabled,
             cutoutMode,
         )
 
@@ -159,10 +164,14 @@ internal fun CustomIslandPreview(
                             island,
                             cutoutSpan = cutoutSpan,
                             left = {
-                                CustomWingPreview(island.left, CustomIslandPosition.LEFT, diameter, selected, onSelect, sources, placeholderValues, appOverride, dominantColor)
+                                if (showHiddenElements || island.left.hasContent) {
+                                    CustomWingPreview(island.left, CustomIslandPosition.LEFT, diameter, selected, onSelect, sources, placeholderValues, appOverride, dominantColor)
+                                }
                             },
                             right = {
-                                CustomWingPreview(island.right, CustomIslandPosition.RIGHT, diameter, selected, onSelect, sources, placeholderValues, appOverride, dominantColor)
+                                if (showHiddenElements || island.right.hasContent) {
+                                    CustomWingPreview(island.right, CustomIslandPosition.RIGHT, diameter, selected, onSelect, sources, placeholderValues, appOverride, dominantColor)
+                                }
                             },
                         )
                         PreviewCameraCutout(
@@ -204,10 +213,10 @@ internal fun CustomIslandPreview(
                         slot = island.main,
                         topInset = cameraTop + diameter,
                         contentBelowWings = widths.contentBelowWings,
-                        leftWing = if (!fitContent || island.expandedLeft.hasContent) {
+                        leftWing = if (island.expandedLeft.hasContent || showHiddenElements && !fitContent) {
                             { ExpandedWing(island.expandedLeft, CustomIslandPosition.EXPANDED_LEFT, widths.leftWing) }
                         } else null,
-                        rightWing = if (!fitContent || island.expandedRight.hasContent) {
+                        rightWing = if (island.expandedRight.hasContent || showHiddenElements && !fitContent) {
                             { ExpandedWing(island.expandedRight, CustomIslandPosition.EXPANDED_RIGHT, widths.rightWing) }
                         } else null,
                     ) { centerModifier ->
@@ -239,11 +248,11 @@ internal fun CustomIslandPreview(
             }
             if (fitContent) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!island.expandedLeft.hasContent) {
+                    if (showHiddenElements && !island.expandedLeft.hasContent) {
                         ExpandedWing(island.expandedLeft, CustomIslandPosition.EXPANDED_LEFT, Dp.Unspecified)
                     }
                     addComponent()
-                    if (!island.expandedRight.hasContent) {
+                    if (showHiddenElements && !island.expandedRight.hasContent) {
                         ExpandedWing(island.expandedRight, CustomIslandPosition.EXPANDED_RIGHT, Dp.Unspecified)
                     }
                 }

@@ -179,13 +179,20 @@ fun LarpDotApp() {
     }
 
     if (setupOpen) {
+        fun closeSetup() {
+            OverlayPreferences.markSetupSeen(context)
+            setupOpen = false
+            permissionCheckTick++
+            if (isEnabled) syncOverlayService()
+        }
         SetupScreen(
             cutoutInfo = cutoutInfo,
-            onClose = {
-                OverlayPreferences.markSetupSeen(context)
-                setupOpen = false
-                permissionCheckTick++
-                if (isEnabled) syncOverlayService()
+            onClose = ::closeSetup,
+            onStartTour = {
+                closeSetup()
+                selectedDestinationName = Destination.Islands.name
+                islandsResetTick++
+                tour.start()
             },
         )
         return
@@ -369,7 +376,7 @@ fun LarpDotApp() {
                     }
                 },
                 bottomBar = {
-                    ShortNavigationBar {
+                    if (tabTopBars[selectedDestination]?.state?.showBottomNavigation != false) ShortNavigationBar {
                         Destination.entries.forEach { item ->
                             val tourStep = when (item) {
                                 Destination.Islands -> AppTourStep.ISLANDS
@@ -421,7 +428,6 @@ fun LarpDotApp() {
                         when (destination) {
                             Destination.Islands -> IslandsScreen(
                                 cutoutInfo = cutoutInfo,
-                                onStartTour = tour::start,
                                 resetTick = islandsResetTick,
                             )
                             Destination.Appearance -> AppearanceScreen()

@@ -1,6 +1,7 @@
 package ca.saboor.larpdot.ui.overlay
 
 import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.DominantColorExtractor
@@ -53,6 +55,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val appDominantColorCache = LruCache<String, Color>(64)
+private val notificationIconCache = LruCache<NotificationIconCacheKey, Bitmap>(32)
+
+private data class NotificationIconCacheKey(val icon: Icon, val densityDpi: Int, val uiMode: Int)
 
 @Composable
 internal fun rememberAppDominantColor(packageName: String?, iconHint: Bitmap? = null): Color? {
@@ -159,8 +164,16 @@ internal fun rememberCustomIslandImageBitmap(
             icon
         } else null
         CustomIslandImage.NOTIFICATION_ICON -> if (notificationSmallIcon != null) {
-            rememberNotificationImage(sources.notificationKey, notificationSmallIcon) {
-                loadNotificationSmallIconBitmap(context, notificationSmallIcon)
+            val configuration = LocalConfiguration.current
+            val cacheKey = NotificationIconCacheKey(notificationSmallIcon, configuration.densityDpi, configuration.uiMode)
+            rememberNotificationImage(
+                notificationKey = sources.notificationKey,
+                source = cacheKey,
+                cachedBitmap = notificationIconCache.get(cacheKey)?.takeUnless(Bitmap::isRecycled),
+            ) {
+                loadNotificationSmallIconBitmap(context, notificationSmallIcon)?.also {
+                    notificationIconCache.put(cacheKey, it)
+                }
             }
         } else null
         CustomIslandImage.NOTIFICATION_IMAGE -> if (notificationArtwork != null) {
@@ -175,14 +188,15 @@ internal fun rememberCustomIslandImageBitmap(
 private fun rememberNotificationImage(
     notificationKey: String?,
     source: Any,
+    cachedBitmap: Bitmap? = null,
     load: () -> Bitmap?,
 ): Bitmap? {
     val context = LocalContext.current
     return key(context, notificationKey) {
         // Reposts replace the source object. Keep the rendered image while decoding the update.
-        val bitmap by produceState<Bitmap?>(null, source) {
+        val bitmap by produceState(cachedBitmap, source) {
             val previous = value
-            value = withContext(Dispatchers.IO) { reuseUnchangedNotificationBitmap(previous, load()) }
+            value = cachedBitmap ?: withContext(Dispatchers.IO) { reuseUnchangedNotificationBitmap(previous, load()) }
         }
         bitmap
     }
@@ -276,6 +290,7 @@ internal fun CustomIslandImageContent(
 ) {
     val bitmap = rememberCustomIslandImageBitmap(source, sources, appOverride)
     if (bitmap == null && !preview && !compact) return
+    val hasNotificationIcon = !preview && source == CustomIslandImage.NOTIFICATION_ICON && sources.notificationIcon != null
 
     AnimatedContent(
         targetState = bitmap,
@@ -309,6 +324,9 @@ internal fun CustomIslandImageContent(
                     contentScale = if (compact || source == CustomIslandImage.ALBUM_ART) ContentScale.Crop else ContentScale.Fit,
                 )
             }
+        } else if (hasNotificationIcon) {
+            // Keep the morph's layout anchor while the notification icon is being decoded.
+            Box(modifier)
         } else {
             val fallbackTint = if (source == CustomIslandImage.NOTIFICATION_ICON) {
                 tint ?: MaterialTheme.colorScheme.primary

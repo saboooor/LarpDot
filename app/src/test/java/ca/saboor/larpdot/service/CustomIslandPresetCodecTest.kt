@@ -8,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class CustomIslandPresetStoreTest {
+class CustomIslandPresetCodecTest {
 
     private fun richTransitIsland(): CustomIsland = CustomIsland(
         id = "orig-island-id",
@@ -182,18 +182,61 @@ class CustomIslandPresetStoreTest {
     }
 
     @Test
-    fun presetListSerializationRoundTripsCleanly() {
-        val list = listOf(
-            CustomIslandPreset(id = "p1", name = "Transit", description = "Bus tracker", island = richTransitIsland(), createdAt = 100L),
-            CustomIslandPreset(id = "p2", name = "Music", description = "", island = CustomIsland(id = "m", visibility = CustomIslandVisibility.ALWAYS), createdAt = 200L),
+    fun widgetProvidersRoundTripThroughPresetAndBundleWithoutDeviceIds() {
+        val compactProvider = "com.example.weather/.Compact"
+        val expandedProvider = "com.example.weather/.Expanded"
+        val key = WidgetColorKey(0x112233, 15)
+        val original = richTransitIsland().copy(
+            left = CustomIslandSlot(widgetId = 42, width = 80, height = 24, colorKey = key),
+            components = listOf(CustomIslandComponent(
+                kind = CustomComponentKind.WIDGET, widgetId = 99, height = 140, colorKey = key,
+            )),
         )
-        val encoded = CustomIslandPresetCodec.encodePresetList(list)
-        val decoded = CustomIslandPresetCodec.decodePresetList(encoded)
-        assertEquals(2, decoded.size)
-        assertEquals("p1", decoded[0].id)
-        assertEquals("Transit", decoded[0].name)
-        assertEquals("Bus tracker", decoded[0].description)
-        assertEquals("p2", decoded[1].id)
+        val (portable, omitted) = CustomIslandPresetCodec.captureWidgetProviders(original) {
+            mapOf(42 to compactProvider, 99 to expandedProvider)[it]
+        }
+        assertEquals(0, omitted)
+        val preset = CustomIslandPreset(name = "Weather", island = portable)
+        val json = CustomIslandPresetCodec.toShareJson(preset)
+        assertTrue(json.contains("\"version\": 2"))
+        val bundle = CustomIslandPresetBundle("Weather pack", presets = listOf(preset))
+        val inputs = listOf(
+            json,
+            CustomIslandPresetCodec.toShareCode(preset),
+            CustomIslandPresetCodec.toBundleShareCode(bundle),
+        )
+        inputs.forEach { input ->
+            val imported = CustomIslandPresetCodec.fromAnyShareInput(input)!!.presets.single().island
+            assertEquals(compactProvider, imported.left.widgetProvider)
+            assertEquals(80, imported.left.width)
+            assertEquals(key, imported.left.colorKey)
+            assertNull(imported.left.widgetId)
+            val component = imported.components.single()
+            assertEquals(expandedProvider, component.widgetProvider)
+            assertEquals(140, component.height)
+            assertEquals(key, component.colorKey)
+            assertNull(component.widgetId)
+        }
+    }
+
+    @Test
+    fun importSkipsAnIslandIfAnyOfItsWidgetsAreMissing() {
+        val compactProvider = "com.example.weather/.Compact"
+        val expandedProvider = "com.example.weather/.Expanded"
+        val weather = CustomIslandPreset(
+            name = "Weather",
+            island = richTransitIsland().copy(
+                left = CustomIslandSlot(widgetProvider = compactProvider, width = 80, height = 24),
+                components = listOf(CustomIslandComponent(
+                    kind = CustomComponentKind.WIDGET, widgetProvider = expandedProvider,
+                )),
+            ),
+        )
+        val transit = CustomIslandPreset(name = "Transit", island = richTransitIsland())
+        val bundle = listOf(weather, transit)
+
+        assertEquals(listOf(transit), availableWidgetPresets(bundle) { setOf(compactProvider) })
+        assertEquals(bundle, availableWidgetPresets(bundle) { setOf(compactProvider, expandedProvider) })
     }
 
     @Test

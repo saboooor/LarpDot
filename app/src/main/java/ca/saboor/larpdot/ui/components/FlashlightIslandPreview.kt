@@ -40,6 +40,7 @@ enum class FlashlightPreviewElement {
     EXPANDED_BACKGROUND,
     EXPANDED_BEAM,
     EXPANDED_BUTTON,
+    MISC,
 }
 
 /**
@@ -53,6 +54,7 @@ fun FlashlightIslandPreview(
     modifier: Modifier = Modifier,
     selectedElement: FlashlightPreviewElement? = null,
     onElementClick: ((FlashlightPreviewElement) -> Unit)? = null,
+    showHiddenElements: Boolean = false,
 ) {
     val chrome = rememberIslandPreviewChromeState(cutoutInfo)
     val clickHandlers = remember(onElementClick) {
@@ -75,6 +77,7 @@ fun FlashlightIslandPreview(
             chrome = chrome,
             selectedElement = selectedElement,
             clickHandlers = clickHandlers,
+            showHiddenElements = showHiddenElements,
         )
         if (onElementClick != null) {
             Text(
@@ -157,6 +160,7 @@ private fun FlashlightExpandedPreview(
     chrome: IslandPreviewChromeState,
     selectedElement: FlashlightPreviewElement?,
     clickHandlers: Map<FlashlightPreviewElement, () -> Unit>,
+    showHiddenElements: Boolean,
 ) {
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -191,7 +195,6 @@ private fun FlashlightExpandedPreview(
     val containerShape = previewCardShape(
         expandedCornerRadiusDp,
         chrome.squircleEnabled,
-        chrome.blurEnabled,
         cutoutMode,
     )
     val punchHoleCenterYDp = 18.dp
@@ -236,6 +239,7 @@ private fun FlashlightExpandedPreview(
                     highlightBeam = selectedElement == FlashlightPreviewElement.EXPANDED_BEAM,
                     highlightButton = selectedElement == FlashlightPreviewElement.EXPANDED_BUTTON,
                     backgroundShape = containerShape,
+                    showHiddenElements = showHiddenElements,
                 )
 
                 val orientedCenterXDp = with(density) { cutoutInfo.centerX.toDp() } - previewHorizontalMarginDp

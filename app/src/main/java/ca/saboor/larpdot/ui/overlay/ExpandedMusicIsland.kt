@@ -3,11 +3,6 @@ package ca.saboor.larpdot.ui.overlay
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -15,7 +10,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,16 +39,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -67,7 +62,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
@@ -84,6 +78,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -112,7 +107,6 @@ import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.visualizer.BpmChip
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -134,7 +128,7 @@ internal fun ExpandedIslandContent(
     cutoutCenterY: Dp,
     modifier: Modifier = Modifier,
     topContentInset: Dp = 0.dp,
-    albumArtStyle: OverlayPreferences.ExpandedBackgroundStyle = OverlayPreferences.expandedAlbumArtStyleFlow.collectAsState().value,
+    albumArtStyle: OverlayPreferences.ExpandedBackgroundStyle = OverlayPreferences.musicExpandedBackgroundFlow.collectAsState().value.artworkStyle,
     showAlbumArt: Boolean = OverlayPreferences.showExpandedAlbumArtFlow.collectAsState().value,
     artworkAnchor: ArtworkAnchor? = null,
     visualizerAnchor: IslandElementAnchor? = null,
@@ -183,11 +177,6 @@ internal fun ExpandedIslandContent(
     val artworkPosition by OverlayPreferences.expandedArtworkPositionFlow.collectAsState()
     val artworkAbove = artworkPosition == OverlayPreferences.ExpandedArtworkPosition.ABOVE
     val artworkShape = nestedAlbumArtShape(nestedShape, nestedRotation)
-    val artworkGlow = rememberAlbumArtGlow(
-        media = mediaInfo,
-        shape = artworkShape,
-        shapeKey = AlbumArtGlowShapeKey.of(nestedShape, nestedRotation),
-    )
     val density = LocalDensity.current
     val hapticFeedback = LocalHapticFeedback.current
     val rawMusicColors = musicArtworkColors(mediaInfo)
@@ -245,9 +234,18 @@ internal fun ExpandedIslandContent(
         activeFractionProvider
     } else null
 
-    val cardDragOffsetAnim = remember { Animatable(0f) }
-    val coroutineScope = rememberCoroutineScope()
-    val maxCardDragOffsetPx = with(density) { 8.dp.toPx() }
+    val canSwipeTracks = isExpanded && mediaInfo.hasMedia && progressProvider == null
+    val artworkSwipe = rememberTrackArtworkSwipe(
+        mediaInfo,
+        enabled = canSwipeTracks && (showAlbumArt || elementVisibility.trackInfo),
+        slideTrackInfo = elementVisibility.trackInfo,
+    )
+
+    fun swipeTrack(direction: Int, velocity: Float) {
+        artworkSwipe?.commit(mediaInfo, direction, velocity)
+        hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
+        if (direction < 0) MediaPlaybackState.skipNext() else MediaPlaybackState.skipPrevious()
+    }
 
     val scrubCallbacks = remember(mediaInfo.durationMs) {
         ScrubCallbacks(
@@ -269,62 +267,14 @@ internal fun ExpandedIslandContent(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                // Stretch the side being swiped toward instead of translating
-                val stretchMag = cardDragOffsetAnim.value / maxCardDragOffsetPx // -1..1
-                val maxStretch = 0.04f // 4% max stretch on expanded card
-                scaleX = 1f + kotlin.math.abs(stretchMag) * maxStretch
-                transformOrigin = if (stretchMag >= 0f) {
-                    TransformOrigin(0f, 0.5f) // swiping right -> pivot left, stretch right
-                } else {
-                    TransformOrigin(1f, 0.5f) // swiping left -> pivot right, stretch left
-                }
-            }
-            .pointerInput(mediaInfo.hasMedia) {
-                if (!mediaInfo.hasMedia) return@pointerInput
-                var totalDragX = 0f
-                var hasTriggered = false
-                val swipeThresholdPx = with(density) { 32.dp.toPx() }
-                fun resetDrag() {
-                    totalDragX = 0f
-                    hasTriggered = false
-                    coroutineScope.launch {
-                        cardDragOffsetAnim.animateTo(
-                            targetValue = 0f,
-                            animationSpec = LarpMotion.release,
-                        )
-                    }
-                }
-
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        totalDragX = 0f
-                        hasTriggered = false
-                    },
-                    onDragEnd = { resetDrag() },
-                    onDragCancel = { resetDrag() },
-                    onHorizontalDrag = { change, dragAmount ->
-                        totalDragX += dragAmount
-                        val damped = (totalDragX * 0.10f).coerceIn(-maxCardDragOffsetPx, maxCardDragOffsetPx)
-                        coroutineScope.launch {
-                            cardDragOffsetAnim.snapTo(damped)
-                        }
-                        if (!hasTriggered) {
-                            if (totalDragX > swipeThresholdPx) {
-                                hasTriggered = true
-                                change.consume()
-                                hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-                                MediaPlaybackState.skipNext()
-                            } else if (totalDragX < -swipeThresholdPx) {
-                                hasTriggered = true
-                                change.consume()
-                                hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-                                MediaPlaybackState.skipPrevious()
-                            }
-                        }
-                    },
-                )
-            }
+            .islandSideSwipe(
+                identity = mediaInfo.hasMedia,
+                onSwipeLeft = if (canSwipeTracks) ({ swipeTrack(-1, it) }) else null,
+                onSwipeRight = if (canSwipeTracks) ({ swipeTrack(1, it) }) else null,
+                threshold = 32.dp,
+                onPull = { distance -> artworkSwipe?.drag(distance ?: 0f) },
+                onRelease = { velocity -> artworkSwipe?.release(velocity) },
+            )
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onCollapse() })
             }
@@ -380,8 +330,8 @@ internal fun ExpandedIslandContent(
             showAlbumArt = showAlbumArt,
             artworkAnchor = artworkAnchor,
             visualizerAnchor = visualizerAnchor,
-            artworkGlow = artworkGlow,
             artworkShape = artworkShape,
+            artworkSwipe = artworkSwipe,
             albumArtPlaybackScaleState = albumArtPlaybackScaleState,
             albumArtPlaybackAlphaState = albumArtPlaybackAlphaState,
             expandedArtProgressProvider = expandedArtProgressProvider,
@@ -431,14 +381,15 @@ internal fun ExpandedIslandContent(
 
 private val singleAlbumSuffix = Regex("""\s*[-–—]\s*Single$""", RegexOption.IGNORE_CASE)
 
-private val MediaTrackInfo.displayAlbum: String
-    get() {
-        val albumName = album.trim()
-        val trackTitle = title.trim()
-        return if (albumName.equals(trackTitle, ignoreCase = true) ||
-            singleAlbumSuffix.replace(albumName, "").trimEnd().equals(trackTitle, ignoreCase = true)
-        ) "" else album
-    }
+private fun displayTrackAlbum(title: String, album: String): String {
+    val albumName = album.trim()
+    val trackTitle = title.trim()
+    return if (albumName.equals(trackTitle, ignoreCase = true) ||
+        singleAlbumSuffix.replace(albumName, "").trimEnd().equals(trackTitle, ignoreCase = true)
+    ) "" else album
+}
+
+private val MediaTrackInfo.displayAlbum get() = displayTrackAlbum(title, album)
 
 private class ExpandedLayoutParams(
     val context: Context,
@@ -452,8 +403,8 @@ private class ExpandedLayoutParams(
     val showAlbumArt: Boolean,
     val artworkAnchor: ArtworkAnchor?,
     val visualizerAnchor: IslandElementAnchor?,
-    val artworkGlow: AlbumArtGlowState,
     val artworkShape: Shape,
+    val artworkSwipe: TrackArtworkSwipe?,
     val albumArtPlaybackScaleState: State<Float>,
     val albumArtPlaybackAlphaState: State<Float>,
     val expandedArtProgressProvider: (() -> Float)?,
@@ -1145,8 +1096,10 @@ private fun ExpandedPlayerArtwork(
     val shape = p.artworkShape
     ExpandedArtwork(
         artwork = artwork,
+        swipe = p.artworkSwipe,
+        queuedArtwork = p.mediaInfo.upNext?.albumArt,
+        trackChanged = p.artworkSwipe?.change?.incomingTrack(SwipeTrackInfo.from(p.mediaInfo)) != null,
         anchor = p.artworkAnchor,
-        glow = p.artworkGlow,
         shape = shape,
         opacity = { p.albumArtPlaybackAlphaState.value },
         progressProvider = p.expandedArtProgressProvider,
@@ -1422,6 +1375,8 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
             }
             if (hasTrackInfo) ExpandedTrackInfoColumn(
                 mediaInfo = p.mediaInfo,
+                swipe = p.artworkSwipe,
+                measureSwipe = !p.showsArtwork,
                 trackInfoStyle = p.visibleTrackInfoStyle,
                 musicColors = p.musicColors,
                 titleTextStyle = titleStyle,
@@ -1968,6 +1923,8 @@ private fun ExpandedPlayerButtons(
 @Composable
 private fun ExpandedTrackInfoColumn(
     mediaInfo: MediaTrackInfo,
+    swipe: TrackArtworkSwipe?,
+    measureSwipe: Boolean,
     trackInfoStyle: OverlayPreferences.TrackInfoStyle,
     musicColors: ArtworkColors,
     titleTextStyle: androidx.compose.ui.text.TextStyle,
@@ -1985,10 +1942,55 @@ private fun ExpandedTrackInfoColumn(
     val detailColor = musicColors.forMusicElement(trackInfoStyle.detailsColorMode).primary
     val titleGradient = musicColors.takeIf { trackInfoStyle.titleColorMode == MusicColorMode.GRADIENT }
     val detailGradient = musicColors.takeIf { trackInfoStyle.detailsColorMode == MusicColorMode.GRADIENT }
-    val showArtist = trackInfoStyle.showArtist && mediaInfo.artist.isNotBlank()
-    val showAlbum = trackInfoStyle.showAlbum && mediaInfo.displayAlbum.isNotBlank()
-    val inlineAlbum = trackInfoStyle.albumBesideArtist && showArtist && showAlbum
-    val showSeparateAlbum = showAlbum && !inlineAlbum
+    val track = SwipeTrackInfo.from(mediaInfo)
+    val change = swipe?.change
+    val outgoing = change?.outgoingTrack ?: track
+    val activeSwipe = swipe?.takeIf { !textHidden && it.sliding }
+    val incoming = when {
+        activeSwipe == null -> null
+        change == null -> SwipeTrackInfo.queued(mediaInfo)
+        else -> change.incomingTrack(track) ?: change.queuedTrack
+            ?: track.takeIf { change.incomingArtwork(mediaInfo.albumArt) != null }
+    }
+
+    @Composable
+    fun TrackLabels(info: SwipeTrackInfo, modifier: Modifier) {
+        val album = displayTrackAlbum(info.title, info.album)
+        val showArtist = trackInfoStyle.showArtist && info.artist.isNotBlank()
+        val showAlbum = trackInfoStyle.showAlbum && album.isNotBlank()
+        val inlineAlbum = trackInfoStyle.albumBesideArtist && showArtist && showAlbum
+        Column(modifier) {
+            if (trackInfoStyle.showTitle) {
+                RollingMarqueeText(
+                    text = info.title.ifEmpty { "No Media Playing" },
+                    style = titleTextStyle,
+                    color = titleColor,
+                    textAlign = textAlign ?: TextAlign.Start,
+                    modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(titleGradient),
+                )
+            }
+            if (showArtist) {
+                if (trackInfoStyle.showTitle) Spacer(Modifier.height(titleArtistSpacing))
+                RollingMarqueeText(
+                    text = if (inlineAlbum) "${info.artist} • $album" else info.artist,
+                    style = artistTextStyle,
+                    color = detailColor.copy(alpha = artistAlpha),
+                    textAlign = textAlign ?: TextAlign.Start,
+                    modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(detailGradient),
+                )
+            }
+            if (showAlbum && !inlineAlbum) {
+                if (trackInfoStyle.showTitle || showArtist) Spacer(Modifier.height(2.dp))
+                RollingMarqueeText(
+                    text = album,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = detailColor.copy(alpha = 0.58f),
+                    textAlign = textAlign ?: TextAlign.Start,
+                    modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(detailGradient),
+                )
+            }
+        }
+    }
     Column(
         modifier = modifier
             .then(
@@ -2000,37 +2002,44 @@ private fun ExpandedTrackInfoColumn(
             .appTourTarget(AppTourStep.MUSIC_TRACK_PREVIEW)
             .clickable(onClick = onClick),
     ) {
-        if (trackInfoStyle.showTitle) {
-            RollingMarqueeText(
-                text = mediaInfo.title.ifEmpty { "No Media Playing" },
-                style = titleTextStyle,
-                color = titleColor,
-                textAlign = textAlign ?: TextAlign.Start,
-                modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(titleGradient),
-            )
-        }
-        if (showArtist) {
-            if (trackInfoStyle.showTitle) Spacer(Modifier.height(titleArtistSpacing))
-            RollingMarqueeText(
-                text = if (inlineAlbum) "${mediaInfo.artist} • ${mediaInfo.displayAlbum}" else mediaInfo.artist,
-                style = artistTextStyle,
-                color = detailColor.copy(alpha = artistAlpha),
-                textAlign = textAlign ?: TextAlign.Start,
-                modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(detailGradient),
-            )
-        }
-        if (showSeparateAlbum) {
-            if (trackInfoStyle.showTitle || showArtist) Spacer(Modifier.height(2.dp))
-            RollingMarqueeText(
-                text = mediaInfo.displayAlbum,
-                style = MaterialTheme.typography.bodySmall,
-                color = detailColor.copy(alpha = 0.58f),
-                textAlign = textAlign ?: TextAlign.Start,
-                modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(detailGradient),
-            )
+        Box(
+            Modifier.fillMaxWidth()
+                .then(if (measureSwipe) Modifier.onSizeChanged { swipe?.measure(it.width) } else Modifier)
+                .then(if (activeSwipe != null) Modifier.clipToBounds() else Modifier),
+        ) {
+            if (activeSwipe != null) {
+                val direction = change?.direction ?: -1
+                if (change == null || direction > 0 && incoming == null) {
+                    PreviousTrackSwipePlaceholder(activeSwipe, Modifier.matchParentSize())
+                }
+                if (incoming != null) {
+                    key(incoming) {
+                        TrackLabels(
+                            incoming,
+                            Modifier.matchParentSize().clearAndSetSemantics {}.graphicsLayer {
+                                translationX = (activeSwipe.fraction.coerceIn(-1f, 1f) - direction) * size.width
+                            },
+                        )
+                    }
+                }
+            }
+            // A completed swipe already animated these labels into place.
+            key(swipe?.trackLabelRevision) {
+                TrackLabels(
+                    outgoing,
+                    Modifier.fillMaxWidth().then(
+                        if (activeSwipe != null) Modifier.graphicsLayer {
+                            translationX = activeSwipe.fraction.coerceIn(-1f, 1f) * size.width
+                        } else Modifier,
+                    ),
+                )
+            }
         }
         if (footerContent != null) {
-            if (trackInfoStyle.showTitle || showArtist || showSeparateAlbum) {
+            if (trackInfoStyle.showTitle ||
+                trackInfoStyle.showArtist && outgoing.artist.isNotBlank() ||
+                trackInfoStyle.showAlbum && displayTrackAlbum(outgoing.title, outgoing.album).isNotBlank()
+            ) {
                 Spacer(Modifier.height(6.dp))
             }
             footerContent()
@@ -2042,8 +2051,10 @@ private fun ExpandedTrackInfoColumn(
 @Composable
 private fun ExpandedArtwork(
     artwork: Bitmap,
+    swipe: TrackArtworkSwipe?,
+    queuedArtwork: Bitmap?,
+    trackChanged: Boolean,
     anchor: ArtworkAnchor?,
-    glow: AlbumArtGlowState,
     shape: Shape,
     opacity: () -> Float,
     modifier: Modifier = Modifier,
@@ -2066,30 +2077,28 @@ private fun ExpandedArtwork(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        AnimatedContent(
-            targetState = artwork,
+        SwipeableTrackArtwork(
+            artwork = artwork,
+            queuedArtwork = queuedArtwork,
+            swipe = swipe,
+            fadeArtworkUpdates = true,
+            trackChanged = trackChanged,
             modifier = Modifier
                 .fillMaxSize()
                 .then(
                     if (progressProvider != null) Modifier.padding(progressStrokeWidth + progressGap)
                     else Modifier
                 )
-                .albumArtGlow(glow, anchor)
                 .clip(shape)
+                .onSizeChanged { swipe?.measure(it.width) }
                 .artworkTile(anchor, ArtworkStyle(shape), opacity),
-            transitionSpec = { fadeOverPrevious(250) },
-            label = "album_art",
-        ) { bitmap ->
+        ) { bitmap, tileModifier, current ->
             Image(
                 bitmap = remember(bitmap) { bitmap.asImageBitmap() },
-                contentDescription = "Album art",
-                modifier = Modifier.fillMaxSize(),
+                contentDescription = if (current) "Album art" else null,
+                modifier = tileModifier,
                 contentScale = ContentScale.Crop,
             )
         }
     }
 }
-
-private fun AnimatedContentTransitionScope<*>.fadeOverPrevious(durationMillis: Int) =
-    (fadeIn(LarpMotion.fade(durationMillis)) togetherWith ExitTransition.KeepUntilTransitionsFinished)
-        .apply { targetContentZIndex = 1f }

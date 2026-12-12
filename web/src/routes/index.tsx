@@ -7,7 +7,6 @@ import {
 import { desc } from 'drizzle-orm';
 import ArrowRight from 'lucide-icons-qwik/icons/ArrowRight';
 import BellRing from 'lucide-icons-qwik/icons/BellRing';
-import Download from 'lucide-icons-qwik/icons/Download';
 import Flashlight from 'lucide-icons-qwik/icons/Flashlight';
 import Layers from 'lucide-icons-qwik/icons/Layers';
 import Music from 'lucide-icons-qwik/icons/Music';
@@ -16,7 +15,7 @@ import SlidersHorizontal from 'lucide-icons-qwik/icons/SlidersHorizontal';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import SiGithub from 'simple-icons-qwik/icons/SiGithub';
 import { HeroIslandDemo } from '~/components/IslandPreview';
-import { GITHUB_RELEASES_URL, GITHUB_REPO_URL } from '~/components/Nav';
+import { GITHUB_REPO_URL } from '~/components/Nav';
 import { PresetCard } from '~/components/PresetCard';
 import { getDB, presets, type CatalogPreset } from '~/util/db';
 
@@ -105,15 +104,6 @@ export default component$(() => {
               Browse Preset Catalog
               <ArrowRight size={16} />
             </Link>
-            <a
-              href={GITHUB_RELEASES_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="lum-btn px-5 py-3 text-sm"
-            >
-              <Download size={18} />
-              Download APK
-            </a>
             <a
               href={GITHUB_REPO_URL}
               target="_blank"

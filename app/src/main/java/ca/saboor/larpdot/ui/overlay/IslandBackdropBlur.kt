@@ -244,7 +244,12 @@ internal fun rememberActiveBackdropBlurMode(): BackdropBlurMode {
 }
 
 @Composable
-internal fun rememberActiveBackdropBlur(): Boolean = rememberActiveBackdropBlurMode() != BackdropBlurMode.OFF
+internal fun rememberExpandedSquircleEnabled(): Boolean {
+    val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
+    val requestedBlur by OverlayPreferences.backdropBlurMode.collectAsState()
+    // Keep the shape consistent even when the current window cannot render backdrop blur.
+    return squircleEnabled && !requestedBlur.requiresRoundedCorners
+}
 
 @Composable
 internal fun IslandBackdropBlur(

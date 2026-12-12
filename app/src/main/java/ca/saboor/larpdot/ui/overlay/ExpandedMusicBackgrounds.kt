@@ -150,10 +150,18 @@ internal fun ExpandedImageBackground(
                                 } else {
                                     Brush.horizontalGradient(colorStops = ExpandedHorizontalFadedStops)
                                 }
+                                // The reflected artwork ends below the cover. Fade that edge into the card.
+                                val artworkBottom = topSeamPx + realArtPx
+                                val bottomFade = Brush.verticalGradient(
+                                    colors = listOf(Color.White, Color.Transparent),
+                                    startY = artworkBottom - 48.dp.toPx(),
+                                    endY = artworkBottom,
+                                )
                                 onDrawWithContent {
                                     drawContent()
                                     if (isBlended) drawRect(Color.Black.copy(alpha = 0.35f))
                                     drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+                                    drawRect(brush = bottomFade, blendMode = BlendMode.DstIn)
                                 }
                             },
                     ) {
@@ -173,7 +181,7 @@ internal fun ExpandedImageBackground(
                                 cropY = cropY,
                                 side = side,
                                 eighth = eighth,
-                                realArtW = if (isBlended) realArtPx else size.width,
+                                realArtW = if (isBlended) realArtPx.coerceAtMost(size.width) else size.width,
                                 realArtH = realArtPx,
                                 topRefH = topSeamPx,
                                 includeRightAndCorner = isBlended,
@@ -261,8 +269,8 @@ private fun DrawScope.drawHorizontalAlbumWithReflections(
             colorFilter = colorFilter,
         )
     }
-    if (!includeRightAndCorner) return
     val rightRefW = size.width - realArtW
+    if (!includeRightAndCorner || rightRefW.roundToInt() <= 0) return
     scale(scaleX = -1f, scaleY = 1f, pivot = Offset(realArtW + rightRefW / 2f, topRefH + realArtH / 2f)) {
         drawImage(
             image = bitmap,

@@ -8,6 +8,7 @@ export const presets = sqliteTable(
     slug: text('slug').notNull().unique(),
     name: text('name').notNull(),
     author: text('author').notNull(),
+    ownerGithubId: text('owner_github_id'),
     description: text('description').notNull().default(''),
     isBundle: integer('is_bundle', { mode: 'boolean' }).notNull().default(false),
     appPackage: text('app_package'),
@@ -25,6 +26,7 @@ export const presets = sqliteTable(
       .$defaultFn(() => new Date()),
   },
   (table) => [
+    index('presets_owner_github_id_idx').on(table.ownerGithubId),
     index('presets_app_package_idx').on(table.appPackage),
     index('presets_is_bundle_idx').on(table.isBundle),
     index('presets_copies_idx').on(table.copies),
@@ -34,3 +36,14 @@ export const presets = sqliteTable(
 
 export type CatalogPreset = typeof presets.$inferSelect;
 export type NewCatalogPreset = typeof presets.$inferInsert;
+
+export const catalogSessions = sqliteTable(
+  'catalog_sessions',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    githubId: text('github_id').notNull(),
+    login: text('login').notNull(),
+    expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  (table) => [index('catalog_sessions_expires_at_idx').on(table.expiresAt)]
+);

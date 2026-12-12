@@ -2,9 +2,8 @@ package ca.saboor.larpdot.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,8 +15,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -55,7 +52,7 @@ private enum class SetupStep(val title: String, val description: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit) {
+internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit, onStartTour: () -> Unit) {
     var step by rememberSaveable { mutableStateOf(SetupStep.PERMISSIONS) }
     val permissionsStep = step == SetupStep.PERMISSIONS
     val uriHandler = LocalUriHandler.current
@@ -94,8 +91,8 @@ internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit) {
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        Button(onClick = { if (permissionsStep) step = SetupStep.CONFIGURATION else onClose() }) {
-                            Text(if (permissionsStep) "Next" else "Done")
+                        Button(onClick = { if (permissionsStep) step = SetupStep.CONFIGURATION else onStartTour() }) {
+                            Text(if (permissionsStep) "Next" else "Take a tour")
                         }
                     }
                 }
@@ -103,18 +100,21 @@ internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit) {
         ) { innerPadding ->
             Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.TopCenter) {
                 key(step) {
-                    Column(
-                        modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    IslandPreviewSettingsList(
+                        modifier = Modifier.widthIn(max = 640.dp),
+                        preview = if (permissionsStep) null else ({ LarpConfigurationSettingsPreview() }),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                     ) {
-                        Text(
-                            text = step.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (permissionsStep) SetupPermissions() else LarpConfigurationCard()
+                        item {
+                            Text(
+                                text = step.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        item {
+                            if (permissionsStep) SetupPermissions() else LarpConfigurationCard()
+                        }
                     }
                 }
             }

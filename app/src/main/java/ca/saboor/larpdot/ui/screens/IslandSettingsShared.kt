@@ -90,21 +90,23 @@ internal fun ExpandedBackgroundColorSettings(
     setting: IslandBackgroundColorSetting,
     onChange: (IslandBackgroundColorSetting) -> Unit,
     sourceLabel: String? = null,
+    title: String? = "Expanded background color",
+    selected: Boolean = true,
 ) {
-    Text("Expanded background color", style = MaterialTheme.typography.titleMedium)
+    if (title != null) Text(title, style = MaterialTheme.typography.titleMedium)
     val firstRow = if (sourceLabel != null) EXPANDED_BG_COLOR_ROW1_DOMINANT else EXPANDED_BG_COLOR_ROW1_BASE
     for (row in listOf(firstRow, EXPANDED_BG_COLOR_ROW2)) {
         LarpConnectedButtons(
             options = row.map { mode ->
                 LarpButtonOption(
                     label = if (mode == IslandBackgroundColorMode.DOMINANT) sourceLabel.orEmpty() else mode.label,
-                    checked = setting.mode == mode,
+                    checked = selected && setting.mode == mode,
                     onCheckedChange = { onChange(setting.copy(mode = mode)) },
                 )
             },
         )
     }
-    if (setting.mode == IslandBackgroundColorMode.CUSTOM) {
+    if (selected && setting.mode == IslandBackgroundColorMode.CUSTOM) {
         LarpColorPickerButton(
             label = "Custom color",
             selection = CustomIslandColor(mode = CustomColorMode.CUSTOM, rgb = setting.rgb),
@@ -119,10 +121,15 @@ internal fun ExpandedBackgroundColorSettings(
 internal fun ExpandedBackgroundStylePicker(
     selected: ExpandedBackgroundStyle,
     onSelect: (ExpandedBackgroundStyle) -> Unit,
+    solidColorOptions: (@Composable () -> Unit)? = null,
 ) {
-    val styleRow1 = remember { EXPANDED_BG_STYLE_ROW1_ALL.filter { supportedExpandedArtworkStyle(it) == it } }
+    val includeNone = solidColorOptions == null
+    val styleRow1 = remember(includeNone) {
+        EXPANDED_BG_STYLE_ROW1_ALL.filter { (includeNone || it != ExpandedBackgroundStyle.NONE) && supportedExpandedArtworkStyle(it) == it }
+    }
     val styleRow2 = remember { EXPANDED_BG_STYLE_ROW2_ALL.filter { supportedExpandedArtworkStyle(it) == it } }
     Text("Background Style", style = MaterialTheme.typography.titleMedium)
+    solidColorOptions?.invoke()
     LarpConnectedButtons(
         options = styleRow1.map { style ->
             LarpButtonOption(
@@ -241,20 +248,18 @@ internal fun ShizukuLiveUpdateActionButton(status: ShizukuLiveUpdateStatus) {
 internal fun ScrollToInspectorEffect(
     scrollState: LazyListState,
     selectedKey: Any?,
-    inspectorItemKey: Any?,
-    previewItemKey: Any = "preview",
+    inspectorIndex: Int,
 ) {
     val inspectorHeaderHeight = with(LocalDensity.current) { 56.dp.roundToPx() }
     LaunchedEffect(selectedKey) {
-        if (selectedKey == null || inspectorItemKey == null) return@LaunchedEffect
+        if (selectedKey == null) return@LaunchedEffect
         withFrameNanos { }
         val layout = scrollState.layoutInfo
-        val inspector = layout.visibleItemsInfo.firstOrNull { it.key == inspectorItemKey }
-        if (inspector == null) {
-            val preview = layout.visibleItemsInfo.firstOrNull { it.key == previewItemKey }
-            if (preview != null) scrollState.animateScrollToItem(preview.index + 1)
-        } else if (layout.viewportEndOffset - inspector.offset < inspectorHeaderHeight) {
-            scrollState.animateScrollToItem(inspector.index)
+        val inspector = layout.visibleItemsInfo.firstOrNull { it.index == inspectorIndex }
+        if (inspector == null || inspector.offset < layout.viewportStartOffset ||
+            layout.viewportEndOffset - inspector.offset < inspectorHeaderHeight
+        ) {
+            scrollState.animateScrollToItem(inspectorIndex)
         }
     }
 }

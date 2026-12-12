@@ -1,6 +1,7 @@
 export const PRESET_TYPE = 'larpdot-custom-island-preset' as const;
 export const BUNDLE_TYPE = 'larpdot-custom-island-bundle' as const;
-export const PRESET_VERSION = 1 as const;
+export const PRESET_VERSION = 2 as const;
+type PresetVersion = 1 | typeof PRESET_VERSION;
 export const SHARE_CODE_PREFIX = 'LARPDOT1:' as const;
 export const MAX_IMPORT_BYTES = 256 * 1024;
 
@@ -60,6 +61,7 @@ export const COMPONENT_KINDS = [
   'APP_ICON',
   'NOTIFICATION_ICON',
   'NOTIFICATION_CONTENT',
+  'WIDGET',
 ] as const;
 export type PortableComponentKind = (typeof COMPONENT_KINDS)[number];
 
@@ -182,7 +184,14 @@ export interface CustomNotificationRule {
   conditions?: CustomNotificationCondition[];
 }
 
+interface WidgetColorKey {
+  rgb: number;
+  tolerance: number;
+}
+
 export interface CustomIslandSlot {
+  widgetProvider?: string;
+  colorKey?: WidgetColorKey;
   icon?: CustomIslandIcon;
   image?: CustomIslandImage;
   iconColor?: CustomIslandColor;
@@ -193,9 +202,12 @@ export interface CustomIslandSlot {
   paddingX: number;
   paddingY: number;
   spanFullIsland?: boolean;
+  autoWidth?: boolean;
 }
 
 export interface CustomIslandComponent {
+  widgetProvider?: string;
+  colorKey?: WidgetColorKey;
   kind: PortableComponentKind;
   height: number;
   text?: string;
@@ -224,7 +236,7 @@ export interface PortableCustomIsland {
 
 export interface LarpDotPresetEnvelope {
   type: typeof PRESET_TYPE;
-  version: typeof PRESET_VERSION;
+  version: PresetVersion;
   name: string;
   description?: string;
   omittedWidgets?: number;
@@ -239,7 +251,7 @@ export interface LarpDotBundlePresetItem {
 
 export interface LarpDotBundleEnvelope {
   type: typeof BUNDLE_TYPE;
-  version: typeof PRESET_VERSION;
+  version: PresetVersion;
   name: string;
   description?: string;
   appPackage?: string;
@@ -358,7 +370,12 @@ export function extractIslandAppPackage(
   if (notifPkg) return notifPkg;
   const tapPkg = island.tapAppPackage?.trim();
   if (tapPkg) return tapPkg;
-  return null;
+  const widgetProvider =
+    island.LEFT.widgetProvider ??
+    island.RIGHT.widgetProvider ??
+    island.components.find((component) => component.widgetProvider)
+      ?.widgetProvider;
+  return widgetProvider?.split('/')[0] ?? null;
 }
 
 export function notificationRulePackages(rule: CustomNotificationRule): string[] {
@@ -366,7 +383,9 @@ export function notificationRulePackages(rule: CustomNotificationRule): string[]
 }
 
 export function slotHasContent(slot: CustomIslandSlot): boolean {
-  return Boolean(slot.icon || slot.image || slot.text?.trim());
+  return Boolean(
+    slot.widgetProvider || slot.icon || slot.image || slot.text?.trim()
+  );
 }
 
 export function islandHasExpandedContent(island: PortableCustomIsland): boolean {
@@ -456,6 +475,8 @@ export function formatComponentKindLabel(kind: PortableComponentKind): string {
       return 'Notification Icon';
     case 'NOTIFICATION_CONTENT':
       return 'Notification Content';
+    case 'WIDGET':
+      return 'App Widget';
   }
 }
 
@@ -596,12 +617,12 @@ export function parseShareJson(raw: string): DecodedLarpDotShare | null {
   if (!isRecord(parsed)) return null;
 
   const version = readInt(parsed.version, -1);
-  if (version < 1 || version > PRESET_VERSION) return null;
+  if (version !== 1 && version !== PRESET_VERSION) return null;
 
   const type = readString(parsed.type);
   if (type === PRESET_TYPE) {
     if (!isRecord(parsed.island)) return null;
-    const island = normalizeIsland(parsed.island);
+    const island = normalizeIsland(parsed.island, version);
     if (!island) return null;
 
     const name = (
@@ -616,7 +637,7 @@ export function parseShareJson(raw: string): DecodedLarpDotShare | null {
 
     const envelope: LarpDotPresetEnvelope = {
       type: PRESET_TYPE,
-      version: PRESET_VERSION,
+      version,
       name,
       ...(description ? { description } : {}),
       ...(omittedWidgets > 0 ? { omittedWidgets } : {}),
@@ -640,7 +661,7 @@ export function parseShareJson(raw: string): DecodedLarpDotShare | null {
     const items: LarpDotBundlePresetItem[] = [];
     for (const entry of parsed.presets) {
       if (!isRecord(entry) || !isRecord(entry.island)) continue;
-      const island = normalizeIsland(entry.island);
+      const island = normalizeIsland(entry.island, version);
       if (!island) continue;
       const itemName = (
         readString(entry.name).trim() ||
@@ -675,7 +696,7 @@ export function parseShareJson(raw: string): DecodedLarpDotShare | null {
 
     const envelope: LarpDotBundleEnvelope = {
       type: BUNDLE_TYPE,
-      version: PRESET_VERSION,
+      version,
       name: bundleName,
       ...(description ? { description } : {}),
       ...(appPackage ? { appPackage } : {}),
@@ -732,7 +753,8 @@ export function applyMetadataToEnvelope(
 }
 
 function normalizeIsland(
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  version: PresetVersion
 ): PortableCustomIsland | null {
   const visibility = readEnum<CustomIslandVisibility>(
     raw.visibility,
@@ -807,13 +829,21 @@ function normalizeIsland(
     for (const item of raw.components) {
       if (!isRecord(item)) continue;
       const kindStr = readString(item.kind);
-      if (kindStr === 'WIDGET' || !COMPONENT_KIND_SET.has(kindStr)) continue;
+      if (!COMPONENT_KIND_SET.has(kindStr)) continue;
+      if (kindStr === 'WIDGET' && version === 1) continue;
       const kind = kindStr as PortableComponentKind;
 
       const comp: CustomIslandComponent = {
         kind,
         height: clampInt(item.height, 24, 300, 150),
       };
+      if (kind === 'WIDGET') {
+        const widgetProvider = normalizeWidgetProvider(item.widgetProvider);
+        if (!widgetProvider) return null;
+        comp.widgetProvider = widgetProvider;
+        const colorKey = normalizeWidgetColorKey(item.colorKey);
+        if (colorKey) comp.colorKey = colorKey;
+      }
       const text = readString(item.text).slice(0, 240);
       if (text) comp.text = text;
       if (kind === 'TEXT') {
@@ -845,6 +875,23 @@ function normalizeIsland(
     ? (rawBgImage as CustomIslandImage)
     : undefined;
 
+  const leftProvider =
+    version === PRESET_VERSION && isRecord(raw.LEFT)
+      ? raw.LEFT.widgetProvider
+      : undefined;
+  const rightProvider =
+    version === PRESET_VERSION && isRecord(raw.RIGHT)
+      ? raw.RIGHT.widgetProvider
+      : undefined;
+  const leftWidget = normalizeWidgetProvider(leftProvider);
+  const rightWidget = normalizeWidgetProvider(rightProvider);
+  if (
+    (leftProvider !== undefined && !leftWidget) ||
+    (rightProvider !== undefined && !rightWidget)
+  ) {
+    return null;
+  }
+
   return {
     name,
     visibility,
@@ -859,8 +906,8 @@ function normalizeIsland(
     ...(backgroundImage ? { backgroundImage } : {}),
     notificationRule,
     components,
-    LEFT: normalizeSlot('LEFT', raw.LEFT),
-    RIGHT: normalizeSlot('RIGHT', raw.RIGHT),
+    LEFT: normalizeSlot('LEFT', raw.LEFT, leftWidget),
+    RIGHT: normalizeSlot('RIGHT', raw.RIGHT, rightWidget),
     MAIN: normalizeSlot('MAIN', raw.MAIN),
     EXPANDED_LEFT: normalizeSlot('EXPANDED_LEFT', raw.EXPANDED_LEFT),
     EXPANDED_RIGHT: normalizeSlot('EXPANDED_RIGHT', raw.EXPANDED_RIGHT),
@@ -869,26 +916,27 @@ function normalizeIsland(
 
 function normalizeSlot(
   position: CustomIslandPosition,
-  raw: unknown
+  raw: unknown,
+  widgetProvider?: string
 ): CustomIslandSlot {
   const bounds = POSITION_BOUNDS[position];
   const entry = isRecord(raw) ? raw : {};
 
   const isMain = position === 'MAIN';
   const rawText =
-    !isMain && typeof entry.text === 'string'
+    !isMain && !widgetProvider && typeof entry.text === 'string'
       ? entry.text.slice(0, 120)
       : undefined;
   const hasText = rawText !== undefined;
 
   const rawIcon = readString(entry.icon);
   const icon =
-    !isMain && !hasText && ISLAND_ICON_SET.has(rawIcon)
+    !isMain && !widgetProvider && !hasText && ISLAND_ICON_SET.has(rawIcon)
       ? (rawIcon as CustomIslandIcon)
       : undefined;
   const rawImage = readString(entry.image);
   const image =
-    !isMain && !hasText && SLOT_IMAGE_SET.has(rawImage)
+    !isMain && !widgetProvider && !hasText && SLOT_IMAGE_SET.has(rawImage)
       ? (rawImage as CustomIslandImage)
       : undefined;
 
@@ -906,7 +954,12 @@ function normalizeSlot(
     };
   }
 
+  const colorKey = widgetProvider
+    ? normalizeWidgetColorKey(entry.colorKey)
+    : undefined;
   const slot: CustomIslandSlot = {
+    ...(widgetProvider ? { widgetProvider } : {}),
+    ...(colorKey ? { colorKey } : {}),
     ...(icon ? { icon } : {}),
     ...(image ? { image } : {}),
     ...(iconColor ? { iconColor } : {}),
@@ -920,12 +973,29 @@ function normalizeSlot(
     height: clampInt(entry.height, 1, 300, bounds.defH),
     paddingX: clampInt(entry.paddingX, 0, 32, 8),
     paddingY: clampInt(entry.paddingY, 0, 32, 8),
+    ...(isMain && typeof entry.autoWidth === 'boolean'
+      ? { autoWidth: entry.autoWidth }
+      : {}),
     ...(isMain && entry.spanFullIsland === true
       ? { spanFullIsland: true }
       : {}),
   };
 
   return slot;
+}
+
+function normalizeWidgetProvider(raw: unknown): string | undefined {
+  const provider = readString(raw).trim();
+  return provider.length <= 400 && /^[\w.]+\/[\w.$]+$/.test(provider)
+    ? provider
+    : undefined;
+}
+
+function normalizeWidgetColorKey(raw: unknown): WidgetColorKey | undefined {
+  if (!isRecord(raw)) return undefined;
+  const rgb = readInt(raw.rgb, -1);
+  if (rgb < 0 || rgb > 0xffffff) return undefined;
+  return { rgb, tolerance: clampInt(raw.tolerance, 0, 100, 10) };
 }
 
 function normalizeTextStyle(

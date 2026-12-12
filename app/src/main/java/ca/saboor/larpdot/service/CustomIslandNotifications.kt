@@ -22,6 +22,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
+import ca.saboor.larpdot.notification.NotificationActionUnlock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -735,7 +736,7 @@ internal object CustomIslandNotifications {
         replyText: String,
     ): Boolean {
         val trimmed = replyText.trim()
-        if (trimmed.isEmpty()) return false
+        if (trimmed.isEmpty() || NotificationActionUnlock.isLocked(context)) return false
         return runCatching {
             val fillInIntent = Intent()
             val results = Bundle().apply {

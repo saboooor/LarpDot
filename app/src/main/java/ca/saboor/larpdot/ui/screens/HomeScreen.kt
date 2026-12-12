@@ -156,9 +156,8 @@ fun HomeScreen(
                 )
             }
             HomeSubPage.NONE -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+                IslandPreviewSettingsList(
+                    preview = { LarpConfigurationSettingsPreview() },
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     item(key = "larp_configuration") {

@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import android.content.Context
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
@@ -72,8 +73,14 @@ internal class IslandControlActions(
     }
 }
 
-internal fun IslandControlActions?.performNotificationAction(action: NotificationActivityAction) {
-    NotificationActivityState.perform(action, onUnavailable = this?.let { it::notificationActionUnavailable })
+internal fun IslandControlActions?.performNotificationAction(
+    context: Context,
+    notificationKey: String,
+    action: NotificationActivityAction,
+) {
+    NotificationActivityState.perform(context, onUnavailable = this?.let { it::notificationActionUnavailable }) {
+        NotificationActivityState.currentAction(notificationKey, action)
+    }
 }
 
 @Composable

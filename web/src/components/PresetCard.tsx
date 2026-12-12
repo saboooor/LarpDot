@@ -4,7 +4,7 @@ import Check from 'lucide-icons-qwik/icons/Check';
 import Copy from 'lucide-icons-qwik/icons/Copy';
 import Download from 'lucide-icons-qwik/icons/Download';
 import Layers from 'lucide-icons-qwik/icons/Layers';
-import type { CatalogPreset } from '~/util/db';
+import type { PublicCatalogPreset } from '~/util/presetQueries';
 import {
   copyPresetShareCode,
   downloadPresetJson,
@@ -19,7 +19,7 @@ import { IslandPreview } from './IslandPreview';
 import { PresetTypeBadge } from './PresetShared';
 
 interface PresetCardProps {
-  preset: CatalogPreset;
+  preset: PublicCatalogPreset;
 }
 
 export const PresetCard = component$<PresetCardProps>(({ preset }) => {

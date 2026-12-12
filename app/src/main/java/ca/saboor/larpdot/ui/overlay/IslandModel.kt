@@ -132,11 +132,13 @@ internal fun rememberIslandPressFeedback(
     }
     val modifier = Modifier.pointerInput(identity, animatePress) {
         if (animatePress) awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             pressed = true
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
                 } while (event.changes.any { it.pressed })
             } finally {
                 pressed = false

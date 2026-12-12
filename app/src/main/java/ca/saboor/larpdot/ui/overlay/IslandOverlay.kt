@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.absoluteOffset
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -44,10 +46,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -84,6 +86,7 @@ import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -222,6 +225,8 @@ internal fun CompactIslandOverlay(
     val flashlightCollapseRightWing by OverlayPreferences.flashlightCollapseRightWingFlow.collectAsState()
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
     var miniPillSlots by remember { mutableStateOf(setOf<IslandSlot>()) }
+    var secondaryDetailsPull by remember { mutableStateOf<Pair<IslandSlot, Float>?>(null) }
+    var secondaryDetailsSettle by remember { mutableStateOf<Job?>(null) }
     var miniPillCollapsedSlots by remember { mutableStateOf(setOf<IslandSlot>()) }
     LaunchedEffect(secondaryTypes, primarySlot, musicSecondaryBubbleSwipeControl) {
         val activeSet = (secondaryTypes + listOfNotNull(primarySlot)).toSet()
@@ -542,6 +547,14 @@ internal fun CompactIslandOverlay(
         }
         wingExtent
     } else secondaryDotSize
+
+    secondaryDetailsPull?.let { (slot, fraction) ->
+        if (slot in secondaryTypes && slot != announcingSlot) {
+            val dotExtent = secondaryExtent(slot, active = true, isMiniPill = false)
+            val detailsExtent = secondaryExtent(slot, active = true, isMiniPill = true)
+            secondaryExtents[slot] = lerp(dotExtent, detailsExtent, fraction)
+        }
+    }
 
     fun fitSecondarySlots(slots: List<IslandSlot>, room: Float) {
         val available = (room - slots.size * bubbleGap.value).coerceAtLeast(0f)
@@ -873,6 +886,10 @@ internal fun CompactIslandOverlay(
     }
 
     val coroutineScope = rememberCoroutineScope()
+    val primaryArtworkSwipe = rememberTrackArtworkSwipe(
+        mediaInfo, !preview && !isExpanded && isPillActive && activeDisplayType == IslandType.MEDIA && isMusicActive,
+        referenceWidth = cutoutDiameterDp,
+    )
     val dragOffsetAnim = remember { Animatable(0f) }
     val maxDragOffsetPx = with(density) { 8.dp.toPx() }
     LaunchedEffect(dragOffsetAnim, maxDragOffsetPx) {
@@ -892,23 +909,52 @@ internal fun CompactIslandOverlay(
         secondary: Boolean,
         slot: IslandSlot? = null,
         isMiniPill: Boolean = false,
-        canShowMiniPill: Boolean = false,
+        detailsTravelPx: Float = 0f,
+        artworkSwipe: TrackArtworkSwipe? = null,
     ): IslandDragActions {
+        fun swipeTrack(right: Boolean, velocity: Float) {
+            artworkSwipe?.commit(mediaInfo, if (right) 1 else -1, velocity)
+            hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
+            if (right) MediaPlaybackState.skipPrevious() else MediaPlaybackState.skipNext()
+        }
+        fun trackDragActions() = IslandDragActions(
+            onSwipe = ::swipeTrack,
+            onSwipePull = artworkSwipe?.let { it::drag },
+            onSwipeRelease = artworkSwipe?.let { it::release },
+            stretchOnSwipe = true,
+        )
+        val canShowMiniPill = detailsTravelPx > 0f
         val base = if (secondary) {
             if (shouldUseMusicSwipeOnSecondaryBubble(type, isMusicActive, musicSecondaryBubbleSwipeControl)) {
-                IslandDragActions(
-                    onSwipe = { next ->
-                        hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-                        if (next) MediaPlaybackState.skipNext() else MediaPlaybackState.skipPrevious()
-                    },
-                )
+                trackDragActions()
             } else if (slot != null && (canShowMiniPill || isMiniPill)) {
+                var settledFraction = if (isMiniPill) 1f else 0f
+                var revealDirection = 1f
                 IslandDragActions(
-                    onSwipe = { swipeRight ->
+                    onSwipePull = { travel ->
+                        secondaryDetailsSettle?.cancel()
+                        revealDirection = if (isMiniPill && travel > 0f) -1f else 1f
+                        secondaryDetailsPull = slot to islandSwipeReveal(isMiniPill, revealDirection * travel, detailsTravelPx)
+                    },
+                    onSwipeRelease = release@{ velocity ->
+                        val (activeSlot, fraction) = secondaryDetailsPull ?: return@release
+                        if (activeSlot != slot) return@release
+                        secondaryDetailsSettle = coroutineScope.launch {
+                            if (fraction != settledFraction) {
+                                Animatable(fraction).animateTo(
+                                    settledFraction, LarpMotion.islandResize(bubbleSpeedMult),
+                                    initialVelocity = islandSwipeProgressVelocity(revealDirection * velocity, detailsTravelPx),
+                                ) { secondaryDetailsPull = slot to value.coerceIn(0f, 1f) }
+                            }
+                            secondaryDetailsPull = null
+                        }
+                    },
+                    onSwipe = { swipeRight, _ ->
                         val next = nextSecondaryMiniPillState(isMiniPill, canShowMiniPill, swipeRight)
                         if (next != null) {
                             hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
                             setSecondaryMiniPill(slot, next)
+                            settledFraction = if (next) 1f else 0f
                         }
                     },
                 )
@@ -921,10 +967,7 @@ internal fun CompactIslandOverlay(
                 IslandType.FLASHLIGHT -> flashlightDragActions(coroutineScope, density.density) {
                     hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                 }
-                IslandType.MEDIA -> if (isMusicActive) IslandDragActions(onSwipe = { next ->
-                    hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-                    if (next) MediaPlaybackState.skipNext() else MediaPlaybackState.skipPrevious()
-                }) else IslandDragActions()
+                IslandType.MEDIA -> if (isMusicActive) trackDragActions() else IslandDragActions()
                 IslandType.NOTIFICATION_ACTIVITY -> IslandDragActions()
             }
         }
@@ -939,12 +982,12 @@ internal fun CompactIslandOverlay(
         val horizontalActions = when {
             swipe == null -> emptyList()
             type == IslandType.MEDIA && (!secondary || musicSecondaryBubbleSwipeControl) -> listOf(
-                CustomAccessibilityAction("Next track") { swipe(true); true },
-                CustomAccessibilityAction("Previous track") { swipe(false); true },
+                CustomAccessibilityAction("Next track") { swipe(false, 0f); true },
+                CustomAccessibilityAction("Previous track") { swipe(true, 0f); true },
             )
             else -> listOf(
                 CustomAccessibilityAction(if (isMiniPill) "Hide details" else "Show details") {
-                    swipe(true)
+                    swipe(true, 0f)
                     true
                 },
             )
@@ -967,7 +1010,10 @@ internal fun CompactIslandOverlay(
     }
 
     val mainPillIdentity: Any = primarySlot ?: activeDisplayType
-    val primaryDragActions = dragActions(activeDisplayType, secondary = false, slot = primarySlot)
+    val primaryVerticalPull = rememberIslandPull(mainPillIdentity, 24.dp)
+    val primaryDragActions = dragActions(
+        activeDisplayType, secondary = false, slot = primarySlot, artworkSwipe = primaryArtworkSwipe,
+    )
     val primaryModel = islandModel(activeDisplayType)
     if (!preview && isPillActive && !isExpanded) {
         val name = islandAccessibilityName(
@@ -985,7 +1031,7 @@ internal fun CompactIslandOverlay(
     val mainPillModifier = if (preview || isExpanded || !isPillActive) Modifier else Modifier
         .then(primaryPress.modifier)
         .islandDragGestures(
-            mainPillIdentity, true, dragOffsetAnim, maxDragOffsetPx,
+            mainPillIdentity, true, dragOffsetAnim, maxDragOffsetPx, primaryVerticalPull,
             density.density, primaryDragActions,
         )
         .islandTapGestures(
@@ -1016,6 +1062,26 @@ internal fun CompactIslandOverlay(
             }
         } else null
         val shellColor = CompactIslandBackgroundColor.copy(alpha = shellAlpha)
+        val horizontalStretchStrength = 0.18f
+        val wingSwipeOffset: ((Boolean) -> Float)? = if (isLandscape) null else {
+            val widthPx = with(density) { currentWidth.roundToPx().toFloat() }
+            remember(widthPx, maxDragOffsetPx) {
+                { rightEdge ->
+                    compactSwipeWingOffset(widthPx, dragOffsetAnim.value / maxDragOffsetPx, horizontalStretchStrength, rightEdge)
+                }
+            }
+        }
+        fun GraphicsLayerScope.applySwipeStretch(baseScale: Float = 1f, inverse: Boolean = false) {
+            applyCompactSwipeStretch(
+                horizontal = dragOffsetAnim.value / maxDragOffsetPx,
+                horizontalStrength = horizontalStretchStrength,
+                vertical = primaryVerticalPull.pixels,
+                edge = cutoutInfo.edge.takeIf { notchShape != null },
+                edgeExtension = edgeExtension,
+                baseScale = baseScale,
+                inverse = inverse,
+            )
+        }
         Box(
             modifier = Modifier
                 .width(currentWidth)
@@ -1039,9 +1105,6 @@ internal fun CompactIslandOverlay(
                 .graphicsLayer {
                     alpha = if (hideCompactPill) 0f else 1f
                     val islandScale = primaryPress.scaleState.value
-                    val stretchMag = dragOffsetAnim.value / maxDragOffsetPx
-                    val maxStretch = 0.18f
-                    val isSwiping = kotlin.math.abs(stretchMag) > 0.01f
                     val pulse = bpmPulseState.value
                     val pulseScale = if (pulseActive && mediaInfo.isPlaying && activeDisplayType == IslandType.MEDIA && pulse > 0f) {
                         1f + (0.035f * pulse * pulseAmount)
@@ -1049,13 +1112,7 @@ internal fun CompactIslandOverlay(
                         1f
                     }
                     translationX = if (activeDisplayType == IslandType.NOTIFICATION_ACTIVITY) statusArrivalOffsetState.value else 0f
-                    scaleX = (1f + kotlin.math.abs(stretchMag) * maxStretch) * islandScale * pulseScale
-                    scaleY = islandScale * pulseScale
-                    transformOrigin = if (isSwiping) {
-                        if (stretchMag >= 0f) TransformOrigin(0f, 0.5f) else TransformOrigin(1f, 0.5f)
-                    } else {
-                        TransformOrigin.Center
-                    }
+                    applySwipeStretch(baseScale = islandScale * pulseScale)
                 }
                 .then(
                     if (notchShape != null) {
@@ -1081,7 +1138,10 @@ internal fun CompactIslandOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = contentAlpha }
+                            .graphicsLayer {
+                                alpha = contentAlpha
+                                applySwipeStretch(inverse = true)
+                            }
                             .then(
                                 if (isLandscape && !oneSided && leadingSpan != trailingSpan) Modifier.layout { measurable, constraints ->
                                     // Measure both vertical wings around the camera, then clip the collapsed wing.
@@ -1094,55 +1154,58 @@ internal fun CompactIslandOverlay(
                                 } else Modifier,
                             ),
                     ) {
-                        Crossfade(
-                            targetState = activeDisplayType to when (activeDisplayType) {
-                                IslandType.NOTIFICATION_ACTIVITY -> displayPrimaryActivity?.key
-                                IslandType.CUSTOM -> displayCustomIsland?.id
-                                else -> null
-                            },
-                            animationSpec = LarpMotion.fade(200),
-                            label = "compact_content_type",
-                        ) { (displayType, displayIdentity) ->
-                            val resolvedActivity = if (displayType == IslandType.NOTIFICATION_ACTIVITY) {
-                                displayIdentity?.let { key ->
-                                    visibleShortTermActivities.firstOrNull { it.key == key }
-                                        ?: visibleNotificationActivity?.takeIf { it.key == key }
-                                        ?: eligibleActivities.firstOrNull { it.key == key }
-                                        ?: displayPrimaryActivity?.takeIf { it.key == key }
-                                } ?: displayPrimaryActivity
-                            } else displayPrimaryActivity
-                            if (displayType == IslandType.CUSTOM) {
-                                val resolvedCustom = displayIdentity?.let { id ->
-                                    visibleCustomIslands.firstOrNull { it.id == id }
-                                } ?: displayCustomIsland
-                                resolvedCustom?.let { custom ->
-                                    val scopedCustomAnnouncement = activeCustomAnnouncement?.takeIf {
-                                        custom.id == primarySlot?.customIslandId
-                                    }
-                                    CustomIslandCompactContent(
-                                        island = custom,
-                                        thickness = cutoutDiameterDp,
-                                        isLandscape = isLandscape,
-                                        trailingWingFraction = trailingWingFraction,
-                                        announcement = scopedCustomAnnouncement,
-                                        cutoutSpan = cutoutSpan,
-                                        wingPlacement = wingPlacement,
-                                        wingGap = wingGap,
-                                    )
-                                }
-                            } else IslandCompactContent(
-                                model = islandModel(displayType), media = mediaInfo, activity = resolvedActivity,
-                                diameter = cutoutDiameterDp, landscape = isLandscape,
-                                cutoutSpan = cutoutSpan,
-                                wingPlacement = wingPlacement,
-                                wingGap = wingGap,
-                                announcing = displayType == IslandType.MEDIA && isAnnouncing,
-                                trailingWingFraction = trailingWingFraction,
-                                activityAnnouncement = activeActivityAnnouncement?.takeIf {
-                                    displayType == IslandType.NOTIFICATION_ACTIVITY && resolvedActivity?.key == it.key
+                        CompositionLocalProvider(LocalCompactWingSwipeOffset provides wingSwipeOffset) {
+                            Crossfade(
+                                targetState = activeDisplayType to when (activeDisplayType) {
+                                    IslandType.NOTIFICATION_ACTIVITY -> displayPrimaryActivity?.key
+                                    IslandType.CUSTOM -> displayCustomIsland?.id
+                                    else -> null
                                 },
-                                customAnnouncement = null,
-                            )
+                                animationSpec = LarpMotion.fade(200),
+                                label = "compact_content_type",
+                            ) { (displayType, displayIdentity) ->
+                                val resolvedActivity = if (displayType == IslandType.NOTIFICATION_ACTIVITY) {
+                                    displayIdentity?.let { key ->
+                                        visibleShortTermActivities.firstOrNull { it.key == key }
+                                            ?: visibleNotificationActivity?.takeIf { it.key == key }
+                                            ?: eligibleActivities.firstOrNull { it.key == key }
+                                            ?: displayPrimaryActivity?.takeIf { it.key == key }
+                                    } ?: displayPrimaryActivity
+                                } else displayPrimaryActivity
+                                if (displayType == IslandType.CUSTOM) {
+                                    val resolvedCustom = displayIdentity?.let { id ->
+                                        visibleCustomIslands.firstOrNull { it.id == id }
+                                    } ?: displayCustomIsland
+                                    resolvedCustom?.let { custom ->
+                                        val scopedCustomAnnouncement = activeCustomAnnouncement?.takeIf {
+                                            custom.id == primarySlot?.customIslandId
+                                        }
+                                        CustomIslandCompactContent(
+                                            island = custom,
+                                            thickness = cutoutDiameterDp,
+                                            isLandscape = isLandscape,
+                                            trailingWingFraction = trailingWingFraction,
+                                            announcement = scopedCustomAnnouncement,
+                                            cutoutSpan = cutoutSpan,
+                                            wingPlacement = wingPlacement,
+                                            wingGap = wingGap,
+                                        )
+                                    }
+                                } else IslandCompactContent(
+                                    model = islandModel(displayType), media = mediaInfo, activity = resolvedActivity,
+                                    diameter = cutoutDiameterDp, landscape = isLandscape,
+                                    cutoutSpan = cutoutSpan,
+                                    wingPlacement = wingPlacement,
+                                    wingGap = wingGap,
+                                    announcing = displayType == IslandType.MEDIA && isAnnouncing,
+                                    trailingWingFraction = trailingWingFraction,
+                                    activityAnnouncement = activeActivityAnnouncement?.takeIf {
+                                        displayType == IslandType.NOTIFICATION_ACTIVITY && resolvedActivity?.key == it.key
+                                    },
+                                    customAnnouncement = null,
+                                    artworkSwipe = primaryArtworkSwipe,
+                                )
+                            }
                         }
                     }
                 }
@@ -1167,7 +1230,7 @@ internal fun CompactIslandOverlay(
             }
             val fullExtent by animateDpAsState(
                 targetValue = liveExtent ?: lastExtent,
-                animationSpec = LarpMotion.islandResize(bubbleSpeedMult),
+                animationSpec = if (secondaryDetailsPull?.first == slot) snap() else LarpMotion.islandResize(bubbleSpeedMult),
                 label = "${sideLabel}_slot_extent",
             )
             val visibility = rememberIslandVisibility(isSlotActive, "${sideLabel}_bubble")
@@ -1281,6 +1344,7 @@ internal fun CompactIslandOverlay(
         val slideDistancePx = with(density) { 12.dp.toPx() }
         val slideOffsetPx = (1f - reveal.coerceIn(0f, 1f)) * slideDistancePx * if (slideFromLeading) 1f else -1f
         val stretchAnim = remember { Animatable(0f) }
+        val verticalPull = rememberIslandPull(type, 24.dp)
         val maxDotDragPx = with(density) { 8.dp.toPx() }
         LaunchedEffect(isActive, type, secondaryPress.scaleState, bubbleScale) {
             if (!isActive) return@LaunchedEffect
@@ -1309,7 +1373,7 @@ internal fun CompactIslandOverlay(
                 )
             }
         } else null
-        val canShowMiniPill = secondaryItemWidthDp(
+        val detailsExtentDp = secondaryItemWidthDp(
             type = type.type,
             thicknessDp = secondaryDotSize.value,
             isMiniPill = true,
@@ -1322,11 +1386,23 @@ internal fun CompactIslandOverlay(
             statusTextWidthDp = secondaryStatusTextWidth(
                 type.type, if (type.type == IslandType.FLASHLIGHT) flashlightStatus else slotActivityStatus, slotActivity,
             ),
-        ) > secondaryDotSize.value + 0.5f
+        )
+        val detailsTravelPx = with(density) {
+            (detailsExtentDp.dp - secondaryDotSize).takeIf { it > 0.5.dp }?.toPx() ?: 0f
+        }
+        val extent = if (isLandscape) fullHeight else fullWidth
+        val rendersMiniPill = isMiniPill || (type != announcingSlot && extent > secondaryDotSize + 0.5.dp)
 
+        val bubbleArtworkSwipe = rememberTrackArtworkSwipe(
+            mediaInfo,
+            !preview && isActive && !isExpanded &&
+                shouldUseMusicSwipeOnSecondaryBubble(type.type, isMusicActive, musicSecondaryBubbleSwipeControl),
+            referenceWidth = secondaryDotSize,
+        )
         val bubbleDragActions = dragActions(
             type = type.type, secondary = true, slot = type,
-            isMiniPill = isMiniPill, canShowMiniPill = canShowMiniPill,
+            isMiniPill = isMiniPill, detailsTravelPx = detailsTravelPx,
+            artworkSwipe = bubbleArtworkSwipe,
         )
         val bubbleModel = islandModel(type.type, slot = type, activity = slotActivity, customIsland = slotCustom)
         if (!preview && isActive && !isExpanded) {
@@ -1350,6 +1426,7 @@ internal fun CompactIslandOverlay(
                     true,
                     stretchAnim,
                     maxDotDragPx,
+                    verticalPull,
                     density.density,
                     bubbleDragActions,
                 )
@@ -1363,6 +1440,26 @@ internal fun CompactIslandOverlay(
                     onFeedback = { hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress) },
                     onPress = { if (type.type == IslandType.MEDIA) MediaPlaybackState.dismissSongAnnouncement() },
                 )
+        val horizontalStretchStrength = 0.22f
+        fun horizontalStretch() = (stretchAnim.value / maxDotDragPx).coerceIn(-1f, 1f)
+        val wingSwipeOffset: ((Boolean) -> Float)? = if (isLandscape) null else {
+            val widthPx = with(density) { fullWidth.roundToPx().toFloat() }
+            remember(widthPx, maxDotDragPx) {
+                { rightEdge -> compactSwipeWingOffset(widthPx, horizontalStretch(), horizontalStretchStrength, rightEdge) }
+            }
+        }
+        fun GraphicsLayerScope.applySwipeStretch(baseScale: Float = 1f, inverse: Boolean = false) {
+            applyCompactSwipeStretch(
+                horizontal = horizontalStretch(),
+                horizontalStrength = horizontalStretchStrength,
+                vertical = verticalPull.pixels,
+                edge = cutoutInfo.edge.takeIf { attachedBubbleShape != null },
+                edgeExtension = edgeExtension,
+                pinToEdge = attachedBubbleShape != null,
+                baseScale = baseScale,
+                inverse = inverse,
+            )
+        }
         Box(
             modifier = Modifier
                 .requiredSize(width = fullWidth, height = fullHeight)
@@ -1373,7 +1470,7 @@ internal fun CompactIslandOverlay(
                         attachedBounds = attachedBounds(bounds, attachedBubbleShape),
                         cornerRadiusDp = bubbleCornerRadius.value,
                         upperCornerRadiusDp = (bubbleCornerRadius.value * 0.65f).takeIf { secondaryBubblesAttached },
-                        isMiniPill = isMiniPill,
+                        isMiniPill = rendersMiniPill,
                         smallerSecondary = smallerBubbles,
                         isSecondary = true,
                     )
@@ -1391,28 +1488,11 @@ internal fun CompactIslandOverlay(
                         1f
                     }
                     val scale = secondaryPress.scaleState.value * bubbleScale * secondaryPulseScale
-                    val stretch = (stretchAnim.value / maxDotDragPx).coerceIn(-1f, 1f)
-                    scaleX = scale * (1f + kotlin.math.abs(stretch) * 0.22f)
-                    scaleY = scale
-                    transformOrigin = when {
-                        stretch > 0.01f -> TransformOrigin(0f, 0.5f)
-                        stretch < -0.01f -> TransformOrigin(1f, 0.5f)
-                        else -> TransformOrigin.Center
-                    }
+                    applySwipeStretch(baseScale = scale)
                     translationX = statusArrivalOffsetState.value + if (isLandscape) 0f else slideOffsetPx
                     translationY = if (isLandscape) slideOffsetPx else 0f
                     if (attachedBubbleShape != null) {
                         compositingStrategy = CompositingStrategy.ModulateAlpha
-                        // Scale perpendicular to the display edge around that edge, including the cap.
-                        val pivotX = transformOrigin.pivotFractionX
-                        val pivotY = transformOrigin.pivotFractionY
-                        val extension = edgeExtension.toPx()
-                        transformOrigin = when (cutoutInfo.edge) {
-                            CutoutEdge.TOP -> TransformOrigin(pivotX, -extension / size.height.coerceAtLeast(1f))
-                            CutoutEdge.BOTTOM -> TransformOrigin(pivotX, 1f + extension / size.height.coerceAtLeast(1f))
-                            CutoutEdge.LEFT -> TransformOrigin(-extension / size.width.coerceAtLeast(1f), pivotY)
-                            CutoutEdge.RIGHT -> TransformOrigin(1f + extension / size.width.coerceAtLeast(1f), pivotY)
-                        }
                     }
                     alpha = effectiveAlpha
                     clip = false
@@ -1435,24 +1515,31 @@ internal fun CompactIslandOverlay(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            val extent = if (isLandscape) fullHeight else fullWidth
-            SecondaryDotContent(
-                type = type.type,
-                bubbleWidth = fullWidth,
-                bubbleHeight = fullHeight,
-                bubbleThickness = secondaryDotSize,
-                isMiniPill = isMiniPill,
-                isLandscape = isLandscape,
-                notificationActivity = slotActivity,
-                mediaInfo = mediaInfo,
-                notificationActivityStatus = slotActivityStatus,
-                flashlightStatus = flashlightStatus,
-                customIsland = slotCustom,
-                announcement = secondaryAnnouncements[type].takeIf {
-                    isActive && type == announcingSlot && extent >= announcementWingExtent + 12.dp
-                },
-                announcementTrailingExtent = (announcementWingExtent - secondaryDotSize).coerceAtLeast(0.dp),
-            )
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { applySwipeStretch(inverse = true) },
+                contentAlignment = Alignment.Center,
+            ) {
+                CompositionLocalProvider(LocalCompactWingSwipeOffset provides wingSwipeOffset) {
+                    SecondaryDotContent(
+                        type = type.type,
+                        bubbleWidth = fullWidth,
+                        bubbleHeight = fullHeight,
+                        bubbleThickness = secondaryDotSize,
+                        isMiniPill = rendersMiniPill,
+                        isLandscape = isLandscape,
+                        notificationActivity = slotActivity,
+                        mediaInfo = mediaInfo,
+                        notificationActivityStatus = slotActivityStatus,
+                        flashlightStatus = flashlightStatus,
+                        customIsland = slotCustom,
+                        announcement = secondaryAnnouncements[type].takeIf {
+                            isActive && type == announcingSlot && extent >= announcementWingExtent + 12.dp
+                        },
+                        announcementTrailingExtent = (announcementWingExtent - secondaryDotSize).coerceAtLeast(0.dp),
+                        artworkSwipe = bubbleArtworkSwipe,
+                    )
+                }
+            }
         }
     }
 

@@ -1,7 +1,6 @@
 package ca.saboor.larpdot.ui.screens
 
 import android.content.res.Configuration
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +12,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.CutoutDetector
 import ca.saboor.larpdot.cutout.CutoutEdge
+import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.cutout.manualCutoutHorizontalOffsetRange
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -37,25 +38,33 @@ import ca.saboor.larpdot.ui.components.LarpConfigurationPreview
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpOptionGroupRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
+import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
 import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.theme.LarpIcons
-import ca.saboor.larpdot.ui.theme.LarpMotion
-import kotlin.math.roundToInt
 
 internal const val LARP_CONFIGURATION_TITLE = "Larp configuration"
+
+@Composable
+internal fun LarpConfigurationSettingsPreview() {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp, configuration.orientation) {
+        OverlayPreferences.syncCutoutProfileForDisplay(context)
+    }
+    val config by OverlayPreferences.cutoutConfigFlow.collectAsState()
+    val hardwareCutout = remember(context, configuration) { CutoutDetector.detectHardwareCutout(context) }
+    LarpConfigurationPreview(CutoutDetector.applyManualCutoutConfig(hardwareCutout, config, LocalDensity.current.density))
+}
 
 @Composable
 internal fun LarpConfigurationCard() {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
-    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp, configuration.orientation) {
-        OverlayPreferences.syncCutoutProfileForDisplay(context)
-    }
     val config by OverlayPreferences.cutoutConfigFlow.collectAsState()
     val hardwareCutout = remember(context, configuration) { CutoutDetector.detectHardwareCutout(context) }
     val cutout = CutoutDetector.applyManualCutoutConfig(hardwareCutout, config, density.density)
-    val defaultDiameterDp = with(density) { (hardwareCutout.radiusPx * 2f).toDp() }.value.roundToInt()
+    val defaultDiameterDp = with(density) { (hardwareCutout.radiusPx * 2f).toDp() }.value
     val cutoutMode by OverlayPreferences.islandCutoutModeFlow.collectAsState()
     val attachSecondaryBubbles by OverlayPreferences.attachSecondaryBubblesFlow.collectAsState()
     val compactCornerRadius by OverlayPreferences.compactCornerRadiusFlow.collectAsState()
@@ -100,7 +109,6 @@ internal fun LarpConfigurationCard() {
                 onCheckedChange = { OverlayPreferences.setAttachSecondaryBubbles(context, it) },
             )
         }
-        LarpConfigurationPreview(cutout)
         if (resolvedMode.attachesToEdge) {
             val radiusRange = 0f..OverlayPreferences.MAX_COMPACT_CORNER_RADIUS
             CutoutSliderRow(
@@ -129,6 +137,7 @@ internal fun LarpConfigurationCard() {
                 onValueChange = { OverlayPreferences.setCompactCornerRadius(context, it) },
                 onNudge = { OverlayPreferences.setCompactCornerRadius(context, (visibleCompactRadius + it).coerceIn(0f, maxCompactRadius)) },
             )
+            ExpandedCornerRadiusControls(cutout)
         }
 
         LarpDivider()
@@ -159,30 +168,111 @@ internal fun LarpConfigurationCard() {
 }
 
 @Composable
+internal fun ExpandedCornerRadiusControls(cutout: CutoutInfo) {
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val preferredRadius by OverlayPreferences.islandCornerRadius.collectAsState()
+    val radius = expandedIslandCornerRadius(preferredRadius, cutout.displayCornerRadiusPx / density)
+    val range = 0f..100f
+    Column {
+        CutoutSliderRow(
+            label = "Expanded corner radius",
+            value = radius,
+            valueRange = range,
+            unit = "dp",
+            onValueChange = { OverlayPreferences.setIslandCornerRadius(context, it) },
+            onNudge = { OverlayPreferences.setIslandCornerRadius(context, (radius + it).coerceIn(range)) },
+        )
+        TextButton(
+            enabled = preferredRadius >= 0f,
+            onClick = { OverlayPreferences.setIslandCornerRadius(context, OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS) },
+        ) {
+            Text(if (preferredRadius < 0f) "Automatic radius" else "Reset to automatic")
+        }
+    }
+}
+
+@Composable
 private fun CutoutAlignmentControls(
     config: OverlayPreferences.CutoutConfig,
-    defaultDiameterDp: Int,
+    defaultDiameterDp: Float,
     horizontalOffsetRange: ClosedFloatingPointRange<Float>,
 ) {
     val context = LocalContext.current
     val activeProfileKey by OverlayPreferences.activeCutoutProfileKeyFlow.collectAsState()
     val savedProfiles by OverlayPreferences.cutoutProfilesFlow.collectAsState()
-    val onConfigChange: (OverlayPreferences.CutoutConfig) -> Unit = { newConfig ->
-        OverlayPreferences.setCutoutConfig(context, newConfig)
+    val defaults = OverlayPreferences.CutoutConfig(compactContentAlignment = config.compactContentAlignment)
+    val alignment = if (config.isManualEnabled) config else defaults
+    val currentDiameter = alignment.customDiameterDp.takeIf { it > 0f } ?: defaultDiameterDp
+    val diameterRange = 16f..40f
+    val verticalOffsetRange = -40f..60f
+
+    fun updateAlignment(newConfig: OverlayPreferences.CutoutConfig) {
+        val hasAdjustment = newConfig.offsetX != 0f || newConfig.offsetY != 0f || newConfig.customDiameterDp > 0f
+        OverlayPreferences.setCutoutConfig(context, newConfig.copy(isManualEnabled = hasAdjustment))
     }
 
-    LarpSwitchRow(
-        title = "Manual Alignment",
-        subtitle = activeProfileKey.takeIf { it.isNotBlank() }?.let { key ->
-            val base = "Display: ${OverlayPreferences.formatDisplayProfileLabel(key)}"
-            if (savedProfiles.size > 1) "$base • ${savedProfiles.size} profiles saved" else base
-        },
-        icon = LarpIcons.Tune,
-        checked = config.isManualEnabled,
-        onCheckedChange = { onConfigChange(config.copy(isManualEnabled = it)) },
-    )
+    if (activeProfileKey.isNotBlank()) {
+        val display = OverlayPreferences.formatDisplayProfileLabel(activeProfileKey)
+        Text(
+            text = if (savedProfiles.size > 1) "$display • ${savedProfiles.size} profiles saved" else display,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
 
-    LarpDivider()
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        CutoutSliderRow(
+            label = "Horizontal Offset",
+            value = alignment.offsetX,
+            valueRange = horizontalOffsetRange,
+            unit = "dp",
+            onValueChange = { updateAlignment(alignment.copy(offsetX = it)) },
+            onNudge = { delta ->
+                updateAlignment(alignment.copy(offsetX = (alignment.offsetX + delta).coerceIn(horizontalOffsetRange)))
+            },
+        )
+
+        CutoutSliderRow(
+            label = "Vertical Offset",
+            value = alignment.offsetY,
+            valueRange = verticalOffsetRange,
+            unit = "dp",
+            onValueChange = { updateAlignment(alignment.copy(offsetY = it)) },
+            onNudge = { delta ->
+                updateAlignment(alignment.copy(offsetY = (alignment.offsetY + delta).coerceIn(verticalOffsetRange)))
+            },
+        )
+
+        fun setDiameter(value: Float) {
+            val override = if (value == defaultDiameterDp) 0f else value
+            updateAlignment(alignment.copy(customDiameterDp = override))
+        }
+
+        CutoutSliderRow(
+            label = "Cutout Diameter",
+            value = currentDiameter,
+            valueRange = diameterRange,
+            unit = "dp",
+            onValueChange = ::setDiameter,
+            onNudge = { delta -> setDiameter((currentDiameter + delta).coerceIn(diameterRange)) },
+        )
+
+        OutlinedButton(
+            onClick = { OverlayPreferences.setCutoutConfig(context, defaults) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(
+                imageVector = LarpIcons.RestartAlt,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Reset alignment")
+        }
+    }
 
     val isDebugMode by OverlayPreferences.isDebugModeFlow.collectAsState()
     LarpSwitchRow(
@@ -191,75 +281,4 @@ private fun CutoutAlignmentControls(
         checked = isDebugMode,
         onCheckedChange = { OverlayPreferences.setDebugModeEnabled(context, it) },
     )
-
-    AnimatedVisibility(
-        visible = config.isManualEnabled,
-        enter = LarpMotion.reveal,
-        exit = LarpMotion.conceal,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            CutoutSliderRow(
-                label = "Horizontal Offset",
-                value = config.offsetX,
-                valueRange = horizontalOffsetRange,
-                unit = "dp",
-                onValueChange = { onConfigChange(config.copy(offsetX = it)) },
-                onNudge = { delta ->
-                    val newX = (config.offsetX + delta).coerceIn(horizontalOffsetRange)
-                    onConfigChange(config.copy(offsetX = newX))
-                },
-            )
-
-            CutoutSliderRow(
-                label = "Vertical Offset",
-                value = config.offsetY,
-                valueRange = -40f..60f,
-                unit = "dp",
-                onValueChange = { onConfigChange(config.copy(offsetY = it)) },
-                onNudge = { delta ->
-                    val newY = (config.offsetY + delta).coerceIn(-40f, 60f)
-                    onConfigChange(config.copy(offsetY = newY))
-                },
-            )
-
-            val currentDiameter = if (config.customDiameterDp > 0f) config.customDiameterDp else defaultDiameterDp.toFloat()
-            CutoutSliderRow(
-                label = "Cutout Diameter",
-                value = currentDiameter,
-                valueRange = 16f..40f,
-                unit = "dp",
-                onValueChange = { onConfigChange(config.copy(customDiameterDp = it)) },
-                onNudge = { delta ->
-                    val newDiameter = (currentDiameter + delta).coerceIn(16f, 40f)
-                    onConfigChange(config.copy(customDiameterDp = newDiameter))
-                },
-            )
-
-            OutlinedButton(
-                onClick = {
-                    onConfigChange(
-                        config.copy(
-                            offsetX = 0f,
-                            offsetY = 0f,
-                            customDiameterDp = defaultDiameterDp.toFloat(),
-                        )
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    imageVector = LarpIcons.RestartAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("Reset to Default")
-            }
-        }
-    }
 }

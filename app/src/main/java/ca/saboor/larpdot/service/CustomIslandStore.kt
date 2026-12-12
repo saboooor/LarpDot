@@ -88,6 +88,7 @@ internal enum class CustomIslandTapAction(val label: String) {
 internal data class CustomIslandSlot(
     val icon: CustomIslandIcon? = null,
     val widgetId: Int? = null,
+    val widgetProvider: String? = null,
     val width: Int,
     val height: Int,
     val colorKey: WidgetColorKey? = null,
@@ -100,7 +101,7 @@ internal data class CustomIslandSlot(
     val iconColor: CustomIslandColor = CustomIslandColor(),
     val autoWidth: Boolean = true,
 ) {
-    val hasContent get() = icon != null || widgetId != null || image != null || !text.isNullOrBlank()
+    val hasContent get() = icon != null || widgetId != null || widgetProvider != null || image != null || !text.isNullOrBlank()
     val supportsIconColor get() = icon != null || image == CustomIslandImage.NOTIFICATION_ICON
 }
 
@@ -133,6 +134,7 @@ internal data class CustomIslandComponent(
     val id: String = UUID.randomUUID().toString(),
     val kind: CustomComponentKind,
     val widgetId: Int? = null,
+    val widgetProvider: String? = null,
     val height: Int = 150,
     val text: String = "",
     val colorKey: WidgetColorKey? = null,
@@ -166,6 +168,8 @@ internal data class CustomIsland(
     val expandedComponents get() = components
     val hasExpandedContent get() = expandedComponents.isNotEmpty() || expandedLeft.hasContent || expandedRight.hasContent
     val widgetIds get() = listOfNotNull(left.widgetId, right.widgetId) + expandedComponents.mapNotNull { it.widgetId }
+    val widgetProviders get() =
+        listOfNotNull(left.widgetProvider, right.widgetProvider) + expandedComponents.mapNotNull { it.widgetProvider }
 
     val effectiveAlertMode: ca.saboor.larpdot.notification.AutoAlertMode
         get() = alertMode ?: if (
@@ -195,6 +199,7 @@ internal data class CustomIsland(
         notificationRule.sourcePackages.firstOrNull()
             ?: tapAppPackage?.takeIf(String::isNotBlank)
             ?: widgetIds.firstNotNullOfOrNull { id -> resolveWidgetPackage(id)?.takeIf(String::isNotBlank) }
+            ?: widgetProviders.firstOrNull()?.substringBefore('/')
 
     fun slot(position: CustomIslandPosition) = when (position) {
         CustomIslandPosition.LEFT -> left
@@ -558,22 +563,10 @@ internal object CustomIslandStore {
     }
 
     fun addFromPreset(preset: CustomIslandPreset): String? {
+        if (preset.island.widgetProviders.isNotEmpty()) return null
         val previous = settings.value
         val island = preset.instantiateForStore(previous.islands)
         return island.id.takeIf { save(previous.copy(islands = previous.islands + island)) }
-    }
-
-    fun addAllFromPresets(presets: List<CustomIslandPreset>): List<String> {
-        if (presets.isEmpty()) return emptyList()
-        val previous = settings.value
-        val combined = previous.islands.toMutableList()
-        val addedIds = mutableListOf<String>()
-        for (preset in presets) {
-            val island = preset.instantiateForStore(combined)
-            combined.add(island)
-            addedIds.add(island.id)
-        }
-        return if (save(previous.copy(islands = combined))) addedIds else emptyList()
     }
 
     fun replacePortableIslands(

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,6 +49,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,29 +68,29 @@ import ca.saboor.larpdot.service.CustomIslandDisplayInfo
 import ca.saboor.larpdot.service.CustomIslandIcon
 import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandPosition
+import ca.saboor.larpdot.service.CustomIslandCatalogClient
 import ca.saboor.larpdot.service.CustomIslandPreset
-import ca.saboor.larpdot.service.CustomIslandPresetStore
-import ca.saboor.larpdot.service.CustomIslandTapAction
+import ca.saboor.larpdot.service.addSharedIsland
+import ca.saboor.larpdot.service.availableWidgetPresets
 import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.customIslandDisplayInfo
 import ca.saboor.larpdot.service.groupByApp
-import ca.saboor.larpdot.ui.components.IslandGesturePracticeButton
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.appTourTarget
 import ca.saboor.larpdot.ui.components.CustomIslandPreview
 import ca.saboor.larpdot.ui.components.IslandPreviewInspectorHeader
+import ca.saboor.larpdot.ui.components.IslandElementGrid
+import ca.saboor.larpdot.ui.components.IslandElementTile
 import ca.saboor.larpdot.ui.components.LarpButtonOption
-import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.LarpSliderRow
-import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity
 import ca.saboor.larpdot.ui.overlay.CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS
 import ca.saboor.larpdot.ui.overlay.customIslandPlaceholders
@@ -101,6 +103,7 @@ import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private val SORTED_CUSTOM_ISLAND_ICONS = CustomIslandIcon.entries.sortedBy { it.label }
 
@@ -108,43 +111,48 @@ private enum class CustomIslandSettingsSection(val label: String) {
     PREVIEW("Tap to Edit"), LAYOUT("Layout"), BACKGROUND("Background"), VISIBILITY("Visibility"), CONDITION("Condition"), TAP("Tap Action"),
 }
 
+private sealed interface IslandsPage {
+    data object List : IslandsPage
+    data object Catalog : IslandsPage
+    data class Editor(val islandId: String) : IslandsPage
+}
+
 private data class BundleShareRequest(
     val appPackage: String?,
     val appName: String,
     val presets: List<CustomIslandPreset>,
-    val allowSaveAsPresets: Boolean,
 )
 
 @Composable
 internal fun CustomIslandScreen(
     cutoutInfo: CutoutInfo,
     resetTick: Int = 0,
-    builtInSection: (@Composable () -> Unit)? = null,
+    builtInItems: LazyListScope.() -> Unit,
 ) {
     val tour = LocalAppTour.current
     val context = LocalContext.current
     val settings by CustomIslandStore.settings.collectAsState()
-    val presets by CustomIslandPresetStore.presets.collectAsState()
     val activity = LocalActivity.current
+    val importScope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
     val slideTravel = with(LocalDensity.current) { 18.dp.roundToPx() }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var catalogOpen by rememberSaveable { mutableStateOf(false) }
+    val islandListScroll = rememberLazyListState()
     var handledResetTick by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(resetTick) }
     val editingIsland = settings.islands.firstOrNull { it.id == editingId }
     LaunchedEffect(resetTick) {
         if (resetTick != handledResetTick) {
             handledResetTick = resetTick
             editingId = null
+            catalogOpen = false
         }
     }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var shareIslandId by rememberSaveable { mutableStateOf<String?>(null) }
-    var sharePresetId by rememberSaveable { mutableStateOf<String?>(null) }
     var shareBundleState by remember { mutableStateOf<BundleShareRequest?>(null) }
-    var deletePresetId by rememberSaveable { mutableStateOf<String?>(null) }
     var showImportPreset by rememberSaveable { mutableStateOf(false) }
-    var showBrowseCatalog by rememberSaveable { mutableStateOf(false) }
-    var islandSearchQuery by rememberSaveable { mutableStateOf("") }
     var widgetPosition by rememberSaveable { mutableStateOf<CustomIslandPosition?>(null) }
     var iconPosition by rememberSaveable { mutableStateOf<CustomIslandPosition?>(null) }
     var editPosition by rememberSaveable(editingIsland?.id) { mutableStateOf<CustomIslandPosition?>(null) }
@@ -180,39 +188,63 @@ internal fun CustomIslandScreen(
         }
     }
 
+    fun importIslands(presets: List<CustomIslandPreset>, catalogSlug: String? = null) {
+        if (importing) return
+        importing = true
+        importScope.launch {
+            try {
+                val available = availableWidgetPresets(presets)
+                val added = available.mapNotNull { preset -> addSharedIsland(preset, activity) }
+                val missing = presets.size - available.size
+                val incomplete = available.size - added.size
+                val message = buildList {
+                    if (added.isNotEmpty()) add("Added ${added.size} ${if (added.size == 1) "island" else "islands"}.")
+                    if (missing > 0) add("Skipped $missing because required widgets aren’t installed.")
+                    if (incomplete > 0) add("Couldn’t add $incomplete.")
+                }.joinToString(" ")
+                if (message.isNotEmpty()) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                if (added.size == 1) editingId = added.single()
+                if (added.isNotEmpty() && catalogSlug != null) {
+                    importScope.launch { CustomIslandCatalogClient.recordCopy(catalogSlug) }
+                }
+            } finally {
+                importing = false
+            }
+        }
+    }
+
+    val page = when {
+        catalogOpen -> IslandsPage.Catalog
+        editingIsland != null -> IslandsPage.Editor(editingIsland.id)
+        else -> IslandsPage.List
+    }
     AnimatedContent(
-        targetState = editingIsland?.id,
+        targetState = page,
         modifier = Modifier.fillMaxSize().clipToBounds(),
         label = "custom_island_page",
         transitionSpec = {
-            val direction = if (targetState != null) 1 else -1
+            val direction = if (targetState == IslandsPage.List) -1 else 1
             LarpMotion.horizontalSlideTransition(direction, slideTravel)
         },
-    ) { targetIslandId ->
-        val pageIsland = targetIslandId?.let { id -> settings.islands.firstOrNull { it.id == id } }
+    ) { visiblePage ->
+        if (visiblePage == IslandsPage.Catalog) {
+            CommunityCatalogScreen(
+                active = catalogOpen,
+                onBack = { catalogOpen = false },
+                onAdd = { presets, slug ->
+                    catalogOpen = false
+                    importIslands(presets, slug)
+                },
+            )
+            return@AnimatedContent
+        }
+        val pageIsland = (visiblePage as? IslandsPage.Editor)?.let { editor ->
+            settings.islands.firstOrNull { it.id == editor.islandId }
+        }
         if (pageIsland == null) {
-            val trimmedQuery = islandSearchQuery.trim()
-            val visibleIslands = remember(settings.islands, trimmedQuery, context) {
-                if (trimmedQuery.isEmpty()) {
-                    settings.islands
-                } else {
-                    settings.islands.filter { island ->
-                        val pkg = island.associatedAppPackage { widgetId ->
-                            CustomIslandWidgets.info(widgetId)?.provider?.packageName
-                        }
-                        val appLabel = pkg?.let { resolveAppLabel(context, it) }.orEmpty()
-                        val info = displayInfo(island)
-                        island.name.contains(trimmedQuery, ignoreCase = true) ||
-                            info.title.contains(trimmedQuery, ignoreCase = true) ||
-                            info.subtitle.contains(trimmedQuery, ignoreCase = true) ||
-                            appLabel.contains(trimmedQuery, ignoreCase = true) ||
-                            (pkg?.contains(trimmedQuery, ignoreCase = true) == true)
-                    }
-                }
-            }
-            val islandGroups = remember(visibleIslands, context) {
+            val islandGroups = remember(settings.islands, context) {
                 groupByApp(
-                    items = visibleIslands,
+                    items = settings.islands,
                     packageOf = { island ->
                         island.associatedAppPackage { widgetId ->
                             CustomIslandWidgets.info(widgetId)?.provider?.packageName
@@ -222,192 +254,125 @@ internal fun CustomIslandScreen(
                 )
             }
             LazyColumn(
+                state = islandListScroll,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (builtInSection != null) {
-                    item(key = "built_in_islands") {
-                        builtInSection()
-                    }
-                }
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Custom Islands", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                        OutlinedButton(
-                            modifier = Modifier.appTourTarget(AppTourStep.NEW_ISLAND),
-                            onClick = {
-                                CustomIslandStore.create()?.let { id ->
-                                    editingId = id
-                                    tour?.activate(AppTourStep.NEW_ISLAND)
-                                }
-                            },
-                        ) {
-                            Icon(LarpIcons.Add, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("New Island")
-                        }
-                    }
-                }
-
-                if (settings.islands.isEmpty()) {
-                    item(key = "empty") {
-                        LarpCard {
-                            Text(
-                                "No custom islands",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                } else {
-                    if (settings.islands.size >= 4) {
-                        item(key = "island_search") {
-                            OutlinedTextField(
-                                value = islandSearchQuery,
-                                onValueChange = { islandSearchQuery = it.take(60) },
-                                label = { Text("Search custom islands") },
-                                singleLine = true,
-                                leadingIcon = { Icon(LarpIcons.Search, contentDescription = null) },
-                                trailingIcon = if (islandSearchQuery.isNotEmpty()) {
-                                    {
-                                        IconButton(onClick = { islandSearchQuery = "" }) {
-                                            Icon(LarpIcons.Clear, contentDescription = "Clear search")
-                                        }
+                item(key = "island_actions") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Islands", style = MaterialTheme.typography.titleLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                modifier = Modifier.appTourTarget(AppTourStep.NEW_ISLAND),
+                                onClick = {
+                                    CustomIslandStore.create()?.let { id ->
+                                        editingId = id
+                                        tour?.activate(AppTourStep.NEW_ISLAND)
                                     }
-                                } else null,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                    if (visibleIslands.isEmpty()) {
-                        item(key = "search_empty") {
-                            LarpCard {
-                                Text(
-                                    "No islands matching \"$trimmedQuery\"",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                },
+                            ) {
+                                Icon(LarpIcons.Add, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("New Island")
+                            }
+                            OutlinedButton(enabled = !importing, onClick = { catalogOpen = true }) {
+                                Text("Catalog")
+                            }
+                            OutlinedButton(enabled = !importing, onClick = { showImportPreset = true }) {
+                                Text("Import")
                             }
                         }
-                    } else {
-                        items(islandGroups, key = { "group:${it.packageName ?: "__general__"}" }) { group ->
-                        LarpCard {
+                    }
+                }
+                builtInItems()
+                islandGroups.forEach { group ->
+                    if (group.packageName != null || group.items.size > 1) {
+                        item(key = "custom_group:${group.packageName.orEmpty()}") {
                             AppCategoryHeader(
                                 packageName = group.packageName,
                                 appName = group.appName,
                                 count = group.items.size,
-                                onShareBundle = if (group.packageName != null || group.items.size > 1) {
-                                    {
-                                        shareBundleState = BundleShareRequest(
-                                            appPackage = group.packageName,
-                                            appName = group.appName,
-                                            presets = group.items.map { island ->
-                                                val info = displayInfo(island)
-                                                CustomIslandPreset(
-                                                    id = island.id,
-                                                    name = island.name.ifBlank { info.title },
-                                                    island = island,
-                                                )
-                                            },
-                                            allowSaveAsPresets = true,
-                                        )
-                                    }
-                                } else null,
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                group.items.forEachIndexed { index, island ->
-                                    val active = isIslandActive(island)
-                                    val info = remember(island) { displayInfo(island) }
-                                    val itemIcon = island.representativeIcon(
-                                        fallback = if (island.isSwipeDownOnly) LarpIcons.KeyboardArrowDown else LarpIcons.Apps,
-                                    )
-                                    LarpListItem(
-                                        title = info.title,
-                                        subtitle = info.subtitle,
-                                        highlighted = active,
-                                        icon = itemIcon,
-                                        subtitleMaxLines = 2,
-                                        onClick = { editingId = island.id },
-                                        onMoveUp = if (group.items.size > 1) {
-                                            {
-                                                if (index > 0) CustomIslandStore.swap(island.id, group.items[index - 1].id)
-                                            }
-                                        } else null,
-                                        canMoveUp = index > 0,
-                                        onMoveDown = if (group.items.size > 1) {
-                                            {
-                                                if (index < group.items.lastIndex) {
-                                                    CustomIslandStore.swap(island.id, group.items[index + 1].id)
-                                                }
-                                            }
-                                        } else null,
-                                        canMoveDown = index < group.items.lastIndex,
-                                        trailing = {
-                                            IconButton(
-                                                onClick = { shareIslandId = island.id },
-                                                modifier = Modifier.size(34.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = LarpIcons.Share,
-                                                    contentDescription = "Save or share ${info.title}",
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { deleteId = island.id },
-                                                modifier = Modifier.size(34.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = LarpIcons.DeleteOutline,
-                                                    contentDescription = "Delete ${info.title}",
-                                                    modifier = Modifier.size(19.dp),
-                                                )
-                                            }
-                                            Switch(
-                                                checked = active,
-                                                enabled = island.hasContent || active,
-                                                onCheckedChange = { setIslandActive(island, it) },
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Icon(
-                                                imageVector = LarpIcons.ArrowForwardIos,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(end = 4.dp).size(14.dp),
+                                onShareBundle = {
+                                    shareBundleState = BundleShareRequest(
+                                        appPackage = group.packageName,
+                                        appName = group.appName,
+                                        presets = group.items.map { island ->
+                                            val info = displayInfo(island)
+                                            CustomIslandPreset(
+                                                id = island.id,
+                                                name = island.name.ifBlank { info.title },
+                                                island = island,
                                             )
                                         },
                                     )
-                                }
-                            }
+                                },
+                            )
                         }
                     }
-                }
-                }
-
-                item(key = "custom_island_presets") {
-                    CustomIslandPresetsCard(
-                        presets = presets,
-                        onImportClick = { showImportPreset = true },
-                        onBrowseCatalogClick = { showBrowseCatalog = true },
-                        onApplyPreset = { preset ->
-                            CustomIslandStore.addFromPreset(preset)?.let { editingId = it }
-                        },
-                        onSharePreset = { preset -> sharePresetId = preset.id },
-                        onShareBundle = { group ->
-                            shareBundleState = BundleShareRequest(
-                                appPackage = group.packageName,
-                                appName = group.appName,
-                                presets = group.items,
-                                allowSaveAsPresets = false,
-                            )
-                        },
-                        onDeletePreset = { preset -> deletePresetId = preset.id },
-                    )
+                    itemsIndexed(group.items, key = { _, island -> "custom_island:${island.id}" }) { index, island ->
+                        val active = isIslandActive(island)
+                        val info = remember(island) { displayInfo(island) }
+                        val itemIcon = island.representativeIcon(
+                            fallback = if (island.isSwipeDownOnly) LarpIcons.KeyboardArrowDown else LarpIcons.Apps,
+                        )
+                        LarpListItem(
+                            title = info.title,
+                            subtitle = info.subtitle,
+                            highlighted = active,
+                            icon = itemIcon,
+                            subtitleMaxLines = 2,
+                            onClick = { editingId = island.id },
+                            onMoveUp = if (group.items.size > 1) {
+                                {
+                                    if (index > 0) CustomIslandStore.swap(island.id, group.items[index - 1].id)
+                                }
+                            } else null,
+                            canMoveUp = index > 0,
+                            onMoveDown = if (group.items.size > 1) {
+                                {
+                                    if (index < group.items.lastIndex) {
+                                        CustomIslandStore.swap(island.id, group.items[index + 1].id)
+                                    }
+                                }
+                            } else null,
+                            canMoveDown = index < group.items.lastIndex,
+                            trailing = {
+                                IconButton(
+                                    onClick = { shareIslandId = island.id },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = LarpIcons.Share,
+                                        contentDescription = "Share ${info.title}",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { deleteId = island.id },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = LarpIcons.DeleteOutline,
+                                        contentDescription = "Delete ${info.title}",
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Switch(
+                                    checked = active,
+                                    enabled = island.hasContent || active,
+                                    onCheckedChange = { setIslandActive(island, it) },
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = LarpIcons.ArrowForwardIos,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = 4.dp).size(14.dp),
+                                )
+                            },
+                        )
+                    }
                 }
             }
         } else {
@@ -428,8 +393,41 @@ internal fun CustomIslandScreen(
             ScrollToInspectorEffect(
                 scrollState = editorScroll,
                 selectedKey = inspectorItemKey,
-                inspectorItemKey = inspectorItemKey,
+                inspectorIndex = 1,
             )
+
+            fun showElementGrid() {
+                editPosition = null
+                editComponentId = null
+                settingsSection = CustomIslandSettingsSection.PREVIEW
+                editorScroll.requestScrollToItem(0)
+            }
+
+            fun selectPosition(position: CustomIslandPosition) {
+                if (activePosition == position) {
+                    showElementGrid()
+                } else {
+                    editComponentId = null
+                    editPosition = position
+                    settingsSection = CustomIslandSettingsSection.PREVIEW
+                }
+            }
+
+            fun selectComponent(id: String) {
+                if (activeComponent?.id == id) {
+                    showElementGrid()
+                } else {
+                    editPosition = null
+                    editComponentId = id
+                    settingsSection = CustomIslandSettingsSection.PREVIEW
+                }
+            }
+
+            fun addComponent() {
+                addingComponent = true
+                tour?.activate(AppTourStep.ADD_COMPONENT)
+            }
+
             if (editingId == pageIsland.id) {
                 BackHandler { editingId = null }
                 BindSubPageTopBar(
@@ -448,7 +446,7 @@ internal fun CustomIslandScreen(
                             Icon(LarpIcons.ContentCopy, contentDescription = "Duplicate island")
                         }
                         IconButton(onClick = { shareIslandId = pageIsland.id }) {
-                            Icon(LarpIcons.Share, contentDescription = "Save or share preset")
+                            Icon(LarpIcons.Share, contentDescription = "Share preset")
                         }
                         Switch(
                             checked = active,
@@ -460,41 +458,23 @@ internal fun CustomIslandScreen(
                 )
             }
 
-            LazyColumn(
+            IslandPreviewSettingsList(
                 state = editorScroll,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item(key = "preview") {
+                allowHiddenElements = true,
+                expandPreviewForTour = tour?.step == AppTourStep.ADD_COMPONENT,
+                preview = { showHiddenElements ->
                     CustomIslandPreview(
                         configuredIsland = pageIsland,
                         cutoutInfo = cutoutInfo,
                         selected = activePosition,
                         selectedComponentId = activeComponent?.id,
-                        onSelectComponent = { id ->
-                            editPosition = null
-                            editComponentId = id.takeUnless { editingPreview && editComponentId == id }
-                            settingsSection = CustomIslandSettingsSection.PREVIEW
-                        },
-                        onAddComponent = {
-                            addingComponent = true
-                            tour?.activate(AppTourStep.ADD_COMPONENT)
-                        },
-                        onSelect = { position ->
-                            editComponentId = null
-                            editPosition = position.takeUnless { editingPreview && editPosition == position }
-                            settingsSection = CustomIslandSettingsSection.PREVIEW
-                        },
+                        onSelectComponent = ::selectComponent,
+                        onAddComponent = ::addComponent,
+                        onSelect = ::selectPosition,
+                        showHiddenElements = showHiddenElements,
                     )
-                    IslandGesturePracticeButton(
-                        type = IslandType.CUSTOM,
-                        swipeDownOnly = pageIsland.isSwipeDownOnly,
-                        customAction = pageIsland.tapAction
-                            .takeUnless { it == CustomIslandTapAction.EXPAND || it == CustomIslandTapAction.NONE }
-                            ?.label,
-                    )
-                }
+                },
+            ) {
                 item(key = "settings_sections") {
                     LarpConnectedButtons(
                         options = CustomIslandSettingsSection.entries.map { section ->
@@ -506,11 +486,9 @@ internal fun CustomIslandScreen(
                                 CustomIslandSettingsSection.CONDITION -> LarpIcons.NotificationsActive
                                 CustomIslandSettingsSection.TAP -> LarpIcons.TouchApp
                             }
-                            val label = if (section == CustomIslandSettingsSection.PREVIEW) {
-                                selectedComponent?.kind?.label ?: editPosition?.label ?: section.label
-                            } else section.label
-                            LarpButtonOption(label, checked = settingsSection == section, icon = icon) {
-                                settingsSection = section
+                            LarpButtonOption(section.label, checked = settingsSection == section, icon = icon) {
+                                if (section == CustomIslandSettingsSection.PREVIEW) showElementGrid()
+                                else settingsSection = section
                             }
                         },
                         scrollable = true,
@@ -518,19 +496,38 @@ internal fun CustomIslandScreen(
                 }
                 when (settingsSection) {
                     CustomIslandSettingsSection.PREVIEW -> {
-                        activePosition?.let { position ->
-                            item(key = "${pageIsland.id}/${position.name}") {
+                        when {
+                            activePosition != null -> item(key = "${pageIsland.id}/${activePosition.name}") {
                                 CustomIslandSlotSettings(
-                                    pageIsland, position,
-                                    onDismiss = { editPosition = null },
-                                    onChooseWidget = { widgetPosition = position },
-                                    onChooseIcon = { iconPosition = position },
+                                    pageIsland, activePosition,
+                                    onDismiss = ::showElementGrid,
+                                    onChooseWidget = { widgetPosition = activePosition },
+                                    onChooseIcon = { iconPosition = activePosition },
                                 )
                             }
-                        }
-                        activeComponent?.let { component ->
-                            item(key = "component:${component.id}") {
-                                CustomIslandComponentInspector(pageIsland, component, onDismiss = { editComponentId = null })
+                            activeComponent != null -> item(key = "component:${activeComponent.id}") {
+                                CustomIslandComponentInspector(pageIsland, activeComponent, onDismiss = ::showElementGrid)
+                            }
+                            else -> item(key = "preview_elements") {
+                                val components = pageIsland.expandedComponents
+                                val kindCounts = components.groupingBy { it.kind }.eachCount()
+                                val seenKinds = mutableMapOf<CustomComponentKind, Int>()
+                                IslandElementGrid(buildList {
+                                    for (position in CustomIslandPosition.entries) {
+                                        if (position == CustomIslandPosition.MAIN || pageIsland.isSwipeDownOnly && !position.isExpandedWing) continue
+                                        add(IslandElementTile(position.label, position.editorIcon) { selectPosition(position) })
+                                    }
+                                    for (component in components) {
+                                        val kind = component.kind
+                                        val label = if (kindCounts.getValue(kind) == 1) kind.label else {
+                                            val number = (seenKinds[kind] ?: 0) + 1
+                                            seenKinds[kind] = number
+                                            "${kind.label} $number"
+                                        }
+                                        add(IslandElementTile(label, kind.editorIcon) { selectComponent(component.id) })
+                                    }
+                                    add(IslandElementTile("Add component", LarpIcons.Add, ::addComponent))
+                                })
                             }
                         }
                     }
@@ -617,10 +614,9 @@ internal fun CustomIslandScreen(
         val island = settings.islands.firstOrNull { it.id == id }
         if (island != null) {
             val info = remember(island) { displayInfo(island) }
-            ShareOrSavePresetDialog(
+            SharePresetDialog(
                 sourceIsland = island,
                 initialName = island.name.ifBlank { info.title },
-                allowSave = true,
                 onDismiss = { shareIslandId = null },
             )
         } else {
@@ -628,47 +624,11 @@ internal fun CustomIslandScreen(
         }
     }
 
-    sharePresetId?.let { id ->
-        val preset = presets.firstOrNull { it.id == id }
-        if (preset != null) {
-            ShareOrSavePresetDialog(
-                sourceIsland = preset.island,
-                initialName = preset.name,
-                initialDescription = preset.description,
-                allowSave = false,
-                onDismiss = { sharePresetId = null },
-            )
-        } else {
-            sharePresetId = null
-        }
-    }
-
-    deletePresetId?.let { id ->
-        val preset = presets.firstOrNull { it.id == id }
-        if (preset != null) {
-            AlertDialog(
-                onDismissRequest = { deletePresetId = null },
-                title = { Text("Delete ${preset.name}?") },
-                text = { Text("This removes the saved preset. Existing custom islands created from it stay unchanged.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        CustomIslandPresetStore.remove(id)
-                        deletePresetId = null
-                    }) { Text("Delete") }
-                },
-                dismissButton = { TextButton(onClick = { deletePresetId = null }) { Text("Cancel") } },
-            )
-        } else {
-            deletePresetId = null
-        }
-    }
-
     shareBundleState?.let { request ->
-        ShareOrSaveBundleDialog(
+        ShareBundleDialog(
             appPackage = request.appPackage,
             appName = request.appName,
             sourcePresets = request.presets,
-            allowSaveAsPresets = request.allowSaveAsPresets,
             onDismiss = { shareBundleState = null },
         )
     }
@@ -676,32 +636,7 @@ internal fun CustomIslandScreen(
     if (showImportPreset) {
         ImportPresetDialog(
             onDismiss = { showImportPreset = false },
-            onSaveOnly = { imported ->
-                CustomIslandPresetStore.addImportedAll(imported)
-            },
-            onImportAndAddIslands = { imported ->
-                CustomIslandPresetStore.addImportedAll(imported)
-                val addedIds = CustomIslandStore.addAllFromPresets(imported)
-                if (addedIds.size == 1) {
-                    editingId = addedIds.first()
-                }
-            },
-        )
-    }
-
-    if (showBrowseCatalog) {
-        BrowseCatalogDialog(
-            onDismiss = { showBrowseCatalog = false },
-            onSaveOnly = { imported ->
-                CustomIslandPresetStore.addImportedAll(imported)
-            },
-            onImportAndAddIslands = { imported ->
-                CustomIslandPresetStore.addImportedAll(imported)
-                val addedIds = CustomIslandStore.addAllFromPresets(imported)
-                if (addedIds.size == 1) {
-                    editingId = addedIds.first()
-                }
-            },
+            onImportAndAddIslands = { importIslands(it) },
         )
     }
 

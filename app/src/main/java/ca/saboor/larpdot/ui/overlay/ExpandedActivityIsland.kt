@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -59,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -73,9 +75,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -94,7 +99,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.media.DominantColorExtractor
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.notification.ActivityProgressStyleData
+import ca.saboor.larpdot.notification.NotificationActionUnlock
 import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
@@ -110,6 +117,7 @@ import ca.saboor.larpdot.service.isVisibleOnLockScreen
 import ca.saboor.larpdot.ui.components.RollingCounterText
 import ca.saboor.larpdot.ui.components.RollingText
 import ca.saboor.larpdot.ui.theme.LarpIcons
+import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlinx.coroutines.delay
 
 private val LEADING_BATTERY_PERCENT_REGEX = Regex("""^\d+%(?:\s+remaining|\s+reached)?\s*•\s*""", RegexOption.IGNORE_CASE)
@@ -289,8 +297,8 @@ internal fun inlineNavigationAction(activity: NotificationActivityInfo): Notific
 
 internal enum class ExpandedActivityPanel { NONE, ACTIONS, MUTE }
 
-internal fun NotificationActivityInfo.hasExpandableActions(isDeviceLocked: Boolean): Boolean =
-    actions.isNotEmpty() || (replyAction != null && !isDeviceLocked)
+internal val NotificationActivityInfo.hasExpandableActions: Boolean
+    get() = actions.isNotEmpty() || replyAction != null
 
 private data class ExpandedActivityLayoutModel(
     val subtitle: String,
@@ -667,7 +675,12 @@ internal fun ExpandedNotificationActivityContent(
     artwork: ExpandedActivityArtwork? = null,
     compactHeader: Boolean = false,
     onRevealActions: (() -> Unit)? = null,
-    actionPull: VerticalIslandPull? = null,
+    actionPull: IslandPull? = null,
+    actionsReveal: Float = 0f,
+    actionsEnabled: Boolean = false,
+    onActionsHeightChanged: (Int) -> Unit = {},
+    onRequestKeyboardFocus: (Boolean) -> Unit = {},
+    onNotificationAction: (NotificationActivityAction) -> Unit = {},
     onOpenMuteOptions: (() -> Unit)? = null,
     onCloseMuteOptions: () -> Unit = {},
 ) {
@@ -706,7 +719,6 @@ internal fun ExpandedNotificationActivityContent(
         appColor = accentColor,
     )
     val callAudioStatus = rememberCallAudioStatus(activity.kind == NotificationActivityKind.CALL)
-    val isDeviceLocked by ScreenStateTracker.isDeviceLocked.collectAsState()
     val notification = rememberActivityNotification(activity)
     val appCustomContentView = notification?.customContentView
     val model = buildExpandedActivityLayoutModel(
@@ -753,7 +765,7 @@ internal fun ExpandedNotificationActivityContent(
                 if (distance <= 0f) return Velocity.Zero
                 val commit = distance >= thresholdPx
                 distance = 0f
-                actionPull?.release()
+                actionPull?.release(available.y)
                 if (commit) currentRevealActions?.invoke()
                 return Velocity(0f, available.y)
             }
@@ -882,7 +894,7 @@ internal fun ExpandedNotificationActivityContent(
                 Spacer(Modifier.height(12.dp))
                 CustomNotificationContentView(
                     remoteViews = appCustomContentView,
-                    interactive = !isDeviceLocked,
+                    interactive = true,
                     preview = false,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -905,6 +917,16 @@ internal fun ExpandedNotificationActivityContent(
                     activity = activity,
                     onCancel = onCloseMuteOptions,
                     onDismissed = onCollapse,
+                )
+            }
+            if (actionsReveal > 0f) {
+                ExpandedActivityActions(
+                    activity = activity,
+                    reveal = actionsReveal,
+                    enabled = actionsEnabled,
+                    onHeightChanged = onActionsHeightChanged,
+                    onRequestKeyboardFocus = onRequestKeyboardFocus,
+                    onAction = onNotificationAction,
                 )
             }
         }
@@ -1287,51 +1309,104 @@ internal fun parseSoundModeFromTitle(title: String): Int = when {
 }
 
 
-internal val activitySideActionsGap = 8.dp
+internal val islandDismissGap = 8.dp
 
-internal fun activitySideActionsWidth(availableWidth: Dp): Dp =
-    (availableWidth * 0.36f).coerceIn(76.dp, 144.dp)
+internal fun islandDismissWidth(availableWidth: Dp): Dp =
+    (availableWidth * 0.36f).coerceIn(76.dp, 112.dp)
 
 @Composable
-internal fun ExpandedActivitySideActions(
+internal fun rememberActivityActionsReveal(
+    open: Boolean,
+    pullDistance: Float?,
+    measuredHeight: Int,
+    releaseVelocity: Float,
+): Float {
+    val fallbackHeight = with(LocalDensity.current) { 64.dp.roundToPx() }
+    val height = measuredHeight.takeIf { it > 0 } ?: fallbackHeight
+    return rememberIslandPanelReveal(open, pullDistance.takeUnless { open }, height.toFloat(), releaseVelocity)
+}
+
+@Composable
+private fun ExpandedActivityActions(
     activity: NotificationActivityInfo,
-    backgroundColor: Color,
-    showReply: Boolean,
+    reveal: Float,
+    enabled: Boolean,
+    onHeightChanged: (Int) -> Unit,
     onRequestKeyboardFocus: (Boolean) -> Unit,
     onAction: (NotificationActivityAction) -> Unit,
+) {
+    val locked by ScreenStateTracker.isDeviceLocked.collectAsState()
+    Column(
+        modifier = Modifier.fillMaxWidth().clipToBounds()
+            .layout { measurable, constraints ->
+                val content = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                layout(content.width, (content.height * reveal).toInt().coerceIn(constraints.minHeight, constraints.maxHeight)) {
+                    content.placeRelative(0, 0)
+                }
+            }
+            .onSizeChanged { onHeightChanged(it.height) }
+            .padding(top = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val primaryAction = inlineNavigationAction(activity)
+        val actions = listOfNotNull(primaryAction) + activity.actions.filterNot { it == primaryAction }
+        if (actions.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                actions.forEach { action ->
+                    FilledTonalButton(
+                        onClick = { onAction(action) },
+                        enabled = enabled,
+                        colors = semanticActionButtonColors(
+                            kind = activity.kind,
+                            actionTitle = action.title,
+                            defaultColors = ButtonDefaults.filledTonalButtonColors(),
+                            accentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(action.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        if (activity.replyAction != null) {
+            if (!locked) {
+                ExpandedQuickReplySection(
+                    activity = activity,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    onRequestKeyboardFocus = onRequestKeyboardFocus,
+                )
+            } else {
+                val context = LocalContext.current
+                FilledTonalButton(enabled = enabled, onClick = { NotificationActionUnlock.run(context) {} }) {
+                    Text(stringResource(R.string.notification_unlock_to_reply))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ExpandedIslandDismissPanel(
+    backgroundColor: Color,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Box(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .background(backgroundColor)
             .verticalScroll(rememberScrollState())
             .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val primaryAction = inlineNavigationAction(activity)
-        val actions = listOfNotNull(primaryAction) + activity.actions.filterNot { it == primaryAction }
-        actions.forEach { action ->
-            FilledTonalButton(
-                onClick = { onAction(action) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = semanticActionButtonColors(
-                    kind = activity.kind,
-                    actionTitle = action.title,
-                    defaultColors = ButtonDefaults.filledTonalButtonColors(),
-                    accentColor = MaterialTheme.colorScheme.primary,
-                ),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-            ) {
-                Text(action.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (showReply && activity.replyAction != null) {
-            ExpandedQuickReplySection(
-                activity = activity,
-                accentColor = MaterialTheme.colorScheme.primary,
-                onRequestKeyboardFocus = onRequestKeyboardFocus,
-            )
+        FilledTonalButton(
+            onClick = onDismiss,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Text(stringResource(R.string.island_dismiss), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

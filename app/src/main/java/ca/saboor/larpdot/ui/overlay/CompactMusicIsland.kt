@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -133,23 +132,25 @@ private fun CompactMusicNestedArtwork(
     bitmap: Bitmap,
     size: Dp,
     shape: Shape,
-    artworkGlow: AlbumArtGlowState,
     artworkAnchor: ArtworkAnchor?,
     modifier: Modifier = Modifier,
+    queuedArtwork: Bitmap? = null,
+    artworkSwipe: TrackArtworkSwipe? = null,
 ) {
-    Image(
-        bitmap = remember(bitmap) { bitmap.asImageBitmap() },
-        contentDescription = null,
+    SwipeableTrackArtwork(
+        artwork = bitmap,
+        queuedArtwork = queuedArtwork,
+        swipe = artworkSwipe,
         modifier = modifier
             .size(size)
-            .albumArtGlow(artworkGlow, artworkAnchor)
             .clip(shape)
             .artworkTile(
                 artworkAnchor,
                 ArtworkStyle(shape = shape),
             ),
-        contentScale = ContentScale.Crop,
-    )
+    ) { artwork, tileModifier, _ ->
+        Image(remember(artwork) { artwork.asImageBitmap() }, null, tileModifier, contentScale = ContentScale.Crop)
+    }
 }
 
 private val BasicFadedLeadingStops = arrayOf(0.00f to Color.White, 1.00f to Color.Transparent)
@@ -159,17 +160,18 @@ private val BasicFadedTrailingStops = arrayOf(0.00f to Color.Transparent, 1.00f 
 private fun CompactMusicBasicFadedArtwork(
     bitmap: Bitmap,
     isLandscape: Boolean,
-    artworkGlow: AlbumArtGlowState,
     artworkAnchor: ArtworkAnchor?,
     modifier: Modifier = Modifier,
     isTrailing: Boolean = false,
+    queuedArtwork: Bitmap? = null,
+    artworkSwipe: TrackArtworkSwipe? = null,
 ) {
     val stops = if (isTrailing) BasicFadedTrailingStops else BasicFadedLeadingStops
-    Image(
-        bitmap = remember(bitmap) { bitmap.asImageBitmap() },
-        contentDescription = null,
+    SwipeableTrackArtwork(
+        artwork = bitmap,
+        queuedArtwork = queuedArtwork,
+        swipe = artworkSwipe,
         modifier = modifier
-            .albumArtGlow(artworkGlow, artworkAnchor)
             .graphicsLayer {
                 compositingStrategy = CompositingStrategy.Offscreen
             }
@@ -191,8 +193,9 @@ private fun CompactMusicBasicFadedArtwork(
                 artworkAnchor,
                 ArtworkStyle(fadeVertically = isLandscape),
             ),
-        contentScale = ContentScale.Crop,
-    )
+    ) { artwork, tileModifier, _ ->
+        Image(remember(artwork) { artwork.asImageBitmap() }, null, tileModifier, contentScale = ContentScale.Crop)
+    }
 }
 
 @Composable
@@ -200,7 +203,6 @@ private fun CompactMusicBlendedArtwork(
     bitmap: Bitmap,
     isLandscape: Boolean,
     dotRadiusPx: Float,
-    artworkGlow: AlbumArtGlowState,
     artworkAnchor: ArtworkAnchor?,
     modifier: Modifier = Modifier,
     extraBleedDp: Dp = 6.dp,
@@ -273,9 +275,6 @@ private fun CompactMusicBlendedArtwork(
                         )
                     }
                 }
-                translate(top = refH) {
-                    drawBlendedAlbumArtGlow(artworkGlow, isLandscape = true, artworkAnchor)
-                }
                 if (artworkAnchor?.isMoving() != true) drawImage(
                     image = imageBitmap,
                     srcOffset = IntOffset(cropX, cropY),
@@ -295,7 +294,6 @@ private fun CompactMusicBlendedArtwork(
                         )
                     }
                 }
-                drawBlendedAlbumArtGlow(artworkGlow, isLandscape = true, artworkAnchor)
                 if (artworkAnchor?.isMoving() != true) drawImage(
                     image = imageBitmap,
                     srcOffset = IntOffset(cropX, cropY),
@@ -320,9 +318,6 @@ private fun CompactMusicBlendedArtwork(
                         )
                     }
                 }
-                translate(left = refW) {
-                    drawBlendedAlbumArtGlow(artworkGlow, isLandscape = false, artworkAnchor)
-                }
                 if (artworkAnchor?.isMoving() != true) drawImage(
                     image = imageBitmap,
                     srcOffset = IntOffset(cropX, cropY),
@@ -342,7 +337,6 @@ private fun CompactMusicBlendedArtwork(
                         )
                     }
                 }
-                drawBlendedAlbumArtGlow(artworkGlow, isLandscape = false, artworkAnchor)
                 if (artworkAnchor?.isMoving() != true) drawImage(
                     image = imageBitmap,
                     srcOffset = IntOffset(cropX, cropY),
@@ -397,6 +391,7 @@ internal fun SecondaryMusicDotContent(
     isMiniPill: Boolean,
     isLandscape: Boolean,
     artworkAnchor: ArtworkAnchor? = null,
+    artworkSwipe: TrackArtworkSwipe? = null,
     visualizerAnchor: IslandElementAnchor? = null,
     albumArtStyle: OverlayPreferences.AlbumArtStyle = rememberMinimizedArtworkStyle(),
     nestedShape: OverlayPreferences.NestedAlbumArtShape = OverlayPreferences.minimizedAlbumArtShapeFlow.collectAsState().value,
@@ -410,12 +405,6 @@ internal fun SecondaryMusicDotContent(
     val dotRadiusPx = with(density) { (bubbleThickness / 2f).toPx() }
     val extraSpan = if (isLandscape) (bubbleHeight - bubbleWidth).coerceAtLeast(0.dp) else (bubbleWidth - bubbleHeight).coerceAtLeast(0.dp)
     val isPillShaped = (isMiniPill || announcement != null) && extraSpan > 4.dp
-    val usesShapedGlow = !isPillShaped || albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
-    val artworkGlow = rememberAlbumArtGlow(
-        media = mediaInfo,
-        shape = if (usesShapedGlow) artworkShape else null,
-        shapeKey = if (usesShapedGlow) AlbumArtGlowShapeKey.of(nestedShape, nestedRotation) else null,
-    )
     val trailingPadding = 8.dp
     val ringDiameter = compactBatteryRingDiameter(bubbleThickness)
     val hasMusicProgressRing = showProgressRing && mediaInfo.hasMedia && mediaInfo.durationMs > 0L
@@ -445,7 +434,10 @@ internal fun SecondaryMusicDotContent(
     }
 
     val albumArt = mediaInfo.albumArt
+    val queuedArtwork = mediaInfo.upNext?.albumArt
     val isEdgeToEdgeArtwork = albumArt != null && albumArtStyle != OverlayPreferences.AlbumArtStyle.NESTED
+    val leadingSwipe = if (isPillShaped) Modifier.swipeAnchoredWing(trailing = false)
+        else Modifier.swipeAnchoredBubbleCenter()
 
     if (isEdgeToEdgeArtwork) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -453,8 +445,9 @@ internal fun SecondaryMusicDotContent(
                 OverlayPreferences.AlbumArtStyle.BASIC_FADED -> {
                     CompactMusicBasicFadedArtwork(
                         bitmap = albumArt,
+                        queuedArtwork = queuedArtwork,
+                        artworkSwipe = artworkSwipe,
                         isLandscape = isLandscape,
-                        artworkGlow = artworkGlow,
                         artworkAnchor = artworkAnchor,
                         modifier = if (isLandscape) {
                             Modifier
@@ -466,29 +459,33 @@ internal fun SecondaryMusicDotContent(
                                 .align(if (isPillShaped) Alignment.CenterStart else Alignment.Center)
                                 .fillMaxHeight()
                                 .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                                .then(leadingSwipe)
                         },
                     )
                 }
                 OverlayPreferences.AlbumArtStyle.FULL_BACKGROUND,
                 OverlayPreferences.AlbumArtStyle.BLENDED -> {
-                    if (isPillShaped) {
-                        CompactMusicBlendedArtwork(
-                            bitmap = albumArt,
-                            isLandscape = isLandscape,
-                            dotRadiusPx = dotRadiusPx,
-                            artworkGlow = artworkGlow,
-                            artworkAnchor = artworkAnchor,
-                            extraBleedDp = 0.dp,
-                        )
-                    } else {
-                        Image(
-                            bitmap = remember(albumArt) { albumArt.asImageBitmap() },
-                            contentDescription = "Music Artwork",
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .artworkTile(artworkAnchor, ArtworkStyle(shape = CircleShape)),
-                            contentScale = ContentScale.Crop,
-                        )
+                    SwipeableTrackArtwork(
+                        albumArt, queuedArtwork, artworkSwipe, Modifier.fillMaxSize().then(leadingSwipe),
+                    ) { bitmap, slide, current ->
+                        val anchor = artworkAnchor.takeIf { current }
+                        if (isPillShaped) {
+                            CompactMusicBlendedArtwork(
+                                bitmap = bitmap,
+                                isLandscape = isLandscape,
+                                dotRadiusPx = dotRadiusPx,
+                                artworkAnchor = anchor,
+                                extraBleedDp = 0.dp,
+                                modifier = slide,
+                            )
+                        } else {
+                            Image(
+                                bitmap = remember(bitmap) { bitmap.asImageBitmap() },
+                                contentDescription = if (current) "Music Artwork" else null,
+                                modifier = slide.artworkTile(anchor, ArtworkStyle(shape = CircleShape)),
+                                contentScale = ContentScale.Crop,
+                            )
+                        }
                     }
                 }
                 OverlayPreferences.AlbumArtStyle.NESTED -> Unit
@@ -503,7 +500,8 @@ internal fun SecondaryMusicDotContent(
                                 else -> Alignment.CenterStart
                             }
                         )
-                        .size(bubbleThickness),
+                        .size(bubbleThickness)
+                        .then(leadingSwipe),
                     contentAlignment = Alignment.Center,
                 ) {
                     CompactMusicProgressRing(
@@ -527,6 +525,7 @@ internal fun SecondaryMusicDotContent(
                 Box(
                     modifier = Modifier
                         .align(if (isLandscape) Alignment.BottomCenter else Alignment.CenterEnd)
+                        .swipeAnchoredWing(trailing = true)
                         .padding(
                             top = if (isLandscape) bubbleThickness else 0.dp,
                             start = if (!isLandscape) bubbleThickness else 0.dp,
@@ -553,9 +552,10 @@ internal fun SecondaryMusicDotContent(
             if (albumArt != null) {
                 CompactMusicNestedArtwork(
                     bitmap = albumArt,
+                    queuedArtwork = queuedArtwork,
+                    artworkSwipe = artworkSwipe,
                     size = innerArtSize,
                     shape = artworkShape,
-                    artworkGlow = artworkGlow,
                     artworkAnchor = artworkAnchor,
                 )
             } else {
@@ -633,13 +633,13 @@ internal fun SecondaryMusicDotContent(
             horizontalArrangement = if (isPillShaped) Arrangement.SpaceBetween else Arrangement.Center,
         ) {
             Box(
-                modifier = Modifier.scale(iconScale),
+                modifier = leadingSwipe.scale(iconScale),
                 contentAlignment = Alignment.Center,
             ) {
                 leadingContent()
             }
             if (isPillShaped) {
-                Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.swipeAnchoredWing(trailing = true), contentAlignment = Alignment.Center) {
                     trailingContent()
                 }
             }
@@ -664,6 +664,7 @@ internal fun CompactIslandContent(
     isSongAnnouncement: Boolean = false,
     trailingWingFraction: Float = 0.5f,
     artworkAnchor: ArtworkAnchor? = null,
+    artworkSwipe: TrackArtworkSwipe? = null,
     visualizerAnchor: IslandElementAnchor? = null,
     showProgressRing: Boolean = OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState().value,
     progressProvider: (() -> Float)? = null,
@@ -677,12 +678,6 @@ internal fun CompactIslandContent(
     wingGap: Dp = 0.dp,
 ) {
     val artworkShape = nestedAlbumArtShape(nestedShape, nestedRotation)
-    val usesShapedGlow = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
-    val artworkGlow = rememberAlbumArtGlow(
-        media = mediaInfo,
-        shape = if (usesShapedGlow) artworkShape else null,
-        shapeKey = if (usesShapedGlow) AlbumArtGlowShapeKey.of(nestedShape, nestedRotation) else null,
-    )
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -804,8 +799,8 @@ internal fun CompactIslandContent(
                 nestedShape = nestedShape,
                 nestedRotation = nestedRotation,
                 artworkShape = artworkShape,
-                artworkGlow = artworkGlow,
                 artworkAnchor = wingArtworkAnchor,
+                artworkSwipe = artworkSwipe,
                 cutoutDiameterDp = cutoutDiameterDp,
                 dotRadiusPx = dotRadiusPx,
                 compactRingDiameter = compactRingDiameter,
@@ -876,6 +871,7 @@ internal fun CompactIslandContent(
                     wingModifier = Modifier
                         .weight(leadingWingFraction)
                         .fillMaxHeight()
+                        .swipeAnchoredWing(wingPlacement, trailing = false)
                         .then(leftWingInteraction),
                     wingArtworkAnchor = leftArtworkAnchor,
                     wingVisualizerAnchor = leftVisualizerAnchor,
@@ -889,6 +885,7 @@ internal fun CompactIslandContent(
                     wingModifier = Modifier
                         .weight(trailingFraction)
                         .fillMaxHeight()
+                        .swipeAnchoredWing(wingPlacement, trailing = true)
                         .then(rightWingInteraction),
                     wingArtworkAnchor = rightArtworkAnchor,
                     wingVisualizerAnchor = rightVisualizerAnchor,
@@ -910,8 +907,8 @@ private fun CompactMusicArtworkWing(
     nestedShape: OverlayPreferences.NestedAlbumArtShape,
     nestedRotation: Float,
     artworkShape: Shape,
-    artworkGlow: AlbumArtGlowState,
     artworkAnchor: ArtworkAnchor?,
+    artworkSwipe: TrackArtworkSwipe?,
     cutoutDiameterDp: Dp,
     dotRadiusPx: Float,
     compactRingDiameter: Dp,
@@ -931,6 +928,7 @@ private fun CompactMusicArtworkWing(
     }
     val titleInset = if (padOuterEdge) 6.dp else 0.dp
     val albumArt = mediaInfo.albumArt
+    val queuedArtwork = mediaInfo.upNext?.albumArt
     if (albumArt == null) {
         val isNested = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
         val placeholderSize = if (isNested) {
@@ -1001,10 +999,11 @@ private fun CompactMusicArtworkWing(
                 ) {
                     CompactMusicNestedArtworkWithRing(
                         bitmap = albumArt,
+                        queuedArtwork = queuedArtwork,
+                        artworkSwipe = artworkSwipe,
                         renderedSize = renderedArtSize,
                         innerSize = innerArtSize,
                         shape = artworkShape,
-                        artworkGlow = artworkGlow,
                         artworkAnchor = artworkAnchor,
                         hasProgressRing = hasProgressRing,
                         progressProvider = progressProvider,
@@ -1019,10 +1018,11 @@ private fun CompactMusicArtworkWing(
                 ) {
                     CompactMusicNestedArtworkWithRing(
                         bitmap = albumArt,
+                        queuedArtwork = queuedArtwork,
+                        artworkSwipe = artworkSwipe,
                         renderedSize = renderedArtSize,
                         innerSize = innerArtSize,
                         shape = artworkShape,
-                        artworkGlow = artworkGlow,
                         artworkAnchor = artworkAnchor,
                         hasProgressRing = hasProgressRing,
                         progressProvider = progressProvider,
@@ -1037,10 +1037,11 @@ private fun CompactMusicArtworkWing(
                 ) {
                     CompactMusicNestedArtworkWithRing(
                         bitmap = albumArt,
+                        queuedArtwork = queuedArtwork,
+                        artworkSwipe = artworkSwipe,
                         renderedSize = renderedArtSize,
                         innerSize = innerArtSize,
                         shape = artworkShape,
-                        artworkGlow = artworkGlow,
                         artworkAnchor = artworkAnchor,
                         hasProgressRing = hasProgressRing,
                         progressProvider = progressProvider,
@@ -1085,8 +1086,9 @@ private fun CompactMusicArtworkWing(
                 Box(modifier = artContainerModifier, contentAlignment = Alignment.Center) {
                     CompactMusicBasicFadedArtwork(
                         bitmap = albumArt,
+                        queuedArtwork = queuedArtwork,
+                        artworkSwipe = artworkSwipe,
                         isLandscape = isLandscape,
-                        artworkGlow = artworkGlow,
                         artworkAnchor = artworkAnchor,
                         modifier = Modifier.fillMaxSize(),
                         isTrailing = isTrailing,
@@ -1114,14 +1116,16 @@ private fun CompactMusicArtworkWing(
                     else -> Alignment.Center
                 },
             ) {
-                CompactMusicBlendedArtwork(
-                    bitmap = albumArt,
-                    isLandscape = isLandscape,
-                    dotRadiusPx = dotRadiusPx,
-                    artworkGlow = artworkGlow,
-                    artworkAnchor = artworkAnchor,
-                    isTrailing = isTrailing,
-                )
+                SwipeableTrackArtwork(albumArt, queuedArtwork, artworkSwipe, Modifier.fillMaxSize()) { bitmap, slide, current ->
+                    CompactMusicBlendedArtwork(
+                        bitmap = bitmap,
+                        isLandscape = isLandscape,
+                        dotRadiusPx = dotRadiusPx,
+                        artworkAnchor = artworkAnchor.takeIf { current },
+                        modifier = slide,
+                        isTrailing = isTrailing,
+                    )
+                }
                 if (hasProgressRing) {
                     Box(
                         modifier = Modifier
@@ -1414,10 +1418,11 @@ private fun CompactMusicProgressRing(
 @Composable
 private fun CompactMusicNestedArtworkWithRing(
     bitmap: Bitmap,
+    queuedArtwork: Bitmap?,
+    artworkSwipe: TrackArtworkSwipe?,
     renderedSize: Dp,
     innerSize: Dp,
     shape: Shape,
-    artworkGlow: AlbumArtGlowState,
     artworkAnchor: ArtworkAnchor?,
     hasProgressRing: Boolean,
     progressProvider: () -> Float,
@@ -1429,9 +1434,10 @@ private fun CompactMusicNestedArtworkWithRing(
     ) {
         CompactMusicNestedArtwork(
             bitmap = bitmap,
+            queuedArtwork = queuedArtwork,
+            artworkSwipe = artworkSwipe,
             size = innerSize,
             shape = shape,
-            artworkGlow = artworkGlow,
             artworkAnchor = artworkAnchor,
         )
         if (hasProgressRing) {

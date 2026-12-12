@@ -618,6 +618,7 @@ internal fun CustomIslandWings(
             if (leadingWeight > 0.001f) {
                 Box(
                     Modifier.weight(leadingWeight).fillMaxHeight()
+                        .swipeAnchoredWing(wingPlacement, trailing = false)
                         .padding(
                             start = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp
                                 else customWingOuterInset(island.left, diameter, leftHasText),
@@ -632,6 +633,7 @@ internal fun CustomIslandWings(
             if (trailingWeight > 0.001f) {
                 Box(
                     Modifier.weight(trailingWeight).fillMaxHeight()
+                        .swipeAnchoredWing(wingPlacement, trailing = true)
                         .padding(
                             start = if (wingPlacement != CompactWingPlacement.SPLIT) 0.dp else customWingInnerInset(island.right, rightHasText),
                             end = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp

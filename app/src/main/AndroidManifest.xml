@@ -83,6 +83,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".notification.NotificationUnlockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LarpDot.NotificationUnlock" />
+
         <!-- Notification Listener Service enabling Notification Access in Android Settings -->
         <service
             android:name=".service.NotificationAccessService"

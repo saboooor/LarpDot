@@ -10,17 +10,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -56,22 +52,25 @@ import ca.saboor.larpdot.service.IslandBackupConfig
 import ca.saboor.larpdot.service.IslandConfigurationBackup
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
+import ca.saboor.larpdot.ui.components.ExpandedIslandPreviewSurface
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
+import ca.saboor.larpdot.ui.components.LarpConfigurationPreview
 import ca.saboor.larpdot.ui.components.LarpOptionGroupRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.PreviewCameraCutout
 import ca.saboor.larpdot.ui.components.SectionHeader
+import ca.saboor.larpdot.ui.components.previewCardShape
 import ca.saboor.larpdot.ui.components.rememberIslandPreviewChromeState
 import ca.saboor.larpdot.ui.overlay.CameraCover
-import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
 import ca.saboor.larpdot.ui.overlay.hasFullBackdropBlur
 import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurAvailable
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.rememberDefaultExpandedIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.rememberIslandMaterialYouBackgroundColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -85,9 +84,9 @@ fun AppearanceScreen(
     val configuration = LocalConfiguration.current
     val cutout = remember(context, configuration) { CutoutDetector.detect(context) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+    IslandPreviewSettingsList(
+        modifier = modifier,
+        preview = { AppearanceIslandPreview(cutout) },
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "expanded_background") {
@@ -102,7 +101,7 @@ fun AppearanceScreen(
 
         item(key = "camera_cover") {
             SectionHeader(title = "Camera Cover")
-            CameraCoverAppearanceCard(cutout = cutout)
+            CameraCoverAppearanceCard()
         }
 
         item(key = "animation_speed") {
@@ -120,13 +119,11 @@ fun AppearanceScreen(
 @Composable
 private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val cutoutMode by OverlayPreferences.islandCutoutModeFlow.collectAsState()
     val resolvedMode = if (cutoutMode == IslandCutoutMode.AUTO) cutout.detectedMode else cutoutMode
     val tintIslandOutline by OverlayPreferences.tintIslandOutlineFlow.collectAsState()
     val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
     val isAccessibilityConnected by DotAccessibilityService.isServiceConnected.collectAsState()
-    val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
     val backgroundColorRgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
     val backgroundColorMaterialYou by OverlayPreferences.islandBackgroundColorMaterialYou.collectAsState()
@@ -134,30 +131,12 @@ private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
     val requestedBlur by OverlayPreferences.backdropBlurMode.collectAsState()
     val blurMode = if (requestedBlur == BackdropBlurMode.FULL && !hasFullBackdropBlur) BackdropBlurMode.LITE else requestedBlur
     val blurAvailable = rememberBackdropBlurAvailable()
-    val blurEnabled = blurAvailable && blurMode != BackdropBlurMode.OFF
+    val roundedCornersRequired = requestedBlur.requiresRoundedCorners
 
     LarpCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (resolvedMode == IslandCutoutMode.ISLAND) {
-                LarpSwitchRow(
-                    title = "Automatic expanded corner radius",
-                    checked = cornerRadius < 0f,
-                    onCheckedChange = { automatic ->
-                        val autoRadius = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS
-                        val manualRadius = expandedIslandCornerRadius(autoRadius, cutout.displayCornerRadiusPx / density.density)
-                        OverlayPreferences.setIslandCornerRadius(context, if (automatic) autoRadius else manualRadius)
-                    },
-                )
-                if (cornerRadius >= 0f) {
-                    CutoutSliderRow(
-                        label = "Expanded corner radius",
-                        value = cornerRadius,
-                        valueRange = 0f..100f,
-                        unit = "dp",
-                        onValueChange = { OverlayPreferences.setIslandCornerRadius(context, it) },
-                        onNudge = { OverlayPreferences.setIslandCornerRadius(context, (cornerRadius + it).coerceIn(0f, 100f)) },
-                    )
-                }
+                ExpandedCornerRadiusControls(cutout)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -204,11 +183,11 @@ private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
                 }
                 LarpSwitchRow(
                     title = "Squircle corners",
-                    checked = squircleEnabled && !blurEnabled,
-                    enabled = !blurEnabled,
+                    checked = squircleEnabled && !roundedCornersRequired,
+                    enabled = !roundedCornersRequired,
                     onCheckedChange = { OverlayPreferences.setIslandSquircleEnabled(context, it) },
                 )
-                AnimatedVisibility(blurEnabled, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
+                AnimatedVisibility(roundedCornersRequired, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
                     Text(
                         "Turn off backdrop blur to use squircle corners.",
                         style = MaterialTheme.typography.bodySmall,
@@ -351,94 +330,89 @@ private fun BubblesAppearanceCard() {
 }
 
 @Composable
-private fun CameraCoverAppearanceCard(cutout: CutoutInfo) {
+private fun AppearanceIslandPreview(cutout: CutoutInfo) {
+    val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
+    val gradientEnd by OverlayPreferences.cameraCoverGradientEndFlow.collectAsState()
+    val softness by OverlayPreferences.cameraCoverSoftnessFlow.collectAsState()
+    val backgroundColor = rememberDefaultExpandedIslandBackgroundColor()
+    val chrome = rememberIslandPreviewChromeState(cutout, outlineAccent = MaterialTheme.colorScheme.primary)
+    val density = LocalDensity.current
+    val cutoutMode = chrome.cutoutMode
+    val diameter = chrome.cutoutDiameterDp
+    val cameraCenterY = if (cutoutMode.attachesToEdge) diameter / 2f else 18.dp
+    val backdrop = remember {
+        Brush.linearGradient(listOf(Color(0xFF4A2574), Color(0xFF28559A), Color(0xFF1D7874)))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LarpConfigurationPreview(cutout)
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth().height(128.dp)
+                .clip(RoundedCornerShape(20.dp)).background(backdrop)
+                .padding(start = 12.dp, end = 12.dp, top = if (cutoutMode.attachesToEdge) 0.dp else 10.dp, bottom = 10.dp),
+        ) {
+            val radius = chrome.expandedCornerRadiusDp(cutout, density, maxWidth, maxHeight)
+            val shape = previewCardShape(radius, chrome.squircleEnabled, cutoutMode)
+            val centerX = maxWidth / 2f
+            ExpandedIslandPreviewSurface(
+                modifier = Modifier.fillMaxSize().border(0.75.dp, chrome.outline, shape),
+                shape = shape,
+                color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
+                attachedToEdge = cutoutMode.attachesToEdge,
+            ) {
+                Box(Modifier.fillMaxSize().clip(shape)) {
+                    Row(
+                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(backdrop))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth(0.58f).height(10.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.45f)),
+                            )
+                            Box(
+                                Modifier.fillMaxWidth(0.38f).height(8.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.28f)),
+                            )
+                        }
+                    }
+                    CameraCover(
+                        style = cameraCoverStyle,
+                        centerX = centerX,
+                        centerY = cameraCenterY,
+                        diameter = diameter,
+                        gradientEnd = gradientEnd,
+                        softness = softness,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    PreviewCameraCutout(
+                        diameter = diameter,
+                        mode = cutoutMode,
+                        span = chrome.cutoutSpan,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .offset(y = cameraCenterY - diameter / 2f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraCoverAppearanceCard() {
     val context = LocalContext.current
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val gradientEnd by OverlayPreferences.cameraCoverGradientEndFlow.collectAsState()
     val softness by OverlayPreferences.cameraCoverSoftnessFlow.collectAsState()
-    val chrome = rememberIslandPreviewChromeState(cutout)
-    val previewShape = RoundedCornerShape(24.dp)
-    val cutoutDiameterDp = chrome.cutoutDiameterDp
-    val cutoutSpan = chrome.cutoutSpan
-    val cutoutMode = chrome.cutoutMode
-    val punchHoleCenterYDp = if (cutoutMode.attachesToEdge) cutoutDiameterDp / 2f else 18.dp
-    val backdropBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF4A2574),
-                Color(0xFF28559A),
-                Color(0xFF1D7874),
-            ),
-        )
-    }
 
     LarpCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(128.dp)
-                    .clip(previewShape)
-                    .background(backdropBrush)
-                    .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), previewShape),
-            ) {
-                val centerX = maxWidth / 2f
-                // Subtle placeholder expanded island content so the cover's fade into content is obvious.
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.22f)),
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.58f)
-                                .height(10.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.45f)),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.38f)
-                                .height(8.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.28f)),
-                        )
-                    }
-                }
-
-                CameraCover(
-                    style = cameraCoverStyle,
-                    centerX = centerX,
-                    centerY = punchHoleCenterYDp,
-                    diameter = cutoutDiameterDp,
-                    gradientEnd = gradientEnd,
-                    softness = softness,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                PreviewCameraCutout(
-                    diameter = cutoutDiameterDp,
-                    mode = cutoutMode,
-                    span = cutoutSpan,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .offset(y = if (cutoutMode.attachesToEdge) 0.dp else punchHoleCenterYDp - cutoutDiameterDp / 2f),
-                )
-            }
-
             LarpConnectedButtons(
                 options = OverlayPreferences.CameraCoverStyle.entries.map { style ->
                     LarpButtonOption(

@@ -15,10 +15,11 @@ import SearchCode from 'lucide-icons-qwik/icons/SearchCode';
 import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import { PresetCard } from '~/components/PresetCard';
-import { getDB, presets, type CatalogPreset } from '~/util/db';
+import { getDB, presets } from '~/util/db';
 import {
   parseCatalogQueryParams,
   queryCatalogPresets,
+  type PublicCatalogPreset,
 } from '~/util/presetQueries';
 import { formatAppDisplayName } from '~/util/presets';
 
@@ -69,7 +70,7 @@ export const useCatalogData = routeLoader$(async ({ query }) => {
     };
   } catch (err) {
     return {
-      items: [] as CatalogPreset[],
+      items: [] as PublicCatalogPreset[],
       totalCount: 0,
       appCategories: [] as AppCategoryOption[],
       ...params,
@@ -130,6 +131,9 @@ export default component$(() => {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <Link href="/presets/mine/" class="lum-btn px-3.5 py-2.5 text-sm font-medium">
+            My Presets
+          </Link>
           <Link
             href="/presets/inspect"
             class="lum-btn px-3.5 py-2.5 text-sm font-medium"

@@ -466,7 +466,7 @@ object NotificationActivityState {
         replyText: String,
     ): Boolean {
         val trimmed = replyText.trim()
-        if (trimmed.isEmpty()) return false
+        if (trimmed.isEmpty() || NotificationActionUnlock.isLocked(context)) return false
         return runCatching {
             val fillInIntent = Intent()
             val results = Bundle().apply {
@@ -507,12 +507,18 @@ object NotificationActivityState {
         }.getOrDefault(false)
     }
 
-    fun perform(action: NotificationActivityAction, onUnavailable: (() -> Unit)? = null) {
-        val context = appContext
-        if (send(action.pendingIntent, context)) return
-        if (onUnavailable != null) onUnavailable()
-        else if (context != null) {
-            Toast.makeText(context, "This notification action is no longer available", Toast.LENGTH_SHORT).show()
+    internal fun currentAction(key: String, action: NotificationActivityAction): NotificationActivityAction? =
+        synchronized(lock) { activities[key]?.actions?.firstOrNull { it == action } }
+
+    internal fun perform(
+        context: Context,
+        onUnavailable: (() -> Unit)? = null,
+        resolveAction: () -> NotificationActivityAction?,
+    ) {
+        NotificationActionUnlock.run(context) {
+            if (send(resolveAction()?.pendingIntent, context)) return@run
+            if (onUnavailable != null) onUnavailable()
+            else Toast.makeText(context, "This notification action is no longer available", Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -214,6 +214,28 @@ class FeatureServicesTest {
         assertEquals(OverlayPreferences.BackdropBlurMode.FULL, full.backdropBlurMode)
     }
 
+    @Test fun musicBackgroundKeepsLegacySolidColorsAndUsesBlackUnderArtwork() {
+        val solid = requireNotNull(IslandConfigurationBackup.fromJson(
+            """{"expandedAlbumArtStyle":"NONE","musicExpandedBackgroundColor":"custom:2878a9","albumArtGlowEnabled":true}""",
+        ))
+        val customColor = OverlayPreferences.IslandBackgroundColorSetting(
+            mode = OverlayPreferences.IslandBackgroundColorMode.CUSTOM,
+            rgb = 0x2878a9,
+        )
+        assertEquals(customColor, solid.musicExpandedBackground.baseColor)
+        val json = IslandConfigurationBackup.toJson(solid)
+        assertFalse(json.contains("albumArtGlowEnabled"))
+        assertEquals(solid, IslandConfigurationBackup.fromJson(json))
+
+        val default = OverlayPreferences.MusicExpandedBackground.fromSaved(null, null)
+        assertEquals(OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, default.artworkStyle)
+        for (style in OverlayPreferences.ExpandedBackgroundStyle.entries) {
+            if (style == OverlayPreferences.ExpandedBackgroundStyle.NONE) continue
+            val artwork = solid.musicExpandedBackground.copy(artworkStyle = style)
+            assertEquals(OverlayPreferences.IslandBackgroundColorMode.BLACK, artwork.baseColor.mode)
+        }
+    }
+
     @Test fun themePresetsRoundTripThroughJson() {
         val original = IslandBackupConfig(
             islandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,

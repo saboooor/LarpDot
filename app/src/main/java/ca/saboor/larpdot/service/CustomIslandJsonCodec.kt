@@ -135,6 +135,7 @@ internal object CustomIslandJsonCodec {
         island: CustomIsland,
         includeWidgets: Boolean,
         includeIds: Boolean,
+        includeWidgetProviders: Boolean = false,
     ): JsonObject = JsonObject().apply {
         if (includeIds) addProperty("id", island.id)
         addProperty("name", island.name)
@@ -160,15 +161,17 @@ internal object CustomIslandJsonCodec {
         val componentsToEncode = if (includeWidgets) {
             island.components
         } else {
-            island.expandedComponents.filter { it.kind != CustomComponentKind.WIDGET }
+            island.expandedComponents.filter {
+                it.kind != CustomComponentKind.WIDGET || (includeWidgetProviders && it.widgetProvider != null)
+            }
         }
         add("components", JsonArray().apply {
             componentsToEncode.forEach { component ->
-                add(encodeComponent(component, includeWidgets = includeWidgets, includeIds = includeIds))
+                add(encodeComponent(component, includeWidgets, includeIds, includeWidgetProviders))
             }
         })
         CustomIslandPosition.entries.forEach { position ->
-            add(position.name, encodeSlot(position, island.slot(position), includeWidgets = includeWidgets))
+            add(position.name, encodeSlot(position, island.slot(position), includeWidgets, includeWidgetProviders))
         }
     }
 
@@ -177,6 +180,7 @@ internal object CustomIslandJsonCodec {
         includeWidgets: Boolean,
         freshIds: Boolean,
         defaultName: String = "",
+        includeWidgetProviders: Boolean = false,
     ): CustomIsland {
         val rawName = if (json.has("name") && !json.get("name").isJsonNull) {
             json.str("name")
@@ -186,17 +190,17 @@ internal object CustomIslandJsonCodec {
         val componentsArray = json.get("components")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
         val components = componentsArray?.mapNotNull { elem ->
             val entry = elem.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
-            decodeComponent(entry, includeWidgets = includeWidgets, freshIds = freshIds)
+            decodeComponent(entry, includeWidgets, freshIds, includeWidgetProviders)
         }.orEmpty()
 
         return CustomIsland(
             id = if (freshIds) UUID.randomUUID().toString() else json.str("id").ifBlank { UUID.randomUUID().toString() },
             name = if (includeWidgets) rawName else rawName.trim().take(48),
-            left = decodeSlot(CustomIslandPosition.LEFT, json.obj(CustomIslandPosition.LEFT.name), includeWidgets),
-            right = decodeSlot(CustomIslandPosition.RIGHT, json.obj(CustomIslandPosition.RIGHT.name), includeWidgets),
-            main = decodeSlot(CustomIslandPosition.MAIN, json.obj(CustomIslandPosition.MAIN.name), includeWidgets),
-            expandedLeft = decodeSlot(CustomIslandPosition.EXPANDED_LEFT, json.obj(CustomIslandPosition.EXPANDED_LEFT.name), includeWidgets),
-            expandedRight = decodeSlot(CustomIslandPosition.EXPANDED_RIGHT, json.obj(CustomIslandPosition.EXPANDED_RIGHT.name), includeWidgets),
+            left = decodeSlot(CustomIslandPosition.LEFT, json.obj(CustomIslandPosition.LEFT.name), includeWidgets, includeWidgetProviders),
+            right = decodeSlot(CustomIslandPosition.RIGHT, json.obj(CustomIslandPosition.RIGHT.name), includeWidgets, includeWidgetProviders),
+            main = decodeSlot(CustomIslandPosition.MAIN, json.obj(CustomIslandPosition.MAIN.name), includeWidgets, includeWidgetProviders),
+            expandedLeft = decodeSlot(CustomIslandPosition.EXPANDED_LEFT, json.obj(CustomIslandPosition.EXPANDED_LEFT.name), includeWidgets, includeWidgetProviders),
+            expandedRight = decodeSlot(CustomIslandPosition.EXPANDED_RIGHT, json.obj(CustomIslandPosition.EXPANDED_RIGHT.name), includeWidgets, includeWidgetProviders),
             visibility = json.enumOrNull<CustomIslandVisibility>("visibility") ?: CustomIslandVisibility.IDLE,
             condition = json.enumOrNull<CustomIslandCondition>("condition") ?: CustomIslandCondition.MUSIC,
             activityKind = json.enumOrNull<NotificationActivityKind>("activityKind"),
@@ -280,10 +284,12 @@ internal object CustomIslandJsonCodec {
         component: CustomIslandComponent,
         includeWidgets: Boolean,
         includeIds: Boolean,
+        includeWidgetProviders: Boolean,
     ): JsonObject = JsonObject().apply {
         if (includeIds) addProperty("id", component.id)
         addProperty("kind", component.kind.name)
         if (includeWidgets && component.widgetId != null) addProperty("widget", component.widgetId)
+        if (includeWidgetProviders) component.widgetProvider?.let { addProperty("widgetProvider", it) }
         addProperty("height", component.height)
         if (includeIds || component.text.isNotEmpty()) addProperty("text", component.text)
         component.textStyle?.takeIf { component.kind == CustomComponentKind.TEXT }?.let { style ->
@@ -292,7 +298,7 @@ internal object CustomIslandJsonCodec {
         if (component.kind == CustomComponentKind.BUTTONS) {
             add("buttonStyle", encodeButtonStyle(component.buttonStyle))
         }
-        if (includeWidgets) {
+        if (includeWidgets || (includeWidgetProviders && component.widgetProvider != null)) {
             component.colorKey?.let { add("colorKey", encodeColorKey(it)) }
         }
     }
@@ -301,11 +307,14 @@ internal object CustomIslandJsonCodec {
         entry: JsonObject,
         includeWidgets: Boolean,
         freshIds: Boolean,
+        includeWidgetProviders: Boolean,
     ): CustomIslandComponent? {
         val kind = entry.enumOrNull<CustomComponentKind>("kind") ?: return null
-        if (!includeWidgets && kind == CustomComponentKind.WIDGET) return null
         val widgetId = if (includeWidgets) entry.int("widget", -1).takeIf { it > 0 } else null
-        if (kind == CustomComponentKind.WIDGET && widgetId == null) return null
+        val widgetProvider = if (includeWidgetProviders && kind == CustomComponentKind.WIDGET) {
+            entry.str("widgetProvider").take(400).takeIf(String::isNotBlank)
+        } else null
+        if (kind == CustomComponentKind.WIDGET && widgetId == null && widgetProvider == null) return null
         val textStyleObj = entry.obj("textStyle")
         val textStyle = when {
             textStyleObj != null -> decodeTextStyle(textStyleObj, defaultSize = 14, defaultAlignment = CustomTextAlignment.START)
@@ -316,9 +325,10 @@ internal object CustomIslandJsonCodec {
             id = if (freshIds) UUID.randomUUID().toString() else entry.str("id").ifBlank { UUID.randomUUID().toString() },
             kind = kind,
             widgetId = widgetId,
+            widgetProvider = widgetProvider,
             height = entry.int("height", 150).coerceIn(24, 300),
             text = entry.str("text").take(1500),
-            colorKey = if (includeWidgets) decodeColorKey(entry.obj("colorKey")) else null,
+            colorKey = if (includeWidgets || widgetProvider != null) decodeColorKey(entry.obj("colorKey")) else null,
             textStyle = textStyle,
             buttonStyle = decodeButtonStyle(entry.obj("buttonStyle")),
         )
@@ -328,6 +338,7 @@ internal object CustomIslandJsonCodec {
         position: CustomIslandPosition,
         slot: CustomIslandSlot,
         includeWidgets: Boolean,
+        includeWidgetProviders: Boolean,
     ): JsonObject = JsonObject().apply {
         slot.icon?.let { addProperty("icon", it.name) }
         slot.image?.let { addProperty("image", it.name) }
@@ -342,6 +353,7 @@ internal object CustomIslandJsonCodec {
             add("textStyle", encodeTextStyle(slot.textStyle))
         }
         if (includeWidgets && slot.widgetId != null) addProperty("widget", slot.widgetId)
+        if (includeWidgetProviders) slot.widgetProvider?.let { addProperty("widgetProvider", it) }
         addProperty("width", slot.width)
         addProperty("height", slot.height)
         addProperty("paddingX", slot.paddingX)
@@ -350,7 +362,7 @@ internal object CustomIslandJsonCodec {
             addProperty("autoWidth", slot.autoWidth)
             if (slot.spanFullIsland) addProperty("spanFullIsland", true)
         }
-        if (includeWidgets) {
+        if (includeWidgets || (includeWidgetProviders && slot.widgetProvider != null)) {
             slot.colorKey?.let { add("colorKey", encodeColorKey(it)) }
         }
     }
@@ -359,6 +371,7 @@ internal object CustomIslandJsonCodec {
         position: CustomIslandPosition,
         entry: JsonObject?,
         includeWidgets: Boolean,
+        includeWidgetProviders: Boolean,
     ): CustomIslandSlot {
         if (entry == null) {
             return CustomIslandSlot(width = position.defaultWidth, height = position.defaultHeight)
@@ -366,8 +379,12 @@ internal object CustomIslandJsonCodec {
         val widget = if (includeWidgets && !position.isExpandedWing) {
             entry.int("widget", -1).takeIf { it > 0 }
         } else null
+        val widgetProvider = if (includeWidgetProviders && !position.isExpandedWing && position != CustomIslandPosition.MAIN) {
+            entry.str("widgetProvider").take(400).takeIf(String::isNotBlank)
+        } else null
+        val hasWidget = widget != null || widgetProvider != null
         val slotText = if (
-            widget == null &&
+            !hasWidget &&
             position != CustomIslandPosition.MAIN &&
             entry.has("text") &&
             !entry.get("text").isJsonNull
@@ -382,11 +399,12 @@ internal object CustomIslandJsonCodec {
         } ?: CustomIslandColor()
         val width = entry.int("width", position.defaultWidth).coerceIn(position.minWidth, position.maxWidth)
         return CustomIslandSlot(
-            icon = if (widget == null && slotText == null && position != CustomIslandPosition.MAIN) {
+            icon = if (!hasWidget && slotText == null && position != CustomIslandPosition.MAIN) {
                 entry.enumOrNull<CustomIslandIcon>("icon")
             } else null,
             widgetId = widget,
-            image = if (widget == null && slotText == null && position != CustomIslandPosition.MAIN) {
+            widgetProvider = widgetProvider,
+            image = if (!hasWidget && slotText == null && position != CustomIslandPosition.MAIN) {
                 entry.enumOrNull<CustomIslandImage>("image")
             } else null,
             text = slotText,
@@ -395,7 +413,7 @@ internal object CustomIslandJsonCodec {
             width = width,
             autoWidth = position != CustomIslandPosition.MAIN || entry.bool("autoWidth", width == position.defaultWidth),
             height = entry.int("height", position.defaultHeight).coerceIn(1, 300),
-            colorKey = if (widget != null) decodeColorKey(entry.obj("colorKey")) else null,
+            colorKey = if (hasWidget) decodeColorKey(entry.obj("colorKey")) else null,
             paddingX = entry.int("paddingX", 8).coerceIn(0, 32),
             paddingY = entry.int("paddingY", 8).coerceIn(0, 32),
             spanFullIsland = position == CustomIslandPosition.MAIN && entry.bool("spanFullIsland", false),

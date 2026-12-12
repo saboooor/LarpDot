@@ -32,10 +32,9 @@ supply activate and hold actions; the shared model applies the tap-to-expand
 preference for both primary pills and secondary bubbles. Content-specific
 composables still render music, flashlight, or notification controls.
 
-`rememberIslandPressFeedback` supplies one spring animation for all island slots
-and the shared `IslandSurfaceOverlay`. It observes the initial pointer pass without
-consuming events, so child controls keep their gestures while the island responds
-to presses. Release and cancellation reset the feedback.
+`rememberIslandPressFeedback` supplies a spring animation for minimized islands
+and secondary dots. It observes the initial pointer pass without consuming
+events. Release and cancellation reset the feedback.
 
 ## Shared shell
 

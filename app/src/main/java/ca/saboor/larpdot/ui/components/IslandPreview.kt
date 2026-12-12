@@ -18,6 +18,7 @@ fun IslandPreview(
     onMusicElementClick: ((MusicPreviewElement) -> Unit)? = null,
     selectedFlashlightElement: FlashlightPreviewElement? = null,
     onFlashlightElementClick: ((FlashlightPreviewElement) -> Unit)? = null,
+    showHiddenElements: Boolean = false,
 ) {
     when (type) {
         IslandPreviewType.MUSIC -> ExpandedIslandPreview(
@@ -25,6 +26,7 @@ fun IslandPreview(
             modifier = modifier,
             selectedElement = selectedMusicElement,
             onElementClick = onMusicElementClick,
+            showHiddenElements = showHiddenElements,
         )
 
         IslandPreviewType.FLASHLIGHT -> FlashlightIslandPreview(
@@ -32,6 +34,7 @@ fun IslandPreview(
             modifier = modifier,
             selectedElement = selectedFlashlightElement,
             onElementClick = onFlashlightElementClick,
+            showHiddenElements = showHiddenElements,
         )
     }
 }

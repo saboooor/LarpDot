@@ -7,10 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -34,12 +31,12 @@ import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.service.AudioCaptureService
 import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.ui.components.IslandGesturePracticeButton
+import ca.saboor.larpdot.ui.components.IslandElementGrid
+import ca.saboor.larpdot.ui.components.IslandElementTile
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.IslandPreview
 import ca.saboor.larpdot.ui.components.IslandPreviewType
 import ca.saboor.larpdot.ui.components.LarpButtonOption
-import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
@@ -47,7 +44,6 @@ import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.MusicPreviewElement
 import ca.saboor.larpdot.ui.components.appTourTarget
-import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.expandedMediaCardWidth
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlin.math.roundToInt
@@ -56,36 +52,27 @@ import ca.saboor.larpdot.visualizer.AudioPreviewExtractor
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.PreviewAudioPlayer
 
-private enum class MusicSettingsSection(val label: String) {
-    PREVIEW("Tap to Edit"), MISC("Misc"),
-}
-
-internal fun musicPreviewElementTabLabel(element: MusicPreviewElement?): String = when (element) {
-    null -> MusicSettingsSection.PREVIEW.label
-    MusicPreviewElement.MINIMIZED_ALBUM_ART -> "Left Side"
-    MusicPreviewElement.MINIMIZED_BACKGROUND -> "Compact BG"
+private fun musicPreviewElementLabel(element: MusicPreviewElement): String = when (element) {
+    MusicPreviewElement.MINIMIZED_ALBUM_ART -> "Minimized Left Side"
     MusicPreviewElement.EXPANDED_ALBUM_ART -> "Album Art"
-    MusicPreviewElement.EXPANDED_BACKGROUND -> "Background"
-    MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> "Right Side"
+    MusicPreviewElement.EXPANDED_BACKGROUND -> "Expanded Background"
+    MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> "Minimized Right Side"
     MusicPreviewElement.VISUALIZER -> "Visualizer"
     MusicPreviewElement.PROGRESS_BAR -> "Progress Bar"
-    MusicPreviewElement.PLAYBACK_CONTROLS -> "Playback"
+    MusicPreviewElement.PLAYBACK_CONTROLS -> "Playback Controls"
     MusicPreviewElement.AUDIO_OUTPUT -> "Playing On"
     MusicPreviewElement.TRACK_INFO -> "Track Info"
     MusicPreviewElement.BPM_CHIP -> "BPM Chip"
     MusicPreviewElement.APP_ACTIONS -> "App Actions"
-    MusicPreviewElement.PLAYBACK_SPEED -> "Speed"
-    MusicPreviewElement.SESSION_SWITCHER -> "Sessions"
+    MusicPreviewElement.PLAYBACK_SPEED -> "Playback Speed"
+    MusicPreviewElement.SESSION_SWITCHER -> "Session Switcher"
     MusicPreviewElement.UP_NEXT -> "Up Next"
+    MusicPreviewElement.MISC -> "Misc"
 }
 
-private fun musicPreviewElementTabIcon(element: MusicPreviewElement?) = when (element) {
-    null -> LarpIcons.MusicNote
-    MusicPreviewElement.MINIMIZED_ALBUM_ART -> LarpIcons.PhotoSizeSelectSmall
-    MusicPreviewElement.MINIMIZED_BACKGROUND,
-    MusicPreviewElement.EXPANDED_ALBUM_ART,
-    MusicPreviewElement.EXPANDED_BACKGROUND,
-    -> LarpIcons.Palette
+private fun musicPreviewElementIcon(element: MusicPreviewElement) = when (element) {
+    MusicPreviewElement.MINIMIZED_ALBUM_ART, MusicPreviewElement.EXPANDED_ALBUM_ART -> LarpIcons.PhotoSizeSelectSmall
+    MusicPreviewElement.EXPANDED_BACKGROUND -> LarpIcons.Palette
     MusicPreviewElement.MINIMIZED_RIGHT_SIDE,
     MusicPreviewElement.VISUALIZER,
     -> LarpIcons.GraphicEq
@@ -99,6 +86,7 @@ private fun musicPreviewElementTabIcon(element: MusicPreviewElement?) = when (el
     MusicPreviewElement.APP_ACTIONS -> LarpIcons.Apps
     MusicPreviewElement.SESSION_SWITCHER -> LarpIcons.Layers
     MusicPreviewElement.UP_NEXT -> LarpIcons.SkipNext
+    MusicPreviewElement.MISC -> LarpIcons.Tune
 }
 
 private val MUSIC_PAUSE_TIMEOUT_OPTIONS = listOf(
@@ -123,9 +111,8 @@ fun MusicScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var settingsSection by rememberSaveable { mutableStateOf(MusicSettingsSection.PREVIEW) }
     var showHqWarningDialog by remember { mutableStateOf(false) }
-    var selectedPreviewElement by remember { mutableStateOf<MusicPreviewElement?>(null) }
+    var selectedPreviewElement by rememberSaveable { mutableStateOf<MusicPreviewElement?>(null) }
 
     val mediaProjectionManager = remember(context) {
         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
@@ -162,88 +149,83 @@ fun MusicScreen(
     LaunchedEffect(tour?.step) {
         when (tour?.step) {
             AppTourStep.MUSIC_WIDTH -> {
-                settingsSection = MusicSettingsSection.MISC
-                scrollState.requestScrollToItem(1)
+                selectedPreviewElement = MusicPreviewElement.MISC
+                scrollState.requestScrollToItem(0)
             }
             AppTourStep.MUSIC_WING_PREVIEW, AppTourStep.MUSIC_TRACK_PREVIEW, AppTourStep.MUSIC_PLAYBACK_PREVIEW -> {
-                settingsSection = MusicSettingsSection.PREVIEW
+                selectedPreviewElement = null
                 scrollState.requestScrollToItem(0)
             }
             else -> Unit
         }
     }
-    val activePreviewElement = selectedPreviewElement.takeIf { settingsSection == MusicSettingsSection.PREVIEW }
+    val activePreviewElement = selectedPreviewElement
     ScrollToInspectorEffect(
         scrollState = scrollState,
         selectedKey = activePreviewElement,
-        inspectorItemKey = activePreviewElement?.let { "preview_inspector_${it.name}" },
+        inspectorIndex = 0,
     )
 
-    LazyColumn(
+    fun showElementGrid() {
+        selectedPreviewElement = null
+        scrollState.requestScrollToItem(0)
+    }
+
+    fun selectElement(element: MusicPreviewElement) {
+        val target = when (element) {
+            MusicPreviewElement.MINIMIZED_ALBUM_ART, MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> AppTourStep.MUSIC_WING_PREVIEW
+            MusicPreviewElement.TRACK_INFO -> AppTourStep.MUSIC_TRACK_PREVIEW
+            MusicPreviewElement.PLAYBACK_CONTROLS -> AppTourStep.MUSIC_PLAYBACK_PREVIEW
+            else -> null
+        }
+        val followingTour = target != null && tour?.step == target
+        if (activePreviewElement == element && !followingTour) {
+            showElementGrid()
+        } else {
+            selectedPreviewElement = element
+        }
+        if (followingTour) tour.activate(target)
+    }
+
+    IslandPreviewSettingsList(
+        modifier = modifier,
         state = scrollState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "preview") {
+        allowHiddenElements = true,
+        expandPreviewForTour = tour?.step.let {
+            it == AppTourStep.MUSIC_WIDTH || it == AppTourStep.MUSIC_WING_PREVIEW || it?.isExpandedMusicPreview == true
+        },
+        preview = { showHiddenElements ->
             IslandPreview(
                 cutoutInfo = cutoutInfo,
                 type = IslandPreviewType.MUSIC,
                 selectedMusicElement = activePreviewElement,
-                onMusicElementClick = { element ->
-                    val target = when (element) {
-                        MusicPreviewElement.MINIMIZED_ALBUM_ART, MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> AppTourStep.MUSIC_WING_PREVIEW
-                        MusicPreviewElement.TRACK_INFO -> AppTourStep.MUSIC_TRACK_PREVIEW
-                        MusicPreviewElement.PLAYBACK_CONTROLS -> AppTourStep.MUSIC_PLAYBACK_PREVIEW
-                        else -> null
-                    }
-                    val followingTour = target != null && tour?.step == target
-                    if (settingsSection != MusicSettingsSection.PREVIEW) {
-                        selectedPreviewElement = element
-                        settingsSection = MusicSettingsSection.PREVIEW
-                    } else {
-                        selectedPreviewElement = if (selectedPreviewElement == element && !followingTour) null else element
-                    }
-                    if (followingTour) tour.activate(target)
-                },
+                onMusicElementClick = ::selectElement,
+                showHiddenElements = showHiddenElements,
             )
-            IslandGesturePracticeButton(IslandType.MEDIA)
-        }
-
-        item(key = "settings_sections") {
-            LarpConnectedButtons(
-                options = MusicSettingsSection.entries.map { section ->
-                    val (label, icon) = when (section) {
-                        MusicSettingsSection.PREVIEW -> musicPreviewElementTabLabel(selectedPreviewElement) to musicPreviewElementTabIcon(selectedPreviewElement)
-                        MusicSettingsSection.MISC -> section.label to LarpIcons.Tune
+        },
+    ) {
+        if (activePreviewElement == null) {
+            item(key = "preview_elements") {
+                IslandElementGrid(MusicPreviewElement.entries.map { element ->
+                    IslandElementTile(musicPreviewElementLabel(element), musicPreviewElementIcon(element)) {
+                        selectElement(element)
                     }
-                    LarpButtonOption(label, checked = settingsSection == section, icon = icon) {
-                        settingsSection = section
-                    }
-                },
-            )
-        }
-
-        when (settingsSection) {
-            MusicSettingsSection.PREVIEW -> {
-                selectedPreviewElement?.let { activeElement ->
-                    motionItem(key = "preview_inspector_${activeElement.name}") {
-                        MusicPreviewInspectorCard(
-                            element = activeElement,
-                            onDismiss = {
-                                selectedPreviewElement = null
-                                val step = tour?.step
-                                if (step?.isMusicInspector == true) tour.activate(step)
-                            },
-                            mediaProjectionManager = mediaProjectionManager,
-                            screenCaptureLauncher = screenCaptureLauncher,
-                            onRequestAudioPreviewWarning = { showHqWarningDialog = true },
-                        )
-                    }
-                }
+                })
             }
-            MusicSettingsSection.MISC -> item(key = "music_misc") {
-                MusicMiscCard(onWidthChanged = { tour?.activate(AppTourStep.MUSIC_WIDTH) })
+        } else {
+            motionItem(key = "preview_inspector_${activePreviewElement.name}") {
+                MusicPreviewInspectorCard(
+                    element = activePreviewElement,
+                    onDismiss = {
+                        showElementGrid()
+                        val step = tour?.step
+                        if (step?.isMusicInspector == true) tour.activate(step)
+                    },
+                    onWidthChanged = { tour?.activate(AppTourStep.MUSIC_WIDTH) },
+                    mediaProjectionManager = mediaProjectionManager,
+                    screenCaptureLauncher = screenCaptureLauncher,
+                    onRequestAudioPreviewWarning = { showHqWarningDialog = true },
+                )
             }
         }
     }
@@ -412,7 +394,7 @@ internal fun MusicBehaviourSettings() {
 
 
 @Composable
-private fun MusicMiscCard(onWidthChanged: () -> Unit) {
+internal fun MusicMiscSettings(onWidthChanged: () -> Unit) {
     val context = LocalContext.current
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
     val widthFraction by OverlayPreferences.expandedPlayerWidthFractionFlow.collectAsState()
@@ -422,7 +404,7 @@ private fun MusicMiscCard(onWidthChanged: () -> Unit) {
     val pulseAmount by OverlayPreferences.pulseAmountFlow.collectAsState()
     val width = expandedMediaCardWidth(widthFraction, screenWidth, 16.dp)
 
-    LarpCard {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         LarpSliderRow(
             title = "Expanded island width",
             valueLabel = "${width.value.roundToInt()} dp",

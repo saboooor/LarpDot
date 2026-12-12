@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,7 +59,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.media.MediaPlaybackState
+import ca.saboor.larpdot.notification.NotificationActionUnlock
 import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.AudioOutputTracker
@@ -77,6 +80,7 @@ import ca.saboor.larpdot.service.CustomNotification
 import ca.saboor.larpdot.service.CustomNotificationField
 import ca.saboor.larpdot.service.IslandAnnouncement
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.ScreenStateTracker
 import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.service.formatConversationHistory
 import ca.saboor.larpdot.service.latestConversationSender
@@ -406,6 +410,7 @@ internal fun rememberCustomExpandedWidths(
     cameraDiameter: Dp,
     preview: Boolean = false,
     previewSources: CustomIslandSources? = null,
+    showEmptyWings: Boolean = false,
 ): CustomExpandedWidths {
     val slot = island.main
     val fixedWidth = (slot.width.dp + slot.paddingX.dp * 2).takeUnless { slot.autoWidth }
@@ -426,7 +431,7 @@ internal fun rememberCustomExpandedWidths(
         measurer.measure(text, style, softWrap = false, constraints = constraints).size.width.toDp()
     }
     fun wingWidth(wing: CustomIslandSlot): Dp = when {
-        preview && fixedWidth != null && !wing.hasContent -> 48.dp
+        showEmptyWings && fixedWidth != null && !wing.hasContent -> 48.dp
         !wing.hasContent -> 0.dp
         wing.text == null -> 48.dp
         else -> (measure(
@@ -519,8 +524,9 @@ internal fun CustomExpandedComponents(
     val values = rememberCustomIslandPlaceholderValues(island, sources, preview)
     val actions = sources.notificationActions
 
+    val scrollState = rememberScrollState()
     Column(
-        modifier = modifier.verticalScroll(rememberScrollState(), enabled = interactive || preview),
+        modifier = modifier.verticalScroll(scrollState, enabled = (interactive || preview) && scrollState.maxValue > 0),
         verticalArrangement = Arrangement.spacedBy(componentSpacing),
     ) {
         island.expandedComponents.forEach { component ->
@@ -652,9 +658,11 @@ internal fun CustomExpandedComponents(
                                                     shape = RoundedCornerShape(50),
                                                     color = if (wasSent) appColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
                                                     onClick = {
-                                                        if (island.sendCurrentQuickReply(context, sources.notificationKey, replyText)) {
-                                                            sentReply = replyText
-                                                        } else controlActions?.replyFailed()
+                                                        NotificationActionUnlock.run(context) {
+                                                            if (island.sendCurrentQuickReply(context, sources.notificationKey, replyText)) {
+                                                                sentReply = replyText
+                                                            } else controlActions?.replyFailed()
+                                                        }
                                                     },
                                                 ) {
                                                     Text(
@@ -674,6 +682,7 @@ internal fun CustomExpandedComponents(
                                         onClick = { index ->
                                             actions.getOrNull(index)?.let { action ->
                                                 island.performCurrentNotificationAction(
+                                                    context = context,
                                                     key = sources.notificationKey,
                                                     action = action,
                                                     onUnavailable = controlActions?.let { it::notificationActionUnavailable },
@@ -820,12 +829,15 @@ internal fun CustomNotificationContentView(
         return
     }
     val baseContext = LocalContext.current
+    val locked by ScreenStateTracker.isDeviceLocked.collectAsState()
+    val allowInteraction = interactive && !locked
+    val contentKey = remember(remoteViews, allowInteraction) { Any() }
     val themedContext = remember(baseContext) { darkNotificationViewContext(baseContext) }
     AndroidView(
         factory = { FrameLayout(it) },
         update = { container ->
-            if (container.tag === remoteViews) return@AndroidView
-            container.tag = remoteViews
+            if (container.tag === contentKey) return@AndroidView
+            container.tag = contentKey
             container.removeAllViews()
             val inflated = runCatching { remoteViews.apply(themedContext, container) }.getOrNull()
             if (inflated != null) {
@@ -839,10 +851,16 @@ internal fun CustomNotificationContentView(
                     inflated,
                     FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height),
                 )
-                if (!interactive) disableRemoteViewInteraction(inflated)
+                if (!allowInteraction) disableRemoteViewInteraction(inflated)
             }
         },
-        modifier = modifier.clipToBounds(),
+        modifier = modifier.clipToBounds().then(
+            if (interactive && locked) Modifier.clickable(
+                onClickLabel = stringResource(R.string.notification_unlock_controls),
+                role = Role.Button,
+                onClick = { NotificationActionUnlock.run(baseContext) {} },
+            ) else Modifier,
+        ),
     )
 }
 

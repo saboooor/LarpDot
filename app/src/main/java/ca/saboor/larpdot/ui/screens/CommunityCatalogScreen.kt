@@ -1,0 +1,268 @@
+package ca.saboor.larpdot.ui.screens
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.service.CatalogFilterKind
+import ca.saboor.larpdot.service.CatalogPage
+import ca.saboor.larpdot.service.CatalogPresetEntry
+import ca.saboor.larpdot.service.CatalogSortOption
+import ca.saboor.larpdot.service.CustomIslandCatalogClient
+import ca.saboor.larpdot.service.CustomIslandPreset
+import ca.saboor.larpdot.service.CustomIslandPresetCodec
+import ca.saboor.larpdot.service.LARPDOT_CATALOG_BASE_URL
+import ca.saboor.larpdot.service.availableWidgetPresets
+import ca.saboor.larpdot.ui.components.BindSubPageTopBar
+import ca.saboor.larpdot.ui.components.LarpButtonOption
+import ca.saboor.larpdot.ui.components.LarpConnectedButtons
+import ca.saboor.larpdot.ui.theme.LarpIcons
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun CommunityCatalogScreen(
+    active: Boolean,
+    onBack: () -> Unit,
+    onAdd: (List<CustomIslandPreset>, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    if (active) {
+        BackHandler(onBack = onBack)
+        BindSubPageTopBar(
+            key = "community_catalog",
+            title = "Community Catalog",
+            subtitle = "",
+            onBack = onBack,
+            showBottomNavigation = false,
+            actions = {
+                TextButton(onClick = {
+                    runCatching { uriHandler.openUri("$LARPDOT_CATALOG_BASE_URL/presets") }
+                }) {
+                    Text("Open website")
+                }
+            },
+        )
+    }
+
+    var search by rememberSaveable { mutableStateOf("") }
+    var debouncedSearch by rememberSaveable { mutableStateOf(search.trim()) }
+    var filter by rememberSaveable { mutableStateOf(CatalogFilterKind.ALL) }
+    var sort by rememberSaveable { mutableStateOf(CatalogSortOption.POPULAR) }
+    var requestPage by remember(debouncedSearch, filter, sort) { mutableIntStateOf(1) }
+    var retryCount by remember { mutableIntStateOf(0) }
+    var loading by remember(debouncedSearch, filter, sort) { mutableStateOf(true) }
+    var error by remember(debouncedSearch, filter, sort) { mutableStateOf<String?>(null) }
+    var currentPage by remember(debouncedSearch, filter, sort) { mutableStateOf<CatalogPage?>(null) }
+    var entries by remember(debouncedSearch, filter, sort) { mutableStateOf(emptyList<CatalogPresetEntry>()) }
+
+    LaunchedEffect(search) {
+        delay(280)
+        debouncedSearch = search.trim()
+    }
+    LaunchedEffect(active, debouncedSearch, filter, sort, requestPage, retryCount) {
+        if (!active) return@LaunchedEffect
+        loading = true
+        error = null
+        val result = CustomIslandCatalogClient.fetchCatalog(
+            search = debouncedSearch,
+            kind = filter,
+            sort = sort,
+            page = requestPage,
+        )
+        result.onSuccess { page ->
+            entries = if (requestPage == 1) page.items else (entries + page.items).distinctBy { it.slug }
+            currentPage = page
+        }.onFailure { failure ->
+            error = failure.message ?: "Could not load catalog"
+        }
+        loading = false
+    }
+
+    fun addEntry(entry: CatalogPresetEntry) {
+        if (!active) return
+        val parsed = CustomIslandPresetCodec.fromAnyShareInput(entry.shareCode)
+        if (parsed == null) {
+            Toast.makeText(context, "Could not decode preset", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (availableWidgetPresets(parsed.presets).isEmpty()) {
+            Toast.makeText(context, "Required widgets aren’t installed.", Toast.LENGTH_LONG).show()
+            return
+        }
+        onAdd(parsed.presets, entry.slug)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "catalog_filters") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it.take(80) },
+                    label = { Text("Search presets or apps") },
+                    singleLine = true,
+                    trailingIcon = if (search.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { search = "" }) {
+                                Icon(LarpIcons.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LarpConnectedButtons(
+                    options = CatalogFilterKind.entries.map { option ->
+                        LarpButtonOption(label = option.label, checked = filter == option, onCheckedChange = { filter = option })
+                    },
+                )
+                LarpConnectedButtons(
+                    options = CatalogSortOption.entries.map { option ->
+                        LarpButtonOption(label = option.label, checked = sort == option, onCheckedChange = { sort = option })
+                    },
+                )
+            }
+        }
+
+        items(entries, key = { "preset:${it.slug}" }) { entry ->
+            CatalogEntryCard(entry, onAdd = { addEntry(entry) })
+        }
+
+        when {
+            loading -> item(key = "catalog_loading") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                }
+            }
+            error != null -> item(key = "catalog_error") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    OutlinedButton(onClick = { retryCount++ }) {
+                        Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Retry")
+                    }
+                }
+            }
+            entries.isEmpty() -> item(key = "catalog_empty") {
+                Text(
+                    text = if (debouncedSearch.isNotBlank()) "No presets matching \"$debouncedSearch\"." else "No community presets yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            currentPage?.hasMore == true -> item(key = "catalog_more") {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { currentPage?.let { requestPage = it.page + 1 } }) {
+                        Text("Load more")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogEntryCard(entry: CatalogPresetEntry, onAdd: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = entry.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (entry.isBundle) "${entry.islandCount} islands" else entry.visibility.lowercase().replace('_', ' '),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            val meta = buildList {
+                entry.appName?.let(::add)
+                add("by ${entry.author}")
+                if (entry.copies > 0) add("${entry.copies} copies")
+            }.joinToString(" • ")
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (entry.description.isNotBlank()) {
+                Text(
+                    text = entry.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Button(onClick = onAdd) {
+                Icon(LarpIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (entry.isBundle) "Add Islands" else "Add Island")
+            }
+        }
+    }
+}

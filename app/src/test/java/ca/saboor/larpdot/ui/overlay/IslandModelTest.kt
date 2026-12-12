@@ -72,6 +72,16 @@ class IslandModelTest {
     }
 
     @Test
+    fun swipeRevealFollowsTravelInEitherDirectionAndStopsAtTheEndpoints() {
+        assertEquals(0.25f, islandSwipeReveal(initiallyOpen = false, revealTravel = 20f, fullTravel = 80f), 0f)
+        assertEquals(0.10f, islandSwipeReveal(initiallyOpen = false, revealTravel = 8f, fullTravel = 80f), 0.0001f)
+        assertEquals(0f, islandSwipeReveal(initiallyOpen = false, revealTravel = -10f, fullTravel = 80f), 0f)
+        assertEquals(0.75f, islandSwipeReveal(initiallyOpen = true, revealTravel = -20f, fullTravel = 80f), 0f)
+        assertEquals(1f, islandSwipeReveal(initiallyOpen = true, revealTravel = 10f, fullTravel = 80f), 0f)
+        assertEquals(0f, islandSwipeReveal(initiallyOpen = true, revealTravel = -100f, fullTravel = 80f), 0f)
+    }
+
+    @Test
     fun alwaysShowSecondaryInfoAppliesPerIslandKindAndActivityType() {
         val timer = ca.saboor.larpdot.notification.NotificationActivityInfo(
             key = "timer_1",

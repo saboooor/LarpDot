@@ -99,7 +99,7 @@ describe('LarpDot preset codec', () => {
   it('round-trips a single preset via LARPDOT1 share code', async () => {
     const envelope: LarpDotPresetEnvelope = {
       type: PRESET_TYPE,
-      version: PRESET_VERSION,
+      version: 1,
       name: 'Spotify Pill',
       description: 'Compact album art with green waveform.',
       island: sampleIsland,
@@ -131,7 +131,7 @@ describe('LarpDot preset codec', () => {
   it('round-trips a multi-island app bundle via LARPDOT1 share code', async () => {
     const bundle: LarpDotBundleEnvelope = {
       type: BUNDLE_TYPE,
-      version: PRESET_VERSION,
+      version: 1,
       name: 'Spotify Pack',
       description: 'Compact pill and swipe-down music sheet.',
       appPackage: 'com.spotify.music',
@@ -158,6 +158,59 @@ describe('LarpDot preset codec', () => {
     expect(decoded?.appPackage).toBe('com.spotify.music');
     expect(decoded?.islands).toHaveLength(2);
     expect(decoded?.islands[1].island.visibility).toBe('SWIPE_DOWN');
+  });
+
+  it('retains widget providers and styling when re-encoding catalog presets', async () => {
+    const compactProvider = 'com.example.weather/.Compact';
+    const expandedProvider = 'com.example.weather/com.example.weather.Expanded';
+    const colorKey = { rgb: 0x112233, tolerance: 15 };
+    const raw = {
+      type: PRESET_TYPE,
+      version: PRESET_VERSION,
+      name: 'Weather',
+      island: {
+        ...sampleIsland,
+        notificationRule: { package: '' },
+        tapAppPackage: '',
+        MAIN: { ...sampleIsland.MAIN, autoWidth: false },
+        LEFT: {
+          ...sampleIsland.LEFT,
+          widgetProvider: compactProvider,
+          colorKey,
+          widget: 42,
+        },
+        components: [
+          {
+            kind: 'WIDGET',
+            widgetProvider: expandedProvider,
+            colorKey,
+            height: 120,
+            widget: 99,
+          },
+        ],
+      },
+    };
+
+    const decoded = await decodeShareInput(JSON.stringify(raw));
+    expect(decoded?.appPackage).toBe('com.example.weather');
+    const code = await encodeShareCode(decoded!.envelope);
+    const republished = await decodeShareInput(code);
+    expect(republished?.envelope.version).toBe(2);
+    expect(republished?.islands[0].island.MAIN.autoWidth).toBe(false);
+    expect(republished?.islands[0].island.LEFT).toMatchObject({
+      widgetProvider: compactProvider,
+      colorKey,
+    });
+    expect(republished?.islands[0].island.LEFT).not.toHaveProperty('widget');
+    expect(republished?.islands[0].island.LEFT).not.toHaveProperty('image');
+    expect(republished?.islands[0].island.components).toEqual([
+      {
+        kind: 'WIDGET',
+        widgetProvider: expandedProvider,
+        colorKey,
+        height: 120,
+      },
+    ]);
   });
 
   it('rejects malformed input and strips WIDGET components', async () => {

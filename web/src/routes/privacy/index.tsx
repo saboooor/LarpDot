@@ -10,7 +10,7 @@ export default component$(() => {
           LarpDot Privacy Policy
         </h1>
         <p class="text-lum-text-secondary mt-3 text-sm">
-          Last updated <time dateTime="2026-12-10">December 10, 2026</time>
+          Last updated <time dateTime="2026-12-12">December 12, 2026</time>
         </p>
         <p class="text-lum-text-secondary mt-5 text-lg leading-relaxed">
           This policy covers the LarpDot Android app, website, and community
@@ -74,10 +74,15 @@ export default component$(() => {
           <p>
             <strong>Public submissions.</strong> If you open the submission form
             from the app, your share code can appear in the page URL to prefill
-            the form. Publishing a submission makes its configuration, name,
-            description and any author name you provide publicly available.
-            Anyone can view or copy the published configuration. Review it for
-            private information before submitting.
+            the form. Publishing makes the configuration, name, description
+            and your GitHub username public. Anyone can view or copy the published
+            configuration. Review it for private information before submitting.
+          </p>
+          <p>
+            <strong>Catalog sign-in.</strong> The catalog uses your public GitHub
+            account ID to identify the owner of each submission. It stores your
+            username and a session record, and sets a sign-in cookie that expires
+            after 30 days. Signing out ends that browser session.
           </p>
         </section>
 

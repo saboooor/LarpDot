@@ -9,9 +9,11 @@ import Check from 'lucide-icons-qwik/icons/Check';
 import Copy from 'lucide-icons-qwik/icons/Copy';
 import Download from 'lucide-icons-qwik/icons/Download';
 import Layers from 'lucide-icons-qwik/icons/Layers';
+import Pencil from 'lucide-icons-qwik/icons/Pencil';
 import Link2 from 'lucide-icons-qwik/icons/Link2';
 import { IslandPreview } from '~/components/IslandPreview';
 import { BackToCatalogLink, PresetTypeBadge } from '~/components/PresetShared';
+import { getCatalogUser } from '~/util/catalogAuth';
 import { getDB, presets } from '~/util/db';
 import {
   copyPresetShareCode,
@@ -31,7 +33,9 @@ import {
 } from '~/util/presets';
 import { pushToast, ToastContext } from '~/util/toast';
 
-export const usePresetDetail = routeLoader$(async ({ params, status }) => {
+export const usePresetDetail = routeLoader$(async (event) => {
+  const { params, status } = event;
+  event.cacheControl({ noStore: true });
   const slug = params.slug?.trim();
   if (!slug) {
     status(404);
@@ -49,7 +53,9 @@ export const usePresetDetail = routeLoader$(async ({ params, status }) => {
       status(404);
       return null;
     }
-    return found;
+    const { ownerGithubId, ...publicPreset } = found;
+    const user = ownerGithubId ? await getCatalogUser(event) : null;
+    return { ...publicPreset, canEdit: user !== null && ownerGithubId === user.githubId };
   } catch {
     status(500);
     return null;
@@ -59,6 +65,7 @@ export const usePresetDetail = routeLoader$(async ({ params, status }) => {
 function describeSlot(slot: CustomIslandSlot): string {
   if (slot.text?.trim()) return `Text: "${slot.text.trim()}"`;
   if (slot.image) return formatImageLabel(slot.image);
+  if (slot.widgetProvider) return 'App Widget';
   if (slot.icon) return `Icon: ${formatIconLabel(slot.icon)}`;
   return 'Empty';
 }
@@ -142,6 +149,11 @@ export default component$(() => {
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
+            {preset.canEdit && (
+              <Link href={'/presets/' + preset.slug + '/edit/'} class="lum-btn px-4 py-2.5 text-sm">
+                <Pencil size={16} /> Edit
+              </Link>
+            )}
             <button
               type="button"
               class="lum-btn lum-bg-lum-accent px-4 py-2.5 text-sm"

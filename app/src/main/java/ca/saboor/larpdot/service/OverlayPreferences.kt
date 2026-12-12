@@ -60,7 +60,7 @@ object OverlayPreferences {
     private const val KEY_MINIMIZED_ALBUM_ART_STYLE = "minimized_album_art_style"
     private const val KEY_EXPANDED_ALBUM_ART_STYLE = "expanded_album_art_style"
     private const val KEY_SHOW_EXPANDED_ALBUM_ART = "show_expanded_album_art"
-    private const val KEY_ALBUM_ART_GLOW = "album_art_glow"
+    private const val KEY_MUSIC_EXPANDED_BACKGROUND_COLOR = "music_expanded_background_color"
     private const val LEGACY_EXPANDED_PLAYER_LAYOUT_KEY = "expanded_player_layout"
     private const val LEGACY_EXPANDED_PLAYER_WIDTH_KEY = "expanded_player_width"
     private const val KEY_EXPANDED_PLAYER_WIDTH_FRACTION = "expanded_player_width_fraction"
@@ -159,6 +159,8 @@ object OverlayPreferences {
         LITE("Lite"),
         FULL("Full");
 
+        val requiresRoundedCorners: Boolean get() = this != OFF
+
         companion object {
             fun fromSavedValue(mode: String?, legacyEnabled: Boolean): BackdropBlurMode =
                 entries.firstOrNull { it.name == mode } ?: if (legacyEnabled) LITE else OFF
@@ -237,6 +239,23 @@ object OverlayPreferences {
                 val rgb = parts.getOrNull(1)?.toIntOrNull(16)?.and(0xFFFFFF) ?: 0x000000
                 return IslandBackgroundColorSetting(mode = mode, rgb = rgb)
             }
+        }
+    }
+
+    data class MusicExpandedBackground(
+        val artworkStyle: ExpandedBackgroundStyle = ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND,
+        val solidColor: IslandBackgroundColorSetting = IslandBackgroundColorSetting(),
+    ) {
+        val baseColor: IslandBackgroundColorSetting
+            get() = if (artworkStyle == ExpandedBackgroundStyle.NONE) solidColor
+            else IslandBackgroundColorSetting(mode = IslandBackgroundColorMode.BLACK)
+
+        companion object {
+            fun fromSaved(styleName: String?, color: String?): MusicExpandedBackground = MusicExpandedBackground(
+                artworkStyle = ExpandedBackgroundStyle.entries.firstOrNull { it.name == styleName }
+                    ?: ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND,
+                solidColor = IslandBackgroundColorSetting.parse(color),
+            )
         }
     }
 
@@ -500,11 +519,8 @@ object OverlayPreferences {
     private fun parseAlbumArtStyle(styleName: String?): AlbumArtStyle =
         AlbumArtStyle.entries.firstOrNull { it.name == styleName } ?: AlbumArtStyle.NESTED
 
-    private fun parseExpandedBackgroundStyle(styleName: String?): ExpandedBackgroundStyle =
-        ExpandedBackgroundStyle.entries.firstOrNull { it.name == styleName } ?: ExpandedBackgroundStyle.BLENDED
-
     // ---- Scalar / Enum PrefState instances ----
-    private val overlayEnabledPref = BooleanPref(KEY_OVERLAY_ENABLED, false)
+    private val overlayEnabledPref = BooleanPref(KEY_OVERLAY_ENABLED, true)
     private val setupSeenPref = BooleanPref("setup_seen", false)
     private val tapToExpandPref = BooleanPref(KEY_TAP_TO_EXPAND, false)
     private val hapticsEnabledPref = BooleanPref(KEY_HAPTICS_ENABLED, true)
@@ -547,13 +563,7 @@ object OverlayPreferences {
         AlbumArtStyle.NESTED,
         parse = ::parseAlbumArtStyle,
     )
-    private val expandedAlbumArtStylePref = EnumPref(
-        KEY_EXPANDED_ALBUM_ART_STYLE,
-        ExpandedBackgroundStyle.BLENDED,
-        parse = ::parseExpandedBackgroundStyle,
-    )
     private val showExpandedAlbumArtPref = BooleanPref(KEY_SHOW_EXPANDED_ALBUM_ART, true)
-    private val albumArtGlowPref = BooleanPref(KEY_ALBUM_ART_GLOW, false)
     private val audioOutputStylePref = enumByNamePref("music_audio_output_style", AudioOutputStyle.CHIP)
     private val audioOutputBackgroundPref = BooleanPref("music_audio_output_background", true)
     private val bpmChipBackgroundPref = BooleanPref("music_bpm_chip_background", true)
@@ -659,7 +669,20 @@ object OverlayPreferences {
     )
     private val islandBackgroundColorRgbPref = IntPref("island_background_color_rgb", 0x000000, 0x000000, 0xFFFFFF)
     private val islandBackgroundColorMaterialYouPref = BooleanPref("island_background_color_material_you", false)
-    private val musicExpandedBackgroundColorPref = BgColorPref("music_expanded_background_color")
+    private val musicExpandedBackgroundPref = PrefState(
+        default = MusicExpandedBackground(),
+        read = { prefs ->
+            MusicExpandedBackground.fromSaved(
+                prefs.getString(KEY_EXPANDED_ALBUM_ART_STYLE, null),
+                prefs.getString(KEY_MUSIC_EXPANDED_BACKGROUND_COLOR, null),
+            )
+        },
+        write = { editor, background ->
+            editor.putString(KEY_EXPANDED_ALBUM_ART_STYLE, background.artworkStyle.name)
+            editor.putString(KEY_MUSIC_EXPANDED_BACKGROUND_COLOR, background.solidColor.serialize())
+        },
+        normalize = { it.copy(solidColor = it.solidColor.copy(rgb = it.solidColor.rgb and 0xFFFFFF)) },
+    )
     private val activityExpandedBackgroundColorPref = BgColorPref("activity_expanded_background_color")
     private val flashlightExpandedBackgroundColorPref = BgColorPref("flashlight_expanded_background_color")
     private val expandedBackgroundOpacityPref = FloatPref("expanded_background_opacity", 1f, 0f, 1f)
@@ -711,9 +734,7 @@ object OverlayPreferences {
     val minimizedMusicRightSideFlow: StateFlow<MinimizedMusicSideContent> = minimizedMusicRightSidePref.flow
     val showSongAnnouncementFlow: StateFlow<Boolean> = _showSongAnnouncementFlow.asStateFlow()
     val minimizedAlbumArtStyleFlow: StateFlow<AlbumArtStyle> = minimizedAlbumArtStylePref.flow
-    val expandedAlbumArtStyleFlow: StateFlow<ExpandedBackgroundStyle> = expandedAlbumArtStylePref.flow
     val showExpandedAlbumArtFlow: StateFlow<Boolean> = showExpandedAlbumArtPref.flow
-    val albumArtGlowFlow: StateFlow<Boolean> = albumArtGlowPref.flow
     val audioOutputStyleFlow: StateFlow<AudioOutputStyle> = audioOutputStylePref.flow
     val audioOutputBackgroundFlow: StateFlow<Boolean> = audioOutputBackgroundPref.flow
     val bpmChipBackgroundFlow: StateFlow<Boolean> = bpmChipBackgroundPref.flow
@@ -773,7 +794,7 @@ object OverlayPreferences {
     val previewAudioSourceFlow: StateFlow<PreviewAudioSource> = previewAudioSourcePref.flow
     val islandBackgroundColorRgb: StateFlow<Int> = islandBackgroundColorRgbPref.flow
     val islandBackgroundColorMaterialYou: StateFlow<Boolean> = islandBackgroundColorMaterialYouPref.flow
-    val musicExpandedBackgroundColorFlow: StateFlow<IslandBackgroundColorSetting> = musicExpandedBackgroundColorPref.flow
+    val musicExpandedBackgroundFlow: StateFlow<MusicExpandedBackground> = musicExpandedBackgroundPref.flow
     val activityExpandedBackgroundColorFlow: StateFlow<IslandBackgroundColorSetting> = activityExpandedBackgroundColorPref.flow
     val flashlightExpandedBackgroundColorFlow: StateFlow<IslandBackgroundColorSetting> = flashlightExpandedBackgroundColorPref.flow
     val expandedBackgroundOpacity: StateFlow<Float> = expandedBackgroundOpacityPref.flow
@@ -840,7 +861,13 @@ object OverlayPreferences {
 
     // ---- Batch loaders ----
     fun initializeAll(context: Context) {
-        isOverlayEnabled(context)
+        val prefs = getPrefs(context)
+        if (prefs.contains(KEY_OVERLAY_ENABLED)) {
+            overlayEnabledPref.get(prefs)
+        } else {
+            // Older installs that completed setup without toggling LarpDot used the off default.
+            overlayEnabledPref.set(prefs, !setupSeenPref.get(prefs))
+        }
         isDebugModeEnabled(context)
         getCutoutConfig(context)
         loadIslandAppearance(context)
@@ -885,7 +912,7 @@ object OverlayPreferences {
         islandOutlineModePref.reload(prefs)
         islandBackgroundColorRgbPref.reload(prefs)
         islandBackgroundColorMaterialYouPref.reload(prefs)
-        musicExpandedBackgroundColorPref.reload(prefs)
+        musicExpandedBackgroundPref.reload(prefs)
         activityExpandedBackgroundColorPref.reload(prefs)
         flashlightExpandedBackgroundColorPref.reload(prefs)
         expandedBackgroundOpacityPref.reload(prefs)
@@ -924,9 +951,7 @@ object OverlayPreferences {
         isShowFlashlightStepDotsEnabled(context)
         getPulseAmount(context)
         getMinimizedAlbumArtStyle(context)
-        getExpandedAlbumArtStyle(context)
         isShowExpandedAlbumArtEnabled(context)
-        albumArtGlowPref.reload(prefs)
         getAudioOutputStyle(context)
         isAudioOutputBackgroundEnabled(context)
         isBpmChipBackgroundEnabled(context)
@@ -1043,13 +1068,8 @@ object OverlayPreferences {
     fun getMinimizedAlbumArtStyle(context: Context): AlbumArtStyle = minimizedAlbumArtStylePref.get(getPrefs(context))
     fun setMinimizedAlbumArtStyle(context: Context, style: AlbumArtStyle) = minimizedAlbumArtStylePref.set(getPrefs(context), style)
 
-    fun getExpandedAlbumArtStyle(context: Context): ExpandedBackgroundStyle = expandedAlbumArtStylePref.get(getPrefs(context))
-    fun setExpandedAlbumArtStyle(context: Context, style: ExpandedBackgroundStyle) = expandedAlbumArtStylePref.set(getPrefs(context), style)
-
     fun isShowExpandedAlbumArtEnabled(context: Context): Boolean = showExpandedAlbumArtPref.get(getPrefs(context))
     fun setShowExpandedAlbumArtEnabled(context: Context, enabled: Boolean) = showExpandedAlbumArtPref.set(getPrefs(context), enabled)
-
-    fun setAlbumArtGlowEnabled(context: Context, enabled: Boolean) = albumArtGlowPref.set(getPrefs(context), enabled)
 
     fun getAudioOutputStyle(context: Context): AudioOutputStyle = audioOutputStylePref.get(getPrefs(context))
     fun setAudioOutputStyle(context: Context, style: AudioOutputStyle) = audioOutputStylePref.set(getPrefs(context), style)
@@ -1296,10 +1316,10 @@ object OverlayPreferences {
     fun setIslandBackgroundColorRgb(context: Context, rgb: Int) = islandBackgroundColorRgbPref.set(getPrefs(context), rgb and 0xFFFFFF)
     fun setIslandBackgroundColorMaterialYou(context: Context, enabled: Boolean) =
         islandBackgroundColorMaterialYouPref.set(getPrefs(context), enabled)
-    fun getMusicExpandedBackgroundColor(context: Context): IslandBackgroundColorSetting =
-        musicExpandedBackgroundColorPref.get(getPrefs(context))
-    fun setMusicExpandedBackgroundColor(context: Context, setting: IslandBackgroundColorSetting) =
-        musicExpandedBackgroundColorPref.set(getPrefs(context), setting)
+    fun getMusicExpandedBackground(context: Context): MusicExpandedBackground =
+        musicExpandedBackgroundPref.get(getPrefs(context))
+    fun setMusicExpandedBackground(context: Context, background: MusicExpandedBackground) =
+        musicExpandedBackgroundPref.set(getPrefs(context), background)
     fun getActivityExpandedBackgroundColor(context: Context): IslandBackgroundColorSetting =
         activityExpandedBackgroundColorPref.get(getPrefs(context))
     fun setActivityExpandedBackgroundColor(context: Context, setting: IslandBackgroundColorSetting) =

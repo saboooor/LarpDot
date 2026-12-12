@@ -32,8 +32,8 @@ data class IslandBackupConfig(
     val islandSquircleEnabled: Boolean = true,
     val islandBackgroundColorRgb: Int = 0x000000,
     val islandBackgroundColorMaterialYou: Boolean = false,
-    val musicExpandedBackgroundColor: OverlayPreferences.IslandBackgroundColorSetting =
-        OverlayPreferences.IslandBackgroundColorSetting(),
+    val musicExpandedBackground: OverlayPreferences.MusicExpandedBackground =
+        OverlayPreferences.MusicExpandedBackground(),
     val activityExpandedBackgroundColor: OverlayPreferences.IslandBackgroundColorSetting =
         OverlayPreferences.IslandBackgroundColorSetting(),
     val flashlightExpandedBackgroundColor: OverlayPreferences.IslandBackgroundColorSetting =
@@ -47,7 +47,6 @@ data class IslandBackupConfig(
     val minimizedAlbumArtStyle: OverlayPreferences.AlbumArtStyle = OverlayPreferences.AlbumArtStyle.NESTED,
     val minimizedAlbumArtShape: OverlayPreferences.NestedAlbumArtShape = OverlayPreferences.NestedAlbumArtShape.CIRCLE,
     val minimizedAlbumArtRotation: Float = 0f,
-    val expandedAlbumArtStyle: OverlayPreferences.ExpandedBackgroundStyle = OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND,
     val showExpandedAlbumArt: Boolean = true,
     val expandedAlbumArtShape: OverlayPreferences.NestedAlbumArtShape = OverlayPreferences.NestedAlbumArtShape.ROUNDED_SQUARE,
     val expandedAlbumArtRotation: Float = 0f,
@@ -85,7 +84,6 @@ data class IslandBackupConfig(
     val minimizedMusicRightSide: OverlayPreferences.MinimizedMusicSideContent = OverlayPreferences.MinimizedMusicSideContent.VISUALIZER,
     val showMinimizedProgressOutline: Boolean = true,
     val showExpandedProgressOutline: Boolean = true,
-    val albumArtGlowEnabled: Boolean = true,
     val showMinimizedDominantGlow: Boolean = true,
     val showExpandedDominantGlow: Boolean = true,
     val expandedGlowLeft: Boolean = true,
@@ -235,7 +233,7 @@ object IslandConfigurationBackup {
         OverlayPreferences.setIslandSquircleEnabled(context, config.islandSquircleEnabled)
         OverlayPreferences.setIslandBackgroundColorRgb(context, config.islandBackgroundColorRgb)
         OverlayPreferences.setIslandBackgroundColorMaterialYou(context, config.islandBackgroundColorMaterialYou)
-        OverlayPreferences.setMusicExpandedBackgroundColor(context, config.musicExpandedBackgroundColor)
+        OverlayPreferences.setMusicExpandedBackground(context, config.musicExpandedBackground)
         OverlayPreferences.setActivityExpandedBackgroundColor(context, config.activityExpandedBackgroundColor)
         OverlayPreferences.setFlashlightExpandedBackgroundColor(context, config.flashlightExpandedBackgroundColor)
         OverlayPreferences.setExpandedBackgroundOpacity(context, config.expandedBackgroundOpacity)
@@ -247,7 +245,6 @@ object IslandConfigurationBackup {
         OverlayPreferences.setMinimizedAlbumArtStyle(context, config.minimizedAlbumArtStyle)
         OverlayPreferences.setMinimizedAlbumArtShape(context, config.minimizedAlbumArtShape)
         OverlayPreferences.setMinimizedAlbumArtRotation(context, config.minimizedAlbumArtRotation)
-        OverlayPreferences.setExpandedAlbumArtStyle(context, config.expandedAlbumArtStyle)
         OverlayPreferences.setShowExpandedAlbumArtEnabled(context, config.showExpandedAlbumArt)
         OverlayPreferences.setExpandedAlbumArtShape(context, config.expandedAlbumArtShape)
         OverlayPreferences.setExpandedAlbumArtRotation(context, config.expandedAlbumArtRotation)
@@ -295,7 +292,6 @@ object IslandConfigurationBackup {
         OverlayPreferences.setMinimizedMusicRightSide(context, config.minimizedMusicRightSide)
         OverlayPreferences.setShowMinimizedProgressOutlineEnabled(context, config.showMinimizedProgressOutline)
         OverlayPreferences.setShowExpandedProgressOutlineEnabled(context, config.showExpandedProgressOutline)
-        OverlayPreferences.setAlbumArtGlowEnabled(context, config.albumArtGlowEnabled)
         OverlayPreferences.setShowMinimizedDominantColorGlowEnabled(context, config.showMinimizedDominantGlow)
         OverlayPreferences.setShowExpandedDominantColorGlowEnabled(context, config.showExpandedDominantGlow)
         OverlayPreferences.setExpandedGlowSides(
@@ -363,7 +359,7 @@ object IslandConfigurationBackup {
             add("islandSquircleEnabled" to config.islandSquircleEnabled.toString())
             add("islandBackgroundColorRgb" to (config.islandBackgroundColorRgb and 0xFFFFFF).toString())
             add("islandBackgroundColorMaterialYou" to config.islandBackgroundColorMaterialYou.toString())
-            add("musicExpandedBackgroundColor" to quote(config.musicExpandedBackgroundColor.serialize()))
+            add("musicExpandedBackgroundColor" to quote(config.musicExpandedBackground.solidColor.serialize()))
             add("activityExpandedBackgroundColor" to quote(config.activityExpandedBackgroundColor.serialize()))
             add("flashlightExpandedBackgroundColor" to quote(config.flashlightExpandedBackgroundColor.serialize()))
             add("expandedBackgroundOpacity" to config.expandedBackgroundOpacity.toString())
@@ -376,7 +372,7 @@ object IslandConfigurationBackup {
             add("minimizedAlbumArtStyle" to quote(config.minimizedAlbumArtStyle.name))
             add("minimizedAlbumArtShape" to quote(config.minimizedAlbumArtShape.name))
             add("minimizedAlbumArtRotation" to config.minimizedAlbumArtRotation.toString())
-            add("expandedAlbumArtStyle" to quote(config.expandedAlbumArtStyle.name))
+            add("expandedAlbumArtStyle" to quote(config.musicExpandedBackground.artworkStyle.name))
             add("showExpandedAlbumArt" to config.showExpandedAlbumArt.toString())
             add("expandedAlbumArtShape" to quote(config.expandedAlbumArtShape.name))
             add("expandedAlbumArtRotation" to config.expandedAlbumArtRotation.toString())
@@ -413,7 +409,6 @@ object IslandConfigurationBackup {
             add("minimizedMusicRightSide" to quote(config.minimizedMusicRightSide.name))
             add("showMinimizedProgressOutline" to config.showMinimizedProgressOutline.toString())
             add("showExpandedProgressOutline" to config.showExpandedProgressOutline.toString())
-            add("albumArtGlowEnabled" to config.albumArtGlowEnabled.toString())
             add("showMinimizedDominantGlow" to config.showMinimizedDominantGlow.toString())
             add("showExpandedDominantGlow" to config.showExpandedDominantGlow.toString())
             add("expandedGlowLeft" to config.expandedGlowLeft.toString())
@@ -606,8 +601,10 @@ object IslandConfigurationBackup {
             islandSquircleEnabled = r.bool("islandSquircleEnabled", defaults.islandSquircleEnabled),
             islandBackgroundColorRgb = r.int("islandBackgroundColorRgb", defaults.islandBackgroundColorRgb, 0x000000, 0xFFFFFF),
             islandBackgroundColorMaterialYou = r.bool("islandBackgroundColorMaterialYou", defaults.islandBackgroundColorMaterialYou),
-            musicExpandedBackgroundColor = r["musicExpandedBackgroundColor"]?.let(OverlayPreferences.IslandBackgroundColorSetting::parse)
-                ?: defaults.musicExpandedBackgroundColor,
+            musicExpandedBackground = OverlayPreferences.MusicExpandedBackground.fromSaved(
+                styleName = r["expandedAlbumArtStyle"],
+                color = r["musicExpandedBackgroundColor"],
+            ),
             activityExpandedBackgroundColor = r["activityExpandedBackgroundColor"]?.let(OverlayPreferences.IslandBackgroundColorSetting::parse)
                 ?: defaults.activityExpandedBackgroundColor,
             flashlightExpandedBackgroundColor = r["flashlightExpandedBackgroundColor"]?.let(OverlayPreferences.IslandBackgroundColorSetting::parse)
@@ -627,7 +624,6 @@ object IslandConfigurationBackup {
             minimizedAlbumArtStyle = enumOrDefault(r["minimizedAlbumArtStyle"], defaults.minimizedAlbumArtStyle),
             minimizedAlbumArtShape = enumOrDefault(r["minimizedAlbumArtShape"], defaults.minimizedAlbumArtShape),
             minimizedAlbumArtRotation = r.float("minimizedAlbumArtRotation", defaults.minimizedAlbumArtRotation, 0f, 360f),
-            expandedAlbumArtStyle = enumOrDefault(r["expandedAlbumArtStyle"], defaults.expandedAlbumArtStyle),
             showExpandedAlbumArt = r.bool("showExpandedAlbumArt", defaults.showExpandedAlbumArt),
             expandedAlbumArtShape = enumOrDefault(r["expandedAlbumArtShape"], defaults.expandedAlbumArtShape),
             expandedAlbumArtRotation = r.float("expandedAlbumArtRotation", defaults.expandedAlbumArtRotation, 0f, 360f),
@@ -676,7 +672,6 @@ object IslandConfigurationBackup {
             minimizedMusicRightSide = enumOrDefault(r["minimizedMusicRightSide"], defaults.minimizedMusicRightSide),
             showMinimizedProgressOutline = r.bool("showMinimizedProgressOutline", defaults.showMinimizedProgressOutline),
             showExpandedProgressOutline = r.bool("showExpandedProgressOutline", defaults.showExpandedProgressOutline),
-            albumArtGlowEnabled = r.bool("albumArtGlowEnabled", defaults.albumArtGlowEnabled),
             showMinimizedDominantGlow = r.bool("showMinimizedDominantGlow", defaults.showMinimizedDominantGlow),
             showExpandedDominantGlow = r.bool("showExpandedDominantGlow", defaults.showExpandedDominantGlow),
             expandedGlowLeft = r.bool("expandedGlowLeft", defaults.expandedGlowLeft),
@@ -912,7 +907,7 @@ object IslandConfigurationBackup {
             islandSquircleEnabled = OverlayPreferences.islandSquircleEnabled.value,
             islandBackgroundColorRgb = OverlayPreferences.islandBackgroundColorRgb.value,
             islandBackgroundColorMaterialYou = OverlayPreferences.islandBackgroundColorMaterialYou.value,
-            musicExpandedBackgroundColor = OverlayPreferences.getMusicExpandedBackgroundColor(context),
+            musicExpandedBackground = OverlayPreferences.getMusicExpandedBackground(context),
             activityExpandedBackgroundColor = OverlayPreferences.getActivityExpandedBackgroundColor(context),
             flashlightExpandedBackgroundColor = OverlayPreferences.getFlashlightExpandedBackgroundColor(context),
             expandedBackgroundOpacity = OverlayPreferences.expandedBackgroundOpacity.value,
@@ -924,7 +919,6 @@ object IslandConfigurationBackup {
             minimizedAlbumArtStyle = OverlayPreferences.getMinimizedAlbumArtStyle(context),
             minimizedAlbumArtShape = OverlayPreferences.getMinimizedAlbumArtShape(context),
             minimizedAlbumArtRotation = OverlayPreferences.getMinimizedAlbumArtRotation(context),
-            expandedAlbumArtStyle = OverlayPreferences.getExpandedAlbumArtStyle(context),
             showExpandedAlbumArt = OverlayPreferences.isShowExpandedAlbumArtEnabled(context),
             expandedAlbumArtShape = OverlayPreferences.getExpandedAlbumArtShape(context),
             expandedAlbumArtRotation = OverlayPreferences.getExpandedAlbumArtRotation(context),
@@ -961,7 +955,6 @@ object IslandConfigurationBackup {
             minimizedMusicRightSide = OverlayPreferences.getMinimizedMusicRightSide(context),
             showMinimizedProgressOutline = OverlayPreferences.isShowMinimizedProgressOutlineEnabled(context),
             showExpandedProgressOutline = OverlayPreferences.isShowExpandedProgressOutlineEnabled(context),
-            albumArtGlowEnabled = OverlayPreferences.albumArtGlowFlow.value,
             showMinimizedDominantGlow = OverlayPreferences.isShowMinimizedDominantColorGlowEnabled(context),
             showExpandedDominantGlow = OverlayPreferences.isShowExpandedDominantColorGlowEnabled(context),
             expandedGlowLeft = glowSides.left,

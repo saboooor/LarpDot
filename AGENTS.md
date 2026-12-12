@@ -13,6 +13,7 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
    - Do not add screenshot auto-detection (`MediaStore` observers), photo-library permission requests for screenshots, a "Hold in Island" share-sheet target activity, clipboard pinning/holding in the island, or quick-note pocket cards.
 4. **Presets (Quick Presets / Theme Presets)**
    - Do not add built-in visual presets, a "Quick Presets" gallery, or saved user theme presets.
+   - Do not save Custom Island presets on the device or list saved presets. Presets can be shared, browsed in the catalog, and imported as Custom Islands.
    - Standard JSON configuration backup (export/import/copy/paste) and Reset to Defaults are separate from presets and may remain.
 5. **Sleep timer (Music Sleep Timer)**
    - Do not add a music sleep timer, countdown-to-pause timer, sleep timer chips on the expanded music island, or sleep timer controls in Music settings.
@@ -36,6 +37,25 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 
 13. **Separate Teardrop mode**
     - Do not restore a separate Teardrop cutout mode. Notch uses upper and lower corner radius controls.
+
+14. **Live Update actions in the swipe-left panel**
+    - Do not put notification action buttons in the side panel or reveal them with a left swipe. Swipe down reveals the buttons inside the expanded island. Swipe left moves the card to reveal Dismiss.
+
+15. **Expanded island stretch and tap scale**
+    - Keep swipe stretch and tap-to-scale feedback on minimized islands and secondary dots only. Expanded islands use their normal swipe actions and transitions.
+    - Swipe stretch applies to the compact shell. Keep wing content at its normal proportions and anchor each wing to its corresponding shell edge during horizontal swipes.
+
+16. **Website APK downloads**
+    - Do not host APKs on the website or add links that direct visitors to APK downloads. General GitHub source links can stay.
+
+17. **Album art glow**
+    - Do not restore the album-cover halo or the Album Art Glow setting in music islands. The Dominant Color Glow background control is separate.
+
+18. **Gesture practice**
+    - Do not restore Practice gestures buttons, dialogs, or standalone gesture practice for any island type.
+
+19. **Music and Flashlight editor tabs**
+    - Do not restore separate Tap to Edit and Misc tabs in the Music or Flashlight editors. Misc belongs in the element grid.
 
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

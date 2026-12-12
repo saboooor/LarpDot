@@ -9,10 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,14 +50,12 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
-import ca.saboor.larpdot.ui.components.IslandGesturePracticeButton
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.LiveActivitiesPreview
 import ca.saboor.larpdot.ui.components.SectionHeader
-import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlin.math.roundToInt
@@ -317,16 +313,11 @@ fun LiveActivitiesScreen(
         )
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+    IslandPreviewSettingsList(
+        modifier = modifier,
+        preview = { LiveActivitiesPreview(cutoutInfo = cutoutInfo) },
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "live_activities_preview") {
-            LiveActivitiesPreview(cutoutInfo = cutoutInfo)
-            IslandGesturePracticeButton(IslandType.NOTIFICATION_ACTIVITY)
-        }
-
         item {
             SectionHeader(title = "Appearance")
             LarpCard {

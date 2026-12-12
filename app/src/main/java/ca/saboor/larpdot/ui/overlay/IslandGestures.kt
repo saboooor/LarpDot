@@ -3,28 +3,46 @@ package ca.saboor.larpdot.ui.overlay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.OverlayPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.sign
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 
@@ -32,12 +50,47 @@ import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 internal data class IslandDragActions(
     val onStart: () -> Unit = {},
     val onHorizontal: ((Float) -> Unit)? = null,
-    val onSwipe: ((Boolean) -> Unit)? = null,
+    val onSwipe: ((Boolean, Float) -> Unit)? = null,
+    val onSwipePull: ((Float) -> Unit)? = null,
+    val onSwipeRelease: ((Float) -> Unit)? = null,
+    val stretchOnSwipe: Boolean = onSwipePull == null,
     val onDown: (() -> Unit)? = null,
     val onUp: (() -> Unit)? = null,
     val onFinish: () -> Unit = {},
     val accessibilityActions: List<CustomAccessibilityAction> = emptyList(),
 )
+
+internal enum class IslandSwipeAxis { HORIZONTAL, VERTICAL }
+
+internal const val COMPACT_SIDE_SWIPE_THRESHOLD_DP = 28f
+
+internal fun islandSwipeAxis(dx: Float, dy: Float, slop: Float): IslandSwipeAxis? {
+    val horizontal = abs(dx)
+    val vertical = abs(dy)
+    return when {
+        // A sideways thumb swipe commonly arcs down, so give the horizontal axis some leeway.
+        maxOf(horizontal, vertical) >= slop && vertical <= horizontal * 1.35f -> IslandSwipeAxis.HORIZONTAL
+        vertical >= slop && vertical > horizontal * 1.35f -> IslandSwipeAxis.VERTICAL
+        else -> null
+    }
+}
+
+internal fun compactIslandSwipeAxis(
+    dx: Float,
+    dy: Float,
+    slop: Float,
+    canSwipeDown: Boolean,
+): IslandSwipeAxis? {
+    if (dy <= 0f) return islandSwipeAxis(dx, dy, slop)
+    val sideways = abs(dx)
+    val diagonalLimit = sideways * 1.75f
+    return when {
+        sideways >= slop && (!canSwipeDown || dy <= diagonalLimit) -> IslandSwipeAxis.HORIZONTAL
+        // Wait past initial thumb drift before claiming a downward action over a sideways one.
+        canSwipeDown && dy >= 2f * slop && dy > diagonalLimit -> IslandSwipeAxis.VERTICAL
+        else -> null
+    }
+}
 
 internal fun flashlightDragActions(
     scope: CoroutineScope,
@@ -92,6 +145,7 @@ internal fun Modifier.islandDragGestures(
     enabled: Boolean,
     stretch: Animatable<Float, AnimationVector1D>,
     maxStretchPx: Float,
+    verticalPull: IslandPull,
     density: Float,
     actions: IslandDragActions,
 ): Modifier {
@@ -106,46 +160,74 @@ internal fun Modifier.islandDragGestures(
         var session = currentActions
         var x = 0f
         var y = 0f
-        var triggered = false
-        fun finish() {
+        var direction = Offset.Zero
+        var axis: IslandSwipeAxis? = null
+        var dragging = false
+        val tracker = VelocityTracker()
+        fun finish(velocity: Velocity = Velocity.Zero) {
+            if (!dragging) return
+            dragging = false
+            session.onSwipeRelease?.invoke(velocity.x)
             session.onFinish()
-            scope.launch { stretch.animateTo(0f, LarpMotion.release) }
+            verticalPull.release(velocity.y)
+            val stretchVelocity = if (stretch.value != 0f && abs(x * 0.24f) < maxStretchPx) velocity.x * 0.24f else 0f
+            scope.launch {
+                stretch.animateTo(0f, LarpMotion.release, initialVelocity = stretchVelocity)
+            }
         }
         try {
             detectDragGestures(
-                onDragStart = {
+                orientationLock = null,
+                onDragStart = { down, slopChange, overSlop ->
+                    tracker.resetTracking()
+                    tracker.addPointerInputChange(down)
                     session = currentActions
                     x = 0f
                     y = 0f
-                    triggered = false
+                    direction = slopChange.position - down.position - overSlop
+                    axis = null
+                    dragging = true
                     session.onStart()
                 },
-                onDragEnd = { finish() },
+                onDragEnd = { up ->
+                    tracker.addPointerInputChange(up)
+                    val velocity = tracker.calculateVelocity()
+                    when {
+                        axis == IslandSwipeAxis.HORIZONTAL && abs(x) > COMPACT_SIDE_SWIPE_THRESHOLD_DP * density ->
+                            session.onSwipe?.invoke(x > 0f, velocity.x)
+                        axis == IslandSwipeAxis.VERTICAL && isCameraDotSwipeDown(
+                            0f, y, density, OverlayPreferences.swipeDownSensitivityFlow.value,
+                        ) -> session.onDown?.invoke()
+                        axis == IslandSwipeAxis.VERTICAL && y < -20f * density -> session.onUp?.invoke()
+                    }
+                    finish(velocity)
+                },
                 onDragCancel = { finish() },
                 onDrag = { change, amount ->
+                    tracker.addPointerInputChange(change)
                     x += amount.x
                     y += amount.y
-                    if (!reducedMotion && abs(x) > abs(y)) {
-                        val damped = (x * 0.10f).coerceIn(-maxStretchPx, maxStretchPx)
-                        scope.launch { stretch.snapTo(damped) }
+                    direction += amount
+                    if (axis == null) {
+                        axis = compactIslandSwipeAxis(
+                            direction.x, direction.y, viewConfiguration.touchSlop,
+                            canSwipeDown = session.onDown != null,
+                        )
                     }
-                    if (abs(x) > abs(y) * 1.3f) {
+                    val horizontal = axis == IslandSwipeAxis.HORIZONTAL
+                    if (!reducedMotion) {
+                        val stretchPx = if (horizontal && session.stretchOnSwipe) {
+                            (x * 0.24f).coerceIn(-maxStretchPx, maxStretchPx)
+                        } else 0f
+                        scope.launch { stretch.snapTo(stretchPx) }
+                        session.onSwipePull?.invoke(if (horizontal) x else 0f)
+                        val vertical = axis == IslandSwipeAxis.VERTICAL
+                        val supported = (y < 0f && session.onUp != null) || (y > 0f && session.onDown != null)
+                        verticalPull.drag(if (vertical && supported) y else 0f)
+                    }
+                    if (horizontal) {
                         change.consume()
-                        if (!triggered) {
-                            session.onHorizontal?.invoke(x)
-                            if (session.onSwipe != null && abs(x) > 28f * density) {
-                                triggered = true
-                                session.onSwipe?.invoke(x > 0f)
-                            }
-                        }
-                    } else if (!triggered && isCameraDotSwipeDown(x, y, density, OverlayPreferences.swipeDownSensitivityFlow.value) && session.onDown != null) {
-                        triggered = true
-                        change.consume()
-                        session.onDown?.invoke()
-                    } else if (!triggered && y < -20f * density && -y > abs(x) * 1.3f && session.onUp != null) {
-                        triggered = true
-                        change.consume()
-                        session.onUp?.invoke()
+                        session.onHorizontal?.invoke(x)
                     }
                 },
             )
@@ -157,6 +239,128 @@ internal fun Modifier.islandDragGestures(
 
 internal val expandedIslandSwipeThreshold = 24.dp
 
+internal fun islandSwipeReveal(initiallyOpen: Boolean, revealTravel: Float, fullTravel: Float): Float {
+    val start = if (initiallyOpen) 1f else 0f
+    return (start + revealTravel / fullTravel.coerceAtLeast(1f)).coerceIn(0f, 1f)
+}
+
+internal fun islandSwipeProgressVelocity(velocity: Float, travel: Float): Float =
+    (velocity / travel.coerceAtLeast(1f)).coerceIn(-8f, 8f)
+
+@Composable
+internal fun rememberIslandPanelReveal(
+    open: Boolean,
+    pullDistance: Float?,
+    fullTravel: Float,
+    releaseVelocity: Float,
+): Float {
+    val target = if (open) 1f else 0f
+    val pulled = pullDistance?.let { islandSwipeReveal(open, it, fullTravel) }
+    val progress = remember { Animatable(target) }
+    val reducedMotion = LocalIslandReducedMotion.current
+    var wasPulled by remember { mutableStateOf(false) }
+    LaunchedEffect(target, pulled, reducedMotion) {
+        if (pulled != null || reducedMotion) {
+            progress.snapTo(pulled ?: target)
+            wasPulled = pulled != null
+        } else {
+            val velocity = if (wasPulled) islandSwipeProgressVelocity(releaseVelocity, fullTravel) else 0f
+            wasPulled = false
+            if (progress.value != target) {
+                progress.animateTo(target, LarpMotion.islandResize(), initialVelocity = velocity)
+            }
+        }
+    }
+    return (pulled ?: progress.value).coerceIn(0f, 1f)
+}
+
+internal fun compactSwipeScaleY(travel: Float, height: Float, attachedEdge: CutoutEdge?): Float {
+    val stretch = when (attachedEdge) {
+        CutoutEdge.TOP -> travel
+        CutoutEdge.BOTTOM -> -travel
+        else -> abs(travel)
+    }
+    return (1f + stretch / height.coerceAtLeast(1f)).coerceAtLeast(0.65f)
+}
+
+internal fun compactSwipePivotY(
+    travel: Float,
+    height: Float,
+    edgeExtension: Float = 0f,
+    attachedEdge: CutoutEdge? = null,
+): Float = when (attachedEdge) {
+    CutoutEdge.TOP -> -edgeExtension / height.coerceAtLeast(1f)
+    CutoutEdge.BOTTOM -> 1f + edgeExtension / height.coerceAtLeast(1f)
+    else -> if (travel > 0f) 0f else 1f
+}
+
+private const val compactSwipePivotThreshold = 0.01f
+
+private fun compactSwipePivotX(horizontal: Float): Float = when {
+    horizontal > compactSwipePivotThreshold -> 0f
+    horizontal < -compactSwipePivotThreshold -> 1f
+    else -> 0.5f
+}
+
+internal fun compactSwipeWingOffset(width: Float, horizontal: Float, strength: Float, rightEdge: Boolean): Float {
+    val edge = if (rightEdge) 1f else 0f
+    return (edge - compactSwipePivotX(horizontal)) * width * abs(horizontal) * strength
+}
+
+internal val LocalCompactWingSwipeOffset = staticCompositionLocalOf<((rightEdge: Boolean) -> Float)?> { null }
+
+@Composable
+internal fun Modifier.swipeAnchoredWing(
+    placement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    trailing: Boolean,
+): Modifier {
+    val offset = LocalCompactWingSwipeOffset.current ?: return this
+    val usesEndEdge = when (placement) {
+        CompactWingPlacement.SPLIT -> trailing
+        CompactWingPlacement.LEADING -> false
+        CompactWingPlacement.TRAILING -> true
+    }
+    val rightEdge = usesEndEdge == (LocalLayoutDirection.current == LayoutDirection.Ltr)
+    return graphicsLayer { translationX = offset(rightEdge) }
+}
+
+@Composable
+internal fun Modifier.swipeAnchoredBubbleCenter(): Modifier {
+    val offset = LocalCompactWingSwipeOffset.current ?: return this
+    return graphicsLayer { translationX = (offset(false) + offset(true)) / 2f }
+}
+
+internal fun GraphicsLayerScope.applyCompactSwipeStretch(
+    horizontal: Float,
+    horizontalStrength: Float,
+    vertical: Float,
+    edge: CutoutEdge?,
+    edgeExtension: Dp,
+    pinToEdge: Boolean = false,
+    baseScale: Float = 1f,
+    inverse: Boolean = false,
+) {
+    val swipeScaleX = 1f + abs(horizontal) * horizontalStrength
+    val swipeScaleY = compactSwipeScaleY(vertical, size.height, edge)
+    scaleX = if (inverse) 1f / swipeScaleX else baseScale * swipeScaleX
+    scaleY = if (inverse) 1f / swipeScaleY else baseScale * swipeScaleY
+    val extension = edgeExtension.toPx()
+    val pivot = when {
+        abs(horizontal) > compactSwipePivotThreshold -> TransformOrigin(compactSwipePivotX(horizontal), 0.5f)
+        vertical != 0f -> TransformOrigin(
+            0.5f, compactSwipePivotY(vertical, size.height, extension, edge.takeUnless { pinToEdge }),
+        )
+        else -> TransformOrigin.Center
+    }
+    transformOrigin = if (pinToEdge) when (edge) {
+        CutoutEdge.TOP -> TransformOrigin(pivot.pivotFractionX, -extension / size.height.coerceAtLeast(1f))
+        CutoutEdge.BOTTOM -> TransformOrigin(pivot.pivotFractionX, 1f + extension / size.height.coerceAtLeast(1f))
+        CutoutEdge.LEFT -> TransformOrigin(-extension / size.width.coerceAtLeast(1f), pivot.pivotFractionY)
+        CutoutEdge.RIGHT -> TransformOrigin(1f + extension / size.width.coerceAtLeast(1f), pivot.pivotFractionY)
+        null -> pivot
+    } else pivot
+}
+
 /** Commit on release so pulling back inside the threshold cancels the gesture. */
 @Composable
 internal fun Modifier.expandedIslandVerticalGestures(
@@ -165,7 +369,7 @@ internal fun Modifier.expandedIslandVerticalGestures(
     onCollapse: (() -> Unit)? = null,
     onSwipeDown: (() -> Unit)? = null,
     onPull: ((Float) -> Unit)? = null,
-    onRelease: (() -> Unit)? = null,
+    onRelease: ((collapsed: Boolean, velocity: Float) -> Unit)? = null,
 ): Modifier {
     val currentCollapse by rememberUpdatedState(onCollapse)
     val currentSwipeDown by rememberUpdatedState(onSwipeDown)
@@ -177,18 +381,20 @@ internal fun Modifier.expandedIslandVerticalGestures(
         if (!canSwipe) return@pointerInput
         var totalDragY = 0f
         val thresholdPx = expandedIslandSwipeThreshold.toPx()
-        detectVerticalDragGestures(
-            onDragStart = { totalDragY = 0f },
-            onDragEnd = {
+        detectIslandAxisDrag(
+            axis = IslandSwipeAxis.VERTICAL,
+            onStart = { totalDragY = 0f },
+            onEnd = { velocity ->
+                val collapse = currentCollapse.takeIf { totalDragY <= -thresholdPx }
                 when {
-                    totalDragY <= -thresholdPx -> currentCollapse?.invoke()
+                    collapse != null -> collapse()
                     totalDragY >= thresholdPx -> currentSwipeDown?.invoke()
                 }
-                currentRelease?.invoke()
+                currentRelease?.invoke(collapse != null, velocity)
             },
-            onDragCancel = { currentRelease?.invoke() },
-            onVerticalDrag = { _, dragAmount ->
-                totalDragY += dragAmount
+            onCancel = { currentRelease?.invoke(false, 0f) },
+            onDrag = { distance ->
+                totalDragY += distance
                 val supported = if (totalDragY > 0f) currentSwipeDown != null else currentCollapse != null
                 currentPull?.invoke(if (supported) totalDragY else 0f)
             },
@@ -197,16 +403,16 @@ internal fun Modifier.expandedIslandVerticalGestures(
 }
 
 @Composable
-internal fun rememberVerticalIslandPull(identity: Any): VerticalIslandPull {
+internal fun rememberIslandPull(identity: Any, maxTravel: Dp = 36.dp): IslandPull {
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalIslandReducedMotion.current
-    val maxTravel = with(LocalDensity.current) { 36.dp.toPx() }
-    return remember(identity, scope, reducedMotion, maxTravel) {
-        VerticalIslandPull(scope, maxTravel, reducedMotion)
+    val maxTravelPx = with(LocalDensity.current) { maxTravel.toPx() }
+    return remember(identity, scope, reducedMotion, maxTravelPx) {
+        IslandPull(scope, maxTravelPx, reducedMotion)
     }
 }
 
-internal class VerticalIslandPull(
+internal class IslandPull(
     private val scope: CoroutineScope,
     private val maxTravel: Float,
     private val reducedMotion: Boolean,
@@ -214,43 +420,121 @@ internal class VerticalIslandPull(
     private var offset by mutableFloatStateOf(0f)
     private var settleJob: Job? = null
     val pixels: Float get() = offset
+    var releaseVelocity by mutableFloatStateOf(0f)
+        private set
+    var distance by mutableFloatStateOf(0f)
+        private set
 
     fun drag(distance: Float) {
         if (reducedMotion) return
+        this.distance = distance
+        releaseVelocity = 0f
         settleJob?.cancel()
         // Increase resistance as the shell moves farther from its resting size.
         offset = maxTravel * distance / (maxTravel + abs(distance))
     }
 
-    fun release() {
+    fun resistedVelocity(velocity: Float): Float {
+        // A resisted offset moves less than the pointer itself near the travel limit.
+        val ratio = maxTravel / (maxTravel + abs(distance))
+        return velocity * ratio * ratio
+    }
+
+    fun release(velocity: Float = 0f) {
+        releaseVelocity = velocity
+        val initialVelocity = resistedVelocity(velocity)
+        distance = 0f
         if (offset == 0f) return
         settleJob?.cancel()
         settleJob = scope.launch {
-            Animatable(offset).animateTo(0f, LarpMotion.release) { offset = value }
+            Animatable(offset).animateTo(0f, LarpMotion.release, initialVelocity = initialVelocity) { offset = value }
         }
     }
 }
 
 
 @Composable
-internal fun Modifier.activitySideSwipe(
+internal fun Modifier.islandSideSwipe(
     identity: Any?,
-    onReveal: (() -> Unit)?,
-    onHide: (() -> Unit)?,
+    onSwipeLeft: ((Float) -> Unit)?,
+    onSwipeRight: ((Float) -> Unit)?,
+    threshold: Dp = expandedIslandSwipeThreshold,
+    prioritizeOverVerticalScroll: Boolean = false,
+    onPull: ((Float?) -> Unit)? = null,
+    onRelease: ((Float) -> Unit)? = null,
 ): Modifier {
-    val reveal by rememberUpdatedState(onReveal)
-    val hide by rememberUpdatedState(onHide)
-    return pointerInput(identity, onReveal != null, onHide != null) {
-        if (reveal == null && hide == null) return@pointerInput
-        val threshold = 24.dp.toPx()
+    val swipeLeft by rememberUpdatedState(onSwipeLeft)
+    val swipeRight by rememberUpdatedState(onSwipeRight)
+    val pull by rememberUpdatedState(onPull)
+    val release by rememberUpdatedState(onRelease)
+    return pointerInput(identity, onSwipeLeft != null, onSwipeRight != null, threshold, prioritizeOverVerticalScroll) {
+        if (swipeLeft == null && swipeRight == null) return@pointerInput
+        val thresholdPx = threshold.toPx()
         var travel = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { travel = 0f },
-            onDragEnd = {
-                if (travel <= -threshold) reveal?.invoke()
-                if (travel >= threshold) hide?.invoke()
+        detectIslandAxisDrag(
+            axis = IslandSwipeAxis.HORIZONTAL,
+            pass = if (prioritizeOverVerticalScroll) PointerEventPass.Initial else PointerEventPass.Main,
+            onStart = { travel = 0f },
+            onEnd = { velocity ->
+                if (travel <= -thresholdPx) swipeLeft?.invoke(velocity)
+                if (travel >= thresholdPx) swipeRight?.invoke(velocity)
+                release?.invoke(velocity)
             },
-            onHorizontalDrag = { _, distance -> travel += distance },
+            onCancel = { release?.invoke(0f) },
+            onDrag = { distance ->
+                travel += distance
+                val supported = if (travel < 0f) swipeLeft != null else swipeRight != null
+                pull?.invoke(travel.takeIf { supported })
+            },
         )
+    }
+}
+
+/** Both axes use the same slop decision before consuming movement. */
+private suspend fun PointerInputScope.detectIslandAxisDrag(
+    axis: IslandSwipeAxis,
+    pass: PointerEventPass = PointerEventPass.Main,
+    onStart: () -> Unit,
+    onEnd: (Float) -> Unit,
+    onCancel: () -> Unit,
+    onDrag: (Float) -> Unit,
+) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
+    val slop = viewConfiguration.touchSlop
+    val tracker = VelocityTracker()
+    tracker.addPointerInputChange(down)
+    var travel = Offset.Zero
+    var dragging = false
+    fun Offset.alongAxis() = if (axis == IslandSwipeAxis.HORIZONTAL) x else y
+    try {
+        while (true) {
+            val change = awaitPointerEvent(pass).changes.firstOrNull { it.id == down.id } ?: break
+            if (change.isConsumed) break
+            tracker.addPointerInputChange(change)
+            if (!change.pressed) {
+                if (dragging) {
+                    dragging = false
+                    val velocity = tracker.calculateVelocity()
+                    onEnd(if (axis == IslandSwipeAxis.HORIZONTAL) velocity.x else velocity.y)
+                }
+                break
+            }
+            val delta = change.positionChange()
+            if (dragging) {
+                change.consume()
+                if (delta.alongAxis() != 0f) onDrag(delta.alongAxis())
+                continue
+            }
+            travel += delta
+            val startedAxis = islandSwipeAxis(travel.x, travel.y, slop) ?: continue
+            if (startedAxis != axis) break
+            dragging = true
+            change.consume()
+            onStart()
+            val distance = travel.alongAxis()
+            onDrag(distance.sign * (abs(distance) - slop).coerceAtLeast(0f))
+        }
+    } finally {
+        if (dragging) onCancel()
     }
 }

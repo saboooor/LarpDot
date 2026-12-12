@@ -159,6 +159,18 @@ internal fun CustomIslandBackgroundSettings(island: CustomIsland) {
     }
 }
 
+internal val CustomComponentKind.editorIcon
+    get() = when (this) {
+        CustomComponentKind.WIDGET -> LarpIcons.Apps
+        CustomComponentKind.TEXT -> LarpIcons.FormatSize
+        CustomComponentKind.BUTTONS -> LarpIcons.Tune
+        CustomComponentKind.ALBUM_ART,
+        CustomComponentKind.NOTIFICATION_IMAGE,
+        CustomComponentKind.APP_ICON,
+        CustomComponentKind.NOTIFICATION_ICON -> requireNotNull(image).placeholderIcon
+        CustomComponentKind.NOTIFICATION_CONTENT -> LarpIcons.Notifications
+    }
+
 @Composable
 internal fun CustomIslandComponentInspector(
     island: CustomIsland,
@@ -168,17 +180,7 @@ internal fun CustomIslandComponentInspector(
     val components = island.expandedComponents
     val index = components.indexOfFirst { it.id == component.id }
     LarpCard {
-        val icon = when (component.kind) {
-            CustomComponentKind.WIDGET -> LarpIcons.Apps
-            CustomComponentKind.TEXT -> LarpIcons.FormatSize
-            CustomComponentKind.BUTTONS -> LarpIcons.Tune
-            CustomComponentKind.ALBUM_ART,
-            CustomComponentKind.NOTIFICATION_IMAGE,
-            CustomComponentKind.APP_ICON,
-            CustomComponentKind.NOTIFICATION_ICON -> requireNotNull(component.kind.image).placeholderIcon
-            CustomComponentKind.NOTIFICATION_CONTENT -> LarpIcons.Notifications
-        }
-        IslandPreviewInspectorHeader(component.kind.label, icon, onDismiss)
+        IslandPreviewInspectorHeader(component.kind.label, component.kind.editorIcon, onDismiss)
         CustomComponentSettings(island, component)
         LarpDivider()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

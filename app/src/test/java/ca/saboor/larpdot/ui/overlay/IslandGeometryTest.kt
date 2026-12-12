@@ -35,6 +35,17 @@ class IslandGeometryTest {
         assertEquals(Offset.Zero, compactIslandPressOffset(Offset(120f, 26f), bounds, 12f))
     }
 
+    @Test fun compactIslandCanReceivePressesBelowTheStatusBarWithoutMovingItsBody() {
+        val bubble = Rect(160f, 0f, 224f, 64f)
+        val primary = Rect(240f, 0f, 440f, 64f)
+        val belowBar = Offset(192f, 84f)
+        assertEquals(Rect(160f, 0f, 224f, 88f), compactIslandTouchBounds(bubble, 48f, 40f))
+        assertEquals(Offset(0f, -26f), compactIslandPressOffset(belowBar, listOf(bubble, primary), 12f, 48f, 40f))
+        assertEquals(Offset.Zero, compactIslandPressOffset(belowBar.copy(x = 140f), listOf(bubble, primary), 12f, 48f, 40f))
+        val lowerBubble = Rect(160f, 56f, 224f, 80f)
+        assertEquals(lowerBubble, compactIslandTouchBounds(lowerBubble, 48f, 40f))
+    }
+
     @Test fun compactFrameHandoffInterpolatesAttachedShouldersAndRadius() {
         val source = CompactIslandFrame(
             bounds = Rect(20f, 8f, 100f, 32f),
@@ -633,6 +644,48 @@ class IslandGeometryTest {
         assertFalse(isCameraDotSwipeDown(dx = 0f, dy = 15f, density = 3f))
         assertFalse(isCameraDotSwipeDown(dx = 40f, dy = 20f, density = 3f))
         assertFalse(isCameraDotSwipeDown(dx = 0f, dy = -20f, density = 3f))
+    }
+
+    @Test fun islandSwipeAxisAllowsDownwardDriftOnSidewaysSwipes() {
+        assertNull(islandSwipeAxis(dx = 6f, dy = 8f, slop = 16f))
+        assertEquals(IslandSwipeAxis.HORIZONTAL, islandSwipeAxis(dx = -24f, dy = 23f, slop = 16f))
+        assertEquals(IslandSwipeAxis.HORIZONTAL, islandSwipeAxis(dx = 15f, dy = 17f, slop = 16f))
+        assertEquals(IslandSwipeAxis.VERTICAL, islandSwipeAxis(dx = 8f, dy = 22f, slop = 16f))
+        assertEquals(IslandSwipeAxis.VERTICAL, islandSwipeAxis(dx = -7f, dy = -24f, slop = 16f))
+    }
+
+    @Test fun compactSwipesWaitForSidewaysMovementAfterAnEarlyDownwardDip() {
+        val slop = 16f
+        assertNull(compactIslandSwipeAxis(dx = -7f, dy = 22f, slop, canSwipeDown = true))
+        assertEquals(
+            IslandSwipeAxis.HORIZONTAL,
+            compactIslandSwipeAxis(dx = -42f, dy = 29f, slop, canSwipeDown = true),
+        )
+        assertEquals(
+            IslandSwipeAxis.HORIZONTAL,
+            compactIslandSwipeAxis(dx = 25f, dy = 40f, slop, canSwipeDown = true),
+        )
+        assertEquals(
+            IslandSwipeAxis.VERTICAL,
+            compactIslandSwipeAxis(dx = 7f, dy = 42f, slop, canSwipeDown = true),
+        )
+        assertEquals(
+            IslandSwipeAxis.VERTICAL,
+            compactIslandSwipeAxis(dx = 3f, dy = -24f, slop, canSwipeDown = false),
+        )
+
+        assertNull(compactIslandSwipeAxis(dx = 6f, dy = 36f, slop, canSwipeDown = false))
+        assertEquals(
+            IslandSwipeAxis.HORIZONTAL,
+            compactIslandSwipeAxis(dx = 19f, dy = 48f, slop, canSwipeDown = false),
+        )
+    }
+
+    @Test fun compactWingsFollowTheirOwnShellEdges() {
+        assertEquals(-18f, compactSwipeWingOffset(100f, -1f, 0.18f, rightEdge = false), 0.001f)
+        assertEquals(0f, compactSwipeWingOffset(100f, -1f, 0.18f, rightEdge = true), 0.001f)
+        assertEquals(0f, compactSwipeWingOffset(100f, 1f, 0.18f, rightEdge = false), 0.001f)
+        assertEquals(18f, compactSwipeWingOffset(100f, 1f, 0.18f, rightEdge = true), 0.001f)
     }
 
     @Test fun cameraDotSwipeBoundsAnchorFlushToEdgeWithGenerousWidth() {

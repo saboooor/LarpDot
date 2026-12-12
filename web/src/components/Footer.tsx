@@ -2,7 +2,7 @@ import { component$ } from '@qwik.dev/core';
 import { Link } from '@qwik.dev/router';
 import { Luminescent } from '@luminescent/icons-qwik';
 import SiGithub from 'simple-icons-qwik/icons/SiGithub';
-import { GITHUB_RELEASES_URL, GITHUB_REPO_URL } from './Nav';
+import { GITHUB_REPO_URL } from './Nav';
 import { LarpDotLogo } from './LarpDotLogo';
 
 export const Footer = component$(() => {
@@ -35,14 +35,6 @@ export const Footer = component$(() => {
           >
             Submit Preset
           </Link>
-          <a
-            href={GITHUB_RELEASES_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="transition-colors hover:text-lum-text"
-          >
-            Releases
-          </a>
           <a
             href={GITHUB_REPO_URL}
             target="_blank"

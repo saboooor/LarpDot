@@ -51,6 +51,7 @@ private val MINIMIZED_ALBUM_ART_STYLES = listOf(
 internal fun MusicPreviewInspectorCard(
     element: MusicPreviewElement,
     onDismiss: () -> Unit,
+    onWidthChanged: () -> Unit,
     mediaProjectionManager: MediaProjectionManager?,
     screenCaptureLauncher: ActivityResultLauncher<Intent>,
     onRequestAudioPreviewWarning: () -> Unit,
@@ -68,7 +69,6 @@ internal fun MusicPreviewInspectorCard(
     }
     val (title, icon) = when (element) {
         MusicPreviewElement.MINIMIZED_ALBUM_ART -> "Minimized Left Side" to sideIcon(minimizedLeftSide)
-        MusicPreviewElement.MINIMIZED_BACKGROUND -> "Minimized Background" to LarpIcons.Palette
         MusicPreviewElement.EXPANDED_ALBUM_ART -> "Expanded Album Art" to LarpIcons.Palette
         MusicPreviewElement.EXPANDED_BACKGROUND -> "Expanded Background" to LarpIcons.Palette
         MusicPreviewElement.MINIMIZED_RIGHT_SIDE -> "Minimized Right Side" to sideIcon(minimizedRightSide)
@@ -82,6 +82,7 @@ internal fun MusicPreviewInspectorCard(
         MusicPreviewElement.PLAYBACK_SPEED -> "Playback Speed" to LarpIcons.Speed
         MusicPreviewElement.SESSION_SWITCHER -> "Session Switcher" to LarpIcons.Layers
         MusicPreviewElement.UP_NEXT -> "Up Next" to LarpIcons.SkipNext
+        MusicPreviewElement.MISC -> "Misc" to LarpIcons.Tune
     }
 
     val tourTarget = when (element) {
@@ -110,6 +111,15 @@ internal fun MusicPreviewInspectorCard(
                         },
                         maxButtonsPerRow = 3,
                     )
+                    if (!isLeft) {
+                        val showDominantGlow by OverlayPreferences.showMinimizedDominantColorGlowFlow.collectAsState()
+                        LarpDivider()
+                        LarpSwitchRow(
+                            title = "Dominant Color Glow",
+                            checked = showDominantGlow,
+                            onCheckedChange = { OverlayPreferences.setShowMinimizedDominantColorGlowEnabled(context, it) },
+                        )
+                    }
                     when (selectedSide) {
                         OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART -> {
                             MinimizedAlbumArtSettingsContent(context = context)
@@ -125,9 +135,7 @@ internal fun MusicPreviewInspectorCard(
                         else -> Unit
                     }
                 }
-                MusicPreviewElement.MINIMIZED_BACKGROUND -> {
-                    MinimizedBackgroundSettingsContent(context = context)
-                }
+                MusicPreviewElement.MISC -> MusicMiscSettings(onWidthChanged)
                 MusicPreviewElement.EXPANDED_ALBUM_ART -> {
                     ExpandedAlbumArtSettingsContent(context = context)
                 }
@@ -381,18 +389,8 @@ private fun MusicVisualizerSettingsHost(
 }
 
 @Composable
-private fun MinimizedBackgroundSettingsContent(context: Context) {
-    val showMinimizedDominantGlow by OverlayPreferences.showMinimizedDominantColorGlowFlow.collectAsState()
-    LarpSwitchRow(
-        title = "Dominant Color Glow",
-        checked = showMinimizedDominantGlow,
-        onCheckedChange = { OverlayPreferences.setShowMinimizedDominantColorGlowEnabled(context, it) },
-    )
-}
-
-@Composable
 private fun ExpandedBackgroundSettingsContent(context: Context) {
-    val expandedStyle = supportedExpandedArtworkStyle(OverlayPreferences.expandedAlbumArtStyleFlow.collectAsState().value)
+    val background by OverlayPreferences.musicExpandedBackgroundFlow.collectAsState()
     val showExpandedDominantGlow by OverlayPreferences.showExpandedDominantColorGlowFlow.collectAsState()
     val expandedGlowSides by OverlayPreferences.expandedGlowSidesFlow.collectAsState()
 
@@ -400,17 +398,25 @@ private fun ExpandedBackgroundSettingsContent(context: Context) {
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val backgroundColor by OverlayPreferences.musicExpandedBackgroundColorFlow.collectAsState()
-        ExpandedBackgroundColorSettings(
-            setting = backgroundColor,
-            onChange = { OverlayPreferences.setMusicExpandedBackgroundColor(context, it) },
-            sourceLabel = "Album Color",
-        )
-        LarpDivider()
-
         ExpandedBackgroundStylePicker(
-            selected = expandedStyle,
-            onSelect = { style -> OverlayPreferences.setExpandedAlbumArtStyle(context, style) },
+            selected = supportedExpandedArtworkStyle(background.artworkStyle),
+            onSelect = { style ->
+                OverlayPreferences.setMusicExpandedBackground(context, background.copy(artworkStyle = style))
+            },
+            solidColorOptions = {
+                ExpandedBackgroundColorSettings(
+                    setting = background.solidColor,
+                    sourceLabel = "Album Color",
+                    title = null,
+                    selected = background.artworkStyle == OverlayPreferences.ExpandedBackgroundStyle.NONE,
+                    onChange = { color ->
+                        OverlayPreferences.setMusicExpandedBackground(
+                            context,
+                            background.copy(artworkStyle = OverlayPreferences.ExpandedBackgroundStyle.NONE, solidColor = color),
+                        )
+                    },
+                )
+            },
         )
 
         LarpDivider()
@@ -765,7 +771,6 @@ private fun MinimizedAlbumArtSettingsContent(context: Context) {
     val minimizedShape by OverlayPreferences.minimizedAlbumArtShapeFlow.collectAsState()
     val minimizedRotation by OverlayPreferences.minimizedAlbumArtRotationFlow.collectAsState()
     val showMinimizedProgressOutline by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
-    val albumArtGlow by OverlayPreferences.albumArtGlowFlow.collectAsState()
     val minimizedStyles = remember {
         MINIMIZED_ALBUM_ART_STYLES.filter { supportedMinimizedArtworkStyle(it) == it }
     }
@@ -809,12 +814,6 @@ private fun MinimizedAlbumArtSettingsContent(context: Context) {
             checked = showMinimizedProgressOutline,
             onCheckedChange = { OverlayPreferences.setShowMinimizedProgressOutlineEnabled(context, it) },
         )
-        LarpDivider()
-        LarpSwitchRow(
-            title = "Album Art Glow",
-            checked = albumArtGlow,
-            onCheckedChange = { OverlayPreferences.setAlbumArtGlowEnabled(context, it) },
-        )
     }
 }
 
@@ -824,7 +823,6 @@ private fun ExpandedAlbumArtSettingsContent(context: Context) {
     val expandedShape by OverlayPreferences.expandedAlbumArtShapeFlow.collectAsState()
     val expandedRotation by OverlayPreferences.expandedAlbumArtRotationFlow.collectAsState()
     val showExpandedProgressOutline by OverlayPreferences.showExpandedProgressOutlineFlow.collectAsState()
-    val albumArtGlow by OverlayPreferences.albumArtGlowFlow.collectAsState()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -869,12 +867,6 @@ private fun ExpandedAlbumArtSettingsContent(context: Context) {
             title = "Radial Progress",
             checked = showExpandedProgressOutline,
             onCheckedChange = { OverlayPreferences.setShowExpandedProgressOutlineEnabled(context, it) },
-        )
-        LarpDivider()
-        LarpSwitchRow(
-            title = "Album Art Glow",
-            checked = albumArtGlow,
-            onCheckedChange = { OverlayPreferences.setAlbumArtGlowEnabled(context, it) },
         )
     }
 }

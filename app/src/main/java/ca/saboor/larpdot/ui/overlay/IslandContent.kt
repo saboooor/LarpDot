@@ -27,6 +27,7 @@ internal fun IslandCompactContent(
     cutoutSpan: Dp = diameter,
     wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     wingGap: Dp = 0.dp,
+    artworkSwipe: TrackArtworkSwipe? = null,
 ) {
     when (model.type) {
         IslandType.CUSTOM -> if (customIsland != null) CustomIslandCompactContent(
@@ -45,6 +46,7 @@ internal fun IslandCompactContent(
             mediaInfo = media, cutoutDiameterDp = diameter,
             isSongAnnouncement = announcing,
             trailingWingFraction = trailingWingFraction, artworkAnchor = artworkAnchor,
+            artworkSwipe = artworkSwipe,
             visualizerAnchor = visualizerAnchor,
             cutoutSpan = cutoutSpan,
             wingPlacement = wingPlacement,

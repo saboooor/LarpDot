@@ -6,7 +6,6 @@ import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.BreadcrumbTracker
-import ca.saboor.larpdot.service.CustomIslandPresetStore
 import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.ForegroundAppTracker
@@ -23,7 +22,6 @@ class LarpDotApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         val customIslandsLoaded = CustomIslandStore.initialize(this)
-        CustomIslandPresetStore.initialize(this)
         CustomIslandWidgets.initialize(this, settingsLoaded = customIslandsLoaded)
         ScreenStateTracker.init(this)
         BreadcrumbTracker.init(this)

@@ -15,6 +15,8 @@ import android.util.SizeF
 import android.view.MotionEvent
 import android.widget.RemoteViews
 import android.widget.Toast
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.activity.result.ActivityResultLauncher
 import ca.saboor.larpdot.ui.WidgetColorKeyRenderer
 import java.lang.ref.WeakReference
@@ -31,7 +33,10 @@ internal object CustomIslandWidgets {
     private var activeViews = 0
     private var bindLauncherOwner: WeakReference<Activity>? = null
     private var bindLauncher: ActivityResultLauncher<Intent>? = null
+    private var presetBinding: PresetBinding? = null
     private val mountedViews = mutableMapOf<Int, MutableList<CustomIslandWidgetView>>()
+
+    private class PresetBinding(val id: Int, val complete: (Int?) -> Unit)
 
     fun registerBindLauncher(activity: Activity, launcher: ActivityResultLauncher<Intent>) {
         bindLauncherOwner = WeakReference(activity)
@@ -67,6 +72,84 @@ internal object CustomIslandWidgets {
         manager?.getInstalledProvidersForProfile(Process.myUserHandle()).orEmpty()
     }.getOrDefault(emptyList())
 
+    fun providerName(widgetId: Int): String? = runCatching {
+        manager?.getAppWidgetInfo(widgetId)?.provider?.flattenToShortString()
+    }.getOrNull()
+
+    /** Bind a fresh host widget without publishing a partially configured island. */
+    suspend fun bindPresetWidget(activity: Activity, provider: AppWidgetProviderInfo, width: Int, height: Int): Int? =
+        suspendCancellableCoroutine { continuation ->
+            val manager = manager
+            if (manager == null || presetBinding != null || CustomIslandStore.settings.value.pending != null) {
+                continuation.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            val id = runCatching { host.allocateAppWidgetId() }.getOrNull()
+            if (id == null) {
+                continuation.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            val binding = PresetBinding(id) { result ->
+                continuation.resume(result) { _, widgetId, _ ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post { delete(widgetId) }
+                }
+            }
+            presetBinding = binding
+            continuation.invokeOnCancellation {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (presetBinding === binding) {
+                        presetBinding = null
+                        delete(id)
+                    }
+                }
+            }
+            try {
+                val options = sizeOptions(width, height)
+                if (manager.bindAppWidgetIdIfAllowed(id, provider.profile, provider.provider, options)) {
+                    configurePresetWidget(activity, binding)
+                } else {
+                    val launcher = bindLauncher?.takeIf { bindLauncherOwner?.get() === activity }
+                    if (launcher == null) finishPresetBinding(binding, false)
+                    else launcher.launch(widgetBindIntent(id, provider, options))
+                }
+            } catch (exception: Exception) {
+                Log.w("CustomIslands", "Could not bind preset widget", exception)
+                finishPresetBinding(binding, false)
+            }
+        }
+
+    private fun widgetBindIntent(id: Int, provider: AppWidgetProviderInfo, options: Bundle) =
+        Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, provider.profile)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
+
+    private fun configurePresetWidget(activity: Activity, binding: PresetBinding) {
+        invalidateInfo(binding.id)
+        val provider = info(binding.id)
+        if (provider?.configure == null) {
+            finishPresetBinding(binding, provider != null)
+            return
+        }
+        runCatching {
+            host.startAppWidgetConfigureActivityForResult(
+                activity, binding.id, 0, widgetRequestCode(REQUEST_CONFIGURE, binding.id), null,
+            )
+        }.onFailure { exception ->
+            Log.w("CustomIslands", "Could not configure preset widget", exception)
+            finishPresetBinding(binding, Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                provider.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0)
+        }
+    }
+
+    private fun finishPresetBinding(binding: PresetBinding, success: Boolean) {
+        if (presetBinding !== binding) return
+        presetBinding = null
+        if (!success) delete(binding.id)
+        binding.complete(binding.id.takeIf { success })
+    }
+
     fun info(widgetId: Int): AppWidgetProviderInfo? {
         widgetInfoCache[widgetId]?.let { return it }
         if (widgetId in missingWidgetIds) return null
@@ -96,6 +179,7 @@ internal object CustomIslandWidgets {
     }
 
     fun bind(activity: Activity, islandId: String, position: CustomIslandPosition, provider: AppWidgetProviderInfo) {
+        if (presetBinding != null) return showSetupError(activity)
         val manager = manager ?: return showSetupError(activity)
         val settings = CustomIslandStore.settings.value
         val slot = settings.islands.firstOrNull { it.id == islandId }?.slot(position) ?: return
@@ -114,11 +198,7 @@ internal object CustomIslandWidgets {
                 invalidateInfo(widgetId)
                 configureOrSave(activity, pending)
             } else {
-                val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, provider.profile)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
+                val intent = widgetBindIntent(widgetId, provider, options)
                 val launcher = bindLauncher?.takeIf { bindLauncherOwner?.get() === activity }
                 if (launcher != null) {
                     launcher.launch(intent)
@@ -137,6 +217,13 @@ internal object CustomIslandWidgets {
     }
 
     fun onBindResult(activity: Activity, resultCode: Int, data: Intent?) {
+        presetBinding?.let { binding ->
+            val returnedId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, binding.id) ?: binding.id
+            if (returnedId > 0 && returnedId != binding.id) return
+            if (resultCode == Activity.RESULT_OK) configurePresetWidget(activity, binding)
+            else finishPresetBinding(binding, false)
+            return
+        }
         val pending = CustomIslandStore.settings.value.pending ?: return
         val returnedId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pending.widgetId) ?: pending.widgetId
         if (returnedId > 0 && returnedId != pending.widgetId) return
@@ -152,6 +239,13 @@ internal object CustomIslandWidgets {
         if (requestCode !in REQUEST_RECONFIGURE..0x7fff) return false
         val request = requestCode and WIDGET_REQUEST_ID_MASK.inv()
         if (request == REQUEST_RECONFIGURE) return true
+        presetBinding?.let { binding ->
+            if (requestCode != widgetRequestCode(REQUEST_CONFIGURE, binding.id)) return true
+            val returnedId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, binding.id) ?: binding.id
+            if (returnedId > 0 && returnedId != binding.id) return true
+            finishPresetBinding(binding, resultCode == Activity.RESULT_OK && providerName(binding.id) != null)
+            return true
+        }
         val pending = CustomIslandStore.settings.value.pending ?: return true
         if (widgetRequestCode(request, pending.widgetId) != requestCode) return true
         val returnedId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pending.widgetId) ?: pending.widgetId

@@ -8,8 +8,6 @@ import SiGithub from 'simple-icons-qwik/icons/SiGithub';
 import { LarpDotLogo } from './LarpDotLogo';
 
 export const GITHUB_REPO_URL = 'https://github.com/saboooor/LarpDot';
-export const GITHUB_RELEASES_URL =
-  'https://github.com/saboooor/LarpDot/releases';
 
 type NavItemId = 'home' | 'presets' | 'submit';
 

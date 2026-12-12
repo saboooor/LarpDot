@@ -189,6 +189,13 @@ internal fun CustomIslandConditionSettings(island: CustomIsland) {
     }
 }
 
+internal val CustomIslandPosition.editorIcon
+    get() = when (this) {
+        CustomIslandPosition.LEFT, CustomIslandPosition.EXPANDED_LEFT -> LarpIcons.ArrowBack
+        CustomIslandPosition.RIGHT, CustomIslandPosition.EXPANDED_RIGHT -> LarpIcons.ArrowForwardIos
+        CustomIslandPosition.MAIN -> LarpIcons.OpenInFull
+    }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CustomIslandSlotSettings(
@@ -206,12 +213,7 @@ internal fun CustomIslandSlotSettings(
     var showColorKey by rememberSaveable(widget) { mutableStateOf(false) }
     val (dominantColor, dominantLabel) = rememberCustomIslandDominantColor(island)
     LarpCard {
-        val icon = when (position) {
-            CustomIslandPosition.LEFT, CustomIslandPosition.EXPANDED_LEFT -> LarpIcons.ArrowBack
-            CustomIslandPosition.RIGHT, CustomIslandPosition.EXPANDED_RIGHT -> LarpIcons.ArrowForwardIos
-            CustomIslandPosition.MAIN -> LarpIcons.OpenInFull
-        }
-        IslandPreviewInspectorHeader(position.label, icon, onDismiss)
+        IslandPreviewInspectorHeader(position.label, position.editorIcon, onDismiss)
         val options = buildList {
             add(LarpButtonOption("None", checked = !slot.hasContent && slot.text == null) {
                 CustomIslandStore.configureSlot(island.id, position, slot.copy(icon = null, widgetId = null, image = null, text = null))

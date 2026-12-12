@@ -638,6 +638,7 @@ internal fun CompactNotificationActivityContent(
                     modifier = Modifier
                         .weight(leadingWeight)
                         .fillMaxHeight()
+                        .swipeAnchoredWing(wingPlacement, trailing = false)
                         .padding(start = if (showAnnounceLeading && wingPlacement != CompactWingPlacement.TRAILING) {
                             announceInset
                         } else leadingInset),
@@ -673,6 +674,7 @@ internal fun CompactNotificationActivityContent(
                     modifier = Modifier
                         .weight(trailingWeight)
                         .fillMaxHeight()
+                        .swipeAnchoredWing(wingPlacement, trailing = true)
                         .padding(
                             end = when {
                                 wingPlacement == CompactWingPlacement.LEADING -> 0.dp

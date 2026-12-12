@@ -371,6 +371,7 @@ internal data class SubPageTopBarState(
     val subtitle: String,
     val onBack: () -> Unit,
     val onTitleClick: (() -> Unit)? = null,
+    val showBottomNavigation: Boolean = true,
     val actions: (@Composable RowScope.() -> Unit)? = null,
 )
 
@@ -388,6 +389,7 @@ internal fun BindSubPageTopBar(
     subtitle: String,
     onBack: () -> Unit,
     onTitleClick: (() -> Unit)? = null,
+    showBottomNavigation: Boolean = true,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val owner = LocalSubPageTopBarOwner.current ?: return
@@ -398,6 +400,7 @@ internal fun BindSubPageTopBar(
         subtitle = subtitle,
         onBack = onBack,
         onTitleClick = onTitleClick,
+        showBottomNavigation = showBottomNavigation,
         actions = actions,
     )
     SideEffect { owner.update(token, state) }

@@ -4,10 +4,11 @@ import android.content.Context
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -15,7 +16,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,7 +44,6 @@ import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
-import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.appTourTarget
@@ -76,7 +75,6 @@ internal enum class BuiltInIsland(
 @Composable
 internal fun IslandsScreen(
     cutoutInfo: CutoutInfo,
-    onStartTour: () -> Unit,
     resetTick: Int = 0,
 ) {
     val tour = LocalAppTour.current
@@ -119,9 +117,8 @@ internal fun IslandsScreen(
             CustomIslandScreen(
                 cutoutInfo = cutoutInfo,
                 resetTick = resetTick,
-                builtInSection = {
-                    BuiltInIslandsSection(
-                        onStartTour = onStartTour,
+                builtInItems = {
+                    builtInIslandItems(
                         onOpen = { target ->
                             activeBuiltIn = target
                             if (target == BuiltInIsland.MUSIC) {
@@ -185,53 +182,34 @@ internal fun IslandsScreen(
     }
 }
 
-@Composable
-private fun BuiltInIslandsSection(
-    onStartTour: () -> Unit,
+private fun LazyListScope.builtInIslandItems(
     onOpen: (BuiltInIsland) -> Unit,
 ) {
-    val context = LocalContext.current
-
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Islands", style = MaterialTheme.typography.titleLarge)
-        LarpCard {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BuiltInIsland.entries.forEach { island ->
-                    val enabled = island.enabled()
-                    LarpListItem(
-                        title = island.title,
-                        subtitle = island.subtitle,
-                        icon = island.icon,
-                        highlighted = enabled,
-                        modifier = if (island == BuiltInIsland.MUSIC) Modifier.appTourTarget(AppTourStep.MUSIC) else Modifier,
-                        onClick = { onOpen(island) },
-                        trailing = {
-                            Switch(
-                                checked = enabled,
-                                onCheckedChange = { island.setEnabled(context, it) },
-                                modifier = Modifier.semantics { contentDescription = "Show ${island.title} in island" },
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = LarpIcons.ArrowForwardIos,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(end = 4.dp).size(14.dp),
-                            )
-                        },
-                    )
-                }
-                LarpListItem(
-                    title = "Take a tour",
-                    subtitle = "Learn where to tap as you use the app",
-                    icon = LarpIcons.TouchApp,
-                    onClick = onStartTour,
+    items(BuiltInIsland.entries, key = { "built_in:${it.name}" }) { island ->
+        val context = LocalContext.current
+        val enabled = island.enabled()
+        LarpListItem(
+            title = island.title,
+            subtitle = island.subtitle,
+            icon = island.icon,
+            highlighted = enabled,
+            modifier = if (island == BuiltInIsland.MUSIC) Modifier.appTourTarget(AppTourStep.MUSIC) else Modifier,
+            onClick = { onOpen(island) },
+            trailing = {
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { island.setEnabled(context, it) },
+                    modifier = Modifier.semantics { contentDescription = "Show ${island.title} in island" },
                 )
-            }
-        }
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = LarpIcons.ArrowForwardIos,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 4.dp).size(14.dp),
+                )
+            },
+        )
     }
 }
 

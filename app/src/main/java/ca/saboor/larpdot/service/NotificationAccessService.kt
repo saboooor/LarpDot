@@ -17,9 +17,12 @@ import androidx.core.graphics.scale
 import androidx.core.os.BundleCompat
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Service to listen for system notifications and active media sessions
@@ -266,6 +269,15 @@ class NotificationAccessService : NotificationListenerService() {
             val service = activeService ?: return emptyList()
             if (!_isListenerConnected.value) return emptyList()
             return runCatching { service.activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
+        }
+
+        internal suspend fun dismissNotification(key: String): Boolean = withContext(Dispatchers.IO) {
+            val service = activeService ?: return@withContext false
+            if (!_isListenerConnected.value) return@withContext false
+            if (runCatching { service.cancelNotification(key) }.isFailure) return@withContext false
+            // The platform handles the request asynchronously and can reject an ongoing notification.
+            delay(500)
+            runCatching { service.getActiveNotifications(arrayOf(key))?.isEmpty() == true }.getOrDefault(false)
         }
 
         fun resolveNotificationChannel(key: String): NotificationChannel? {

@@ -1,5 +1,8 @@
-import { and, asc, count, desc, eq, isNull, like, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, getTableColumns, isNull, like, or, type SQL } from 'drizzle-orm';
 import { getDB, presets, type CatalogPreset } from './db';
+
+export type PublicCatalogPreset = Omit<CatalogPreset, 'ownerGithubId'>;
+const { ownerGithubId, ...publicPresetColumns } = getTableColumns(presets);
 
 export interface CatalogQueryParams {
   search: string;
@@ -32,10 +35,12 @@ export function parseCatalogQueryParams(
 }
 
 export async function queryCatalogPresets(
-  params: CatalogQueryParams
-): Promise<{ items: CatalogPreset[]; total: number }> {
+  params: CatalogQueryParams,
+  owner?: string
+): Promise<{ items: PublicCatalogPreset[]; total: number }> {
   const db = getDB();
   const conditions: SQL[] = [];
+  if (owner !== undefined) conditions.push(eq(ownerGithubId, owner));
 
   if (params.search) {
     const pattern = `%${params.search}%`;
@@ -72,7 +77,7 @@ export async function queryCatalogPresets(
 
   const [items, totalRow] = await Promise.all([
     db
-      .select()
+      .select(publicPresetColumns)
       .from(presets)
       .where(whereClause)
       .orderBy(orderExpr, desc(presets.id))

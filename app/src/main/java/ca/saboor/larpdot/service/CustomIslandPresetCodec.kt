@@ -1,10 +1,8 @@
 package ca.saboor.larpdot.service
 
-import android.content.Context
-import android.util.AtomicFile
-import android.util.Log
+import android.app.Activity
+import android.appwidget.AppWidgetProviderInfo
 import ca.saboor.larpdot.service.CustomIslandJsonCodec.int
-import ca.saboor.larpdot.service.CustomIslandJsonCodec.long
 import ca.saboor.larpdot.service.CustomIslandJsonCodec.obj
 import ca.saboor.larpdot.service.CustomIslandJsonCodec.str
 import com.google.gson.GsonBuilder
@@ -13,21 +11,16 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileNotFoundException
 import java.util.Base64
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 internal data class CustomIslandPreset(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val description: String = "",
     val island: CustomIsland,
-    val createdAt: Long = System.currentTimeMillis(),
 )
 
 internal data class CustomIslandPresetImportResult(
@@ -57,48 +50,65 @@ internal object CustomIslandPresetCodec {
     private const val PRESET_TYPE = "larpdot-custom-island-preset"
     private const val BUNDLE_TYPE = "larpdot-custom-island-bundle"
     private const val PRESET_VERSION = 1
+    private const val WIDGET_PRESET_VERSION = 2
     private const val SHARE_CODE_PREFIX = "LARPDOT1:"
     private const val MAX_IMPORT_BYTES = 256 * 1024
 
     private val prettyGson = GsonBuilder().setPrettyPrinting().create()
     private val compactGson = GsonBuilder().create()
 
-    fun stripDeviceLocalWidgets(island: CustomIsland): Pair<CustomIsland, Int> {
+    fun stripDeviceLocalWidgets(island: CustomIsland): Pair<CustomIsland, Int> =
+        portableIsland(island, resolveProvider = null)
+
+    fun captureWidgetProviders(
+        island: CustomIsland,
+        resolveProvider: (Int) -> String? = CustomIslandWidgets::providerName,
+    ): Pair<CustomIsland, Int> = portableIsland(island, resolveProvider)
+
+    private fun portableIsland(
+        island: CustomIsland,
+        resolveProvider: ((Int) -> String?)?,
+    ): Pair<CustomIsland, Int> {
         var omitted = 0
-        fun stripSlot(slot: CustomIslandSlot): CustomIslandSlot {
-            if (slot.widgetId != null) {
-                omitted++
-                return slot.copy(widgetId = null, colorKey = null)
-            }
-            return slot
+        fun provider(widgetId: Int?, existing: String?): String? =
+            if (resolveProvider == null) null else widgetId?.let(resolveProvider) ?: existing
+
+        fun portableSlot(slot: CustomIslandSlot): CustomIslandSlot {
+            val widgetProvider = provider(slot.widgetId, slot.widgetProvider)
+            if (widgetProvider == null && (slot.widgetId != null || slot.widgetProvider != null)) omitted++
+            return slot.copy(
+                widgetId = null,
+                widgetProvider = widgetProvider,
+                colorKey = slot.colorKey.takeIf { widgetProvider != null },
+            )
         }
-        val filteredComponents = island.expandedComponents.filter { component ->
-            if (component.kind == CustomComponentKind.WIDGET) {
+
+        val components = island.expandedComponents.mapNotNull { component ->
+            if (component.kind != CustomComponentKind.WIDGET) return@mapNotNull component
+            val widgetProvider = provider(component.widgetId, component.widgetProvider)
+            if (widgetProvider == null) {
                 omitted++
-                false
-            } else {
-                true
-            }
+                null
+            } else component.copy(widgetId = null, widgetProvider = widgetProvider)
         }
-        val portable = island.copy(
-            left = stripSlot(island.left),
-            right = stripSlot(island.right),
-            main = island.main.copy(widgetId = null, colorKey = null),
-            expandedLeft = stripSlot(island.expandedLeft),
-            expandedRight = stripSlot(island.expandedRight),
-            components = filteredComponents,
-        )
-        return portable to omitted
+        return island.copy(
+            left = portableSlot(island.left),
+            right = portableSlot(island.right),
+            main = island.main.copy(widgetId = null, widgetProvider = null, colorKey = null),
+            expandedLeft = island.expandedLeft.copy(widgetId = null, widgetProvider = null, colorKey = null),
+            expandedRight = island.expandedRight.copy(widgetId = null, widgetProvider = null, colorKey = null),
+            components = components,
+        ) to omitted
     }
 
     fun toShareJson(preset: CustomIslandPreset): String {
-        val (portable, omitted) = stripDeviceLocalWidgets(preset.island)
+        val (portable, omitted) = captureWidgetProviders(preset.island)
         val root = encodePresetEnvelope(preset.copy(island = portable), omitted)
         return prettyGson.toJson(root)
     }
 
     fun toShareCode(preset: CustomIslandPreset): String {
-        val (portable, omitted) = stripDeviceLocalWidgets(preset.island)
+        val (portable, omitted) = captureWidgetProviders(preset.island)
         val compactJson = compactGson.toJson(encodePresetEnvelope(preset.copy(island = portable), omitted))
         return compressToShareCode(compactJson)
     }
@@ -156,11 +166,11 @@ internal object CustomIslandPresetCodec {
         val root = runCatching { JsonParser.parseString(raw) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
             ?: return null
         val version = root.int("version", -1)
-        if (version !in 1..PRESET_VERSION) return null
+        if (version !in PRESET_VERSION..WIDGET_PRESET_VERSION) return null
         return when (root.str("type")) {
             PRESET_TYPE -> {
                 val islandJson = root.obj("island") ?: return null
-                val decodedIsland = decodePortableIsland(islandJson, freshIds = true)
+                val decodedIsland = decodePortableIsland(islandJson, version) ?: return null
                 val name = root.str("name").trim().ifBlank { decodedIsland.name.ifBlank { "Imported Preset" } }.take(48)
                 val description = root.str("description").trim().take(160)
                 val omitted = root.int("omittedWidgets", 0).coerceAtLeast(0)
@@ -169,7 +179,6 @@ internal object CustomIslandPresetCodec {
                     name = name,
                     description = description,
                     island = decodedIsland.copy(name = name),
-                    createdAt = System.currentTimeMillis(),
                 )
                 CustomIslandImportResult(
                     bundleName = name,
@@ -182,11 +191,10 @@ internal object CustomIslandPresetCodec {
             }
             BUNDLE_TYPE -> {
                 val presetsArray = root.get("presets")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
-                val now = System.currentTimeMillis()
                 val decodedPresets = presetsArray.mapNotNull { elem ->
                     val obj = elem.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
                     val islandObj = obj.obj("island") ?: return@mapNotNull null
-                    val decodedIsland = decodePortableIsland(islandObj, freshIds = true)
+                    val decodedIsland = decodePortableIsland(islandObj, version) ?: return@mapNotNull null
                     val name = obj.str("name").trim().ifBlank { decodedIsland.name.ifBlank { "Custom Island" } }.take(48)
                     val description = obj.str("description").trim().take(160)
                     CustomIslandPreset(
@@ -194,7 +202,6 @@ internal object CustomIslandPresetCodec {
                         name = name,
                         description = description,
                         island = decodedIsland.copy(name = name),
-                        createdAt = now,
                     )
                 }
                 if (decodedPresets.isEmpty()) return null
@@ -215,40 +222,6 @@ internal object CustomIslandPresetCodec {
                 )
             }
             else -> null
-        }
-    }
-
-    internal fun encodePresetList(presets: List<CustomIslandPreset>): String {
-        val root = JsonObject().apply {
-            addProperty("version", PRESET_VERSION)
-            add("presets", JsonArray().apply {
-                presets.forEach { preset ->
-                    val (portable, _) = stripDeviceLocalWidgets(preset.island)
-                    add(JsonObject().apply {
-                        addProperty("id", preset.id)
-                        addProperty("name", preset.name)
-                        addProperty("description", preset.description)
-                        addProperty("createdAt", preset.createdAt)
-                        add("island", encodeIsland(portable))
-                    })
-                }
-            })
-        }
-        return compactGson.toJson(root)
-    }
-
-    internal fun decodePresetList(raw: String): List<CustomIslandPreset> {
-        val root = JsonParser.parseString(raw).asJsonObject
-        val arr = root.getAsJsonArray("presets") ?: return emptyList()
-        return arr.mapNotNull { elem ->
-            val obj = elem.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-            val islandObj = obj.obj("island") ?: return@mapNotNull null
-            val island = decodePortableIsland(islandObj, freshIds = false)
-            val id = obj.str("id").ifBlank { UUID.randomUUID().toString() }
-            val name = obj.str("name").trim().ifBlank { island.name.ifBlank { "Custom Preset" } }.take(48)
-            val description = obj.str("description").trim().take(160)
-            val createdAt = obj.long("createdAt", System.currentTimeMillis())
-            CustomIslandPreset(id = id, name = name, description = description, island = island, createdAt = createdAt)
         }
     }
 
@@ -282,7 +255,7 @@ internal object CustomIslandPresetCodec {
 
     private fun encodePresetEnvelope(preset: CustomIslandPreset, omittedWidgets: Int): JsonObject = JsonObject().apply {
         addProperty("type", PRESET_TYPE)
-        addProperty("version", PRESET_VERSION)
+        addProperty("version", if (preset.island.widgetProviders.isEmpty()) PRESET_VERSION else WIDGET_PRESET_VERSION)
         addProperty("name", preset.name.trim().take(48))
         if (preset.description.isNotBlank()) addProperty("description", preset.description.trim().take(160))
         if (omittedWidgets > 0) addProperty("omittedWidgets", omittedWidgets)
@@ -291,10 +264,12 @@ internal object CustomIslandPresetCodec {
 
     private fun encodeBundleEnvelope(bundle: CustomIslandPresetBundle): JsonObject = JsonObject().apply {
         var totalOmitted = 0
+        var containsWidgets = false
         val encodedPresets = JsonArray()
         bundle.presets.forEach { preset ->
-            val (portable, omitted) = stripDeviceLocalWidgets(preset.island)
+            val (portable, omitted) = captureWidgetProviders(preset.island)
             totalOmitted += omitted
+            containsWidgets = containsWidgets || portable.widgetProviders.isNotEmpty()
             val cleanName = preset.name.trim().ifBlank { portable.name.ifBlank { "Custom Island" } }.take(48)
             encodedPresets.add(JsonObject().apply {
                 addProperty("name", cleanName)
@@ -305,7 +280,7 @@ internal object CustomIslandPresetCodec {
             })
         }
         addProperty("type", BUNDLE_TYPE)
-        addProperty("version", PRESET_VERSION)
+        addProperty("version", if (containsWidgets) WIDGET_PRESET_VERSION else PRESET_VERSION)
         addProperty("name", bundle.name.trim().ifBlank { bundle.appName ?: "App Bundle" }.take(48))
         if (bundle.description.isNotBlank()) addProperty("description", bundle.description.trim().take(160))
         bundle.appPackage?.takeIf(String::isNotBlank)?.let { addProperty("appPackage", it.take(200)) }
@@ -315,115 +290,93 @@ internal object CustomIslandPresetCodec {
     }
 
     private fun encodeIsland(island: CustomIsland): JsonObject =
-        CustomIslandJsonCodec.encodeIsland(island, includeWidgets = false, includeIds = false)
+        CustomIslandJsonCodec.encodeIsland(island, includeWidgets = false, includeIds = false, includeWidgetProviders = true)
 
-    private fun decodePortableIsland(json: JsonObject, freshIds: Boolean): CustomIsland =
-        CustomIslandJsonCodec.decodeIsland(json, includeWidgets = false, freshIds = freshIds)
+    private fun decodePortableIsland(json: JsonObject, version: Int): CustomIsland? {
+        val includeWidgetProviders = version >= WIDGET_PRESET_VERSION
+        val island = CustomIslandJsonCodec.decodeIsland(
+            json,
+            includeWidgets = false,
+            freshIds = true,
+            includeWidgetProviders = includeWidgetProviders,
+        )
+        if (!includeWidgetProviders) return island
+
+        val requiredWidgets = json.get("components")?.takeIf { it.isJsonArray }?.asJsonArray?.count {
+            it.isJsonObject && it.asJsonObject.str("kind") == CustomComponentKind.WIDGET.name
+        } ?: 0
+        if (island.components.count { it.kind == CustomComponentKind.WIDGET } != requiredWidgets) return null
+        if (json.obj("LEFT")?.has("widgetProvider") == true && island.left.widgetProvider == null) return null
+        if (json.obj("RIGHT")?.has("widgetProvider") == true && island.right.widgetProvider == null) return null
+        return island
+    }
+
 }
 
 internal fun CustomIslandPreset.instantiateForStore(existingIslands: List<CustomIsland>): CustomIsland {
-    val (portable, _) = CustomIslandPresetCodec.stripDeviceLocalWidgets(island)
     val canBeSwipeDown = existingIslands.none { it.isSwipeDownOnly }
-    val resolvedVisibility = if (portable.isSwipeDownOnly && !canBeSwipeDown) {
+    val resolvedVisibility = if (island.isSwipeDownOnly && !canBeSwipeDown) {
         CustomIslandVisibility.IDLE
     } else {
-        portable.visibility
+        island.visibility
     }
-    return portable.copy(
+    return island.copy(
         id = UUID.randomUUID().toString(),
         name = name.trim().take(48),
         visibility = resolvedVisibility,
-        components = portable.expandedComponents.map { it.copy(id = UUID.randomUUID().toString()) },
+        components = island.expandedComponents.map { it.copy(id = UUID.randomUUID().toString()) },
     )
 }
 
-internal object CustomIslandPresetStore {
-    private lateinit var file: AtomicFile
-    private val mutablePresets = MutableStateFlow<List<CustomIslandPreset>>(emptyList())
-    val presets = mutablePresets.asStateFlow()
-
-    fun initialize(context: Context): Boolean {
-        val savedFile = File(context.noBackupFilesDir, "custom-island-presets.json")
-        file = AtomicFile(savedFile)
-        return runCatching {
-            mutablePresets.value = CustomIslandPresetCodec.decodePresetList(file.readFully().toString(Charsets.UTF_8))
-        }.recoverCatching { error ->
-            if (error !is FileNotFoundException || savedFile.exists() || File("${savedFile.path}.bak").exists()) {
-                throw error
-            }
-            mutablePresets.value = emptyList()
-        }.onFailure { Log.w("CustomIslandPresets", "Could not read saved presets", it) }.isSuccess
-    }
-
-    fun saveFromIsland(name: String, description: String, island: CustomIsland): CustomIslandPreset? {
-        val (portable, _) = CustomIslandPresetCodec.stripDeviceLocalWidgets(island)
-        val cleanName = name.trim().ifBlank { "Custom Preset" }.take(48)
-        val preset = CustomIslandPreset(
-            id = UUID.randomUUID().toString(),
-            name = cleanName,
-            description = description.trim().take(160),
-            island = portable.copy(name = cleanName),
-            createdAt = System.currentTimeMillis(),
-        )
-        return preset.takeIf { save(listOf(preset) + presets.value) }
-    }
-
-    fun saveAllFromIslands(
-        items: List<Pair<String, CustomIsland>>,
-        description: String = "",
-    ): List<CustomIslandPreset> {
-        if (items.isEmpty()) return emptyList()
-        val now = System.currentTimeMillis()
-        val cleanDescription = description.trim().take(160)
-        val created = items.map { (rawName, island) ->
-            val (portable, _) = CustomIslandPresetCodec.stripDeviceLocalWidgets(island)
-            val cleanName = rawName.trim().ifBlank { "Custom Preset" }.take(48)
-            CustomIslandPreset(
-                id = UUID.randomUUID().toString(),
-                name = cleanName,
-                description = cleanDescription,
-                island = portable.copy(name = cleanName),
-                createdAt = now,
-            )
+private fun installedWidgetProviders(): Map<String, AppWidgetProviderInfo> =
+    buildMap {
+        CustomIslandWidgets.providers().forEach { info ->
+            put(info.provider.flattenToShortString(), info)
+            put(info.provider.flattenToString(), info)
         }
-        return if (save(created + presets.value)) created else emptyList()
     }
 
-    fun addImported(preset: CustomIslandPreset): CustomIslandPreset? {
-        val copy = preset.copy(
-            id = UUID.randomUUID().toString(),
-            createdAt = System.currentTimeMillis(),
-        )
-        return copy.takeIf { save(listOf(copy) + presets.value) }
+internal fun availableWidgetPresets(
+    presets: List<CustomIslandPreset>,
+    installed: () -> Set<String> = { installedWidgetProviders().keys },
+): List<CustomIslandPreset> {
+    if (presets.none { it.island.widgetProviders.isNotEmpty() }) return presets
+    val installedProviders = installed()
+    return presets.filter { preset -> preset.island.widgetProviders.all { it in installedProviders } }
+}
+
+/** Resolve every provider before allocating a widget, then publish the island after setup succeeds. */
+internal suspend fun addSharedIsland(preset: CustomIslandPreset, activity: Activity?): String? {
+    val island = preset.island
+    if (island.widgetProviders.isEmpty()) return CustomIslandStore.addFromPreset(preset)
+    if (activity == null) return null
+    val providers = installedWidgetProviders()
+    if (island.widgetProviders.any { it !in providers }) return null
+
+    val allocated = mutableListOf<Int>()
+    suspend fun bind(provider: String, width: Int, height: Int): Int? =
+        CustomIslandWidgets.bindPresetWidget(activity, providers.getValue(provider), width, height)
+            ?.also(allocated::add)
+
+    suspend fun bindSlot(slot: CustomIslandSlot): CustomIslandSlot? {
+        val provider = slot.widgetProvider ?: return slot
+        val id = bind(provider, slot.width, slot.height) ?: return null
+        return slot.copy(widgetId = id, widgetProvider = null)
     }
 
-    fun addImportedAll(imported: List<CustomIslandPreset>): List<CustomIslandPreset> {
-        if (imported.isEmpty()) return emptyList()
-        val now = System.currentTimeMillis()
-        val copies = imported.map { preset ->
-            preset.copy(
-                id = UUID.randomUUID().toString(),
-                createdAt = now,
-            )
+    var saved = false
+    try {
+        val left = bindSlot(island.left) ?: return null
+        val right = bindSlot(island.right) ?: return null
+        val components = island.expandedComponents.map { component ->
+            val provider = component.widgetProvider ?: return@map component
+            val id = bind(provider, island.main.width, component.height) ?: return null
+            component.copy(widgetId = id, widgetProvider = null)
         }
-        return if (save(copies + presets.value)) copies else emptyList()
+        if (allocated.any { CustomIslandWidgets.providerName(it) == null }) return null
+        val bound = island.copy(left = left, right = right, components = components)
+        return CustomIslandStore.addFromPreset(preset.copy(island = bound)).also { saved = it != null }
+    } finally {
+        if (!saved) allocated.forEach(CustomIslandWidgets::delete)
     }
-
-    fun remove(id: String) {
-        val updated = presets.value.filterNot { it.id == id }
-        if (updated.size != presets.value.size) save(updated)
-    }
-
-    private fun save(list: List<CustomIslandPreset>): Boolean = runCatching {
-        val bytes = CustomIslandPresetCodec.encodePresetList(list).toByteArray(Charsets.UTF_8)
-        val stream = file.startWrite()
-        try {
-            stream.write(bytes)
-            file.finishWrite(stream)
-        } catch (exception: Exception) {
-            file.failWrite(stream)
-            throw exception
-        }
-        mutablePresets.value = list
-    }.onFailure { Log.w("CustomIslandPresets", "Could not save presets", it) }.isSuccess
 }

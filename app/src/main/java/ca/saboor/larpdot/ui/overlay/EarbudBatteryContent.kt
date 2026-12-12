@@ -76,7 +76,9 @@ internal fun CompactEarbudBatteryContent(
             if (wingPlacement == CompactWingPlacement.TRAILING) Spacer(Modifier.width(centerGap))
             if (leadingWeight > 0.001f) {
                 Box(
-                    Modifier.weight(leadingWeight).padding(start = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp else inset),
+                    Modifier.weight(leadingWeight)
+                        .swipeAnchoredWing(wingPlacement, trailing = false)
+                        .padding(start = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp else inset),
                     contentAlignment = if (wingsTogether && trailingWeight > 0.001f) {
                         Alignment.CenterEnd
                     } else Alignment.CenterStart,
@@ -87,7 +89,9 @@ internal fun CompactEarbudBatteryContent(
             Spacer(Modifier.width(if (wingPlacement == CompactWingPlacement.SPLIT) centerGap else wingGap))
             if (trailingWeight > 0.001f) {
                 Box(
-                    Modifier.weight(trailingWeight).padding(end = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp else inset),
+                    Modifier.weight(trailingWeight)
+                        .swipeAnchoredWing(wingPlacement, trailing = true)
+                        .padding(end = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp else inset),
                     contentAlignment = if (wingsTogether && leadingWeight > 0.001f) {
                         Alignment.CenterStart
                     } else Alignment.CenterEnd,

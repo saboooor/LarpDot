@@ -354,6 +354,7 @@ internal fun CompactFlashlightContent(
                     modifier = Modifier
                         .weight(leadingWeight)
                         .fillMaxHeight()
+                        .swipeAnchoredWing(wingPlacement, trailing = false)
                         .then(if (onIconClick != null) Modifier.clickable(onClick = onIconClick) else Modifier)
                         .then(
                             if (highlightIcon) Modifier.border(1.5.dp, highlightColor, startHighlightShape)
@@ -373,6 +374,7 @@ internal fun CompactFlashlightContent(
                     modifier = Modifier
                         .weight(trailingWeight)
                         .fillMaxHeight()
+                        .swipeAnchoredWing(wingPlacement, trailing = true)
                         .then(if (onRadialClick != null) Modifier.clickable(onClick = onRadialClick) else Modifier)
                         .then(
                             if (highlightRadial) Modifier.border(1.5.dp, highlightColor, endHighlightShape)
@@ -461,6 +463,7 @@ internal fun ExpandedFlashlightContent(
     progressAnchor: IslandElementAnchor? = null,
     backgroundShape: Shape = RectangleShape,
     drawAmbientGlow: Boolean = true,
+    showHiddenElements: Boolean = false,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val controlActions = LocalIslandControlFeedback.current
@@ -476,8 +479,10 @@ internal fun ExpandedFlashlightContent(
     val maxStrength by FlashlightController.maxStrength.collectAsState()
     val accentColor = FlashlightWhite
     val highlightColor = MaterialTheme.colorScheme.primary
-    val showExpandedRadial by OverlayPreferences.showExpandedFlashlightOutlineFlow.collectAsState()
-    val showStepDots by OverlayPreferences.showFlashlightStepDotsFlow.collectAsState()
+    val radialEnabled by OverlayPreferences.showExpandedFlashlightOutlineFlow.collectAsState()
+    val stepDotsEnabled by OverlayPreferences.showFlashlightStepDotsFlow.collectAsState()
+    val showExpandedRadial = radialEnabled || showHiddenElements
+    val showStepDots = stepDotsEnabled || showHiddenElements
     val beamStyle by OverlayPreferences.flashlightBeamStyleFlow.collectAsState()
     val orientation by OverlayPreferences.flashlightOrientationFlow.collectAsState()
     val isHorizontal = orientation == OverlayPreferences.FlashlightOrientation.HORIZONTAL

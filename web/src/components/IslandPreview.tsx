@@ -178,6 +178,10 @@ const SlotContent = component$<{
     );
   }
 
+  if (slot.widgetProvider) {
+    return <LayoutGrid size={iconSize} aria-label="App widget" />;
+  }
+
   if (slot.image === 'ALBUM_ART') {
     return (
       <span
@@ -412,6 +416,18 @@ export const IslandPreview = component$<IslandPreviewProps>(
                       >
                         <Image size={15} />
                         Notification image
+                      </div>
+                    );
+                  }
+
+                  if (comp.kind === 'WIDGET') {
+                    return (
+                      <div
+                        key={idx}
+                        class="flex items-center justify-center gap-2 rounded-xl bg-white/5 p-2.5 text-xs text-white/60"
+                      >
+                        <LayoutGrid size={15} />
+                        App widget
                       </div>
                     );
                   }
