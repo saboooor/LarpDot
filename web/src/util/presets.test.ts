@@ -128,6 +128,25 @@ describe('LarpDot preset codec', () => {
     );
   });
 
+  it('keeps Android component text and action colors when previewing an export', async () => {
+    const text = 'A'.repeat(1500);
+    const decoded = await decodeShareInput(JSON.stringify({
+      type: PRESET_TYPE,
+      version: PRESET_VERSION,
+      name: 'Notification preview',
+      island: {
+        ...sampleIsland,
+        components: [
+          { kind: 'TEXT', text: text + '!' },
+          { kind: 'BUTTONS', buttonStyle: { colorMode: 'APP_COLOR' } },
+        ],
+      },
+    }));
+    const components = decoded?.islands[0].island.components;
+    expect(components?.[0].text).toBe(text);
+    expect(components?.[1].buttonStyle?.colorMode).toBe('APP_COLOR');
+  });
+
   it('round-trips a multi-island app bundle via LARPDOT1 share code', async () => {
     const bundle: LarpDotBundleEnvelope = {
       type: BUNDLE_TYPE,

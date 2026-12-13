@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <!-- DominantColorExtractor.createArtworkPlaceholder -->
+  <rect width="160" height="160" fill="#292c33"/>
+  <g fill="#c2c7d3">
+    <ellipse cx="65.5" cy="104.5" rx="17.5" ry="13.5"/>
+    <path d="M73 43h10v62H73z"/>
+    <rect x="73" y="43" width="41" height="14" rx="4"/>
+  </g>
+</svg>

@@ -14,7 +14,7 @@ import Scan from 'lucide-icons-qwik/icons/Scan';
 import SlidersHorizontal from 'lucide-icons-qwik/icons/SlidersHorizontal';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import SiGithub from 'simple-icons-qwik/icons/SiGithub';
-import { HeroIslandDemo } from '~/components/IslandPreview';
+import { HeroIslandDemo } from '~/components/HeroIslandDemo';
 import { GITHUB_REPO_URL } from '~/components/Nav';
 import { PresetCard } from '~/components/PresetCard';
 import { getDB, presets, type CatalogPreset } from '~/util/db';

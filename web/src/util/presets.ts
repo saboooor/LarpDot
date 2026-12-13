@@ -154,6 +154,7 @@ export interface CustomButtonStyle {
   skipBackground: boolean;
   radius: number;
   connected: boolean;
+  colorMode?: 'DEFAULT' | 'MATERIAL_YOU' | 'APP_COLOR';
 }
 
 export const NOTIFICATION_FIELDS = ['TITLE', 'TEXT', 'CHANNEL'] as const;
@@ -496,10 +497,9 @@ export function rgbIntToHex(rgb: number): string {
 export function resolvePreviewColor(
   mode: CustomColorMode | undefined,
   rgb: number | undefined,
-  accentHex = '#7c8cff'
+  accentHex = 'var(--preview-primary)'
 ): string {
   if (mode === 'CUSTOM') return rgbIntToHex(rgb ?? 0xffffff);
-  if (mode === 'DOMINANT') return '#38bdf8';
   return accentHex;
 }
 
@@ -847,7 +847,7 @@ function normalizeIsland(
         const colorKey = normalizeWidgetColorKey(item.colorKey);
         if (colorKey) comp.colorKey = colorKey;
       }
-      const text = readString(item.text).slice(0, 240);
+      const text = readString(item.text).slice(0, 1500);
       if (text) comp.text = text;
       if (kind === 'TEXT') {
         comp.textStyle = normalizeTextStyle(item.textStyle, 14, 'START');
@@ -861,6 +861,9 @@ function normalizeIsland(
             typeof bs.playAccent === 'boolean' ? bs.playAccent : false,
           skipBackground:
             typeof bs.skipBackground === 'boolean' ? bs.skipBackground : false,
+          ...(bs.colorMode === 'APP_COLOR' || bs.colorMode === 'MATERIAL_YOU'
+            ? { colorMode: bs.colorMode }
+            : {}),
           radius: clampNumber(bs.radius, 0, 32, 20),
           connected: typeof bs.connected === 'boolean' ? bs.connected : false,
         };
