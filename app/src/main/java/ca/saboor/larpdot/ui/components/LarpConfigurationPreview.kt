@@ -36,15 +36,7 @@ import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import kotlin.math.roundToInt
 
 @Composable
-internal fun LarpConfigurationPreview(cutout: CutoutInfo) {
-    val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val viewport = LocalWindowInfo.current.containerSize
-    val viewportWidth = viewport.width.takeIf { it > 0 }
-        ?: with(density) { configuration.screenWidthDp.dp.roundToPx() }.coerceAtLeast(1)
-    val viewportHeight = viewport.height.takeIf { it > 0 }
-        ?: with(density) { configuration.screenHeightDp.dp.roundToPx() }.coerceAtLeast(1)
-    val cutoutMode = islandCutoutMode(cutout)
+internal fun rememberConfigurationPreviewTrack(): MediaTrackInfo {
     val nowPlaying by MediaPlaybackState.currentTrack.collectAsState()
     val sampleTrack = remember {
         MediaTrackInfo(
@@ -54,6 +46,20 @@ internal fun LarpConfigurationPreview(cutout: CutoutInfo) {
             durationMs = 180_000L,
         )
     }
+    return nowPlaying.takeIf { it.hasMedia } ?: sampleTrack
+}
+
+@Composable
+internal fun LarpConfigurationPreview(cutout: CutoutInfo) {
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val viewport = LocalWindowInfo.current.containerSize
+    val viewportWidth = viewport.width.takeIf { it > 0 }
+        ?: with(density) { configuration.screenWidthDp.dp.roundToPx() }.coerceAtLeast(1)
+    val viewportHeight = viewport.height.takeIf { it > 0 }
+        ?: with(density) { configuration.screenHeightDp.dp.roundToPx() }.coerceAtLeast(1)
+    val cutoutMode = islandCutoutMode(cutout)
+    val previewTrack = rememberConfigurationPreviewTrack()
     val sampleActivity = remember {
         NotificationActivityInfo(
             key = "configuration_preview_download",
@@ -101,7 +107,7 @@ internal fun LarpConfigurationPreview(cutout: CutoutInfo) {
         content = {
             CompactIslandOverlay(
                 cutoutInfo = cutout,
-                mediaInfo = nowPlaying.takeIf { it.hasMedia } ?: sampleTrack,
+                mediaInfo = previewTrack,
                 visibleStack = stack,
                 eligibleActivities = listOf(sampleActivity),
                 notificationActivity = sampleActivity,

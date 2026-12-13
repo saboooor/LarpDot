@@ -64,7 +64,6 @@ import ca.saboor.larpdot.ui.overlay.activeIslandTouchBounds
 import ca.saboor.larpdot.ui.overlay.cameraDotSwipeBounds
 import ca.saboor.larpdot.ui.overlay.compactIslandPressOffset
 import ca.saboor.larpdot.ui.overlay.compactIslandSwipeAxis
-import ca.saboor.larpdot.ui.overlay.compactIslandTouchBounds
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.interactivePullProgress
@@ -117,7 +116,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 // Allow cleanup if the draw window stops receiving frames.
 private const val OVERLAY_EXIT_TIMEOUT_MS = 4_000L
-private const val COMPACT_TOUCH_BELOW_STATUS_BAR_DP = 20f
 
 /**
  * Dynamic Island overlay controller:
@@ -591,8 +589,6 @@ class IslandOverlayViewController(
                             // Use one translation for the entire gesture so pointer movement stays intact.
                             compactPressOffset = compactIslandPressOffset(
                                 Offset(screenX, screenY), bounds, touchPaddingPx,
-                                topGestureBottomPx = compactTopGestureBottomPx,
-                                belowBarTouchPx = COMPACT_TOUCH_BELOW_STATUS_BAR_DP * density,
                             )
                         }
                         val forwardedPress = Offset(screenX, screenY) + compactPressOffset
@@ -1554,6 +1550,13 @@ class IslandOverlayViewController(
         hasPrimary: Boolean = currentStack().primary != null,
     ): Rect? {
         if (CustomIslandStore.settings.value.swipeDownIsland == null) return null
+        // A visible island already provides the pull-down target. The wider camera
+        // target is only needed when the island is idle.
+        if (hasPrimary) {
+            val bounds = compactSurfaceFrame?.bounds ?: return null
+            return if (padded) bounds.inflate(ISLAND_TOUCH_PADDING_DP * context.resources.displayMetrics.density)
+            else bounds
+        }
         val cutout = currentCutoutInfo ?: return null
         val dm = context.resources.displayMetrics
         val density = dm.density
@@ -1570,22 +1573,13 @@ class IslandOverlayViewController(
             sensitivity = OverlayPreferences.swipeDownSensitivityFlow.value,
             statusBarBottomPx = statusBarBottomPx,
         )
-        val compactBounds = if (hasPrimary) compactSurfaceFrame?.bounds else null
-        val combined = if (compactBounds != null) {
-            Rect(
-                left = minOf(base.left, compactBounds.left),
-                top = minOf(base.top, compactBounds.top),
-                right = maxOf(base.right, compactBounds.right),
-                bottom = maxOf(base.bottom, compactBounds.bottom),
-            )
-        } else base
-        if (!padded) return combined
-        val pad = 6f * density
+        if (!padded) return base
+        val pad = ISLAND_TOUCH_PADDING_DP * density
         return Rect(
-            left = (combined.left - pad).coerceAtLeast(0f),
-            top = (combined.top - pad).coerceAtLeast(0f),
-            right = (combined.right + pad).coerceAtMost(screenWidth),
-            bottom = combined.bottom + pad,
+            left = (base.left - pad).coerceAtLeast(0f),
+            top = (base.top - pad).coerceAtLeast(0f),
+            right = (base.right + pad).coerceAtMost(screenWidth),
+            bottom = base.bottom + pad,
         )
     }
 
@@ -1596,7 +1590,8 @@ class IslandOverlayViewController(
             removeTouchWindow()
             return
         }
-        // Keep the touch window stationary during an active touch or pull so InputDispatcher never cancels the gesture.
+        // Android keeps sending an active gesture beyond the window's bounds. Keep
+        // the window stationary so those moves retain their original coordinates.
         if ((activeTouchGesture || swipeDownPullProgress != null) && touchAdded) {
             pendingTouchLayoutAfterGesture = true
             return
@@ -1619,7 +1614,6 @@ class IslandOverlayViewController(
         compactTopGestureBottomPx = if (!isIslandExpanded && currentCutoutInfo?.edge == CutoutEdge.TOP) {
             (topStatusBarGestureBottomPx(density) - winOffsetY).coerceAtLeast(0f)
         } else 0f
-        val belowBarTouchPx = COMPACT_TOUCH_BELOW_STATUS_BAR_DP * density
         // With no primary island, the camera gesture still needs an accessible entry point.
         islandAccessibility?.setMode(
             isExpanded = isIslandExpanded,
@@ -1628,8 +1622,8 @@ class IslandOverlayViewController(
         val bounds = activeIslandTouchBounds(
             isExpanded = isIslandExpanded,
             expandedBounds = expandedCardBounds,
-            compactBounds = compactBounds?.let { compactIslandTouchBounds(it, compactTopGestureBottomPx, belowBarTouchPx) },
-            secondaryBounds = secondaryBounds.map { compactIslandTouchBounds(it, compactTopGestureBottomPx, belowBarTouchPx) },
+            compactBounds = compactBounds,
+            secondaryBounds = secondaryBounds,
             swipeDownBounds = swipeDownBounds,
         )
         if (isIslandExpanded) {

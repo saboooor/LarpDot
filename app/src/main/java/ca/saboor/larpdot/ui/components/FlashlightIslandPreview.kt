@@ -3,11 +3,12 @@ package ca.saboor.larpdot.ui.components
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -16,15 +17,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.CameraCover
 import ca.saboor.larpdot.ui.overlay.CompactFlashlightContent
+import ca.saboor.larpdot.ui.overlay.ExpandedFlashlightAmbientGlow
 import ca.saboor.larpdot.ui.overlay.ExpandedFlashlightContent
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.compactRadialGaugeExtraDp
@@ -166,6 +173,7 @@ private fun FlashlightExpandedPreview(
     val configuration = LocalConfiguration.current
     val beamStyle by OverlayPreferences.flashlightBeamStyleFlow.collectAsState()
     val orientation by OverlayPreferences.flashlightOrientationFlow.collectAsState()
+    val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val backgroundColor = rememberExpandedIslandColor(IslandType.FLASHLIGHT)
     val cutoutMode = chrome.cutoutMode
     val cutoutDiameterDp = chrome.cutoutDiameterDp
@@ -189,29 +197,29 @@ private fun FlashlightExpandedPreview(
         animationSpec = LarpMotion.resize(),
         label = "flashlight_preview_height",
     )
-    val previewHorizontalMarginDp = (screenWidthDp - previewCardWidth) / 2f
-
-    val expandedCornerRadiusDp = chrome.expandedCornerRadiusDp(cutoutInfo, density, previewCardWidth, previewCardHeight)
-    val containerShape = previewCardShape(
-        expandedCornerRadiusDp,
-        chrome.squircleEnabled,
-        cutoutMode,
-    )
-    val punchHoleCenterYDp = 18.dp
+    val cameraTop = if (cutoutMode.attachesToEdge) 0.dp else (18.dp - cutoutDiameterDp / 2f).coerceAtLeast(0.dp)
     val topContentInsetDp = if (cutoutMode.attachesToEdge) {
         cutoutDiameterDp + 4.dp
     } else {
-        punchHoleCenterYDp + cutoutDiameterDp / 2f
+        cameraTop + cutoutDiameterDp
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
+        val cardWidth = previewCardWidth.coerceIn(1.dp, maxWidth.coerceAtLeast(1.dp))
+        val cardLeft = (screenWidthDp - cardWidth) / 2f
+        val markerWidth = cutoutSpan.coerceAtMost(cardWidth)
+        val deviceCameraX = with(density) { cutoutInfo.centerX.toDp() }
+        val cameraLeft = (deviceCameraX - cardLeft - markerWidth / 2f).coerceIn(0.dp, cardWidth - markerWidth)
+        val expandedCornerRadiusDp = chrome.expandedCornerRadiusDp(cutoutInfo, density, cardWidth, previewCardHeight)
+        val containerShape = previewCardShape(expandedCornerRadiusDp, chrome.squircleEnabled, cutoutMode)
         ExpandedIslandPreviewSurface(
             modifier = Modifier
-                .width(previewCardWidth)
+                .width(cardWidth)
                 .height(previewCardHeight)
+                .semantics { contentDescription = "Expanded flashlight preview" }
                 .islandFluidProgressBorder(
                     progressFraction = 0f,
                     cornerRadius = expandedCornerRadiusDp,
@@ -231,6 +239,17 @@ private fun FlashlightExpandedPreview(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopStart,
             ) {
+                ExpandedFlashlightAmbientGlow(
+                    isHorizontal = isHorizontal,
+                    modifier = Modifier.matchParentSize().clip(containerShape),
+                )
+                CameraCover(
+                    style = cameraCoverStyle,
+                    centerX = cameraLeft + markerWidth / 2f,
+                    centerY = cameraTop + cutoutDiameterDp / 2f,
+                    diameter = cutoutDiameterDp,
+                    modifier = Modifier.matchParentSize().clip(containerShape),
+                )
                 ExpandedFlashlightContent(
                     topContentInset = topContentInsetDp,
                     onBackgroundClick = clickHandlers[FlashlightPreviewElement.EXPANDED_BACKGROUND],
@@ -239,24 +258,15 @@ private fun FlashlightExpandedPreview(
                     highlightBeam = selectedElement == FlashlightPreviewElement.EXPANDED_BEAM,
                     highlightButton = selectedElement == FlashlightPreviewElement.EXPANDED_BUTTON,
                     backgroundShape = containerShape,
+                    drawAmbientGlow = false,
                     showHiddenElements = showHiddenElements,
                 )
-
-                val orientedCenterXDp = with(density) { cutoutInfo.centerX.toDp() } - previewHorizontalMarginDp
-                val punchHoleCenterXDp = orientedCenterXDp.coerceIn(
-                    cutoutDiameterDp / 2f,
-                    (previewCardWidth - cutoutDiameterDp / 2f).coerceAtLeast(cutoutDiameterDp / 2f),
-                )
-                val markerWidth = cutoutSpan.coerceAtMost(previewCardWidth)
 
                 PreviewCameraCutout(
                     diameter = cutoutDiameterDp,
                     mode = cutoutMode,
-                    span = cutoutSpan,
-                    modifier = Modifier.offset(
-                        x = (punchHoleCenterXDp - markerWidth / 2f).coerceIn(0.dp, (previewCardWidth - markerWidth).coerceAtLeast(0.dp)),
-                        y = if (cutoutMode.attachesToEdge) 0.dp else punchHoleCenterYDp - cutoutDiameterDp / 2f,
-                    ),
+                    span = markerWidth,
+                    modifier = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(x = cameraLeft, y = cameraTop),
                 )
             }
         }

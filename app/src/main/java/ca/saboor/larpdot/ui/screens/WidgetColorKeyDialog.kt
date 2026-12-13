@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import androidx.compose.foundation.Canvas
@@ -15,6 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
@@ -193,6 +198,7 @@ internal fun WidgetColorKeyDialog(
                     )
                     if (enabled) {
                         FilledTonalIconToggleButton(
+                            shapes = IconButtonDefaults.toggleableShapes(),
                             checked = eyedropperMode,
                             onCheckedChange = { eyedropperMode = it },
                             modifier = Modifier.size(34.dp),
@@ -247,9 +253,9 @@ internal fun WidgetColorKeyDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onApply(filter) }, enabled = !enabled || filter != null) { Text("Apply") }
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = { onApply(filter) }, enabled = !enabled || filter != null) { Text("Apply") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") } },
     )
     }
 }

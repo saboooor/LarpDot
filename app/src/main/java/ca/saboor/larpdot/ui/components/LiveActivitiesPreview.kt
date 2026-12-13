@@ -4,37 +4,35 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
@@ -42,8 +40,10 @@ import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.CameraCover
 import ca.saboor.larpdot.ui.overlay.CompactMediaWings
 import ca.saboor.larpdot.ui.overlay.CompactNotificationActivityContent
+import ca.saboor.larpdot.ui.overlay.ExpandedActivityAmbientGlow
 import ca.saboor.larpdot.ui.overlay.ExpandedActivityPanel
 import ca.saboor.larpdot.ui.overlay.ExpandedIslandDismissPanel
 import ca.saboor.larpdot.ui.overlay.islandDismissGap
@@ -65,7 +65,7 @@ import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 
-private enum class LiveActivityPreviewSample(val label: String) {
+internal enum class LiveActivityPreviewSample(val label: String) {
     LIVE_UPDATE("Live"),
     NAVIGATION("Nav"),
     BLUETOOTH("BT"),
@@ -77,15 +77,13 @@ private enum class LiveActivityPreviewSample(val label: String) {
 }
 
 @Composable
-fun LiveActivitiesPreview(
+internal fun LiveActivitiesPreview(
     cutoutInfo: CutoutInfo,
+    selectedSample: LiveActivityPreviewSample,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    var selectedSampleIndex by rememberSaveable { mutableIntStateOf(0) }
-    val selectedSample = LiveActivityPreviewSample.entries[selectedSampleIndex]
 
     val noopPendingIntent = remember(context) {
         PendingIntent.getBroadcast(
@@ -95,7 +93,7 @@ fun LiveActivitiesPreview(
             PendingIntent.FLAG_IMMUTABLE,
         )
     }
-    val nowElapsed = remember { SystemClock.elapsedRealtime() }
+    val nowElapsed = remember(selectedSample) { SystemClock.elapsedRealtime() }
     val sampleActivity = remember(selectedSample, nowElapsed, noopPendingIntent) {
         when (selectedSample) {
             LiveActivityPreviewSample.LIVE_UPDATE -> NotificationActivityInfo(
@@ -247,10 +245,12 @@ fun LiveActivitiesPreview(
     }
 
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
+    val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
+    val accentColor = rememberActivityAccentColor(sampleActivity)
     val backgroundColor = rememberExpandedIslandColor(IslandType.NOTIFICATION_ACTIVITY, activity = sampleActivity)
     val chrome = rememberIslandPreviewChromeState(
         cutoutInfo = cutoutInfo,
-        outlineAccent = rememberActivityAccentColor(sampleActivity),
+        outlineAccent = accentColor,
     )
     val cutoutMode = chrome.cutoutMode
     val cutoutDiameterDp = chrome.cutoutDiameterDp
@@ -268,15 +268,11 @@ fun LiveActivitiesPreview(
         label = "activity_preview_compact_width",
     )
 
-    val screenWidthDp = configuration.screenWidthDp.dp
-    val maxExpandedWidth = (screenWidthDp - 32.dp).coerceAtLeast(180.dp)
     var panel by remember(sampleActivity.key) { mutableStateOf(ExpandedActivityPanel.NONE) }
     val revealActions: (() -> Unit)? = if (panel == ExpandedActivityPanel.NONE && sampleActivity.actions.isNotEmpty()) {
         { panel = ExpandedActivityPanel.ACTIONS }
     } else null
     val showActions = panel == ExpandedActivityPanel.ACTIONS
-    val sideWidth = islandDismissWidth(maxExpandedWidth)
-    val sideSlot = sideWidth + islandDismissGap
     val reducedMotion = LocalIslandReducedMotion.current
     val verticalPull = rememberIslandPull(sampleActivity.key)
     var actionsHeight by remember(sampleActivity.key) { mutableIntStateOf(0) }
@@ -285,57 +281,16 @@ fun LiveActivitiesPreview(
     var showDismiss by remember(sampleActivity.key) { mutableStateOf(false) }
     var sideDrag by remember(sampleActivity.key) { mutableStateOf<Float?>(null) }
     var sideVelocity by remember(sampleActivity.key) { mutableStateOf(0f) }
-    val reveal = rememberIslandPanelReveal(
-        showDismiss, sideDrag?.let { -it }, with(density) { sideSlot.toPx() }, -sideVelocity,
-    )
-    val expandedSize = expandedActivitySize(
-        activity = sampleActivity,
-        maxWidth = maxExpandedWidth,
-        maxHeight = 260.dp,
-        topInset = cutoutDiameterDp + 8.dp,
-        cutoutDiameterDp = cutoutDiameterDp,
-        spanIconLeftOfCutout = true,
-    )
-    val animatedCardWidth by animateDpAsState(
-        targetValue = expandedSize.width,
-        animationSpec = LarpMotion.resize(),
-        label = "activity_preview_expanded_width",
-    )
-    val animatedCardHeight by animateDpAsState(
-        targetValue = (expandedSize.height + with(density) { actionsHeight.toDp() } * inlineReveal).coerceAtMost(260.dp),
-        animationSpec = if (actionsPull != null || inlineReveal in 0.001f..0.999f) snap() else LarpMotion.resize(),
-        label = "activity_preview_expanded_height",
-    )
-    val expandedCornerRadiusDp = chrome.expandedCornerRadiusDp(cutoutInfo, density, animatedCardWidth, animatedCardHeight)
-    val containerShape = previewCardShape(
-        expandedCornerRadiusDp,
-        chrome.squircleEnabled,
-        cutoutMode,
-    )
-    val sampleOptions = remember(selectedSampleIndex) {
-        LiveActivityPreviewSample.entries.mapIndexed { index, sample ->
-            LarpButtonOption(
-                checked = selectedSampleIndex == index,
-                label = sample.label,
-                onCheckedChange = { selectedSampleIndex = index },
-            )
-        }
-    }
-
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        LarpConnectedButtons(
-            options = sampleOptions,
-            maxButtonsPerRow = 4,
-        )
-
         // Compact Pill Preview
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .padding(vertical = 4.dp)
+                .semantics { contentDescription = "Minimized live activity preview" },
             contentAlignment = Alignment.Center,
         ) {
             MinimizedIslandPreviewSurface(
@@ -369,15 +324,39 @@ fun LiveActivitiesPreview(
             }
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopCenter,
         ) {
+            val topInset = cutoutDiameterDp + 8.dp
+            val cameraTop = if (cutoutMode.attachesToEdge) 0.dp else 6.dp
+            val sideWidth = islandDismissWidth(maxWidth)
+            val sideSlot = sideWidth + islandDismissGap
+            val reveal = rememberIslandPanelReveal(
+                showDismiss, sideDrag?.let { -it }, with(density) { sideSlot.toPx() }, -sideVelocity,
+            )
+            val expandedSize = expandedActivitySize(
+                activity = sampleActivity,
+                maxWidth = maxWidth,
+                maxHeight = 260.dp,
+                topInset = topInset,
+                cutoutDiameterDp = cutoutDiameterDp,
+                spanIconLeftOfCutout = true,
+                preview = true,
+            )
+            val animatedCardWidth by animateDpAsState(
+                targetValue = expandedSize.width,
+                animationSpec = LarpMotion.resize(),
+                label = "activity_preview_expanded_width",
+            )
+            val cardWidth = animatedCardWidth.coerceAtMost(maxWidth)
+            val expandedCornerRadiusDp = chrome.expandedCornerRadiusDp(cutoutInfo, density, cardWidth, expandedSize.height)
+            val containerShape = previewCardShape(expandedCornerRadiusDp, chrome.squircleEnabled, cutoutMode)
             ExpandedIslandPreviewSurface(
                 modifier = Modifier
-                    .width(animatedCardWidth)
-                    .height(animatedCardHeight)
+                    .width(cardWidth)
                     .absoluteOffset(x = -sideSlot * reveal)
+                    .semantics { contentDescription = "Expanded live activity preview" }
                     .islandFluidProgressBorder(
                         progressFraction = 0f,
                         cornerRadius = expandedCornerRadiusDp,
@@ -391,7 +370,7 @@ fun LiveActivitiesPreview(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .islandSideSwipe(
                             identity = sampleActivity.key,
                             onSwipeLeft = if (!showDismiss) ({ showDismiss = true }) else null,
@@ -412,24 +391,40 @@ fun LiveActivitiesPreview(
                         ),
                     contentAlignment = Alignment.TopStart,
                 ) {
+                    if (activitySettings.ambientGlow) {
+                        ExpandedActivityAmbientGlow(
+                            accentColor = accentColor,
+                            modifier = Modifier.matchParentSize().clip(containerShape),
+                        )
+                    }
+                    CameraCover(
+                        style = cameraCoverStyle,
+                        centerX = cardWidth / 2f,
+                        centerY = cameraTop + cutoutDiameterDp / 2f,
+                        diameter = cutoutDiameterDp,
+                        modifier = Modifier.matchParentSize().clip(containerShape),
+                    )
                     ExpandedNotificationActivityContent(
                         activity = sampleActivity,
-                        cardWidth = expandedSize.width,
-                        topContentInset = cutoutDiameterDp + 8.dp,
+                        cardWidth = cardWidth,
+                        topContentInset = topInset,
                         spanIconLeftOfCutout = true,
                         backgroundShape = containerShape,
+                        drawAmbientGlow = false,
                         onRevealActions = revealActions,
                         actionPull = verticalPull,
                         actionsReveal = inlineReveal,
                         actionsEnabled = showActions,
                         onActionsHeightChanged = { actionsHeight = it },
+                        onNotificationAction = { panel = ExpandedActivityPanel.NONE },
+                        preview = true,
                     )
                     PreviewCameraCutout(
                         diameter = cutoutDiameterDp,
                         mode = cutoutMode,
                         span = cutoutSpan,
                         modifier = Modifier.align(Alignment.TopCenter)
-                            .offset(y = if (cutoutMode.attachesToEdge) 0.dp else 6.dp),
+                            .offset(y = cameraTop),
                     )
                 }
             }
@@ -443,7 +438,7 @@ fun LiveActivitiesPreview(
                         panel = ExpandedActivityPanel.NONE
                     },
                     modifier = Modifier
-                        .absoluteOffset(x = (animatedCardWidth - visibleWidth) / 2f, y = 8.dp)
+                        .absoluteOffset(x = (cardWidth - visibleWidth) / 2f, y = 8.dp)
                         .width(visibleWidth)
                         .clipToBounds()
                         .graphicsLayer { alpha = reveal }

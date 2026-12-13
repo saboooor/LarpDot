@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.os.Build
@@ -18,6 +20,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -25,6 +29,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -184,13 +189,21 @@ internal fun CustomIslandComponentInspector(
         CustomComponentSettings(island, component)
         LarpDivider()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            IconButton(enabled = index > 0, onClick = { moveComponent(island.id, component.id, -1) }) {
+            IconButton(
+                shapes = IconButtonDefaults.shapes(),
+                enabled = index > 0,
+                onClick = { moveComponent(island.id, component.id, -1) },
+            ) {
                 Icon(LarpIcons.KeyboardArrowUp, "Move component up")
             }
-            IconButton(enabled = index in 0 until components.lastIndex, onClick = { moveComponent(island.id, component.id, 1) }) {
+            IconButton(
+                shapes = IconButtonDefaults.shapes(),
+                enabled = index in 0 until components.lastIndex,
+                onClick = { moveComponent(island.id, component.id, 1) },
+            ) {
                 Icon(LarpIcons.KeyboardArrowDown, "Move component down")
             }
-            IconButton(onClick = {
+            IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
                 CustomIslandStore.editComponents(island.id) { it.filterNot { item -> item.id == component.id } }
                 onDismiss()
             }) {
@@ -227,7 +240,7 @@ private fun CustomComponentSettings(island: CustomIsland, component: CustomIslan
             )
             FlowRow {
                 (customIslandPlaceholders(island) + CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS).distinct().forEach { name ->
-                    TextButton(onClick = {
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                         update {
                             val existing = editableComponentText(it)
                             val separator = if (existing.isBlank()) "" else " "
@@ -258,10 +271,15 @@ private fun CustomComponentSettings(island: CustomIsland, component: CustomIslan
             CustomDimensionSlider("Widget height", component.height, 24..300) { height -> update { it.copy(height = height) } }
             FlowRow {
                 if (info?.configure != null && activity != null) {
-                    TextButton(onClick = { CustomIslandWidgets.reconfigure(activity, id) }) { Text("Configure widget") }
+                    TextButton(
+                        shapes = ButtonDefaults.shapes(),
+                        onClick = { CustomIslandWidgets.reconfigure(activity, id) },
+                    ) {
+                        Text("Configure widget")
+                    }
                 }
                 if (info != null && Build.VERSION.SDK_INT >= 33) {
-                    TextButton(onClick = { showFilter = true }) { Text("Color to Transparency") }
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = { showFilter = true }) { Text("Color to Transparency") }
                 }
             }
             if (showFilter && Build.VERSION.SDK_INT >= 33) {
@@ -375,7 +393,7 @@ internal fun CustomLiveActivitySelector(island: CustomIsland) {
         ?.replaceFirstChar { it.titlecase() } ?: "Any live activity"
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box {
-            OutlinedButton(onClick = { open = true }) {
+            OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { open = true }) {
                 Icon(LarpIcons.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(label(island.activityKind))
@@ -429,12 +447,12 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
     }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { choosingApps = true }) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { choosingApps = true }) {
             Icon(LarpIcons.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Choose apps")
         }
-        OutlinedButton(onClick = { picking = true }) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { picking = true }) {
             Icon(LarpIcons.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Choose recent notification")
@@ -586,6 +604,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(
+                                    shapes = IconButtonDefaults.shapes(),
                                     onClick = {
                                         saveConditions(conditions.filterIndexed { i, _ -> i != index })
                                     },
@@ -638,6 +657,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
             }
 
             FilledTonalButton(
+                shapes = ButtonDefaults.shapes(),
                 onClick = {
                     val defaultJoin = conditions.lastOrNull()?.join ?: CustomConditionJoin.AND
                     saveConditions(
@@ -660,7 +680,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                TextButton(onClick = {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                     saveConditions(
                         conditions + CustomNotificationCondition(
                             field = CustomNotificationField.TITLE,
@@ -670,7 +690,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                         ),
                     )
                 }) { Text("+ Capture (*)") }
-                TextButton(onClick = {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                     saveConditions(
                         conditions + CustomNotificationCondition(
                             field = CustomNotificationField.TITLE,
@@ -680,7 +700,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                         ),
                     )
                 }) { Text("+ Named (?<value>*)") }
-                TextButton(onClick = {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                     saveConditions(
                         conditions + CustomNotificationCondition(
                             field = CustomNotificationField.TEXT,
@@ -730,7 +750,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                 if (recent.isEmpty()) Text("No recent notifications. Notification access is required.")
                 else LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(recent, key = { it.key }) { item ->
-                        TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        TextButton(shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth(), onClick = {
                             val updated = when {
                                 packages.isEmpty() -> rule.withSourcePackages(listOf(item.packageName)).copy(
                                     channelId = item.channelId,
@@ -758,7 +778,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { picking = false }) { Text("Cancel") } },
         )
     }
 }
@@ -832,8 +852,12 @@ private fun NotificationAppsPicker(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onApply(selected.toList()) }) { Text("Apply (${selected.size})") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = { onApply(selected.toList()) }) {
+                Text("Apply (${selected.size})")
+            }
+        },
+        dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

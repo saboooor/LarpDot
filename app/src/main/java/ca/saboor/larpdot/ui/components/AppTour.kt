@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.components
 
 import androidx.activity.compose.BackHandler
@@ -16,6 +18,8 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -199,8 +203,8 @@ internal fun AppTourOverlay(tour: AppTourState, onOpenTab: (Destination) -> Unit
                         Text(step.title, style = MaterialTheme.typography.titleMedium)
                         Text(step.hint, style = MaterialTheme.typography.bodyMedium)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = tour::finish) { Text("Exit tour") }
-                            FilledTonalButton(onClick = { tour.next(onOpenTab) }) {
+                            TextButton(shapes = ButtonDefaults.shapes(), onClick = tour::finish) { Text("Exit tour") }
+                            FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { tour.next(onOpenTab) }) {
                                 Text(
                                     when (step) {
                                         AppTourStep.NEW_ISLAND, AppTourStep.ADD_COMPONENT -> "Done"

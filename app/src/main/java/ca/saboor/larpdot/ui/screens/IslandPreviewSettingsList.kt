@@ -1,7 +1,10 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -34,6 +39,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.ui.components.LocalFloatingNavigationPadding
+import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlin.math.roundToInt
@@ -47,8 +54,10 @@ internal fun IslandPreviewSettingsList(
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(12.dp),
     allowHiddenElements: Boolean = false,
     expandPreviewForTour: Boolean = false,
+    previewControls: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
+    val navigationPadding = LocalFloatingNavigationPadding.current
     Column(modifier.fillMaxSize()) {
         if (preview != null) {
             var collapsed by rememberSaveable { mutableStateOf(false) }
@@ -59,7 +68,7 @@ internal fun IslandPreviewSettingsList(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { collapsed = expanded }, enabled = !expandPreviewForTour) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { collapsed = expanded }, enabled = !expandPreviewForTour) {
                     Icon(
                         if (expanded) LarpIcons.KeyboardArrowUp else LarpIcons.KeyboardArrowDown,
                         contentDescription = null,
@@ -90,18 +99,29 @@ internal fun IslandPreviewSettingsList(
                 Layout(
                     modifier = Modifier.fillMaxWidth().clipToBounds(),
                     content = {
+                        if (previewControls != null) {
+                            Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                                previewControls()
+                            }
+                        }
                         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                             previewState.SaveableStateProvider("preview") { preview(showHiddenElements) }
                         }
                     },
                 ) { measurables, constraints ->
-                    val panel = measurables.single().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
-                    // Keep the full preview visible while reserving room for the controls.
-                    val height = minOf(panel.height, constraints.maxHeight / 2)
+                    val controls = if (previewControls != null) {
+                        measurables.first().measure(constraints.copy(minHeight = 0))
+                    } else null
+                    val controlsHeight = controls?.height ?: 0
+                    val panel = measurables.last().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                    // Reserve room for the controls above the floating navigation bar.
+                    val availableHeight = (constraints.maxHeight - controlsHeight - navigationPadding.roundToPx()).coerceAtLeast(0)
+                    val height = minOf(panel.height, availableHeight / 2)
                     val scale = height.toFloat() / panel.height.coerceAtLeast(1)
                     val left = ((panel.width - panel.width * scale) / 2).roundToInt()
-                    layout(panel.width, height) {
-                        panel.placeWithLayer(left, 0) {
+                    layout(panel.width, controlsHeight + height) {
+                        controls?.placeRelative(0, 0)
+                        panel.placeWithLayer(left, controlsHeight) {
                             transformOrigin = TransformOrigin(0f, 0f)
                             scaleX = scale
                             scaleY = scale
@@ -113,7 +133,7 @@ internal fun IslandPreviewSettingsList(
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
             state = state,
-            contentPadding = contentPadding,
+            contentPadding = contentPadding.withFloatingNavigationPadding(),
             verticalArrangement = verticalArrangement,
             content = content,
         )

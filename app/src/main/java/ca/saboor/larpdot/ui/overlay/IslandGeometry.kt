@@ -75,26 +75,17 @@ fun islandTouchRegion(bounds: List<Rect>, paddingPx: Float): IslandTouchRegion? 
     return IslandTouchRegion(left, top, right - left, bottom - top)
 }
 
-/** Give islands over the status bar a touch area below Android's mandatory gesture region. */
-internal fun compactIslandTouchBounds(bounds: Rect, topGestureBottomPx: Float, belowBarTouchPx: Float): Rect =
-    if (!bounds.isEmpty && topGestureBottomPx > 0f && bounds.top < topGestureBottomPx) {
-        Rect(bounds.left, bounds.top, bounds.right, maxOf(bounds.bottom, topGestureBottomPx + belowBarTouchPx))
-    } else bounds
-
 /** Route a press in the touch window's padding to the closest compact pill or bubble. */
 internal fun compactIslandPressOffset(
     position: Offset,
     bounds: List<Rect>,
     paddingPx: Float,
-    topGestureBottomPx: Float = 0f,
-    belowBarTouchPx: Float = 0f,
 ): Offset {
     if (bounds.any { it.contains(position) }) return Offset.Zero
     var nearestBounds: Rect? = null
     var nearestDistance = Float.POSITIVE_INFINITY
     for (rect in bounds) {
-        val touchBounds = compactIslandTouchBounds(rect, topGestureBottomPx, belowBarTouchPx)
-        if (rect.isEmpty || !touchBounds.inflate(paddingPx).contains(position)) continue
+        if (rect.isEmpty || !rect.inflate(paddingPx).contains(position)) continue
         val edge = Offset(
             position.x.coerceIn(rect.left, rect.right),
             position.y.coerceIn(rect.top, rect.bottom),

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.content.Intent
@@ -18,10 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -52,6 +56,7 @@ import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
+import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,7 +73,6 @@ private enum class BlacklistFilter(val label: String, val icon: ImageVector) {
     BLACKLISTED("Blocked", LarpIcons.Block),
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppBlacklistScreen(
     onBack: () -> Unit,
@@ -155,7 +159,7 @@ fun AppBlacklistScreen(
         onBack = onBack,
         actions = if (blacklistedPackages.isNotEmpty()) {
             {
-                TextButton(onClick = { OverlayPreferences.clearBlacklistedPackages(context) }) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { OverlayPreferences.clearBlacklistedPackages(context) }) {
                     Text("Clear All")
                 }
             }
@@ -197,7 +201,7 @@ fun AppBlacklistScreen(
             },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { searchQuery = "" }) {
                         Icon(
                             imageVector = LarpIcons.Clear,
                             contentDescription = "Clear search",
@@ -239,10 +243,7 @@ fun AppBlacklistScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(32.dp),
-                    strokeWidth = 3.dp,
-                )
+                LoadingIndicator(modifier = Modifier.size(32.dp))
             }
         } else if (filteredApps.isEmpty()) {
             Box(
@@ -268,7 +269,7 @@ fun AppBlacklistScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(vertical = 6.dp),
+                contentPadding = PaddingValues(vertical = 6.dp).withFloatingNavigationPadding(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(filteredApps, key = { it.packageName }) { app ->

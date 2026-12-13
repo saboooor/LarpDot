@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.appwidget.AppWidgetProviderInfo
@@ -17,10 +19,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -156,6 +161,7 @@ internal fun CustomIslandConditionSettings(island: CustomIsland) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FilledTonalButton(
+                shapes = ButtonDefaults.shapes(),
                 onClick = { CustomIslandStore.setVisibility(island.id, CustomIslandVisibility.CONDITIONAL) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -252,7 +258,7 @@ internal fun CustomIslandSlotSettings(
             if (placeholders.isNotEmpty()) {
                 FlowRow {
                     placeholders.forEach { name ->
-                        TextButton(onClick = {
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                             val separator = if (slot.text.isBlank()) "" else " "
                             CustomIslandStore.configureSlot(
                                 island.id,
@@ -276,12 +282,12 @@ internal fun CustomIslandSlotSettings(
                 style = MaterialTheme.typography.titleSmall,
             )
             if (provider?.configure != null && activity != null) {
-                TextButton(onClick = { CustomIslandWidgets.reconfigure(activity, widget) }) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { CustomIslandWidgets.reconfigure(activity, widget) }) {
                     Text("Configure Widget")
                 }
             }
             if (provider != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                TextButton(onClick = { showColorKey = true }) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { showColorKey = true }) {
                     Text(if (slot.colorKey == null) "Color to Transparency" else "Edit Transparency Filter")
                 }
             }
@@ -299,6 +305,7 @@ internal fun CustomIslandSlotSettings(
             val isDefaultSize = slot.width == position.defaultWidth
             if (!isDefaultSize) {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = {
                         CustomIslandStore.configureSlot(
                             island.id,
@@ -379,7 +386,7 @@ internal fun CustomWidgetPicker(onDismiss: () -> Unit, onPick: (AppWidgetProvide
                         singleLine = true,
                         trailingIcon = if (query.isNotEmpty()) {
                             {
-                                IconButton(onClick = { query = "" }) {
+                                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { query = "" }) {
                                     Icon(LarpIcons.Clear, contentDescription = "Clear search")
                                 }
                             }
@@ -421,6 +428,6 @@ internal fun CustomWidgetPicker(onDismiss: () -> Unit, onPick: (AppWidgetProvide
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") } },
     )
 }

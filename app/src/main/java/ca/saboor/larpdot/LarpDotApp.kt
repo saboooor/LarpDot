@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot
 
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -5,6 +7,7 @@ import ca.saboor.larpdot.ui.theme.LarpIcons
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -15,27 +18,39 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ShortNavigationBar
-import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -57,14 +72,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -81,6 +106,7 @@ import ca.saboor.larpdot.ui.components.AppTourOverlay
 import ca.saboor.larpdot.ui.components.AppTourState
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.LocalAppTour
+import ca.saboor.larpdot.ui.components.LocalFloatingNavigationPadding
 import ca.saboor.larpdot.ui.components.LocalSubPageTopBarOwner
 import ca.saboor.larpdot.ui.components.SubPageTopBarOwner
 import ca.saboor.larpdot.ui.components.SubPageTopBarState
@@ -106,8 +132,9 @@ private const val GITHUB_REPOSITORY_URL = "https://github.com/saboooor/LarpDot"
 fun LarpDotApp() {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val tabTravel = with(LocalDensity.current) { 14.dp.roundToPx() }
-    val topBarTravel = with(LocalDensity.current) { 12.dp.roundToPx() }
+    val density = LocalDensity.current
+    val tabTravel = with(density) { 14.dp.roundToPx() }
+    val topBarTravel = with(density) { 12.dp.roundToPx() }
 
     var selectedDestinationName by rememberSaveable { mutableStateOf(Destination.Islands.name) }
     val selectedDestination = Destination.entries.firstOrNull { it.name == selectedDestinationName } ?: Destination.Islands
@@ -200,6 +227,8 @@ fun LarpDotApp() {
 
     CompositionLocalProvider(LocalAppTour provides tour) {
         Box(modifier = Modifier.fillMaxSize()) {
+            val showBottomNavigation = tabTopBars[selectedDestination]?.state?.showBottomNavigation != false &&
+                WindowInsets.ime.getBottom(density) == 0
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
@@ -224,7 +253,7 @@ fun LarpDotApp() {
                         if (subPage != null) {
                             TopAppBar(
                                 navigationIcon = {
-                                    IconButton(onClick = subPage.onBack) {
+                                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = subPage.onBack) {
                                         Icon(
                                             imageVector = LarpIcons.ArrowBack,
                                             contentDescription = "Back",
@@ -318,7 +347,7 @@ fun LarpDotApp() {
                                     ) {
                                         if (!hasFullBackdropBlur) {
                                             val uriHandler = LocalUriHandler.current
-                                            IconButton(onClick = {
+                                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
                                                 runCatching { uriHandler.openUri(GITHUB_REPOSITORY_URL) }
                                                     .onFailure {
                                                         Toast.makeText(context, R.string.error_open_github, Toast.LENGTH_SHORT).show()
@@ -335,7 +364,7 @@ fun LarpDotApp() {
                                             onClick = { setupOpen = true },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                             modifier = Modifier.height(32.dp).appTourTarget(AppTourStep.SETUP),
-                                            shape = MaterialTheme.shapes.small,
+                                            shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.small),
                                         ) {
                                             Icon(
                                                 imageVector = LarpIcons.Settings,
@@ -376,15 +405,16 @@ fun LarpDotApp() {
                     }
                 },
                 bottomBar = {
-                    if (tabTopBars[selectedDestination]?.state?.showBottomNavigation != false) ShortNavigationBar {
+                    if (showBottomNavigation) FloatingBottomNavigation {
                         Destination.entries.forEach { item ->
                             val tourStep = when (item) {
                                 Destination.Islands -> AppTourStep.ISLANDS
                                 else -> null
                             }
-                            val itemLabel = stringResource(item.labelRes)
-                            ShortNavigationBarItem(
+                            FloatingNavigationTab(
                                 selected = item == selectedDestination,
+                                label = stringResource(item.labelRes),
+                                icon = item.icon,
                                 onClick = {
                                     if (item == selectedDestination) {
                                         when (item) {
@@ -396,19 +426,24 @@ fun LarpDotApp() {
                                     selectedDestinationName = item.name
                                     tourStep?.let(tour::activate)
                                 },
-                                modifier = tourStep?.let { Modifier.appTourTarget(it) } ?: Modifier,
-                                icon = { Icon(item.icon, contentDescription = itemLabel) },
-                                label = {
-                                    Text(itemLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
+                                modifier = Modifier.weight(1f)
+                                    .then(tourStep?.let { Modifier.appTourTarget(it) } ?: Modifier),
                             )
                         }
                     }
                 }
             ) { innerPadding ->
+                val direction = LocalLayoutDirection.current
+                val floatingNavigationPadding = if (showBottomNavigation) innerPadding.calculateBottomPadding() else 0.dp
+                val contentInsets = PaddingValues(
+                    start = innerPadding.calculateStartPadding(direction),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(direction),
+                    bottom = if (showBottomNavigation) 0.dp else innerPadding.calculateBottomPadding(),
+                )
                 AnimatedContent(
                     targetState = selectedDestination,
-                    modifier = Modifier.padding(innerPadding).fillMaxSize().clipToBounds(),
+                    modifier = Modifier.padding(contentInsets).consumeWindowInsets(contentInsets).fillMaxSize().clipToBounds(),
                     label = "root_tab",
                     transitionSpec = {
                         val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
@@ -424,7 +459,10 @@ fun LarpDotApp() {
                             }
                         }
                     }
-                    CompositionLocalProvider(LocalSubPageTopBarOwner provides topBarOwner) {
+                    CompositionLocalProvider(
+                        LocalSubPageTopBarOwner provides topBarOwner,
+                        LocalFloatingNavigationPadding provides floatingNavigationPadding,
+                    ) {
                         when (destination) {
                             Destination.Islands -> IslandsScreen(
                                 cutoutInfo = cutoutInfo,
@@ -439,6 +477,80 @@ fun LarpDotApp() {
                 }
             }
             AppTourOverlay(tour) { selectedDestinationName = it.name }
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavigationTab(
+    selected: Boolean,
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val indicatorProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "tab indicator",
+    )
+    val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.semantics { role = Role.Tab },
+        shape = CircleShape,
+        color = Color.Transparent,
+        contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Column(
+            modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+                .drawBehind {
+                    val progress = indicatorProgress.coerceIn(0f, 1f)
+                    val width = size.width * progress
+                    drawRoundRect(
+                        color = indicatorColor,
+                        topLeft = Offset((size.width - width) / 2f, 0f),
+                        size = Size(width, size.height),
+                        cornerRadius = CornerRadius(minOf(width, size.height) / 2f),
+                        alpha = progress,
+                    )
+                }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingBottomNavigation(content: @Composable RowScope.() -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 4.dp,
+        ) {
+            Row(
+                modifier = Modifier.width(IntrinsicSize.Max).selectableGroup().padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                content = content,
+            )
         }
     }
 }

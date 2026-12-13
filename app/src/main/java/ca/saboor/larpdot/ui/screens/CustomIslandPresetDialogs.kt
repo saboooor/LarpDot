@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.content.Context
@@ -20,8 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +89,7 @@ internal fun AppCategoryHeader(
             modifier = Modifier.weight(1f),
         )
         if (onShareBundle != null) {
-            TextButton(onClick = onShareBundle) {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = onShareBundle) {
                 Icon(LarpIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(if (count > 1) "Share bundle" else "Share")
@@ -233,7 +237,7 @@ internal fun ShareBundleDialog(
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Done") } },
     )
 }
 
@@ -323,7 +327,7 @@ internal fun SharePresetDialog(
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Done") } },
     )
 }
 
@@ -376,7 +380,7 @@ internal fun ImportPresetDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
+                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
                         val clip = readTextFromClipboard(context)
                         if (clip.isNotBlank()) rawInput = clip
                         else Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
@@ -385,7 +389,7 @@ internal fun ImportPresetDialog(
                         Spacer(Modifier.width(6.dp))
                         Text("Paste")
                     }
-                    OutlinedButton(onClick = {
+                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
                         importFileLauncher.launch(arrayOf("application/json", "text/*"))
                     }) {
                         Icon(LarpIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -455,6 +459,7 @@ internal fun ImportPresetDialog(
         },
         confirmButton = {
             Button(
+                shapes = ButtonDefaults.shapes(),
                 enabled = eligible.isNotEmpty(),
                 onClick = {
                     parsed?.let {
@@ -469,7 +474,7 @@ internal fun ImportPresetDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
@@ -491,22 +496,22 @@ private fun PresetShareActionsRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedButton(enabled = enabled, onClick = onShare) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onShare) {
             Icon(LarpIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Share")
         }
-        OutlinedButton(enabled = enabled, onClick = onCopyCode) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onCopyCode) {
             Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Copy Code")
         }
-        OutlinedButton(enabled = enabled, onClick = onExportJson) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onExportJson) {
             Icon(LarpIcons.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Export .json")
         }
-        OutlinedButton(enabled = enabled, onClick = onPublish) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onPublish) {
             Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Publish")

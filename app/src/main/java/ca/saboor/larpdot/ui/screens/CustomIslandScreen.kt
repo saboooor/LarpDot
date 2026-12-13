@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.appwidget.AppWidgetProviderInfo
@@ -30,10 +32,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -98,6 +103,7 @@ import ca.saboor.larpdot.ui.overlay.image
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandDominantColor
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.WidgetProviderPreview
+import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +120,7 @@ private enum class CustomIslandSettingsSection(val label: String) {
 private sealed interface IslandsPage {
     data object List : IslandsPage
     data object Catalog : IslandsPage
+    data object Priority : IslandsPage
     data class Editor(val islandId: String) : IslandsPage
 }
 
@@ -138,6 +145,7 @@ internal fun CustomIslandScreen(
     val slideTravel = with(LocalDensity.current) { 18.dp.roundToPx() }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var catalogOpen by rememberSaveable { mutableStateOf(false) }
+    var priorityOpen by rememberSaveable { mutableStateOf(false) }
     val islandListScroll = rememberLazyListState()
     var handledResetTick by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(resetTick) }
     val editingIsland = settings.islands.firstOrNull { it.id == editingId }
@@ -146,6 +154,7 @@ internal fun CustomIslandScreen(
             handledResetTick = resetTick
             editingId = null
             catalogOpen = false
+            priorityOpen = false
         }
     }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -215,6 +224,7 @@ internal fun CustomIslandScreen(
 
     val page = when {
         catalogOpen -> IslandsPage.Catalog
+        priorityOpen -> IslandsPage.Priority
         editingIsland != null -> IslandsPage.Editor(editingIsland.id)
         else -> IslandsPage.List
     }
@@ -227,6 +237,10 @@ internal fun CustomIslandScreen(
             LarpMotion.horizontalSlideTransition(direction, slideTravel)
         },
     ) { visiblePage ->
+        if (visiblePage == IslandsPage.Priority) {
+            IslandPriorityScreen(active = priorityOpen, onBack = { priorityOpen = false })
+            return@AnimatedContent
+        }
         if (visiblePage == IslandsPage.Catalog) {
             CommunityCatalogScreen(
                 active = catalogOpen,
@@ -256,34 +270,35 @@ internal fun CustomIslandScreen(
             LazyColumn(
                 state = islandListScroll,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp).withFloatingNavigationPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "island_actions") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Islands", style = MaterialTheme.typography.titleLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                modifier = Modifier.appTourTarget(AppTourStep.NEW_ISLAND),
-                                onClick = {
-                                    CustomIslandStore.create()?.let { id ->
-                                        editingId = id
-                                        tour?.activate(AppTourStep.NEW_ISLAND)
-                                    }
-                                },
-                            ) {
-                                Icon(LarpIcons.Add, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("New Island")
-                            }
-                            OutlinedButton(enabled = !importing, onClick = { catalogOpen = true }) {
-                                Text("Catalog")
-                            }
-                            OutlinedButton(enabled = !importing, onClick = { showImportPreset = true }) {
-                                Text("Import")
-                            }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.appTourTarget(AppTourStep.NEW_ISLAND),
+                            onClick = {
+                                CustomIslandStore.create()?.let { id ->
+                                    editingId = id
+                                    tour?.activate(AppTourStep.NEW_ISLAND)
+                                }
+                            },
+                        ) {
+                            Icon(LarpIcons.Add, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("New Island")
+                        }
+                        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = !importing, onClick = { catalogOpen = true }) {
+                            Text("Catalog")
+                        }
+                        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = !importing, onClick = { showImportPreset = true }) {
+                            Text("Import")
                         }
                     }
+                }
+                item(key = "island_priority") {
+                    IslandPriorityListItem(customIslands = settings.islands, onClick = { priorityOpen = true })
                 }
                 builtInItems()
                 islandGroups.forEach { group ->
@@ -339,6 +354,7 @@ internal fun CustomIslandScreen(
                             canMoveDown = index < group.items.lastIndex,
                             trailing = {
                                 IconButton(
+                                    shapes = IconButtonDefaults.shapes(),
                                     onClick = { shareIslandId = island.id },
                                     modifier = Modifier.size(34.dp),
                                 ) {
@@ -349,6 +365,7 @@ internal fun CustomIslandScreen(
                                     )
                                 }
                                 IconButton(
+                                    shapes = IconButtonDefaults.shapes(),
                                     onClick = { deleteId = island.id },
                                     modifier = Modifier.size(34.dp),
                                 ) {
@@ -437,7 +454,7 @@ internal fun CustomIslandScreen(
                     onBack = { editingId = null },
                     onTitleClick = { renamingId = pageIsland.id },
                     actions = {
-                        IconButton(onClick = {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
                             CustomIslandStore.duplicate(pageIsland.id)?.let { newId ->
                                 editingId = newId
                                 Toast.makeText(context, "Island duplicated", Toast.LENGTH_SHORT).show()
@@ -445,7 +462,7 @@ internal fun CustomIslandScreen(
                         }) {
                             Icon(LarpIcons.ContentCopy, contentDescription = "Duplicate island")
                         }
-                        IconButton(onClick = { shareIslandId = pageIsland.id }) {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { shareIslandId = pageIsland.id }) {
                             Icon(LarpIcons.Share, contentDescription = "Share preset")
                         }
                         Switch(
@@ -569,7 +586,7 @@ internal fun CustomIslandScreen(
                         singleLine = true,
                         trailingIcon = if (draft.isNotEmpty()) {
                             {
-                                IconButton(onClick = { draft = "" }) {
+                                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { draft = "" }) {
                                     Icon(LarpIcons.Clear, contentDescription = "Clear name")
                                 }
                             }
@@ -578,12 +595,12 @@ internal fun CustomIslandScreen(
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                         CustomIslandStore.rename(id, draft)
                         renamingId = null
                     }) { Text("Save") }
                 },
-                dismissButton = { TextButton(onClick = { renamingId = null }) { Text("Cancel") } },
+                dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { renamingId = null }) { Text("Cancel") } },
             )
         } else {
             renamingId = null
@@ -599,13 +616,13 @@ internal fun CustomIslandScreen(
                 title = { Text(if (island.hasContent) "Delete ${info.title}?" else "Delete island?") },
                 text = { Text("This removes the island and its configured widgets.") },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                         if (editingId == id) editingId = null
                         CustomIslandStore.remove(id)
                         deleteId = null
                     }) { Text("Delete") }
                 },
-                dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancel") } },
+                dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { deleteId = null }) { Text("Cancel") } },
             )
         }
     }
@@ -648,6 +665,7 @@ internal fun CustomIslandScreen(
                 Column {
                     CustomComponentKind.entries.forEach { kind ->
                         TextButton(
+                            shapes = ButtonDefaults.shapes(),
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 addingComponent = false
@@ -665,7 +683,7 @@ internal fun CustomIslandScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { addingComponent = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { addingComponent = false }) { Text("Cancel") } },
         )
     }
 
@@ -717,7 +735,7 @@ internal fun CustomIslandScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { iconPosition = null }) { Text("Cancel") } },
+            confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { iconPosition = null }) { Text("Cancel") } },
         )
     }
 }

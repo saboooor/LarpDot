@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.components
 
 import android.app.Activity
@@ -35,7 +37,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -446,16 +450,16 @@ internal fun ScreenColorPickerOverlay(
                 ) {
                     ScreenColorReadout(sampledRgbState)
                     if (onPickFromOtherApp != null) {
-                        OutlinedButton(onClick = onPickFromOtherApp) {
+                        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onPickFromOtherApp) {
                             Icon(LarpIcons.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Other app")
                         }
                     }
-                    TextButton(onClick = onDismiss) {
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) {
                         Text("Cancel")
                     }
-                    Button(onClick = { onConfirm(sampledRgbState.intValue) }) {
+                    Button(shapes = ButtonDefaults.shapes(), onClick = { onConfirm(sampledRgbState.intValue) }) {
                         Text("Use")
                     }
                 }

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.app.Activity
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -104,7 +107,6 @@ private val MUSIC_QUICK_SEEK_OPTIONS = listOf(
     30 to "30s",
 )
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MusicScreen(
     cutoutInfo: CutoutInfo,
@@ -247,6 +249,7 @@ fun MusicScreen(
             },
             confirmButton = {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = {
                         OverlayPreferences.setVisualizerMode(context, OverlayPreferences.VisualizerMode.AUDIO_PREVIEW)
                         showHqWarningDialog = false
@@ -257,6 +260,7 @@ fun MusicScreen(
             },
             dismissButton = {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
                     onClick = { showHqWarningDialog = false },
                 ) {
                     Text("Cancel")
@@ -292,7 +296,6 @@ private fun MusicBpmSyncEffect() {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MusicBehaviourSettings() {
     val context = LocalContext.current

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.overlay
 
 import android.content.Context
@@ -522,6 +524,7 @@ internal fun ExpandedBluetoothPodsSection(
     activity: NotificationActivityInfo,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    preview: Boolean = false,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -598,10 +601,10 @@ internal fun ExpandedBluetoothPodsSection(
                 icon = LarpIcons.Speaker,
                 tint = Color.White,
                 containerColor = Color.White.copy(alpha = 0.16f),
-                onClick = {
+                onClick = if (preview) null else ({
                     haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                     AudioOutputTracker.openOutputSwitcher(context)
-                },
+                }),
             )
         }
     }
@@ -718,10 +721,13 @@ private fun EarbudPodTile(
 internal fun ExpandedCallControlsSection(
     accentColor: Color,
     modifier: Modifier = Modifier,
+    preview: Boolean = false,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val am = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+    val am = remember(context, preview) {
+        if (preview) null else context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     var isMuted by remember(am) { mutableStateOf(runCatching { am?.isMicrophoneMute == true }.getOrDefault(false)) }
     var isSpeaker by remember(am) {
         mutableStateOf(
@@ -748,7 +754,8 @@ internal fun ExpandedCallControlsSection(
             containerColor = if (isMuted) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.14f),
             onClick = {
                 haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
-                SystemEventManager.toggleCallMute(context)?.let { isMuted = it }
+                if (preview) isMuted = !isMuted
+                else SystemEventManager.toggleCallMute(context)?.let { isMuted = it }
             },
             modifier = Modifier.weight(1f),
         )
@@ -759,7 +766,8 @@ internal fun ExpandedCallControlsSection(
             containerColor = if (isSpeaker) accentColor else Color.White.copy(alpha = 0.14f),
             onClick = {
                 haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
-                SystemEventManager.toggleCallSpeaker(context)?.let { isSpeaker = it }
+                if (preview) isSpeaker = !isSpeaker
+                else SystemEventManager.toggleCallSpeaker(context)?.let { isSpeaker = it }
             },
             modifier = Modifier.weight(1f),
         )
@@ -768,10 +776,10 @@ internal fun ExpandedCallControlsSection(
             icon = LarpIcons.BluetoothAudio,
             tint = Color.White,
             containerColor = Color.White.copy(alpha = 0.14f),
-            onClick = {
+            onClick = if (preview) null else ({
                 haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                 AudioOutputTracker.openOutputSwitcher(context)
-            },
+            }),
         )
     }
 }
@@ -867,7 +875,6 @@ internal fun formatChronometerDuration(durationMs: Long): String {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpandedExpressiveProgressSection(
     progressFraction: Float?,
@@ -921,10 +928,13 @@ internal fun ExpandedDndSection(
     activity: NotificationActivityInfo,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    preview: Boolean = false,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val isActive = activity.isDndActive || !activity.title.contains("Off", ignoreCase = true)
+    val activityActive = activity.isDndActive || !activity.title.contains("Off", ignoreCase = true)
+    var previewActive by remember(activity.key, activityActive) { mutableStateOf(activityActive) }
+    val isActive = if (preview) previewActive else activityActive
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -933,9 +943,10 @@ internal fun ExpandedDndSection(
         Button(
             onClick = {
                 haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
-                SystemEventManager.setDoNotDisturbActive(context, !isActive)
+                if (preview) previewActive = !isActive
+                else SystemEventManager.setDoNotDisturbActive(context, !isActive)
             },
-            shape = RoundedCornerShape(50),
+            shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(50)),
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (isActive) Color.White.copy(alpha = 0.92f) else accentColor,
                 contentColor = if (isActive) Color.Black else Color.White,
@@ -959,10 +970,13 @@ internal fun ExpandedDndSection(
                 haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                 SystemEventManager.openDoNotDisturbSettings(context)
             },
-            shape = RoundedCornerShape(50),
+            enabled = !preview,
+            shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(50)),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color.White.copy(alpha = 0.14f),
                 contentColor = Color.White,
+                disabledContainerColor = Color.White.copy(alpha = 0.14f),
+                disabledContentColor = Color.White,
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             modifier = Modifier

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.components
 
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -26,8 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -286,10 +290,10 @@ private fun PermissionDisclosureDialog(
             Text(disclosure.explanation, modifier = Modifier.verticalScroll(rememberScrollState()))
         },
         confirmButton = {
-            Button(onClick = onAccept) { Text("Agree and open settings") }
+            Button(shapes = ButtonDefaults.shapes(), onClick = onAccept) { Text("Agree and open settings") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Not now") }
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Not now") }
         },
     )
 }
@@ -395,7 +399,7 @@ private fun PermissionSetupCard(
                 FilledTonalButton(
                     onClick = onGrantClick,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.small,
+                    shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.small),
                 ) {
                     Icon(LarpIcons.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))

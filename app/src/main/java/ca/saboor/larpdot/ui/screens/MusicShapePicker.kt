@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import ca.saboor.larpdot.ui.components.LarpButtonOption
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -264,6 +268,7 @@ internal fun ShapePickerSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilledTonalIconButton(
+                shapes = IconButtonDefaults.shapes(),
                 onClick = {
                     val next = (((rotationDegrees - 15f) % 360f) + 360f) % 360f
                     onRotationChanged(next.roundToInt().toFloat())
@@ -292,6 +297,7 @@ internal fun ShapePickerSection(
             )
 
             FilledTonalIconButton(
+                shapes = IconButtonDefaults.shapes(),
                 onClick = {
                     val next = (rotationDegrees + 15f) % 360f
                     onRotationChanged(next.roundToInt().toFloat())

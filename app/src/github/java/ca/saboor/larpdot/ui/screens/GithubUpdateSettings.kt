@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.content.Intent
@@ -7,8 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -105,15 +109,15 @@ private fun GithubUpdateDialog(onClose: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(message)
-                if (busy) LinearProgressIndicator()
+                if (busy) LinearWavyProgressIndicator()
             }
         },
         confirmButton = {
             when (current) {
-                UpdateState.CheckFailed -> TextButton(onClick = { checkAttempt++ }) {
+                UpdateState.CheckFailed -> TextButton(shapes = ButtonDefaults.shapes(), onClick = { checkAttempt++ }) {
                     Text(stringResource(R.string.github_update_retry))
                 }
-                is UpdateState.Available -> TextButton(onClick = {
+                is UpdateState.Available -> TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                     state = UpdateState.Downloading
                     scope.launch {
                         state = try {
@@ -127,7 +131,7 @@ private fun GithubUpdateDialog(onClose: () -> Unit) {
                 }) {
                     Text(stringResource(R.string.github_update_download))
                 }
-                is UpdateState.Downloaded -> TextButton(onClick = {
+                is UpdateState.Downloaded -> TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                     installFailed = false
                     canInstall = context.packageManager.canRequestPackageInstalls()
                     try {
@@ -149,7 +153,7 @@ private fun GithubUpdateDialog(onClose: () -> Unit) {
             }
         },
         dismissButton = {
-            TextButton(onClick = onClose) {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = onClose) {
                 Text(stringResource(if (busy) android.R.string.cancel else R.string.github_update_close))
             }
         },

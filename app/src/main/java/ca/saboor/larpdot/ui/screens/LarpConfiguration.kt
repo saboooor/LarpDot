@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.content.res.Configuration
@@ -8,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,7 +61,7 @@ internal fun LarpConfigurationSettingsPreview() {
 }
 
 @Composable
-internal fun LarpConfigurationCard() {
+internal fun LarpConfigurationCard(includeExpandedCornerRadius: Boolean = true) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
@@ -137,7 +141,9 @@ internal fun LarpConfigurationCard() {
                 onValueChange = { OverlayPreferences.setCompactCornerRadius(context, it) },
                 onNudge = { OverlayPreferences.setCompactCornerRadius(context, (visibleCompactRadius + it).coerceIn(0f, maxCompactRadius)) },
             )
-            ExpandedCornerRadiusControls(cutout)
+            if (includeExpandedCornerRadius) {
+                ExpandedCornerRadiusControls(cutout)
+            }
         }
 
         LarpDivider()
@@ -184,6 +190,7 @@ internal fun ExpandedCornerRadiusControls(cutout: CutoutInfo) {
             onNudge = { OverlayPreferences.setIslandCornerRadius(context, (radius + it).coerceIn(range)) },
         )
         TextButton(
+            shapes = ButtonDefaults.shapes(),
             enabled = preferredRadius >= 0f,
             onClick = { OverlayPreferences.setIslandCornerRadius(context, OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS) },
         ) {
@@ -261,6 +268,7 @@ private fun CutoutAlignmentControls(
         )
 
         OutlinedButton(
+            shapes = ButtonDefaults.shapes(),
             onClick = { OverlayPreferences.setCutoutConfig(context, defaults) },
             modifier = Modifier.fillMaxWidth(),
         ) {

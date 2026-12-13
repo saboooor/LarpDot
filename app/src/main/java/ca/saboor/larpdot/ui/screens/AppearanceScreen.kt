@@ -1,15 +1,16 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,29 +18,39 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutDetector
 import ca.saboor.larpdot.cutout.CutoutInfo
@@ -48,8 +59,6 @@ import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomIslandColor
 import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.IslandBackdropLuminanceTracker
-import ca.saboor.larpdot.service.IslandBackupConfig
-import ca.saboor.larpdot.service.IslandConfigurationBackup
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
 import ca.saboor.larpdot.ui.components.ExpandedIslandPreviewSurface
@@ -64,17 +73,21 @@ import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.PreviewCameraCutout
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.components.previewCardShape
+import ca.saboor.larpdot.ui.components.rememberConfigurationPreviewTrack
 import ca.saboor.larpdot.ui.components.rememberIslandPreviewChromeState
 import ca.saboor.larpdot.ui.overlay.CameraCover
 import ca.saboor.larpdot.ui.overlay.hasFullBackdropBlur
+import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.rememberBackdropBlurAvailable
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.theme.rememberDefaultExpandedIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.rememberIslandMaterialYouBackgroundColor
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+
+private enum class AppearanceTab(val label: String) {
+    MINIMIZED("Minimized"),
+    EXPANDED("Expanded"),
+}
 
 @Composable
 fun AppearanceScreen(
@@ -82,48 +95,71 @@ fun AppearanceScreen(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val cutout = remember(context, configuration) { CutoutDetector.detect(context) }
+    val cutoutConfig by OverlayPreferences.cutoutConfigFlow.collectAsState()
+    val hardwareCutout = remember(context, configuration) { CutoutDetector.detectHardwareCutout(context) }
+    val cutout = CutoutDetector.applyManualCutoutConfig(hardwareCutout, cutoutConfig, LocalDensity.current.density)
+    val floatingIsland = islandCutoutMode(cutout) == IslandCutoutMode.ISLAND
+    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp, configuration.orientation) {
+        OverlayPreferences.syncCutoutProfileForDisplay(context)
+    }
 
-    IslandPreviewSettingsList(
-        modifier = modifier,
-        preview = { AppearanceIslandPreview(cutout) },
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item(key = "expanded_background") {
-            SectionHeader(title = "Expanded Background")
-            ExpandedBackgroundAppearanceCard(cutout = cutout)
+    var selectedTab by rememberSaveable { mutableStateOf(AppearanceTab.MINIMIZED) }
+    val tabState = rememberSaveableStateHolder()
+
+    Column(modifier.fillMaxSize()) {
+        SecondaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+            AppearanceTab.entries.forEach { tab ->
+                Tab(
+                    selected = tab == selectedTab,
+                    onClick = { selectedTab = tab },
+                    text = { Text(tab.label) },
+                )
+            }
         }
 
-        item(key = "bubbles") {
-            SectionHeader(title = "Bubbles")
-            BubblesAppearanceCard()
-        }
-
-        item(key = "camera_cover") {
-            SectionHeader(title = "Camera Cover")
-            CameraCoverAppearanceCard()
-        }
-
-        item(key = "animation_speed") {
-            SectionHeader(title = "Animation Speed")
-            AnimationSpeedAppearanceCard()
-        }
-
-        item(key = "backup") {
-            SectionHeader(title = "Backup")
-            BackupAppearanceCard()
+        tabState.SaveableStateProvider(selectedTab.name) {
+            IslandPreviewSettingsList(
+                modifier = Modifier.weight(1f),
+                preview = {
+                    when (selectedTab) {
+                        AppearanceTab.MINIMIZED -> LarpConfigurationPreview(cutout)
+                        AppearanceTab.EXPANDED -> ExpandedAppearancePreview(cutout)
+                    }
+                },
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when (selectedTab) {
+                    AppearanceTab.MINIMIZED -> {
+                        item(key = "minimized_island") {
+                            SectionHeader(title = "Minimized Island")
+                            MinimizedIslandAppearanceCard(floatingIsland)
+                        }
+                        item(key = "larp_configuration") {
+                            SectionHeader(title = LARP_CONFIGURATION_TITLE)
+                            LarpConfigurationCard(includeExpandedCornerRadius = false)
+                        }
+                    }
+                    AppearanceTab.EXPANDED -> {
+                        item(key = "expanded_island") {
+                            SectionHeader(title = "Expanded Island")
+                            ExpandedBackgroundAppearanceCard(cutout, floatingIsland)
+                            CameraCoverAppearanceCard()
+                        }
+                    }
+                }
+                item(key = "animation_speed") {
+                    SectionHeader(title = "Animation Speed")
+                    AnimationSpeedAppearanceCard()
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
+private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo, floatingIsland: Boolean) {
     val context = LocalContext.current
-    val cutoutMode by OverlayPreferences.islandCutoutModeFlow.collectAsState()
-    val resolvedMode = if (cutoutMode == IslandCutoutMode.AUTO) cutout.detectedMode else cutoutMode
-    val tintIslandOutline by OverlayPreferences.tintIslandOutlineFlow.collectAsState()
-    val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val isAccessibilityConnected by DotAccessibilityService.isServiceConnected.collectAsState()
     val squircleEnabled by OverlayPreferences.islandSquircleEnabled.collectAsState()
     val backgroundColorRgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
     val backgroundColorMaterialYou by OverlayPreferences.islandBackgroundColorMaterialYou.collectAsState()
@@ -135,52 +171,8 @@ private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
 
     LarpCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (resolvedMode == IslandCutoutMode.ISLAND) {
+            if (floatingIsland) {
                 ExpandedCornerRadiusControls(cutout)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Island outline",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    LarpConnectedButtons(
-                        options = OverlayPreferences.IslandOutlineMode.entries.map { mode ->
-                            LarpButtonOption(
-                                checked = islandOutlineMode == mode,
-                                label = mode.label,
-                                onCheckedChange = { OverlayPreferences.setIslandOutlineMode(context, mode) },
-                            )
-                        },
-                    )
-                    LarpSwitchRow(
-                        title = "Tint outline with island color",
-                        checked = tintIslandOutline,
-                        enabled = islandOutlineMode != OverlayPreferences.IslandOutlineMode.OFF,
-                        onCheckedChange = { OverlayPreferences.setTintIslandOutlineEnabled(context, it) },
-                    )
-                    AnimatedVisibility(
-                        visible = islandOutlineMode == OverlayPreferences.IslandOutlineMode.DYNAMIC,
-                        enter = LarpMotion.reveal,
-                        exit = LarpMotion.conceal,
-                    ) {
-                        val note = when {
-                            !IslandBackdropLuminanceTracker.isSupported() ->
-                                "Dynamic outline requires Android 11 or higher."
-                            !isAccessibilityConnected ->
-                                "Enable the Accessibility Service to adjust the outline to the background."
-                            else ->
-                                "The outline is strongest on black and fades as the background gets lighter."
-                        }
-                        Text(
-                            text = note,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
                 LarpSwitchRow(
                     title = "Squircle corners",
                     checked = squircleEnabled && !roundedCornersRequired,
@@ -218,6 +210,7 @@ private fun ExpandedBackgroundAppearanceCard(cutout: CutoutInfo) {
                 )
                 if (backgroundColorMaterialYou || backgroundColorRgb != 0x000000) {
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = {
                             OverlayPreferences.setIslandBackgroundColorMaterialYou(context, false)
                             OverlayPreferences.setIslandBackgroundColorRgb(context, 0x000000)
@@ -291,11 +284,15 @@ private fun BackdropBlurOptions(selected: BackdropBlurMode, available: Boolean, 
 }
 
 @Composable
-private fun BubblesAppearanceCard() {
+private fun MinimizedIslandAppearanceCard(floatingIsland: Boolean) {
     val context = LocalContext.current
     val smallerBubblesMode by OverlayPreferences.smallerBubblesModeFlow.collectAsState()
     val islandSpacingDp by OverlayPreferences.islandSpacingDpFlow.collectAsState()
     LarpCard {
+        if (floatingIsland) {
+            IslandOutlineAppearanceSettings()
+            LarpDivider()
+        }
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -330,77 +327,165 @@ private fun BubblesAppearanceCard() {
 }
 
 @Composable
-private fun AppearanceIslandPreview(cutout: CutoutInfo) {
+private fun IslandOutlineAppearanceSettings() {
+    val context = LocalContext.current
+    val tintIslandOutline by OverlayPreferences.tintIslandOutlineFlow.collectAsState()
+    val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
+    val isAccessibilityConnected by DotAccessibilityService.isServiceConnected.collectAsState()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Island outline",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        LarpConnectedButtons(
+            options = OverlayPreferences.IslandOutlineMode.entries.map { mode ->
+                LarpButtonOption(
+                    checked = islandOutlineMode == mode,
+                    label = mode.label,
+                    onCheckedChange = { OverlayPreferences.setIslandOutlineMode(context, mode) },
+                )
+            },
+        )
+        LarpSwitchRow(
+            title = "Tint outline with island color",
+            checked = tintIslandOutline,
+            enabled = islandOutlineMode != OverlayPreferences.IslandOutlineMode.OFF,
+            onCheckedChange = { OverlayPreferences.setTintIslandOutlineEnabled(context, it) },
+        )
+        AnimatedVisibility(
+            visible = islandOutlineMode == OverlayPreferences.IslandOutlineMode.DYNAMIC,
+            enter = LarpMotion.reveal,
+            exit = LarpMotion.conceal,
+        ) {
+            val note = when {
+                !IslandBackdropLuminanceTracker.isSupported() ->
+                    "Dynamic outline requires Android 11 or higher."
+                !isAccessibilityConnected ->
+                    "Enable the Accessibility Service to adjust the outline to the background."
+                else ->
+                    "The outline is strongest on black and fades as the background gets lighter."
+            }
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedAppearancePreview(cutout: CutoutInfo) {
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val gradientEnd by OverlayPreferences.cameraCoverGradientEndFlow.collectAsState()
     val softness by OverlayPreferences.cameraCoverSoftnessFlow.collectAsState()
-    val backgroundColor = rememberDefaultExpandedIslandBackgroundColor()
     val chrome = rememberIslandPreviewChromeState(cutout, outlineAccent = MaterialTheme.colorScheme.primary)
     val density = LocalDensity.current
     val cutoutMode = chrome.cutoutMode
     val diameter = chrome.cutoutDiameterDp
-    val cameraCenterY = if (cutoutMode.attachesToEdge) diameter / 2f else 18.dp
-    val backdrop = remember {
-        Brush.linearGradient(listOf(Color(0xFF4A2574), Color(0xFF28559A), Color(0xFF1D7874)))
-    }
+    val cameraCenterY = if (cutoutMode.attachesToEdge) diameter / 2f else maxOf(18.dp, diameter / 2f)
+    val previewBackdrop = MaterialTheme.colorScheme.surfaceContainerHigh
+    val backgroundColor = rememberDefaultExpandedIslandBackgroundColor().copy(alpha = chrome.backgroundOpacity)
+    val surfaceColor = backgroundColor.compositeOver(previewBackdrop)
+    val contentColor = if (surfaceColor.luminance() > 0.18f) Color.Black else Color.White
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LarpConfigurationPreview(cutout)
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().height(128.dp)
-                .clip(RoundedCornerShape(20.dp)).background(backdrop)
-                .padding(start = 12.dp, end = 12.dp, top = if (cutoutMode.attachesToEdge) 0.dp else 10.dp, bottom = 10.dp),
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth().height(128.dp)
+            .semantics { contentDescription = "Expanded island preview" }
+            .clipToBounds().background(previewBackdrop)
+            .padding(
+                start = 12.dp,
+                end = 12.dp,
+                top = if (cutoutMode.attachesToEdge) 0.dp else 8.dp,
+                bottom = 10.dp,
+            ),
+    ) {
+        val centerX = maxWidth / 2f
+        val radius = chrome.expandedCornerRadiusDp(cutout, density, maxWidth, maxHeight)
+        val shape = previewCardShape(radius, chrome.squircleEnabled, cutoutMode)
+        ExpandedIslandPreviewSurface(
+            modifier = Modifier.fillMaxSize().border(0.75.dp, chrome.outline, shape),
+            shape = shape,
+            color = backgroundColor,
+            attachedToEdge = cutoutMode.attachesToEdge,
         ) {
-            val radius = chrome.expandedCornerRadiusDp(cutout, density, maxWidth, maxHeight)
-            val shape = previewCardShape(radius, chrome.squircleEnabled, cutoutMode)
-            val centerX = maxWidth / 2f
-            ExpandedIslandPreviewSurface(
-                modifier = Modifier.fillMaxSize().border(0.75.dp, chrome.outline, shape),
-                shape = shape,
-                color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
-                attachedToEdge = cutoutMode.attachesToEdge,
-            ) {
-                Box(Modifier.fillMaxSize().clip(shape)) {
-                    Row(
-                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(backdrop))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Box(
-                                Modifier.fillMaxWidth(0.58f).height(10.dp).clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.45f)),
-                            )
-                            Box(
-                                Modifier.fillMaxWidth(0.38f).height(8.dp).clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.28f)),
-                            )
-                        }
-                    }
-                    CameraCover(
-                        style = cameraCoverStyle,
-                        centerX = centerX,
-                        centerY = cameraCenterY,
-                        diameter = diameter,
-                        gradientEnd = gradientEnd,
-                        softness = softness,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    PreviewCameraCutout(
-                        diameter = diameter,
-                        mode = cutoutMode,
-                        span = chrome.cutoutSpan,
-                        modifier = Modifier.align(Alignment.TopCenter)
-                            .offset(y = cameraCenterY - diameter / 2f),
-                    )
-                }
+            Box(Modifier.fillMaxSize().clip(shape)) {
+                CameraCover(
+                    style = cameraCoverStyle,
+                    centerX = centerX,
+                    centerY = cameraCenterY,
+                    diameter = diameter,
+                    gradientEnd = gradientEnd,
+                    softness = softness,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                AppearancePreviewTrack(
+                    contentColor = contentColor,
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+                PreviewCameraCutout(
+                    diameter = diameter,
+                    mode = cutoutMode,
+                    span = chrome.cutoutSpan,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .offset(y = cameraCenterY - diameter / 2f),
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun AppearancePreviewTrack(contentColor: Color, modifier: Modifier = Modifier) {
+    val track = rememberConfigurationPreviewTrack()
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val artworkModifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
+        val artwork = track.albumArt
+        if (artwork != null) {
+            Image(
+                bitmap = remember(artwork) { artwork.asImageBitmap() },
+                contentDescription = null,
+                modifier = artworkModifier,
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Box(artworkModifier.background(contentColor.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                Icon(LarpIcons.MusicNote, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = track.title.ifBlank { "Now playing" },
+                color = contentColor,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (track.artist.isNotBlank()) {
+                Text(
+                    text = track.artist,
+                    color = contentColor.copy(alpha = 0.76f),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            imageVector = if (track.isPlaying) LarpIcons.Pause else LarpIcons.PlayArrow,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
@@ -413,6 +498,7 @@ private fun CameraCoverAppearanceCard() {
 
     LarpCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Camera Cover", style = MaterialTheme.typography.titleSmall)
             LarpConnectedButtons(
                 options = OverlayPreferences.CameraCoverStyle.entries.map { style ->
                     LarpButtonOption(
@@ -475,209 +561,6 @@ private fun AnimationSpeedAppearanceCard() {
                     label = option.label,
                     onCheckedChange = { OverlayPreferences.setAnimationSpeed(context, option) },
                 )
-            },
-        )
-    }
-}
-
-@Composable
-private fun BackupAppearanceCard() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var showResetDialog by remember { mutableStateOf(false) }
-    var includeCustomIslands by remember { mutableStateOf(true) }
-    var includeBlacklist by remember { mutableStateOf(true) }
-    var includeCutout by remember { mutableStateOf(true) }
-
-    fun formatRestoreMessage(summary: ca.saboor.larpdot.service.BackupRestoreSummary): String {
-        val extras = buildList {
-            if (summary.restoredCustomIslands > 0) add("${summary.restoredCustomIslands} custom islands")
-            if (summary.restoredBlacklistedApps > 0) add("${summary.restoredBlacklistedApps} blacklisted apps")
-            if (summary.restoredMutedChannels > 0) add("${summary.restoredMutedChannels} muted channels")
-            if (summary.restoredCutoutProfiles > 1) add("${summary.restoredCutoutProfiles} display profiles")
-        }
-        return if (extras.isEmpty()) "Backup imported" else "Backup imported (${extras.joinToString(", ")})"
-    }
-
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val json = IslandConfigurationBackup.exportFromPreferences(
-                        context = context,
-                        includeCustomIslands = includeCustomIslands,
-                        includeBlacklist = includeBlacklist,
-                        includeCutout = includeCutout,
-                    )
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    }
-                    true
-                }.getOrDefault(false)
-            }
-            Toast.makeText(
-                context,
-                if (ok) "Backup exported" else "Failed to export backup",
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
-
-    val importBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val config = withContext(Dispatchers.IO) {
-                runCatching {
-                    val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: return@runCatching null
-                    IslandConfigurationBackup.fromJson(json)
-                }.getOrNull()
-            }
-            val message = if (config != null) {
-                val summary = IslandConfigurationBackup.applyToPreferences(
-                    context = context,
-                    config = config,
-                    includeCutout = includeCutout,
-                    includeCustomIslands = includeCustomIslands,
-                    includeBlacklist = includeBlacklist,
-                )
-                formatRestoreMessage(summary)
-            } else {
-                "Invalid backup file"
-            }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    LarpCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            LarpSwitchRow(
-                title = "Include custom islands",
-                subtitle = "Backs up portable custom islands (device widgets excluded)",
-                checked = includeCustomIslands,
-                onCheckedChange = { includeCustomIslands = it },
-            )
-            LarpSwitchRow(
-                title = "Include blacklist & muted channels",
-                subtitle = "Includes hidden apps and muted notification channels",
-                checked = includeBlacklist,
-                onCheckedChange = { includeBlacklist = it },
-            )
-            LarpSwitchRow(
-                title = "Include display cutout profiles",
-                subtitle = "Includes saved manual cutout offsets per screen size",
-                checked = includeCutout,
-                onCheckedChange = { includeCutout = it },
-            )
-            LarpDivider()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ca.saboor.larpdot.ui.components.LarpIconOutlinedButton(
-                    icon = LarpIcons.Upload,
-                    label = "Export",
-                    onClick = { exportBackupLauncher.launch("larpdot-backup.json") },
-                    modifier = Modifier.weight(1f),
-                    iconSize = 16.dp,
-                )
-                ca.saboor.larpdot.ui.components.LarpIconOutlinedButton(
-                    icon = LarpIcons.Download,
-                    label = "Import",
-                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    modifier = Modifier.weight(1f),
-                    iconSize = 16.dp,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ca.saboor.larpdot.ui.components.LarpIconOutlinedButton(
-                    icon = LarpIcons.ContentCopy,
-                    label = "Copy",
-                    onClick = {
-                        val json = IslandConfigurationBackup.exportFromPreferences(
-                            context = context,
-                            includeCustomIslands = includeCustomIslands,
-                            includeBlacklist = includeBlacklist,
-                            includeCutout = includeCutout,
-                        )
-                        copyTextToClipboard(context, "LarpDot Backup", json)
-                        Toast.makeText(context, "Backup copied", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.weight(1f),
-                    iconSize = 16.dp,
-                )
-                ca.saboor.larpdot.ui.components.LarpIconOutlinedButton(
-                    icon = LarpIcons.Download,
-                    label = "Paste",
-                    onClick = {
-                        val pasted = readTextFromClipboard(context)
-                        val config = IslandConfigurationBackup.fromJson(pasted)
-                        if (config != null) {
-                            val summary = IslandConfigurationBackup.applyToPreferences(
-                                context = context,
-                                config = config,
-                                includeCutout = includeCutout,
-                                includeCustomIslands = includeCustomIslands,
-                                includeBlacklist = includeBlacklist,
-                            )
-                            Toast.makeText(context, formatRestoreMessage(summary), Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Invalid backup data", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    iconSize = 16.dp,
-                )
-            }
-            ca.saboor.larpdot.ui.components.LarpIconOutlinedButton(
-                icon = LarpIcons.RestartAlt,
-                label = "Reset to Defaults",
-                onClick = { showResetDialog = true },
-                modifier = Modifier.fillMaxWidth(),
-                iconSize = 16.dp,
-            )
-        }
-    }
-
-    if (showResetDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDialog = false },
-            icon = { Icon(LarpIcons.RestartAlt, contentDescription = null) },
-            title = { Text("Reset settings?") },
-            text = {
-                Text(
-                    "This restores default appearance, music, flashlight, and priority settings. Your camera cutout calibration and custom islands will be kept.",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        IslandConfigurationBackup.applyToPreferences(
-                            context = context,
-                            config = IslandBackupConfig(),
-                            includeCutout = false,
-                            includeCustomIslands = false,
-                            includeBlacklist = false,
-                        )
-                        showResetDialog = false
-                        Toast.makeText(context, "Reset to defaults", Toast.LENGTH_SHORT).show()
-                    },
-                ) {
-                    Text("Reset")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetDialog = false }) {
-                    Text("Cancel")
-                }
             },
         )
     }

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.content.ClipData
@@ -10,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +45,7 @@ import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
+import ca.saboor.larpdot.ui.components.LocalFloatingNavigationPadding
 import ca.saboor.larpdot.ui.overlay.image
 import ca.saboor.larpdot.ui.overlay.supportedExpandedArtworkStyle
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -228,6 +233,7 @@ internal fun ShizukuLiveUpdateActionButton(status: ShizukuLiveUpdateStatus) {
     }
     if (requestPermission || launchIntent != null) {
         FilledTonalButton(
+            shapes = ButtonDefaults.shapes(),
             onClick = {
                 if (requestPermission) {
                     ShizukuLiveUpdateSuppressor.requestPermission()
@@ -250,14 +256,15 @@ internal fun ScrollToInspectorEffect(
     selectedKey: Any?,
     inspectorIndex: Int,
 ) {
-    val inspectorHeaderHeight = with(LocalDensity.current) { 56.dp.roundToPx() }
+    val navigationPadding = LocalFloatingNavigationPadding.current
+    val requiredSpace = with(LocalDensity.current) { (56.dp + navigationPadding).roundToPx() }
     LaunchedEffect(selectedKey) {
         if (selectedKey == null) return@LaunchedEffect
         withFrameNanos { }
         val layout = scrollState.layoutInfo
         val inspector = layout.visibleItemsInfo.firstOrNull { it.index == inspectorIndex }
         if (inspector == null || inspector.offset < layout.viewportStartOffset ||
-            layout.viewportEndOffset - inspector.offset < inspectorHeaderHeight
+            layout.viewportEndOffset - inspector.offset < requiredSpace
         ) {
             scrollState.animateScrollToItem(inspectorIndex)
         }

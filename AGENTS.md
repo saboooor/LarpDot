@@ -57,5 +57,17 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 19. **Music and Flashlight editor tabs**
     - Do not restore separate Tap to Edit and Misc tabs in the Music or Flashlight editors. Misc belongs in the element grid.
 
+20. **Floating tab labels outside the buttons**
+    - Keep the floating bottom tabs compact. Place each label below its icon inside the same tab button and selection indicator.
+
+21. **Separate Camera Cover preview**
+    - Keep the Camera Cover controls in Expanded Appearance. Show their effect in the pinned Expanded preview.
+
+22. **Compact island touch area below the status bar**
+    - Keep the starting touch area close to the island. A gesture that starts there can continue outside the area without reserving extra space for new touches.
+
+23. **Islands page header**
+    - Open the main Islands list with its actions. The bottom navigation label identifies the page.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

@@ -48,10 +48,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -281,6 +281,7 @@ internal fun formatTotalDuration(durationMs: Long): String {
     return formatTime(durationMs)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PlaybackIcon(
     playing: Boolean,
@@ -290,10 +291,9 @@ internal fun PlaybackIcon(
     buffering: Boolean = false,
 ) {
     if (buffering) {
-        CircularProgressIndicator(
+        LoadingIndicator(
             modifier = Modifier.size((size * 0.72f).coerceAtLeast(14.dp)),
             color = tint,
-            strokeWidth = 2.dp,
         )
         return
     }

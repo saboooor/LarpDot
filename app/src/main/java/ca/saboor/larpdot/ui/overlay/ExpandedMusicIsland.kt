@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.overlay
 
 import android.content.Context
@@ -32,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -116,7 +119,6 @@ import kotlin.math.roundToInt
  * Scrubber: Interactive drag & tap scrub bar, elapsed time on left, remaining time (-M:SS) on right.
  * Controls: Apple-style Previous, Circular Play/Pause, and Next buttons.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpandedIslandContent(
     mediaInfo: MediaTrackInfo,
@@ -784,6 +786,7 @@ private fun ExpandedSessionActionButton(
         label = "session_action_tint",
     )
     IconButton(
+        shapes = IconButtonDefaults.shapes(),
         onClick = {
             if (onPreviewClick != null) {
                 onPreviewClick()
@@ -823,6 +826,7 @@ private fun ExpandedPlaceholderActionButton(
     inactiveAlpha: Float = 0.82f,
 ) {
     IconButton(
+        shapes = IconButtonDefaults.shapes(),
         onClick = onClick,
         modifier = modifier
             .size(buttonSize)

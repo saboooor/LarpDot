@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.overlay
 
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -49,6 +51,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -449,7 +452,6 @@ internal fun ExpandedFlashlightAmbientGlow(
  * - Orientation: Vertical, Horizontal
  * - Optional radial progress ring around the flashlight toggle button
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpandedFlashlightContent(
     modifier: Modifier = Modifier,
@@ -699,6 +701,7 @@ private fun FlashlightTorchToggleButton(
         label = "flashlight_toggle_tint",
     )
     IconButton(
+        shapes = IconButtonDefaults.shapes(),
         onClick = onClick,
         modifier = modifier
             .islandSpringPress(pressedScale = 0.90f)
@@ -759,7 +762,6 @@ private fun Modifier.previewTapDetector(onTap: (() -> Unit)?): Modifier =
         }
     }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FlashlightSliderControl(
     horizontal: Boolean,

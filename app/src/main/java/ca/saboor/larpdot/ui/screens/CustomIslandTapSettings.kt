@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.content.Intent
@@ -11,6 +13,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -100,7 +104,12 @@ private fun CustomTapNotificationAction(island: CustomIsland) {
     if (labels.isNotEmpty()) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             labels.forEach { label ->
-                TextButton(onClick = { CustomIslandStore.setNotificationActionTitle(island.id, label) }) { Text(label) }
+                TextButton(
+                    shapes = ButtonDefaults.shapes(),
+                    onClick = { CustomIslandStore.setNotificationActionTitle(island.id, label) },
+                ) {
+                    Text(label)
+                }
             }
         }
     }
@@ -113,13 +122,13 @@ private fun CustomTapAppOption(island: CustomIsland) {
     val appName = remember(island.tapAppPackage, context) {
         island.tapAppPackage?.let { resolveAppLabel(context, it) }
     }
-    OutlinedButton(onClick = { open = true }) {
+    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { open = true }) {
         Icon(LarpIcons.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Text(appName ?: "Choose App")
     }
     if (appName != null) {
-        TextButton(onClick = { CustomIslandStore.setTapAppPackage(island.id, null) }) {
+        TextButton(shapes = ButtonDefaults.shapes(), onClick = { CustomIslandStore.setTapAppPackage(island.id, null) }) {
             Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text("Use Source App")
@@ -155,14 +164,14 @@ private fun CustomTapAppPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) 
                 if (filtered.isEmpty()) Text(if (apps == null) "Loading apps…" else "No matching apps")
                 else LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(filtered, key = { it.first }) { (id, label) ->
-                        TextButton(onClick = { onPick(id) }, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = { onPick(id) }, modifier = Modifier.fillMaxWidth()) {
                             Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

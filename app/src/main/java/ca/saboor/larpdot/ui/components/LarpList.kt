@@ -1,17 +1,23 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,8 +29,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.ui.theme.LarpIcons
-
-private val LarpListItemShape = RoundedCornerShape(16.dp)
 
 /**
  * Shared row item used across reorderable and selectable lists (Island Priority,
@@ -142,6 +146,7 @@ fun LarpListItem(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (onMoveUp != null) {
                         IconButton(
+                            shapes = IconButtonDefaults.shapes(),
                             onClick = onMoveUp,
                             enabled = canMoveUp,
                             modifier = Modifier.size(34.dp),
@@ -155,6 +160,7 @@ fun LarpListItem(
                     }
                     if (onMoveDown != null) {
                         IconButton(
+                            shapes = IconButtonDefaults.shapes(),
                             onClick = onMoveDown,
                             enabled = canMoveDown,
                             modifier = Modifier.size(34.dp),
@@ -172,19 +178,23 @@ fun LarpListItem(
         }
     }
 
+    val shapes = ListItemDefaults.shapes(shape = MaterialTheme.shapes.small)
+    val colors = ListItemDefaults.colors(containerColor = containerColor)
     if (onClick != null) {
-        Surface(
+        ListItem(
             onClick = onClick,
-            shape = LarpListItemShape,
-            color = containerColor,
             modifier = modifier.fillMaxWidth(),
+            shapes = shapes,
+            colors = colors,
+            contentPadding = PaddingValues(0.dp),
             content = rowContent,
         )
     } else {
-        Surface(
-            shape = LarpListItemShape,
-            color = containerColor,
+        ListItem(
             modifier = modifier.fillMaxWidth(),
+            shapes = shapes,
+            colors = colors,
+            contentPadding = PaddingValues(0.dp),
             content = rowContent,
         )
     }

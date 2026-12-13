@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.widget.Toast
@@ -17,10 +19,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +58,7 @@ import ca.saboor.larpdot.service.availableWidgetPresets
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
+import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.delay
 
@@ -73,7 +79,7 @@ internal fun CommunityCatalogScreen(
             onBack = onBack,
             showBottomNavigation = false,
             actions = {
-                TextButton(onClick = {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                     runCatching { uriHandler.openUri("$LARPDOT_CATALOG_BASE_URL/presets") }
                 }) {
                     Text("Open website")
@@ -132,7 +138,7 @@ internal fun CommunityCatalogScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp).withFloatingNavigationPadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "catalog_filters") {
@@ -144,7 +150,7 @@ internal fun CommunityCatalogScreen(
                     singleLine = true,
                     trailingIcon = if (search.isNotEmpty()) {
                         {
-                            IconButton(onClick = { search = "" }) {
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { search = "" }) {
                                 Icon(LarpIcons.Clear, contentDescription = "Clear search")
                             }
                         }
@@ -174,7 +180,7 @@ internal fun CommunityCatalogScreen(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    LoadingIndicator(modifier = Modifier.size(28.dp))
                 }
             }
             error != null -> item(key = "catalog_error") {
@@ -184,7 +190,7 @@ internal fun CommunityCatalogScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    OutlinedButton(onClick = { retryCount++ }) {
+                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { retryCount++ }) {
                         Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Retry")
@@ -200,7 +206,7 @@ internal fun CommunityCatalogScreen(
             }
             currentPage?.hasMore == true -> item(key = "catalog_more") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = { currentPage?.let { requestPage = it.page + 1 } }) {
+                    TextButton(shapes = ButtonDefaults.shapes(), onClick = { currentPage?.let { requestPage = it.page + 1 } }) {
                         Text("Load more")
                     }
                 }
@@ -258,7 +264,7 @@ private fun CatalogEntryCard(entry: CatalogPresetEntry, onAdd: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Button(onClick = onAdd) {
+            Button(shapes = ButtonDefaults.shapes(), onClick = onAdd) {
                 Icon(LarpIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (entry.isBundle) "Add Islands" else "Add Island")

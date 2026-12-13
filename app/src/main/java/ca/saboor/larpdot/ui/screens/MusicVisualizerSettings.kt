@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.Manifest
@@ -17,12 +19,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.ui.overlay.formatTime
@@ -263,7 +266,7 @@ private fun BpmVisualizerStatusCard(
                 )
             }
             if (isBpmDetecting) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                LoadingIndicator(modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -316,12 +319,13 @@ private fun DeviceAudioCaptureCard(
         }
 
         if (!isLiveCapturing) {
-            Button(onClick = onStartCapture, modifier = Modifier.fillMaxWidth()) {
+            Button(shapes = ButtonDefaults.shapes(), onClick = onStartCapture, modifier = Modifier.fillMaxWidth()) {
                 Icon(LarpIcons.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text("Start Capture", modifier = Modifier.padding(start = 8.dp))
             }
         } else {
             Button(
+                shapes = ButtonDefaults.shapes(),
                 onClick = {
                     LiveAudioVisualizer.stop(context)
                     OverlayPreferences.setVisualizerMode(context, OverlayPreferences.VisualizerMode.SIMULATED)
@@ -398,9 +402,8 @@ private fun AudioPreviewStatusCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(
+                    LoadingIndicator(
                         modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Column {
@@ -497,6 +500,7 @@ private fun AudioPreviewPlaybackBar(
             modifier = Modifier.weight(1f),
         ) {
             FilledTonalIconButton(
+                shapes = IconButtonDefaults.shapes(),
                 onClick = { PreviewAudioPlayer.togglePlayback(context, audioSource) },
                 modifier = Modifier.size(36.dp),
             ) {
@@ -526,13 +530,11 @@ private fun AudioPreviewPlaybackBar(
         )
     }
 
-    LinearProgressIndicator(
+    LinearWavyProgressIndicator(
         progress = {
             if (previewDurationMs > 0) (previewPositionMs.toFloat() / previewDurationMs).coerceIn(0f, 1f) else 0f
         },
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(2.dp)),
+        modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.primary,
         trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
     )

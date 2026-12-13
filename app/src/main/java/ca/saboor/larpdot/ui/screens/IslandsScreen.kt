@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.content.Context
@@ -11,8 +13,11 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -140,7 +145,7 @@ internal fun IslandsScreen(
                     subtitle = island.subtitle,
                     onBack = { activeBuiltIn = null },
                     actions = {
-                        IconButton(onClick = { showBehaviour = true }) {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showBehaviour = true }) {
                             Icon(LarpIcons.Tune, contentDescription = "${island.title} behaviour")
                         }
                         Switch(
@@ -242,6 +247,6 @@ internal fun IslandBehaviourDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Box(Modifier.heightIn(max = maxHeight)) { content() } },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Done") } },
     )
 }

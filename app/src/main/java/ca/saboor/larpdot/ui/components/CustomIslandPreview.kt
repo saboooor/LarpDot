@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.components
 
 import androidx.compose.foundation.border
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -143,7 +147,11 @@ internal fun CustomIslandPreview(
         }
 
         val addComponent: @Composable () -> Unit = {
-            FilledTonalIconButton(onClick = onAddComponent, modifier = Modifier.appTourTarget(AppTourStep.ADD_COMPONENT)) {
+            FilledTonalIconButton(
+                shapes = IconButtonDefaults.shapes(),
+                onClick = onAddComponent,
+                modifier = Modifier.appTourTarget(AppTourStep.ADD_COMPONENT),
+            ) {
                 Icon(LarpIcons.Add, contentDescription = "Add component")
             }
         }

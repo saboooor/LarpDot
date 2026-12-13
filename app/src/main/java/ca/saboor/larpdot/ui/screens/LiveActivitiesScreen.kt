@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
 import android.Manifest
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,10 +55,13 @@ import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.ui.components.LarpCard
+import ca.saboor.larpdot.ui.components.LarpButtonOption
+import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.LiveActivitiesPreview
+import ca.saboor.larpdot.ui.components.LiveActivityPreviewSample
 import ca.saboor.larpdot.ui.components.SectionHeader
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -313,9 +320,22 @@ fun LiveActivitiesScreen(
         )
     }
 
+    var previewSample by rememberSaveable { mutableStateOf(LiveActivityPreviewSample.LIVE_UPDATE) }
     IslandPreviewSettingsList(
         modifier = modifier,
-        preview = { LiveActivitiesPreview(cutoutInfo = cutoutInfo) },
+        preview = { LiveActivitiesPreview(cutoutInfo = cutoutInfo, selectedSample = previewSample) },
+        previewControls = {
+            LarpConnectedButtons(
+                options = LiveActivityPreviewSample.entries.map { sample ->
+                    LarpButtonOption(
+                        checked = sample == previewSample,
+                        label = sample.label,
+                        onCheckedChange = { previewSample = sample },
+                    )
+                },
+                maxButtonsPerRow = 4,
+            )
+        },
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
@@ -430,6 +450,7 @@ fun LiveActivitiesScreen(
                                 }
                             }
                             FilledTonalButton(
+                                shapes = ButtonDefaults.shapes(),
                                 onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.components
 
 import androidx.compose.foundation.Image
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -166,7 +170,6 @@ fun LarpSwitchRow(
 }
 
 /** Standardized labeled Material 3 Expressive slider row with live formatted readout. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LarpSliderRow(
     title: String,
@@ -226,7 +229,6 @@ fun LarpSliderRow(
 }
 
 /** Shared labeled slider row with `-` and `+` fine-adjustment buttons. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun LarpNudgeSliderRow(
     label: String,
@@ -266,6 +268,7 @@ internal fun LarpNudgeSliderRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilledTonalIconButton(
+                shapes = IconButtonDefaults.shapes(),
                 onClick = onDecrease,
                 modifier = Modifier.size(36.dp),
             ) {
@@ -286,6 +289,7 @@ internal fun LarpNudgeSliderRow(
                 modifier = Modifier.weight(1f),
             )
             FilledTonalIconButton(
+                shapes = IconButtonDefaults.shapes(),
                 onClick = onIncrease,
                 modifier = Modifier.size(36.dp),
             ) {
@@ -309,7 +313,7 @@ internal fun LarpIconOutlinedButton(
     enabled: Boolean = true,
     iconSize: Dp = 18.dp,
 ) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = onClick, enabled = enabled, modifier = modifier) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(iconSize))
         Spacer(Modifier.width(6.dp))
         Text(label)

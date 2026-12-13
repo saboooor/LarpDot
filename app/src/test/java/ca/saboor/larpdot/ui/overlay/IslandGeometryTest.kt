@@ -35,15 +35,15 @@ class IslandGeometryTest {
         assertEquals(Offset.Zero, compactIslandPressOffset(Offset(120f, 26f), bounds, 12f))
     }
 
-    @Test fun compactIslandCanReceivePressesBelowTheStatusBarWithoutMovingItsBody() {
+    @Test fun compactIslandDoesNotCaptureNewPressesBeyondItsNormalPadding() {
         val bubble = Rect(160f, 0f, 224f, 64f)
         val primary = Rect(240f, 0f, 440f, 64f)
-        val belowBar = Offset(192f, 84f)
-        assertEquals(Rect(160f, 0f, 224f, 88f), compactIslandTouchBounds(bubble, 48f, 40f))
-        assertEquals(Offset(0f, -26f), compactIslandPressOffset(belowBar, listOf(bubble, primary), 12f, 48f, 40f))
-        assertEquals(Offset.Zero, compactIslandPressOffset(belowBar.copy(x = 140f), listOf(bubble, primary), 12f, 48f, 40f))
-        val lowerBubble = Rect(160f, 56f, 224f, 80f)
-        assertEquals(lowerBubble, compactIslandTouchBounds(lowerBubble, 48f, 40f))
+        val bounds = listOf(bubble, primary)
+
+        assertEquals(IslandTouchRegion(148, 0, 304, 76), islandTouchRegion(bounds, paddingPx = 12f))
+        assertEquals(Offset.Zero, compactIslandPressOffset(Offset(192f, 84f), bounds, paddingPx = 12f))
+        assertEquals(Offset.Zero, compactIslandPressOffset(Offset(340f, 84f), bounds, paddingPx = 12f))
+        assertEquals(Offset(0f, -14f), compactIslandPressOffset(Offset(192f, 72f), bounds, paddingPx = 12f))
     }
 
     @Test fun compactFrameHandoffInterpolatesAttachedShouldersAndRadius() {

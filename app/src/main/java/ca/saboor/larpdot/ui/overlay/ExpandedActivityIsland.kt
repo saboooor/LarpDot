@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.overlay
 
 import android.content.Context
@@ -40,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -494,6 +497,7 @@ internal fun expandedActivitySize(
     panel: ExpandedActivityPanel = ExpandedActivityPanel.NONE,
     artwork: ExpandedActivityArtwork? = null,
     compactHeader: Boolean = false,
+    preview: Boolean = false,
 ): DpSize {
     if (activity == null) return DpSize(maxWidth, 80.dp)
     val measurer = rememberTextMeasurer()
@@ -502,8 +506,8 @@ internal fun expandedActivitySize(
     val primaryColor = MaterialTheme.colorScheme.primary
     val titleStyle = activityTextStyle(true)
     val subtitleStyle = activityTextStyle(false)
-    val callAudioStatus = rememberCallAudioStatus(activity.kind == NotificationActivityKind.CALL)
-    val notification = rememberActivityNotification(activity)
+    val callAudioStatus = rememberCallAudioStatus(!preview && activity.kind == NotificationActivityKind.CALL)
+    val notification = rememberActivityNotification(activity.takeUnless { preview })
     val appCustomContentView = notification?.customContentView
     val horizontalPadding = if (spanIconLeftOfCutout) 38.dp else 44.dp
     val customContentWidth = (maxOf(280.dp, maxWidth * 0.85f).coerceAtMost(maxWidth) - horizontalPadding).coerceAtLeast(120.dp)
@@ -683,6 +687,7 @@ internal fun ExpandedNotificationActivityContent(
     onNotificationAction: (NotificationActivityAction) -> Unit = {},
     onOpenMuteOptions: (() -> Unit)? = null,
     onCloseMuteOptions: () -> Unit = {},
+    preview: Boolean = false,
 ) {
     val context = LocalContext.current
     val openApp = {
@@ -718,8 +723,8 @@ internal fun ExpandedNotificationActivityContent(
         materialYouPrimary = MaterialTheme.colorScheme.primary,
         appColor = accentColor,
     )
-    val callAudioStatus = rememberCallAudioStatus(activity.kind == NotificationActivityKind.CALL)
-    val notification = rememberActivityNotification(activity)
+    val callAudioStatus = rememberCallAudioStatus(!preview && activity.kind == NotificationActivityKind.CALL)
+    val notification = rememberActivityNotification(activity.takeUnless { preview })
     val appCustomContentView = notification?.customContentView
     val model = buildExpandedActivityLayoutModel(
         activity, activitySettings.progressOutline, accentColor, callAudioStatus, panel, compactHeader,
@@ -771,7 +776,7 @@ internal fun ExpandedNotificationActivityContent(
             }
         }
     }
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = if (preview) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
         if (drawAmbientGlow && activitySettings.ambientGlow) {
             ExpandedActivityAmbientGlow(
                 accentColor = accentColor,
@@ -781,14 +786,17 @@ internal fun ExpandedNotificationActivityContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .nestedScroll(revealAtScrollEdge)
-                .verticalScroll(scrollState, enabled = scrollState.maxValue > 0)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = openApp,
-                    onLongClickLabel = "Mute options",
-                    onLongClick = onOpenMuteOptions,
+                .then(
+                    if (preview) Modifier else Modifier
+                        .nestedScroll(revealAtScrollEdge)
+                        .verticalScroll(scrollState, enabled = scrollState.maxValue > 0)
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = openApp,
+                            onLongClickLabel = "Mute options",
+                            onLongClick = onOpenMuteOptions,
+                        ),
                 )
                 .semantics {
                     if (onRevealActions != null) {
@@ -842,12 +850,13 @@ internal fun ExpandedNotificationActivityContent(
                 ExpandedBluetoothPodsSection(
                     activity = activity,
                     accentColor = accentColor,
+                    preview = preview,
                 )
             }
 
             if (model.isCallPanel) {
                 Spacer(Modifier.height(12.dp))
-                ExpandedCallControlsSection(accentColor = accentColor)
+                ExpandedCallControlsSection(accentColor = accentColor, preview = preview)
             }
 
             if (model.isScreenRecordingPanel) {
@@ -868,6 +877,7 @@ internal fun ExpandedNotificationActivityContent(
                 ExpandedDndSection(
                     activity = activity,
                     accentColor = accentColor,
+                    preview = preview,
                 )
             }
 
@@ -1286,7 +1296,7 @@ private fun ExpandedSoundModeSection(
             }
             Button(
                 onClick = onClick,
-                shape = buttonVisuals.shapeFor(index, choices.size),
+                shapes = ButtonDefaults.shapes(shape = buttonVisuals.shapeFor(index, choices.size)),
                 colors = if (selected) selectedColors else unselectedColors,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
@@ -1354,6 +1364,7 @@ private fun ExpandedActivityActions(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 actions.forEach { action ->
                     FilledTonalButton(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = { onAction(action) },
                         enabled = enabled,
                         colors = semanticActionButtonColors(
@@ -1378,7 +1389,7 @@ private fun ExpandedActivityActions(
                 )
             } else {
                 val context = LocalContext.current
-                FilledTonalButton(enabled = enabled, onClick = { NotificationActionUnlock.run(context) {} }) {
+                FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = { NotificationActionUnlock.run(context) {} }) {
                     Text(stringResource(R.string.notification_unlock_to_reply))
                 }
             }
@@ -1401,6 +1412,7 @@ internal fun ExpandedIslandDismissPanel(
             .padding(8.dp),
     ) {
         FilledTonalButton(
+            shapes = ButtonDefaults.shapes(),
             onClick = onDismiss,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth(),

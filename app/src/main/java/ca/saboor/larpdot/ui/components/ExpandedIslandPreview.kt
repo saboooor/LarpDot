@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -257,7 +261,7 @@ fun ExpandedIslandPreview(
                 FilledTonalButton(
                     onClick = { showMinimizedPreview = false },
                     modifier = Modifier.weight(1f),
-                    shape = CircleShape,
+                    shapes = ButtonDefaults.shapes(shape = CircleShape),
                 ) {
                     Icon(LarpIcons.PhotoSizeSelectSmall, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -267,7 +271,7 @@ fun ExpandedIslandPreview(
                 OutlinedButton(
                     onClick = { showMinimizedPreview = true },
                     modifier = Modifier.weight(1f),
-                    shape = CircleShape,
+                    shapes = ButtonDefaults.shapes(shape = CircleShape),
                 ) {
                     Icon(LarpIcons.PhotoSizeSelectSmall, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -279,7 +283,7 @@ fun ExpandedIslandPreview(
                 FilledTonalButton(
                     onClick = { showExpandedPreview = false },
                     modifier = Modifier.weight(1f),
-                    shape = CircleShape,
+                    shapes = ButtonDefaults.shapes(shape = CircleShape),
                 ) {
                     Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -289,7 +293,7 @@ fun ExpandedIslandPreview(
                 OutlinedButton(
                     onClick = { showExpandedPreview = true },
                     modifier = Modifier.weight(1f),
-                    shape = CircleShape,
+                    shapes = ButtonDefaults.shapes(shape = CircleShape),
                 ) {
                     Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))

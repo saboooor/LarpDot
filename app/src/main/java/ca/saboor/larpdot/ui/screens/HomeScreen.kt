@@ -1,6 +1,7 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package ca.saboor.larpdot.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,27 +46,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.BreadcrumbTracker
-import ca.saboor.larpdot.service.CustomIsland
-import ca.saboor.larpdot.service.CustomIslandStore
-import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ShizukuBatteryStatus
 import ca.saboor.larpdot.service.ShizukuEarbudBattery
-import ca.saboor.larpdot.service.customIslandDisplayInfo
-import ca.saboor.larpdot.ui.components.BindSubPageTopBar
-import ca.saboor.larpdot.ui.components.LarpAppIcon
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
-import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.LarpNudgeSliderRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.SectionHeader
-import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
-import ca.saboor.larpdot.ui.overlay.islandPriorityOrderWithCustom
+import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlinx.coroutines.delay
@@ -72,7 +66,6 @@ import kotlin.math.roundToInt
 
 private enum class HomeSubPage {
     NONE,
-    ISLAND_PRIORITY,
     APP_BLACKLIST,
 }
 
@@ -84,7 +77,6 @@ private val AUTO_COLLAPSE_OPTIONS = listOf(
     30 to "30s",
 )
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
     resetTick: Int = 0,
@@ -136,34 +128,12 @@ fun HomeScreen(
                     onBack = { activeSubPage = HomeSubPage.NONE },
                 )
             }
-            HomeSubPage.ISLAND_PRIORITY -> {
-                val islandPriorityOrder by OverlayPreferences.islandPriorityOrderFlow.collectAsState()
-                val customIslandSettings by CustomIslandStore.settings.collectAsState()
-                val priorityOrder = remember(islandPriorityOrder, customIslandSettings.islands) {
-                    islandPriorityOrderWithCustom(islandPriorityOrder, customIslandSettings.islands)
-                }
-                val defaultPriorityOrder = remember(customIslandSettings.islands) {
-                    islandPriorityOrderWithCustom(emptyList(), customIslandSettings.islands)
-                }
-                IslandPriorityScreen(
-                    order = priorityOrder,
-                    defaultOrder = defaultPriorityOrder,
-                    customIslands = customIslandSettings.islands,
-                    activeCustomIslandIds = customIslandSettings.activeIds,
-                    onOrderChange = { OverlayPreferences.setIslandPriorityOrder(context, it) },
-                    onReset = { OverlayPreferences.setIslandPriorityOrder(context, defaultPriorityOrder) },
-                    onBack = { activeSubPage = HomeSubPage.NONE },
-                )
-            }
             HomeSubPage.NONE -> {
-                IslandPreviewSettingsList(
-                    preview = { LarpConfigurationSettingsPreview() },
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp).withFloatingNavigationPadding(),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item(key = "larp_configuration") {
-                        SectionHeader(title = LARP_CONFIGURATION_TITLE)
-                        LarpConfigurationCard()
-                    }
                     if (hasGithubUpdates) {
                         item(key = "github_updates") { GithubUpdateSettings() }
                     }
@@ -186,12 +156,8 @@ fun HomeScreen(
                             )
                         }
                     }
-                    item(key = "priority_and_blacklist") {
-                        SectionHeader(title = "Island Priority")
-                        PriorityAndBlacklistHomeCard(
-                            onOpenPriority = { activeSubPage = HomeSubPage.ISLAND_PRIORITY },
-                            onOpenBlacklist = { activeSubPage = HomeSubPage.APP_BLACKLIST },
-                        )
+                    item(key = "app_blacklist") {
+                        AppBlacklistHomeCard(onOpenBlacklist = { activeSubPage = HomeSubPage.APP_BLACKLIST })
                     }
                     item(key = "behavior") {
                         SectionHeader(title = "Behavior")
@@ -201,6 +167,10 @@ fun HomeScreen(
                         SectionHeader(title = "Additional Features")
                         AdditionalFeaturesCard()
                     }
+                    item(key = "backup") {
+                        SectionHeader(title = "Backup")
+                        BackupSettingsCard()
+                    }
                 }
             }
         }
@@ -208,38 +178,9 @@ fun HomeScreen(
 }
 
 @Composable
-private fun PriorityAndBlacklistHomeCard(
-    onOpenPriority: () -> Unit,
-    onOpenBlacklist: () -> Unit,
-) {
-    val context = LocalContext.current
-    val islandPriorityOrder by OverlayPreferences.islandPriorityOrderFlow.collectAsState()
-    val customIslandSettings by CustomIslandStore.settings.collectAsState()
+private fun AppBlacklistHomeCard(onOpenBlacklist: () -> Unit) {
     val appBlacklistEnabled by OverlayPreferences.appBlacklistEnabledFlow.collectAsState()
     val blacklistedPackages by OverlayPreferences.blacklistedPackagesFlow.collectAsState()
-
-    val topLabel = remember(islandPriorityOrder, customIslandSettings.islands, context) {
-        val topPriority = islandPriorityOrderWithCustom(islandPriorityOrder, customIslandSettings.islands).firstOrNull()
-        when (topPriority) {
-            is IslandPriorityItem.Custom -> {
-                val custom = customIslandSettings.islands.firstOrNull { it.id == topPriority.islandId }
-                custom?.let {
-                    customIslandDisplayInfo(
-                        island = it,
-                        resolveAppName = { pkg -> resolveAppLabel(context, pkg) },
-                        resolveWidgetPackage = { widgetId ->
-                            CustomIslandWidgets.info(widgetId)?.provider?.packageName
-                        },
-                    ) { widgetId ->
-                        CustomIslandWidgets.widgetLabels(context, widgetId)
-                    }.title
-                } ?: topPriority.label
-            }
-            null -> "Default"
-            else -> topPriority.label
-        }
-    }
-
     val blacklistStatus = when {
         !appBlacklistEnabled -> "Off"
         blacklistedPackages.isEmpty() -> "No apps blocked"
@@ -247,13 +188,6 @@ private fun PriorityAndBlacklistHomeCard(
     }
 
     LarpCard {
-        HomeSubPageRow(
-            title = "Island Priority",
-            subtitle = "Top: $topLabel",
-            icon = LarpIcons.Layers,
-            onClick = onOpenPriority,
-        )
-        LarpDivider()
         HomeSubPageRow(
             title = "App Blacklist",
             subtitle = blacklistStatus,
@@ -304,141 +238,6 @@ private fun HomeSubPageRow(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(16.dp),
         )
-    }
-}
-
-@Composable
-private fun IslandPriorityScreen(
-    order: List<IslandPriorityItem>,
-    defaultOrder: List<IslandPriorityItem>,
-    customIslands: List<CustomIsland>,
-    activeCustomIslandIds: Set<String>,
-    onOrderChange: (List<IslandPriorityItem>) -> Unit,
-    onReset: () -> Unit,
-    onBack: () -> Unit,
-) {
-    BackHandler(onBack = onBack)
-    BindSubPageTopBar(
-        key = "island_priority",
-        title = "Island Priority",
-        subtitle = "Higher entries take the main island first",
-        onBack = onBack,
-        actions = if (order != defaultOrder) {
-            {
-                TextButton(onClick = onReset) {
-                    Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Reset")
-                }
-            }
-        } else null,
-    )
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            IslandPriorityCard(
-                order = order,
-                customIslands = customIslands,
-                activeCustomIslandIds = activeCustomIslandIds,
-                onOrderChange = onOrderChange,
-            )
-        }
-    }
-}
-
-@Composable
-private fun IslandPriorityCard(
-    order: List<IslandPriorityItem>,
-    customIslands: List<CustomIsland>,
-    activeCustomIslandIds: Set<String>,
-    onOrderChange: (List<IslandPriorityItem>) -> Unit,
-) {
-    LarpCard {
-        val context = LocalContext.current
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            order.forEachIndexed { index, item ->
-                val isTop = index == 0
-                val customIsland = if (item is IslandPriorityItem.Custom) {
-                    customIslands.firstOrNull { it.id == item.islandId }
-                } else null
-                val customDisplayInfo = remember(customIsland) {
-                    customIsland?.let { island ->
-                        customIslandDisplayInfo(
-                            island = island,
-                            resolveAppName = { pkg -> resolveAppLabel(context, pkg) },
-                            resolveWidgetPackage = { widgetId ->
-                                CustomIslandWidgets.info(widgetId)?.provider?.packageName
-                            },
-                        ) { widgetId ->
-                            CustomIslandWidgets.widgetLabels(context, widgetId)
-                        }
-                    }
-                }
-                val customAppPackage = remember(customIsland) {
-                    customIsland?.associatedAppPackage { widgetId ->
-                        CustomIslandWidgets.info(widgetId)?.provider?.packageName
-                    }
-                }
-                val label = customDisplayInfo?.title ?: item.label
-                val subtitle = customDisplayInfo?.subtitle ?: item.subtitle
-                val badge = if (customIsland != null) {
-                    if (customIsland.id in activeCustomIslandIds) "Custom" else "Custom · Off"
-                } else null
-                val itemIcon = when (item) {
-                    IslandPriorityItem.SHORT_TERM_ALERTS -> LarpIcons.BatteryChargingFull
-                    IslandPriorityItem.LIVE_ACTIVITIES -> LarpIcons.NotificationsActive
-                    IslandPriorityItem.MEDIA -> LarpIcons.MusicNote
-                    IslandPriorityItem.PINNED_SHORT_TERM -> LarpIcons.PushPin
-                    IslandPriorityItem.NAVIGATION -> LarpIcons.Navigation
-                    IslandPriorityItem.FLASHLIGHT -> LarpIcons.FlashlightOn
-                    is IslandPriorityItem.Custom -> customIsland?.representativeIcon(LarpIcons.Apps) ?: LarpIcons.Apps
-                }
-                LarpListItem(
-                    title = label,
-                    subtitle = subtitle,
-                    highlighted = isTop,
-                    badge = badge,
-                    rank = index + 1,
-                    icon = if (customAppPackage == null) itemIcon else null,
-                    leading = if (customAppPackage != null) {
-                        {
-                            LarpAppIcon(
-                                packageName = customAppPackage,
-                                contentDescription = label,
-                                size = 22.dp,
-                                cornerRadius = 6.dp,
-                                fallbackIcon = itemIcon,
-                                fallbackTint = if (isTop) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    } else null,
-                    subtitleMaxLines = if (customIsland != null) 2 else 1,
-                    onMoveUp = {
-                        if (index > 0) {
-                            val updated = order.toMutableList()
-                            updated.add(index - 1, updated.removeAt(index))
-                            onOrderChange(updated)
-                        }
-                    },
-                    canMoveUp = index > 0,
-                    onMoveDown = {
-                        if (index < order.lastIndex) {
-                            val updated = order.toMutableList()
-                            updated.add(index + 1, updated.removeAt(index))
-                            onOrderChange(updated)
-                        }
-                    },
-                    canMoveDown = index < order.lastIndex,
-                )
-            }
-        }
     }
 }
 
@@ -585,7 +384,7 @@ private fun IslandBehaviorCard() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }) {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }) {
                 Icon(LarpIcons.Security, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Grant usage access")
@@ -614,6 +413,7 @@ private fun IslandBehaviorCard() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(
+                shapes = ButtonDefaults.shapes(),
                 onClick = {
                     if (shizukuStatus == ShizukuBatteryStatus.NEEDS_PERMISSION) {
                         ShizukuEarbudBattery.requestPermission()
@@ -716,6 +516,7 @@ private fun AdditionalFeaturesCard() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = {
                             if (isPreviewActive) {
                                 BreadcrumbTracker.setPositionPreviewActive(false)
@@ -728,6 +529,7 @@ private fun AdditionalFeaturesCard() {
                     }
                     if (breadcrumbOffsetXDp != 0f || breadcrumbOffsetYDp != 0f) {
                         TextButton(
+                            shapes = ButtonDefaults.shapes(),
                             onClick = {
                                 OverlayPreferences.setBreadcrumbOffsetXDp(context, 0f)
                                 OverlayPreferences.setBreadcrumbOffsetYDp(context, 0f)
@@ -749,7 +551,7 @@ private fun AdditionalFeaturesCard() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }) {
+            TextButton(shapes = ButtonDefaults.shapes(), onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }) {
                 Icon(LarpIcons.Security, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Grant usage access")
@@ -795,6 +597,7 @@ private fun AdditionalFeaturesCard() {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = {
                             val sample = ca.saboor.larpdot.service.AutomationBroadcastReceiver.parseShowFields(
                                 id = "test_demo",
@@ -816,6 +619,7 @@ private fun AdditionalFeaturesCard() {
                         Text("Test Island")
                     }
                     OutlinedButton(
+                        shapes = ButtonDefaults.shapes(),
                         onClick = {
                             val snippet =
                                 "Action: ca.saboor.larpdot.ACTION_SHOW_ISLAND\n" +
