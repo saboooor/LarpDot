@@ -136,26 +136,27 @@ private fun captureActivityWindowBitmap(
                 if (result == PixelCopy.SUCCESS) {
                     onCaptured(bitmap)
                 } else {
-                    drawDecorFallback(decor, bitmap)
-                    onCaptured(bitmap)
+                    onCaptured(drawDecorFallback(decor, bitmap))
                 }
             },
             mainScreenPickerHandler,
         )
     } catch (_: Throwable) {
-        drawDecorFallback(decor, bitmap)
-        onCaptured(bitmap)
+        onCaptured(drawDecorFallback(decor, bitmap))
     }
 }
 
 private val mainScreenPickerHandler by lazy { Handler(Looper.getMainLooper()) }
 
-private fun drawDecorFallback(decor: View, target: Bitmap) {
+private fun drawDecorFallback(decor: View, target: Bitmap): Bitmap? =
     runCatching {
         val canvas = AndroidCanvas(target)
         decor.draw(canvas)
+        target
+    }.getOrElse {
+        target.recycle()
+        null
     }
-}
 
 internal fun canPickFromOtherApps(): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && DotAccessibilityService.isServiceConnected.value

@@ -46,7 +46,7 @@ internal data class CatalogPage(
     val total: Int,
     val items: List<CatalogPresetEntry>,
 ) {
-    val hasMore: Boolean get() = page * perPage < total
+    val hasMore: Boolean get() = page.toLong() * perPage < total
 }
 
 internal object CustomIslandCatalogClient {

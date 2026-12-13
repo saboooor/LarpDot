@@ -486,25 +486,31 @@ object MediaPlaybackState {
 
     private val upNextArtworkCache = LruCache<String, Bitmap>(16)
     private var upNextArtworkJob: Job? = null
+    private var upNextArtworkRequest: UpNextTrackInfo? = null
     private var sessionQueue: List<MediaSession.QueueItem>? = null
     private var lastAdjacentPrevToken: MediaSession.Token? = null
     private var lastAdjacentNextToken: MediaSession.Token? = null
+
+    private fun cancelUpNextArtworkLoad() {
+        upNextArtworkJob?.cancel()
+        upNextArtworkJob = null
+        upNextArtworkRequest = null
+    }
 
     private fun scheduleUpNextArtworkLoad(upNext: UpNextTrackInfo?) {
         val uri = upNext?.artworkUri
         val existingArt = upNext?.albumArt?.takeUnless(Bitmap::isRecycled)
         if (upNext == null || existingArt != null || uri == null) {
-            if (upNext == null || uri == null) {
-                upNextArtworkJob?.cancel()
-                upNextArtworkJob = null
-            }
+            cancelUpNextArtworkLoad()
             return
         }
+        if (upNextArtworkRequest == upNext && upNextArtworkJob?.isActive == true) return
         val context = applicationContext ?: return
         val uriKey = uri.toString()
         val expectedQueueId = upNext.queueId
         val expectedTitle = upNext.title
         upNextArtworkJob?.cancel()
+        upNextArtworkRequest = upNext
         upNextArtworkJob = playbackScope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 loadUpNextArtworkBitmap(context, uri)
@@ -517,7 +523,8 @@ object MediaPlaybackState {
             if (currentUpNext != null &&
                 currentUpNext.queueId == expectedQueueId &&
                 currentUpNext.title == expectedTitle &&
-                currentUpNext.artworkUri == uri
+                currentUpNext.artworkUri == uri &&
+                currentUpNext.albumArt?.isRecycled != false
             ) {
                 _currentTrack.value = current.copy(
                     upNext = currentUpNext.copy(albumArt = loaded),
@@ -844,6 +851,7 @@ object MediaPlaybackState {
         }
         if (activeController?.sessionToken != controller.sessionToken) {
             controllerCallback?.let { activeController?.unregisterCallback(it) }
+            cancelUpNextArtworkLoad()
             resetArtworkUpdate()
             activeController = controller
             sessionMetadata = controller.metadata
@@ -1381,7 +1389,7 @@ object MediaPlaybackState {
 
     internal fun computeSeekTarget(currentMs: Long, deltaMs: Long, durationMs: Long): Long {
         val safeCurrent = currentMs.coerceAtLeast(0L)
-        val rawTarget = safeCurrent + deltaMs
+        val rawTarget = safeCurrent + deltaMs.coerceAtMost(Long.MAX_VALUE - safeCurrent)
         return if (durationMs > 0L) rawTarget.coerceIn(0L, durationMs) else rawTarget.coerceAtLeast(0L)
     }
 
@@ -1561,8 +1569,7 @@ object MediaPlaybackState {
         lastPauseTime = 0L
         progressTickerJob?.cancel()
         progressTickerJob = null
-        upNextArtworkJob?.cancel()
-        upNextArtworkJob = null
+        cancelUpNextArtworkLoad()
         controllerCallback?.let { activeController?.unregisterCallback(it) }
         controllerCallback = null
         activeController = null

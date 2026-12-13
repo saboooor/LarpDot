@@ -782,10 +782,9 @@ class IslandOverlayViewController(
         touchView = tView
         islandAccessibility = IslandAccessibility(tView)
 
-        val compParams = createExpandedLayoutParams()
-        compactWindowParams = compParams
-
         try {
+            val compParams = createExpandedLayoutParams()
+            compactWindowParams = compParams
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 backdropBlurHost = IslandBackdropBlurHost.attach(context, windowType, compView)
             }
@@ -843,8 +842,7 @@ class IslandOverlayViewController(
             }
             updateOverlayLayout()
         } catch (e: Exception) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) backdropBlurHost?.close()
-            backdropBlurHost = null
+            dismiss()
             e.printStackTrace()
         }
 
@@ -2124,11 +2122,12 @@ class IslandOverlayViewController(
     }
 
     private fun dismiss() {
-        if (!isOverlayAdded) return
+        val wasAdded = isOverlayAdded
+        if (!wasAdded && compactView == null) return
         isOverlayAdded = false
         isHiding = false
         compactExitFinished = false
-        rotationDisplayManager?.unregisterDisplayListener(displayListener)
+        runCatching { rotationDisplayManager?.unregisterDisplayListener(displayListener) }
         rotationDisplayManager = null
         lastDisplayRotation = null
         controllerJob.cancel()
@@ -2146,6 +2145,7 @@ class IslandOverlayViewController(
         isSongAnnouncementActive = false
         isIslandExpanded = false
         isOverlayMorphing = false
+        isKeyboardFocusRequested = false
         launchOverlayController.destroy()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) backdropBlurHost?.close()
         backdropBlurHost = null
@@ -2183,10 +2183,12 @@ class IslandOverlayViewController(
             compView.removeCallbacks(touchLayoutUpdate)
             compactLifecycleOwner?.onDestroy()
             compactLifecycleOwner = null
-            try {
-                windowManager?.removeView(compView)
-            } catch (e: Exception) {
-                e.printStackTrace()
+            if (wasAdded || compView.parent != null) {
+                try {
+                    windowManager?.removeView(compView)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
             }
             compactView = null
         }

@@ -84,20 +84,23 @@ object CutoutDetector {
         density: Float,
     ): CutoutInfo {
         if (!config.isManualEnabled) return hardware.copy(compactContentAlignment = config.compactContentAlignment)
-        val safeDensity = density.coerceAtLeast(0.5f)
-        val rad = if (config.customDiameterDp > 0f) {
-            (config.customDiameterDp * safeDensity) / 2f
+        val safeDensity = density.takeIf { it.isFinite() }?.coerceAtLeast(0.5f) ?: 1f
+        val offsetX = config.offsetX.takeIf { (hardware.centerX + it * safeDensity).isFinite() } ?: 0f
+        val offsetY = config.offsetY.takeIf { (hardware.centerY + it * safeDensity).isFinite() } ?: 0f
+        val diameter = config.customDiameterDp.takeIf { (it * safeDensity).isFinite() } ?: 0f
+        val rad = if (diameter > 0f) {
+            (diameter * safeDensity) / 2f
         } else {
             hardware.radiusPx
         }
         return hardware.copy(
-            centerX = hardware.centerX + (config.offsetX * safeDensity),
-            centerY = hardware.centerY + (config.offsetY * safeDensity),
+            centerX = hardware.centerX + (offsetX * safeDensity),
+            centerY = hardware.centerY + (offsetY * safeDensity),
             radiusPx = rad,
             isAutoDetected = false,
-            manualOffsetX = config.offsetX,
-            manualOffsetY = config.offsetY,
-            manualDiameterDp = config.customDiameterDp,
+            manualOffsetX = offsetX,
+            manualOffsetY = offsetY,
+            manualDiameterDp = diameter,
             compactContentAlignment = config.compactContentAlignment,
         )
     }

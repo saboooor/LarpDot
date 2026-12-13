@@ -35,12 +35,15 @@ internal object GithubUpdater {
         val release = readJson(LATEST_RELEASE_URL)
         val tag = release.getString("tag_name")
         if (!buildTag.matches(tag)) return@withContext null
+        val tagVersion = tag.removePrefix("build-").toIntOrNull() ?: return@withContext null
+        if (tagVersion <= installedVersion(context)) return@withContext null
         val assets = release.getJSONArray("assets")
         val uploaded = List(assets.length(), assets::getJSONObject)
             .filter { it.optString("state") == "uploaded" }
         val metadata = uploaded.firstOrNull { it.optString("name") == METADATA_NAME }
             ?: return@withContext null // Older GitHub releases predate in-app updates.
-        val apk = uploaded.first { it.optString("name") == APK_NAME }
+        val apk = uploaded.firstOrNull { it.optString("name") == APK_NAME }
+            ?: return@withContext null
 
         val downloadBase = "$REPOSITORY_URL/releases/download/$tag"
         val metadataUrl = "$downloadBase/$METADATA_NAME"
@@ -49,8 +52,7 @@ internal object GithubUpdater {
         check(apk.getString("browser_download_url") == apkUrl)
 
         val versionCode = readJson(metadataUrl).getInt("versionCode")
-        check(tag == "build-$versionCode")
-        if (versionCode <= installedVersion(context)) return@withContext null
+        check(tagVersion == versionCode)
         val digest = apk.getString("digest")
         val size = apk.getLong("size")
         check(sha256Digest.matches(digest) && size > 0L)

@@ -375,6 +375,11 @@ internal object CustomIslandWidgets {
     }
 
     private class IslandWidgetHost(context: Context) : AppWidgetHost(context, HOST_ID) {
+        override fun onProviderChanged(appWidgetId: Int, appWidget: AppWidgetProviderInfo) {
+            invalidateInfo(appWidgetId)
+            super.onProviderChanged(appWidgetId, appWidget)
+        }
+
         override fun onCreateView(context: Context, appWidgetId: Int, appWidget: AppWidgetProviderInfo): AppWidgetHostView =
             CustomIslandWidgetView(context) { id, source, remoteViews ->
                 forwardRemoteViews(id, source, remoteViews)

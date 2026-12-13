@@ -52,18 +52,23 @@ internal class WidgetPreviewSampler {
         val width = frame.width
         val height = frame.height
         if (width <= 0 || height <= 0 || frame.childCount == 0) return false
-        val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        // Draw children directly onto a software canvas so any RenderEffect filter on the host frame is bypassed.
-        for (index in 0 until frame.childCount) {
-            val child = frame.getChildAt(index)
-            if (child.isVisible) {
-                canvas.withTranslation(child.left.toFloat(), child.top.toFloat()) {
-                    if (!child.matrix.isIdentity) concat(child.matrix)
-                    translate(-child.scrollX.toFloat(), -child.scrollY.toFloat())
-                    child.draw(this)
+        val bitmap = runCatching { createBitmap(width, height, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return false
+        try {
+            val canvas = Canvas(bitmap)
+            // Draw children directly so any RenderEffect filter on the host frame is skipped.
+            for (index in 0 until frame.childCount) {
+                val child = frame.getChildAt(index)
+                if (child.isVisible) {
+                    canvas.withTranslation(child.left.toFloat(), child.top.toFloat()) {
+                        if (!child.matrix.isIdentity) concat(child.matrix)
+                        translate(-child.scrollX.toFloat(), -child.scrollY.toFloat())
+                        child.draw(this)
+                    }
                 }
             }
+        } catch (_: RuntimeException) {
+            bitmap.recycle()
+            return false
         }
         cachedBitmap = bitmap
         return true

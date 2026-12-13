@@ -105,6 +105,7 @@ internal object CustomIslandJsonCodec {
                 defaultName = "Custom island",
             )
         }
+        require(saved.size() == 0 || islands.isNotEmpty()) { "No valid islands in saved settings" }
         val pending = root.obj("pending")?.let { json ->
             val id = json.int("id", -1)
             val position = json.enumOrNull<CustomIslandPosition>("position")

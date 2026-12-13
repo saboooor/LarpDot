@@ -1,5 +1,5 @@
 import type { RequestEventCommon } from '@qwik.dev/router';
-import { and, eq, gt, lte } from 'drizzle-orm';
+import { and, eq, gt, lte, or } from 'drizzle-orm';
 import { catalogSessions, getDB } from './db';
 
 const sessionLifetime = 60 * 60 * 24 * 30;
@@ -137,17 +137,18 @@ export async function startCatalogSession(
   const token = randomOAuthToken();
   const currentToken = sessionToken(event);
   const now = new Date();
-  if (currentToken) {
-    await db
-      .delete(catalogSessions)
-      .where(eq(catalogSessions.tokenHash, await hashToken(currentToken)));
-  }
-  await db.delete(catalogSessions).where(lte(catalogSessions.expiresAt, now));
-  await db.insert(catalogSessions).values({
-    ...user,
-    tokenHash: await hashToken(token),
-    expiresAt: new Date(+now + sessionLifetime * 1000),
-  });
+  const expired = lte(catalogSessions.expiresAt, now);
+  const replaced = currentToken
+    ? eq(catalogSessions.tokenHash, await hashToken(currentToken))
+    : undefined;
+  await db.batch([
+    db.delete(catalogSessions).where(or(expired, replaced)),
+    db.insert(catalogSessions).values({
+      ...user,
+      tokenHash: await hashToken(token),
+      expiresAt: new Date(+now + sessionLifetime * 1000),
+    }),
+  ]);
   setCookie(event, 'larpdot_session', token, sessionLifetime);
 }
 

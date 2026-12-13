@@ -116,9 +116,7 @@ internal class IslandBackdropBlurHost private constructor(
             }
         } catch (error: RuntimeException) {
             Log.w("IslandBackdropBlur", "Could not update the backdrop", error)
-            available = false
-            windows.values.forEach { runCatching { it.dialog.dismiss() } }
-            windows.clear()
+            close()
         }
     }
 
@@ -235,6 +233,7 @@ internal fun rememberBackdropBlurAvailable(): Boolean {
 
 @Composable
 internal fun rememberActiveBackdropBlurMode(): BackdropBlurMode {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return BackdropBlurMode.OFF
     val requested by OverlayPreferences.backdropBlurMode.collectAsState()
     if (requested == BackdropBlurMode.OFF || !rememberBackdropBlurAvailable()) return BackdropBlurMode.OFF
     if (requested == BackdropBlurMode.FULL && hasFullBackdropBlur && isFullBackdropBlurAvailable()) {

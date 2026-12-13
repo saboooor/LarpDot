@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -141,7 +142,7 @@ internal fun ShareBundleDialog(
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
                             stream.write(json.toByteArray(Charsets.UTF_8))
                         }
-                    }.isSuccess
+                    }.getOrNull() != null
                 }
                 Toast.makeText(
                     context,
@@ -272,7 +273,7 @@ internal fun SharePresetDialog(
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
                             stream.write(json.toByteArray(Charsets.UTF_8))
                         }
-                    }.isSuccess
+                    }.getOrNull() != null
                 }
                 Toast.makeText(
                     context,
@@ -338,6 +339,11 @@ internal fun ImportPresetDialog(
 ) {
     val context = LocalContext.current
     var rawInput by rememberSaveable { mutableStateOf("") }
+    var inputRevision by remember { mutableIntStateOf(0) }
+    fun replaceInput(value: String) {
+        inputRevision++
+        rawInput = value
+    }
     val parsed = remember(rawInput) { CustomIslandPresetCodec.fromAnyShareInput(rawInput) }
     val eligible = remember(parsed) { availableWidgetPresets(parsed?.presets.orEmpty()) }
     val showError = rawInput.isNotBlank() && parsed == null
@@ -347,12 +353,14 @@ internal fun ImportPresetDialog(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
+            val revision = ++inputRevision
             scope.launch {
                 val loaded = withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     }.getOrNull()
                 }
+                if (inputRevision != revision) return@launch
                 if (loaded != null) {
                     rawInput = loaded
                 } else {
@@ -369,7 +377,7 @@ internal fun ImportPresetDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = rawInput,
-                    onValueChange = { rawInput = it },
+                    onValueChange = ::replaceInput,
                     label = { Text("Paste share code or JSON") },
                     isError = showError,
                     supportingText = if (showError) {
@@ -382,7 +390,7 @@ internal fun ImportPresetDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
                         val clip = readTextFromClipboard(context)
-                        if (clip.isNotBlank()) rawInput = clip
+                        if (clip.isNotBlank()) replaceInput(clip)
                         else Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
                     }) {
                         Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))

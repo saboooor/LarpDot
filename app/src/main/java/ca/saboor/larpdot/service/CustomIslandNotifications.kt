@@ -752,31 +752,22 @@ internal object CustomIslandNotifications {
         if (rankingMap == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val ranking = NotificationListenerService.Ranking()
         activeItems.update { current ->
-            if (current.isEmpty()) return@update current
-            var changed = false
-            val updated = LinkedHashMap<String, CustomNotification>(current.size)
+            var updated: MutableMap<String, CustomNotification>? = null
             for ((key, item) in current) {
-                if (rankingMap.getRanking(key, ranking)) {
-                    val nextOverride = ranking.lockscreenVisibilityOverride
-                    val nextSmartReplies = extractRankingSmartReplies(ranking)
-                    val nextSmartActions = extractRankingSmartActions(ranking)
-                    val repliesChanged = nextSmartReplies != item.smartReplies
-                    val actionsChanged = nextSmartActions.map { it.title } != item.smartActions.map { it.title }
-                    if (nextOverride != item.lockscreenVisibilityOverride || repliesChanged || actionsChanged) {
-                        changed = true
-                        updated[key] = item.copy(
-                            lockscreenVisibilityOverride = nextOverride,
-                            smartReplies = nextSmartReplies,
-                            smartActions = nextSmartActions,
-                        )
-                    } else {
-                        updated[key] = item
-                    }
-                } else {
-                    updated[key] = item
+                if (!rankingMap.getRanking(key, ranking)) continue
+                val next = readRankingMetadata(ranking)
+                if (next.lockscreenVisibilityOverride != item.lockscreenVisibilityOverride ||
+                    next.smartReplies != item.smartReplies || next.smartActions != item.smartActions
+                ) {
+                    val mutable = updated ?: current.toMutableMap().also { updated = it }
+                    mutable[key] = item.copy(
+                        lockscreenVisibilityOverride = next.lockscreenVisibilityOverride,
+                        smartReplies = next.smartReplies,
+                        smartActions = next.smartActions,
+                    )
                 }
             }
-            if (changed) updated else current
+            updated ?: current
         }
     }
 
@@ -797,12 +788,20 @@ internal object CustomIslandNotifications {
         if (!rankingMap.getRanking(key, ranking)) {
             return RankingMetadata()
         }
-        return RankingMetadata(
-            lockscreenVisibilityOverride = ranking.lockscreenVisibilityOverride,
+        return readRankingMetadata(ranking)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun readRankingMetadata(ranking: NotificationListenerService.Ranking): RankingMetadata =
+        RankingMetadata(
+            lockscreenVisibilityOverride = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ranking.lockscreenVisibilityOverride
+            } else {
+                ranking.channel?.lockscreenVisibility ?: LOCKSCREEN_VISIBILITY_NO_OVERRIDE
+            },
             smartReplies = extractRankingSmartReplies(ranking),
             smartActions = extractRankingSmartActions(ranking),
         )
-    }
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun extractRankingSmartReplies(ranking: NotificationListenerService.Ranking): List<String> =
@@ -898,11 +897,13 @@ internal object CustomIslandNotifications {
     }
 
     fun remove(key: String) {
+        synchronized(suppressedInitialAlertKeys) { suppressedInitialAlertKeys.remove(key) }
         activeItems.update { it - key }
         IslandAnnouncementState.onCustomNotificationRemoved(key)
     }
 
     fun clear() {
+        synchronized(suppressedInitialAlertKeys) { suppressedInitialAlertKeys.clear() }
         activeItems.value = emptyMap()
         recentItems.value = emptyList()
         IslandAnnouncementState.clearCustomNotifications()

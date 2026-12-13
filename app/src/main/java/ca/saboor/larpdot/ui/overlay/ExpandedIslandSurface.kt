@@ -743,6 +743,8 @@ internal fun IslandSurfaceOverlay(
         { activityPanel = ExpandedActivityPanel.MUTE }
     } else null
     if (isExpanded) {
+        val flashlightControlsAvailable = controlActions != null && expandedType == IslandType.FLASHLIGHT
+        val maxStrength = if (flashlightControlsAvailable) FlashlightController.maxStrength.collectAsState().value else 1
         val accessibilityActions = buildList {
             add(CustomAccessibilityAction("Collapse island") { onCollapse(); true })
             if (dismissIsland != null) {
@@ -787,9 +789,8 @@ internal fun IslandSurfaceOverlay(
                     })
                 }
             }
-            if (controlActions != null && expandedType == IslandType.FLASHLIGHT) {
+            if (flashlightControlsAvailable) {
                 add(CustomAccessibilityAction("Toggle flashlight") { controlActions.toggleFlashlight(); true })
-                val maxStrength = FlashlightController.maxStrength.value
                 if (maxStrength > 1) {
                     listOf(-1, 1).forEach { change ->
                         add(CustomAccessibilityAction(if (change < 0) "Decrease brightness" else "Increase brightness") {

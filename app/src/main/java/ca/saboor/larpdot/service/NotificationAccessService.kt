@@ -50,7 +50,7 @@ class NotificationAccessService : NotificationListenerService() {
     }
 
     private val sessionsChangedListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-        if (_isListenerConnected.value) MediaPlaybackState.updateFromControllers(controllers)
+        if (activeService === this) MediaPlaybackState.updateFromControllers(controllers)
     }
 
     private val listenerComponent by lazy { ComponentName(this, NotificationAccessService::class.java) }
@@ -64,8 +64,8 @@ class NotificationAccessService : NotificationListenerService() {
         super.onListenerConnected()
         MediaPlaybackState.initialize(this)
         NotificationActivityState.initialize(this)
-        _isListenerConnected.value = true
         activeService = this
+        _isListenerConnected.value = true
         mediaSessionManager = getSystemService(MediaSessionManager::class.java)
         runCatching {
             mediaSessionManager?.addOnActiveSessionsChangedListener(sessionsChangedListener, listenerComponent)
@@ -113,13 +113,13 @@ class NotificationAccessService : NotificationListenerService() {
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
         super.onNotificationRankingUpdate(rankingMap)
-        if (!_isListenerConnected.value) return
+        if (activeService !== this) return
         runCatching { CustomIslandNotifications.updateRankings(rankingMap) }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
-        if (sbn == null || !_isListenerConnected.value) return
+        if (sbn == null || activeService !== this) return
         updateNotificationActivities(sbn)
 
         try {
@@ -211,6 +211,7 @@ class NotificationAccessService : NotificationListenerService() {
     }
 
     private fun handleNotificationRemoved(sbn: StatusBarNotification?) {
+        if (activeService !== this) return
         sbn?.key?.let {
             NotificationActivityState.remove(it)
             CustomIslandNotifications.remove(it)
@@ -233,11 +234,11 @@ class NotificationAccessService : NotificationListenerService() {
     }
 
     private fun stopListening() {
-        if (!_isListenerConnected.value) return
-        _isListenerConnected.value = false
-        if (activeService === this) activeService = null
         runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener) }
         mediaSessionManager = null
+        if (activeService !== this) return
+        activeService = null
+        _isListenerConnected.value = false
         CustomIslandNotifications.clear()
         NotificationActivityState.clearNotificationActivities()
         ShizukuLiveUpdateSuppressor.restoreAll(this)

@@ -20,6 +20,8 @@ class MediaPlaybackControlsTest {
         // Live / unknown duration tracks still prevent negative seeks
         assertEquals(30_000L, MediaPlaybackState.computeSeekTarget(20_000L, 10_000L, 0L))
         assertEquals(0L, MediaPlaybackState.computeSeekTarget(3_000L, -10_000L, 0L))
+        assertEquals(Long.MAX_VALUE, MediaPlaybackState.computeSeekTarget(Long.MAX_VALUE - 1, 10_000L, 0L))
+        assertEquals(180_000L, MediaPlaybackState.computeSeekTarget(175_000L, Long.MAX_VALUE, 180_000L))
     }
 
     @Test

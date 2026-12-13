@@ -62,6 +62,7 @@ class CustomIslandCatalogClientTest {
         assertEquals(12, page.perPage)
         assertEquals(25, page.total)
         assertTrue(page.hasMore)
+        assertFalse(page.copy(page = Int.MAX_VALUE).hasMore)
         assertEquals(2, page.items.size)
 
         val first = page.items[0]

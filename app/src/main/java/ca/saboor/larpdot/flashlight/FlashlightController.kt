@@ -184,9 +184,9 @@ object FlashlightController {
             activeCameraId = selected?.first
             _hasHardwareFlash.value = selected != null
             _isAvailable.value = selected != null
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && selected != null) {
-                standardMaximum = selected.second.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
-            }
+            standardMaximum = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                selected?.second?.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+            } else 1
             // Pixel vendor support is determined by the maximum-brightness characteristic,
             // with fallback to FLASH_SINGLE_STRENGTH_MAX_LEVEL on newer Pixels (e.g., Tensor G5/G6
             // on Android 15+) where the vendor max characteristic is 0 or filtered while the HAL
@@ -302,7 +302,7 @@ object FlashlightController {
             _lastError.value = "Allow camera access to enable flashlight boost."
             return
         }
-        if (_isFlashlightOn.value || boostRequested) setTorch(false)
+        if (isTorchActiveOrPending()) setTorch(false)
         OverlayPreferences.setFlashlightBoostEnabled(context, enabled)
         refreshRange()
     }

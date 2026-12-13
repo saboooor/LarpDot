@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
@@ -128,7 +129,9 @@ internal class CameraBoostSession(
                     }
                 }
                 override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                    fail(token, "The camera rejected the flashlight boost request.")
+                    if (level == policy.requestedLevel) {
+                        fail(token, "The camera rejected the flashlight boost request.")
+                    }
                 }
             }, handler)
         } catch (error: Exception) {
@@ -159,20 +162,30 @@ internal class CameraBoostSession(
         const val ENABLED_KEY = "com.google.pixel.experimental2020.flashlightBrightnessEnabled"
         const val BRIGHTNESS_KEY = "com.google.pixel.experimental2020.flashlightBrightness"
 
-        internal val MAXIMUM_CHARACTERISTICS_KEY: android.hardware.camera2.CameraCharacteristics.Key<Int> by lazy {
-            android.hardware.camera2.CameraCharacteristics.Key(MAXIMUM_KEY, Integer.TYPE)
+        internal val MAXIMUM_CHARACTERISTICS_KEY: CameraCharacteristics.Key<Int> by lazy {
+            maximumCharacteristicsKey(Integer.TYPE)
         }
-        private val MAXIMUM_CHARACTERISTICS_BOXED_KEY: android.hardware.camera2.CameraCharacteristics.Key<Int> by lazy {
-            android.hardware.camera2.CameraCharacteristics.Key(MAXIMUM_KEY, Int::class.javaObjectType)
+        private val MAXIMUM_CHARACTERISTICS_BOXED_KEY: CameraCharacteristics.Key<Int> by lazy {
+            maximumCharacteristicsKey(Int::class.javaObjectType)
         }
         private val ENABLED_REQUEST_KEY: CaptureRequest.Key<Boolean> by lazy {
-            CaptureRequest.Key(ENABLED_KEY, java.lang.Boolean.TYPE)
+            boostRequestKey(ENABLED_KEY, java.lang.Boolean.TYPE)
         }
         private val BRIGHTNESS_REQUEST_KEY: CaptureRequest.Key<Int> by lazy {
-            CaptureRequest.Key(BRIGHTNESS_KEY, Integer.TYPE)
+            boostRequestKey(BRIGHTNESS_KEY, Integer.TYPE)
         }
 
-        internal fun readVendorBoostMax(characteristics: android.hardware.camera2.CameraCharacteristics): Int? =
+        private fun maximumCharacteristicsKey(type: Class<Int>): CameraCharacteristics.Key<Int> {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) error("Flashlight boost requires Android 10 or newer.")
+            return CameraCharacteristics.Key(MAXIMUM_KEY, type)
+        }
+
+        private fun <T> boostRequestKey(name: String, type: Class<T>): CaptureRequest.Key<T> {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) error("Flashlight boost requires Android 10 or newer.")
+            return CaptureRequest.Key(name, type)
+        }
+
+        internal fun readVendorBoostMax(characteristics: CameraCharacteristics): Int? =
             runCatching { characteristics.get(MAXIMUM_CHARACTERISTICS_KEY) }
                 .getOrElse {
                     runCatching { characteristics.get(MAXIMUM_CHARACTERISTICS_BOXED_KEY) }.getOrNull()

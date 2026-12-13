@@ -223,8 +223,10 @@ class QuickShadeSwipeController(
             params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
         if (nextFlags != params.flags) {
+            val previousFlags = params.flags
             params.flags = nextFlags
             runCatching { wm.updateViewLayout(view, params) }
+                .onFailure { params.flags = previousFlags }
         }
     }
 
@@ -312,8 +314,11 @@ class QuickShadeSwipeController(
             if (prev == null || prev.x != params.x || prev.y != params.y ||
                 prev.width != params.width || prev.height != params.height
             ) {
-                windowParams = params
+                if (prev != null && prev.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0) {
+                    params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                }
                 runCatching { wm.updateViewLayout(existing, params) }
+                    .onSuccess { windowParams = params }
             }
             return
         }

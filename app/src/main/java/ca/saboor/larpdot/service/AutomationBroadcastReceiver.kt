@@ -9,7 +9,6 @@ import android.os.Looper
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivityState
-import java.util.concurrent.ConcurrentHashMap
 
 internal data class AutomationIslandPayload(
     val id: String,
@@ -161,7 +160,8 @@ class AutomationBroadcastReceiver : BroadcastReceiver() {
 internal object AutomationIslandController {
     private const val KEY_PREFIX = "automation_"
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
-    private val activeKeys = ConcurrentHashMap<String, Runnable?>()
+    // Broadcasts, taps and dismiss callbacks all run on the main thread.
+    private val activeKeys = mutableMapOf<String, Runnable?>()
 
     fun keyFor(id: String): String = "$KEY_PREFIX${AutomationBroadcastReceiver.sanitizeId(id)}"
 

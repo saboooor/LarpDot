@@ -1391,6 +1391,9 @@ object OverlayPreferences {
 
     internal fun decodeCutoutProfilesJson(raw: String?): Map<String, CutoutConfig> {
         if (raw.isNullOrBlank()) return emptyMap()
+        fun JsonObject.finiteFloat(key: String): Float =
+            get(key)?.takeIf { it.isJsonPrimitive }?.asString?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+
         return runCatching {
             val root = JsonParser.parseString(raw).asJsonObject
             buildMap {
@@ -1398,17 +1401,14 @@ object OverlayPreferences {
                     if (key.isBlank() || !value.isJsonObject) continue
                     val obj = value.asJsonObject
                     val enabled = obj.get("enabled")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
-                    val x = obj.get("x")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
-                    val y = obj.get("y")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
-                    val d = obj.get("d")?.takeIf { it.isJsonPrimitive }?.asFloat?.takeIf { it.isFinite() } ?: 0f
                     val alignment = obj.get("contentAlignment")?.takeIf { it.isJsonPrimitive }?.asString
                     put(
                         key,
                         CutoutConfig(
                             isManualEnabled = enabled,
-                            offsetX = x,
-                            offsetY = y,
-                            customDiameterDp = d,
+                            offsetX = obj.finiteFloat("x"),
+                            offsetY = obj.finiteFloat("y"),
+                            customDiameterDp = obj.finiteFloat("d"),
                             compactContentAlignment = CompactContentAlignment.entries.firstOrNull { it.name == alignment }
                                 ?: CompactContentAlignment.AUTO,
                         ),

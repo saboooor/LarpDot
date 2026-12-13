@@ -579,7 +579,10 @@ export async function encodeShareCode(
 ): Promise<string> {
   const compact = JSON.stringify(envelope);
   const utf8 = TEXT_ENCODER.encode(compact);
-  const compressed = await gzipCompress(utf8);
+  const compressed = await transformWithLimit(
+    utf8,
+    new CompressionStream('gzip')
+  );
   return `${SHARE_CODE_PREFIX}${bytesToBase64Url(compressed)}`;
 }
 
@@ -1023,12 +1026,12 @@ function normalizeTextStyle(
   };
 }
 
-async function gzipCompress(input: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
-  const stream = new CompressionStream('gzip');
-  const writer = stream.writable.getWriter();
-  await writer.write(input);
-  await writer.close();
-  return readStreamWithLimit(stream.readable, MAX_IMPORT_BYTES);
+function transformWithLimit(
+  input: Uint8Array<ArrayBuffer>,
+  transform: CompressionStream | DecompressionStream
+): Promise<Uint8Array> {
+  const readable = new Blob([input]).stream().pipeThrough(transform);
+  return readStreamWithLimit(readable, MAX_IMPORT_BYTES);
 }
 
 async function decompressShareToken(token: string): Promise<string | null> {
@@ -1043,17 +1046,10 @@ async function decompressShareToken(token: string): Promise<string | null> {
     ) {
       return null;
     }
-    const stream = new DecompressionStream('gzip');
-    const writer = stream.writable.getWriter();
-    const writePromise = writer
-      .write(compressed)
-      .then(() => writer.close())
-      .catch(() => undefined);
-    const decompressed = await readStreamWithLimit(
-      stream.readable,
-      MAX_IMPORT_BYTES
+    const decompressed = await transformWithLimit(
+      compressed,
+      new DecompressionStream('gzip')
     );
-    await writePromise;
     return TEXT_DECODER.decode(decompressed);
   } catch {
     return null;
@@ -1067,16 +1063,20 @@ async function readStreamWithLimit(
   const reader = readable.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      throw new Error('Payload exceeds max size');
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error('Payload exceeds max size');
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
   const merged = new Uint8Array(total);
   let offset = 0;

@@ -33,6 +33,7 @@ object PreviewAudioPlayer {
 
     private var mediaPlayer: MediaPlayer? = null
     private var currentSource: String? = null
+    private var preparing = false
     private var tickerJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -58,6 +59,7 @@ object PreviewAudioPlayer {
         audioSource: String,
     ) {
         if (currentSource == audioSource && mediaPlayer != null) {
+            if (preparing) return
             val player = mediaPlayer ?: return
             if (player.isPlaying) {
                 pause()
@@ -81,11 +83,12 @@ object PreviewAudioPlayer {
         context?.let { requestAudioFocus(it.applicationContext) }
 
         try {
-            val player = MediaPlayer().apply {
+            MediaPlayer().also { mediaPlayer = it }.apply {
                 setAudioAttributes(musicAudioAttributes)
                 setDataSource(audioSource)
                 setOnPreparedListener { mp ->
                     if (mediaPlayer !== mp) return@setOnPreparedListener
+                    preparing = false
                     MediaPlaybackState.pause()
                     mp.start()
                     _isPlaying.value = true
@@ -99,14 +102,16 @@ object PreviewAudioPlayer {
                     stopTicker()
                     abandonAudioFocus()
                 }
-                setOnErrorListener { _, what, extra ->
-                    Log.w(TAG, "MediaPlayer error: what=$what, extra=$extra")
-                    stop()
+                setOnErrorListener { mp, what, extra ->
+                    if (mediaPlayer === mp) {
+                        Log.w(TAG, "MediaPlayer error: what=$what, extra=$extra")
+                        stop()
+                    }
                     true
                 }
+                preparing = true
                 prepareAsync()
             }
-            mediaPlayer = player
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initialize preview MediaPlayer: ${e.message}")
             stop()
@@ -124,13 +129,15 @@ object PreviewAudioPlayer {
 
     fun stop() {
         stopTicker()
-        try {
-            mediaPlayer?.stop()
-        } catch (_: Exception) {}
-        try {
-            mediaPlayer?.release()
-        } catch (_: Exception) {}
+        val player = mediaPlayer
         mediaPlayer = null
+        preparing = false
+        try {
+            player?.stop()
+        } catch (_: Exception) {}
+        try {
+            player?.release()
+        } catch (_: Exception) {}
         currentSource = null
         _isPlaying.value = false
         _currentPositionMs.value = 0L

@@ -23,6 +23,7 @@ import java.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
@@ -111,11 +112,14 @@ internal object ShizukuEarbudBattery {
     suspend fun readActiveAudioCodec(context: Context, device: BluetoothDevice): String? = withContext(Dispatchers.IO) {
         if (!SystemEventManager.hasBluetoothPermission(context)) return@withContext null
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return@withContext null
-        val deferred = CompletableDeferred<BluetoothA2dp?>()
+        val deferred = CompletableDeferred<BluetoothProfile?>()
+        fun closeProxy(proxy: BluetoothProfile?) {
+            if (proxy != null) runCatching { adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
+        }
         val listener = object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
-                if (profile == BluetoothProfile.A2DP) {
-                    deferred.complete(proxy as? BluetoothA2dp)
+                if (profile == BluetoothProfile.A2DP && !deferred.complete(proxy)) {
+                    closeProxy(proxy)
                 }
             }
 
@@ -128,8 +132,8 @@ internal object ShizukuEarbudBattery {
         }.getOrDefault(false)
         if (!requested) return@withContext null
 
-        val a2dp = withTimeoutOrNull(800L) { deferred.await() } ?: return@withContext null
         try {
+            val a2dp = withTimeoutOrNull(800L) { deferred.await() } as? BluetoothA2dp ?: return@withContext null
             val getCodecStatus = runCatching {
                 BluetoothA2dp::class.java.getDeclaredMethod(
                     "getCodecStatus",
@@ -158,7 +162,9 @@ internal object ShizukuEarbudBattery {
             }.getOrNull()
             formatBluetoothCodecLabel(codecType, codecName)
         } finally {
-            runCatching { adapter.closeProfileProxy(BluetoothProfile.A2DP, a2dp) }
+            if (!deferred.complete(null)) {
+                withContext(NonCancellable) { closeProxy(deferred.await()) }
+            }
         }
     }
 

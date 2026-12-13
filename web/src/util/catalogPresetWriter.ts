@@ -59,16 +59,16 @@ export async function saveCatalogPreset(
     visibility: trigger.visibility,
     condition: trigger.condition,
     payload,
-    shareCode: await encodeShareCode(payload),
   };
 
   const slug = editingSlug ?? createPresetSlug(name);
-  const db = getDB();
   try {
+    const db = getDB();
+    const values = { ...fields, shareCode: await encodeShareCode(payload) };
     if (editingSlug !== undefined) {
       const updated = await db
         .update(presets)
-        .set(fields)
+        .set(values)
         .where(ownedPreset(slug, user.githubId))
         .returning({ id: presets.id })
         .get();
@@ -77,7 +77,7 @@ export async function saveCatalogPreset(
     } else {
       await db
         .insert(presets)
-        .values({ ...fields, slug, ownerGithubId: user.githubId });
+        .values({ ...values, slug, ownerGithubId: user.githubId });
     }
   } catch {
     return event.fail(500, { error: 'Could not save the preset. Try again.' });

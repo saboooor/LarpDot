@@ -5,6 +5,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -61,13 +62,10 @@ object ActivityMuteStore {
 
     fun pruneRemovedKeys(activeKeys: Set<String>, nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
         var changed = false
-        val iterator = snoozedKeys.entries.iterator()
-        while (iterator.hasNext()) {
-            val (key, expiresAt) = iterator.next()
+        for ((key, expiresAt) in snoozedKeys.entries) {
             val expired = expiresAt != UNTIL_DISMISSED_EXPIRY && nowElapsedMs >= expiresAt
             val gone = expiresAt == UNTIL_DISMISSED_EXPIRY && key !in activeKeys
-            if (expired || gone) {
-                iterator.remove()
+            if ((expired || gone) && snoozedKeys.remove(key, expiresAt)) {
                 changed = true
             }
         }
@@ -86,9 +84,12 @@ object ActivityMuteStore {
     fun isSnoozed(key: String, nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean {
         val expiresAt = snoozedKeys[key] ?: return false
         if (expiresAt != UNTIL_DISMISSED_EXPIRY && nowElapsedMs >= expiresAt) {
-            snoozedKeys.remove(key, expiresAt)
-            publishSnoozeChange(nowElapsedMs)
-            return false
+            if (snoozedKeys.remove(key, expiresAt)) {
+                publishSnoozeChange(nowElapsedMs)
+                return false
+            }
+            val updatedExpiry = snoozedKeys[key] ?: return false
+            return updatedExpiry == UNTIL_DISMISSED_EXPIRY || nowElapsedMs < updatedExpiry
         }
         return true
     }
@@ -136,7 +137,7 @@ object ActivityMuteStore {
     }
 
     private fun bumpVersion() {
-        _versionFlow.value = _versionFlow.value + 1L
+        _versionFlow.update { it + 1L }
         runCatching { ca.saboor.larpdot.notification.NotificationActivityState.refreshVisibility() }
     }
 }

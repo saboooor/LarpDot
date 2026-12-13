@@ -90,6 +90,11 @@ class NewFeaturesTest {
                 ?.cutoutProfiles,
         )
         assertEquals(emptyMap<String, OverlayPreferences.CutoutConfig>(), OverlayPreferences.decodeCutoutProfilesJson("not-json"))
+        val partiallyInvalid = OverlayPreferences.decodeCutoutProfilesJson(
+            """{"1080x2400":{"enabled":true,"x":"bad","y":-2,"d":26},"2208x1840":{"x":3}}""",
+        )
+        assertEquals(OverlayPreferences.CutoutConfig(true, 0f, -2f, 26f), partiallyInvalid["1080x2400"])
+        assertEquals(OverlayPreferences.CutoutConfig(false, 3f, 0f, 0f), partiallyInvalid["2208x1840"])
     }
 
     @Test

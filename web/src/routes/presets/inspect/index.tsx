@@ -32,28 +32,24 @@ export default component$(() => {
   const inspect = $(async (raw: string) => {
     rawInput.value = raw;
     const currentId = ++requestId.value;
-    if (!raw.trim()) {
-      decoded.value = null;
-      canonicalCode.value = '';
-      parseError.value = null;
-      return;
-    }
+    decoded.value = null;
+    canonicalCode.value = '';
+    parseError.value = null;
+    if (!raw.trim()) return;
 
     const result = await decodeShareInput(raw);
     if (requestId.value !== currentId) return;
     if (!result) {
-      decoded.value = null;
-      canonicalCode.value = '';
       parseError.value =
         'Not a valid LARPDOT1: share code or LarpDot preset JSON file.';
       return;
     }
 
-    decoded.value = result;
-    parseError.value = null;
-    const encoded = await encodeShareCode(result.envelope);
+    const encoded = await encodeShareCode(result.envelope).catch(() => null);
     if (requestId.value !== currentId) return;
-    canonicalCode.value = encoded;
+    decoded.value = result;
+    canonicalCode.value = encoded ?? '';
+    if (encoded === null) parseError.value = 'Could not generate a share code.';
   });
 
   const submitUrl =
@@ -92,7 +88,14 @@ export default component$(() => {
               onChange$={async (_, el) => {
                 const file = el.files?.[0];
                 if (!file) return;
-                await inspect(await file.text());
+                const currentId = ++requestId.value;
+                const text = await file.text().catch(() => null);
+                if (requestId.value !== currentId) return;
+                if (text === null) {
+                  parseError.value = 'Could not read the selected file.';
+                  return;
+                }
+                await inspect(text);
               }}
             />
           </label>

@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -400,6 +401,16 @@ class CustomIslandPresetCodecTest {
         assertEquals(WidgetColorKey(0x112233, 18), decoded.islands[0].left.colorKey)
         assertEquals(77, decoded.islands[0].components.last().widgetId)
         assertEquals(withWidget.notificationRule, decoded.islands[0].notificationRule)
+    }
+
+    @Test
+    fun malformedSavedIslandsAreNotTreatedAsAnEmptyIslandList() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CustomIslandJsonCodec.decodeSettings("""{"islands":[null,{"name":"Missing ID"}]}""")
+        }
+        assertTrue(CustomIslandJsonCodec.decodeSettings("""{"islands":[]}""").islands.isEmpty())
+        val partial = CustomIslandJsonCodec.decodeSettings("""{"islands":[null,{"id":"valid"}]}""")
+        assertEquals("valid", partial.islands.single().id)
     }
 
     @Test

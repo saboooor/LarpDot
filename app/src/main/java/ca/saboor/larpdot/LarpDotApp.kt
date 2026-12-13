@@ -188,8 +188,8 @@ fun LarpDotApp() {
         }
     }
 
-    LaunchedEffect(isEnabled) {
-        if (isEnabled && !DotAccessibilityService.isServiceConnected.value &&
+    LaunchedEffect(isEnabled, isAccessibilityConnected, permissionCheckTick) {
+        if (isEnabled && !isAccessibilityConnected && !DotOverlayService.isRunning.value &&
             Settings.canDrawOverlays(context)
         ) {
             DotOverlayService.start(context)

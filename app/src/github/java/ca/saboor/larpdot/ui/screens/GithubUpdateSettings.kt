@@ -58,7 +58,7 @@ private sealed interface UpdateState {
     data object CheckFailed : UpdateState
     data class Available(val release: GithubRelease, val downloadFailed: Boolean = false) : UpdateState
     data object Downloading : UpdateState
-    data class Downloaded(val apk: File) : UpdateState
+    data class Downloaded(val release: GithubRelease, val apk: File) : UpdateState
 }
 
 @Composable
@@ -118,10 +118,11 @@ private fun GithubUpdateDialog(onClose: () -> Unit) {
                     Text(stringResource(R.string.github_update_retry))
                 }
                 is UpdateState.Available -> TextButton(shapes = ButtonDefaults.shapes(), onClick = {
+                    if (state != current) return@TextButton
                     state = UpdateState.Downloading
                     scope.launch {
                         state = try {
-                            UpdateState.Downloaded(GithubUpdater.download(context, current.release))
+                            UpdateState.Downloaded(current.release, GithubUpdater.download(context, current.release))
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -132,6 +133,10 @@ private fun GithubUpdateDialog(onClose: () -> Unit) {
                     Text(stringResource(R.string.github_update_download))
                 }
                 is UpdateState.Downloaded -> TextButton(shapes = ButtonDefaults.shapes(), onClick = {
+                    if (!current.apk.isFile) {
+                        state = UpdateState.Available(current.release, downloadFailed = true)
+                        return@TextButton
+                    }
                     installFailed = false
                     canInstall = context.packageManager.canRequestPackageInstalls()
                     try {

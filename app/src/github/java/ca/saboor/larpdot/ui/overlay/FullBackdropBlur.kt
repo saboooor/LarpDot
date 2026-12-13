@@ -43,6 +43,7 @@ private object BackdropBlurApi {
     }
 
     val setIndividualCorners: Method? by lazy {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@lazy null
         val drawable = methods?.get(3)?.declaringClass ?: return@lazy null
         val float = Float::class.javaPrimitiveType!!
         runCatching { method(drawable, "setCornerRadius", float, float, float, float) }.getOrNull()

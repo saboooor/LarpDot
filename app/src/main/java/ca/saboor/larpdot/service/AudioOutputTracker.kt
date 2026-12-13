@@ -35,17 +35,19 @@ data class AudioOutputDevice(
     val isExternal: Boolean,
 )
 
+private val defaultSpeaker = AudioOutputDevice(
+    id = "builtin_speaker",
+    name = "This phone",
+    kind = AudioOutputKind.PHONE_SPEAKER,
+    isExternal = false,
+)
+
 /** Picks the active media output route, preferring external routes over the built-in speaker. */
 internal fun selectPrimaryAudioOutput(devices: List<AudioOutputDevice>): AudioOutputDevice {
-    val bestExternal = devices
+    val bestExternal = devices.asSequence()
         .filter { it.isExternal }
         .maxByOrNull { outputPriority(it.kind) }
-    return bestExternal ?: AudioOutputDevice(
-        id = "builtin_speaker",
-        name = "This phone",
-        kind = AudioOutputKind.PHONE_SPEAKER,
-        isExternal = false,
-    )
+    return bestExternal ?: defaultSpeaker
 }
 
 private fun outputPriority(kind: AudioOutputKind): Int = when (kind) {
@@ -69,13 +71,6 @@ object AudioOutputTracker {
     private const val MEDIA_OUTPUT_DIALOG = "com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
     private const val SYSTEM_OUTPUT_DIALOG = "com.android.systemui.action.LAUNCH_SYSTEM_MEDIA_OUTPUT_DIALOG"
     private const val LEGACY_MEDIA_OUTPUT_PANEL = "com.android.settings.panel.action.MEDIA_OUTPUT"
-
-    private val defaultSpeaker = AudioOutputDevice(
-        id = "builtin_speaker",
-        name = "This phone",
-        kind = AudioOutputKind.PHONE_SPEAKER,
-        isExternal = false,
-    )
 
     private val _activeOutput = MutableStateFlow(defaultSpeaker)
     val activeOutput: StateFlow<AudioOutputDevice> = _activeOutput.asStateFlow()

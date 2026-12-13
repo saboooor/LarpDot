@@ -52,22 +52,18 @@ export const PresetEditorForm = component$<PresetEditorProps>(
     const handleDecode = $(async (raw: string) => {
       shareInput.value = raw;
       const currentId = ++requestId.value;
-      if (!raw.trim()) {
-        decoded.value = null;
-        parseError.value = null;
-        return;
-      }
+      decoded.value = null;
+      parseError.value = null;
+      if (!raw.trim()) return;
 
       const result = await decodeShareInput(raw);
       if (requestId.value !== currentId) return;
       if (!result) {
-        decoded.value = null;
         parseError.value =
           'Not a recognized LARPDOT1: share code or LarpDot preset JSON.';
         return;
       }
 
-      parseError.value = null;
       decoded.value = result;
       if (!editingSlug) {
         name.value = result.name;
@@ -132,7 +128,13 @@ export const PresetEditorForm = component$<PresetEditorProps>(
                   onChange$={async (_, el) => {
                     const file = el.files?.[0];
                     if (!file) return;
-                    const text = await file.text();
+                    const currentId = ++requestId.value;
+                    const text = await file.text().catch(() => null);
+                    if (requestId.value !== currentId) return;
+                    if (text === null) {
+                      parseError.value = 'Could not read the selected file.';
+                      return;
+                    }
                     await handleDecode(text);
                   }}
                 />

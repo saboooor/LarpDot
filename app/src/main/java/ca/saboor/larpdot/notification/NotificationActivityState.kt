@@ -451,6 +451,7 @@ object NotificationActivityState {
 
     fun remove(key: String) {
         synchronized(lock) {
+            suppressedInitialAlertKeys.remove(key)
             progressSamples.remove(key)
             if (activities.remove(key) != null) {
                 ActivityMuteStore.pruneRemovedKeys(activities.keys)
@@ -482,6 +483,7 @@ object NotificationActivityState {
 
     internal fun clearNotificationActivities() {
         synchronized(lock) {
+            suppressedInitialAlertKeys.clear()
             progressSamples.clear()
             activities.values.removeAll { !it.isSystemActivity }
             publishBestLocked()

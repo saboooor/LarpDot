@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -96,6 +97,9 @@ object BpmDetector {
         }
 
         if (title.isNullOrBlank()) {
+            activeJob?.cancel()
+            activeJob = null
+            lastKey = null
             publishState(bpm = null, resolved = false, track = null)
             return
         }
@@ -106,6 +110,8 @@ object BpmDetector {
         if (key == lastKey && (_detectedTrack.value != null || activeJob?.isActive == true)) {
             return
         }
+        activeJob?.cancel()
+        activeJob = null
 
         val cached = bpmCache[key]
         if (cached != null) {
@@ -122,7 +128,6 @@ object BpmDetector {
         }
         if (failedAt != null) failedKeys.remove(key, failedAt)
 
-        activeJob?.cancel()
         lastKey = key
         _isDetecting.value = true
         _currentBpm.value = null
@@ -135,11 +140,12 @@ object BpmDetector {
                     failedKeys.remove(key)
                     bpmCache[key] = detected
                     saveToDisk(key, detected)
-                    publishState(bpm = detected, resolved = true, track = trackLabel)
                 } else {
                     if (failedKeys.size >= 256) failedKeys.clear()
                     failedKeys[key] = System.currentTimeMillis()
-                    publishState(bpm = null, resolved = false, track = trackLabel)
+                }
+                withContext(Dispatchers.Main) {
+                    publishState(bpm = detected, resolved = detected != null, track = trackLabel)
                 }
             }
         }

@@ -24,12 +24,17 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.IntentCompat
 import ca.saboor.larpdot.MainActivity
 import ca.saboor.larpdot.visualizer.LiveAudioVisualizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 
 /**
@@ -41,12 +46,13 @@ import kotlin.math.max
  */
 class AudioCaptureService : Service() {
 
-    private var serviceJob = kotlinx.coroutines.SupervisorJob()
+    private val serviceJob = kotlinx.coroutines.SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.Default + serviceJob)
 
     private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
     private var audioRecord: AudioRecord? = null
-    private var isRecording = false
+    private var captureJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,7 +82,14 @@ class AudioCaptureService : Service() {
         }
 
         // 1. Must start foreground FIRST before calling getMediaProjection on Android 14+
-        startForegroundWithNotification()
+        try {
+            startForegroundWithNotification()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to start audio capture service", e)
+            LiveAudioVisualizer.reportError(e.message ?: "Failed to start audio capture")
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         // 2. Start internal playback capture
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -121,7 +134,7 @@ class AudioCaptureService : Service() {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun startAudioCapture(resultCode: Int, resultData: Intent, bandCount: Int) {
-        if (isRecording) {
+        if (audioRecord != null) {
             return
         }
 
@@ -135,13 +148,16 @@ class AudioCaptureService : Service() {
             }
             mediaProjection = projection
 
-            projection.registerCallback(object : MediaProjection.Callback() {
+            val callback = object : MediaProjection.Callback() {
                 override fun onStop() {
+                    if (mediaProjection !== projection) return
                     Log.d(TAG, "MediaProjection stopped by system")
                     stopCapture()
                     stopSelf()
                 }
-            }, Handler(Looper.getMainLooper()))
+            }
+            projectionCallback = callback
+            projection.registerCallback(callback, Handler(Looper.getMainLooper()))
 
             val config = AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -168,6 +184,7 @@ class AudioCaptureService : Service() {
                 .setAudioPlaybackCaptureConfig(config)
                 .build()
 
+            audioRecord = record
             if (record.state != AudioRecord.STATE_INITIALIZED) {
                 LiveAudioVisualizer.reportError("AudioRecord initialization failed")
                 stopCapture()
@@ -175,15 +192,25 @@ class AudioCaptureService : Service() {
                 return
             }
 
-            audioRecord = record
-            record.startRecording()
-            isRecording = true
+            startRecording(record)
             LiveAudioVisualizer.reportCapturing(true)
             Log.d(TAG, "AudioPlaybackCapture started successfully")
 
             // Background reading loop
-            serviceScope.launch {
-                readAudioLoop(record, sampleRate, bandCount)
+            captureJob = serviceScope.launch {
+                try {
+                    readAudioLoop(record, sampleRate, bandCount)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        if (audioRecord !== record) return@withContext
+                        Log.w(TAG, "Audio playback capture stopped", e)
+                        LiveAudioVisualizer.reportError(e.message ?: "Failed to capture audio")
+                        stopCapture()
+                        stopSelf()
+                    }
+                }
             }
         } catch (e: SecurityException) {
             Log.w(TAG, "SecurityException starting audio capture: ${e.message}")
@@ -198,6 +225,11 @@ class AudioCaptureService : Service() {
         }
     }
 
+    private fun startRecording(record: AudioRecord) {
+        record.startRecording()
+        check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Unable to start recording device audio" }
+    }
+
     private suspend fun readAudioLoop(record: AudioRecord, sampleRate: Int, numBands: Int) {
         val filterBank = ca.saboor.larpdot.visualizer.CrossoverFilterBank(numBands, sampleRate)
         val safeBands = filterBank.bandCount
@@ -209,18 +241,22 @@ class AudioCaptureService : Service() {
         val ampBuffers = arrayOf(FloatArray(safeBands), FloatArray(safeBands))
         var ampBufferIndex = 0
 
-        while (isRecording && serviceScope.isActive) {
+        val captureContext = currentCoroutineContext()
+        while (captureContext.isActive) {
             // Pause hardware audio capture while the screen is off to save battery.
             if (!ScreenStateTracker.isScreenOn.value) {
                 runCatching { record.stop() }
                 ScreenStateTracker.isScreenOn.first { it }
-                if (!isRecording || !serviceScope.isActive) break
-                val resumed = runCatching { record.startRecording(); true }.getOrDefault(false)
-                if (!resumed) break
+                captureContext.ensureActive()
+                startRecording(record)
             }
 
             val samplesRead = record.read(shortBuffer, 0, shortBuffer.size)
-            if (samplesRead <= 0) continue
+            check(samplesRead >= 0) { "Unable to read device audio ($samplesRead)" }
+            if (samplesRead == 0) {
+                delay(10)
+                continue
+            }
 
             filterBank.resetAccumulators()
             for (i in 0 until samplesRead) {
@@ -235,27 +271,32 @@ class AudioCaptureService : Service() {
                 rawAmps[b] = (rms / bandPeaks[b]).coerceIn(0.04f, 1.0f)
             }
 
+            captureContext.ensureActive()
             LiveAudioVisualizer.updateAmplitudes(rawAmps)
         }
     }
 
     private fun stopCapture() {
-        isRecording = false
-        try {
-            audioRecord?.stop()
-            audioRecord?.release()
-        } catch (e: Throwable) {
-            Log.w(TAG, "Error stopping AudioRecord: ${e.message}")
-        } finally {
-            audioRecord = null
+        captureJob?.cancel()
+        captureJob = null
+        val record = audioRecord
+        audioRecord = null
+        if (record != null) {
+            runCatching {
+                if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
+            }.onFailure { Log.w(TAG, "Error stopping AudioRecord", it) }
+            runCatching { record.release() }
+                .onFailure { Log.w(TAG, "Error releasing AudioRecord", it) }
         }
 
-        try {
-            mediaProjection?.stop()
-        } catch (e: Throwable) {
-            Log.w(TAG, "Error stopping MediaProjection: ${e.message}")
-        } finally {
-            mediaProjection = null
+        val projection = mediaProjection
+        mediaProjection = null
+        val callback = projectionCallback
+        projectionCallback = null
+        if (projection != null) {
+            if (callback != null) runCatching { projection.unregisterCallback(callback) }
+            runCatching { projection.stop() }
+                .onFailure { Log.w(TAG, "Error stopping MediaProjection", it) }
         }
 
         LiveAudioVisualizer.reportCapturing(false)

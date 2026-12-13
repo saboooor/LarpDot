@@ -65,6 +65,7 @@ export default component$(() => {
   const data = useEditablePreset().value;
   return data.draft ? (
     <PresetEditorForm
+      key={data.slug}
       action={action}
       draft={data.draft}
       login={data.login}

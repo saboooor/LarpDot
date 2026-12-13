@@ -4,6 +4,13 @@ import { recordPresetCopy } from './presetActions';
 import { formatShareJson } from './presets';
 import { pushToast, type ToastItem } from './toast';
 
+async function updateCopyCount(presetId: number, copyCount: Signal<number>) {
+  const updated = await recordPresetCopy(presetId).catch(() => null);
+  if (typeof updated === 'number') {
+    copyCount.value = Math.max(copyCount.value, updated);
+  }
+}
+
 export async function copyPresetShareCode(
   preset: Pick<CatalogPreset, 'id' | 'shareCode'>,
   options: {
@@ -18,24 +25,24 @@ export async function copyPresetShareCode(
 ): Promise<void> {
   try {
     await navigator.clipboard.writeText(preset.shareCode);
-    options.copied.value = true;
-    pushToast(options.toasts, {
-      title: 'Share code copied',
-      description: options.successDescription,
-      tone: 'success',
-    });
-    const updated = await recordPresetCopy(preset.id);
-    if (typeof updated === 'number') options.copyCount.value = updated;
-    window.setTimeout(() => {
-      options.copied.value = false;
-    }, options.resetDelayMs ?? 2000);
   } catch {
     pushToast(options.toasts, {
       title: options.errorTitle,
       description: options.errorDescription,
       tone: 'error',
     });
+    return;
   }
+  options.copied.value = true;
+  pushToast(options.toasts, {
+    title: 'Share code copied',
+    description: options.successDescription,
+    tone: 'success',
+  });
+  window.setTimeout(() => {
+    options.copied.value = false;
+  }, options.resetDelayMs ?? 2000);
+  await updateCopyCount(preset.id, options.copyCount);
 }
 
 export async function downloadPresetJson(
@@ -50,6 +57,5 @@ export async function downloadPresetJson(
   link.download = `${preset.slug}.larpdot.json`;
   link.click();
   URL.revokeObjectURL(url);
-  const updated = await recordPresetCopy(preset.id);
-  if (typeof updated === 'number') copyCount.value = updated;
+  await updateCopyCount(preset.id, copyCount);
 }

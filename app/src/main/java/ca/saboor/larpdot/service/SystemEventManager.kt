@@ -427,14 +427,12 @@ object SystemEventManager {
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     val hasVpn = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                    if (vpnStateInitialized && hasVpn == isVpnActive) return
                     mainHandler.post { handleVpnStateChanged(hasVpn) }
                 }
 
                 override fun onLost(network: Network) {
                     val activeCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
                     val hasVpn = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-                    if (vpnStateInitialized && hasVpn == isVpnActive) return
                     mainHandler.post { handleVpnStateChanged(hasVpn) }
                 }
             }

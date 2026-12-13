@@ -71,8 +71,7 @@ internal fun BackupSettingsCard() {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
                     }
-                    true
-                }.getOrDefault(false)
+                }.getOrNull() != null
             }
             Toast.makeText(
                 context,

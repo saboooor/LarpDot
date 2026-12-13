@@ -51,7 +51,7 @@ class DotAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
+        if (event == null || instance !== this) return
         ForegroundAppTracker.updateFromAccessibility(event)
         val nowMs = SystemClock.elapsedRealtime()
         var cachedWindows: List<AccessibilityWindowInfo>? = null
@@ -261,11 +261,13 @@ class DotAccessibilityService : AccessibilityService() {
         shadeRecheckJob?.cancel()
         shadeRecheckJob = null
         serviceJob.cancel()
-        if (instance == this) instance = null
-        _isServiceConnected.value = false
-        _isNotificationShadeOpen.value = false
-        FullscreenStateTracker.reset()
-        IslandBackdropLuminanceTracker.reset()
+        if (instance === this) {
+            instance = null
+            _isServiceConnected.value = false
+            _isNotificationShadeOpen.value = false
+            FullscreenStateTracker.reset()
+            IslandBackdropLuminanceTracker.reset()
+        }
         overlayHost.destroy()
     }
 
@@ -412,7 +414,9 @@ class DotAccessibilityService : AccessibilityService() {
                             val buffer = screenshot.hardwareBuffer
                             val bitmap = try {
                                 val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
-                                wrapped?.copy(Bitmap.Config.ARGB_8888, false).also {
+                                try {
+                                    wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                                } finally {
                                     wrapped?.recycle()
                                 }
                             } catch (_: Throwable) {

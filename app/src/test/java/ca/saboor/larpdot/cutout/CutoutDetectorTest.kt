@@ -57,6 +57,9 @@ class CutoutDetectorTest {
         assertEquals(36f, kept.radiusPx, 0.001f)
         assertEquals(534f, kept.centerX, 0.001f)
         assertEquals(78f, kept.centerY, 0.001f)
+
+        val invalid = enabled.copy(offsetX = Float.MAX_VALUE, offsetY = Float.NaN, customDiameterDp = Float.MAX_VALUE)
+        assertEquals(hw.copy(isAutoDetected = false), CutoutDetector.applyManualCutoutConfig(hw, invalid, density = 3f))
     }
 
     @Test

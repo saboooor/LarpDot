@@ -758,9 +758,10 @@ internal object ShizukuLiveUpdateSuppressor {
 
     fun onNotificationRemoved(context: Context, key: String) {
         initialize(context)
-        if (tracker?.isKeyTrackedForRemoval(key) != true) return
         scope.launch {
-            tracker?.onNotificationRemoved(key)
+            val currentTracker = tracker ?: return@launch
+            if (!currentTracker.isKeyTrackedForRemoval(key)) return@launch
+            currentTracker.onNotificationRemoved(key)
             publishState()
         }
     }
