@@ -1,3 +1,4 @@
+import { PreviewMorph } from './PreviewMorph';
 import {
   component$,
   useSignal,
@@ -305,7 +306,7 @@ const ExpandedBody = component$<{
   return (
     <div class="preset-layout" ref={layout}>
       {left && (
-        <div class="expanded-wing leading">
+        <div class="expanded-wing leading" data-anchor="LEFT">
           <Wing slot={island.EXPANDED_LEFT} />
         </div>
       )}
@@ -315,10 +316,80 @@ const ExpandedBody = component$<{
         ))}
       </div>
       {right && (
-        <div class="expanded-wing trailing">
+        <div class="expanded-wing trailing" data-anchor="RIGHT">
           <Wing slot={island.EXPANDED_RIGHT} />
         </div>
       )}
+    </div>
+  );
+});
+
+function wingAnchor(island: PortableCustomIsland, side: 'LEFT' | 'RIGHT') {
+  const matches = (source: CustomIslandSlot, target: CustomIslandSlot) =>
+    (source.icon && source.icon === target.icon) ||
+    (source.image && source.image === target.image) ||
+    (source.text?.trim() && source.text === target.text);
+  const other = side === 'LEFT' ? 'RIGHT' : 'LEFT';
+  const sameTarget =
+    island[side === 'LEFT' ? 'EXPANDED_LEFT' : 'EXPANDED_RIGHT'];
+  const otherTarget =
+    island[side === 'LEFT' ? 'EXPANDED_RIGHT' : 'EXPANDED_LEFT'];
+  if (matches(island[side], sameTarget)) return side;
+  if (
+    !matches(island[other], otherTarget) &&
+    matches(island[side], otherTarget)
+  )
+    return other;
+}
+
+export const CompactPreset = component$<{ island: PortableCustomIsland }>(
+  ({ island }) => (
+    <div class="island-shell preset-compact">
+      {[island.LEFT, island.RIGHT].map((slot, i) => (
+        <div
+          key={i}
+          class={'compact-wing ' + (i === 0 ? 'leading' : 'trailing')}
+          data-anchor={wingAnchor(island, i === 0 ? 'LEFT' : 'RIGHT')}
+          data-text={String(!!slot.text)}
+          data-widget={String(!!slot.widgetProvider)}
+        >
+          <Wing slot={slot} compact />
+        </div>
+      ))}
+      <span class="preview-camera" aria-hidden="true" />
+    </div>
+  )
+);
+
+export const ExpandedPreset = component$<{
+  island: PortableCustomIsland;
+  onAction$?: QRL<(label: string) => void>;
+}>(({ island, onAction$ }) => {
+  const main = island.MAIN;
+  const auto = main.autoWidth ?? main.width === 300;
+  return (
+    <div
+      class="island-shell preset-expanded"
+      data-background={island.backgroundStyle}
+      style={{
+        width: auto ? 'max-content' : main.width + main.paddingX * 2 + 'px',
+        '--pad-x': main.paddingX + 'px',
+        '--pad-y': main.paddingY + 'px',
+        '--body-top':
+          (main.spanFullIsland ? main.paddingY : Math.max(main.paddingY, 30)) +
+          'px',
+        '--preferred-body': island.components.some((c) =>
+          ['WIDGET', 'NOTIFICATION_CONTENT', 'NOTIFICATION_IMAGE'].includes(
+            c.kind
+          )
+        )
+          ? main.width + 'px'
+          : 'auto',
+      }}
+    >
+      <div class="preview-cover" aria-hidden="true" />
+      <ExpandedBody island={island} onAction$={onAction$} />
+      <span class="preview-camera" aria-hidden="true" />
     </div>
   );
 });
@@ -335,49 +406,22 @@ export const IslandPreview = component$<{
     swipeOnly ||
     mode === 'expanded' ||
     (mode === 'interactive' && expanded.value && hasExpanded);
-  const main = island.MAIN;
-  const auto = main.autoWidth ?? main.width === 300;
+  const interactive = mode === 'interactive' && hasExpanded && !swipeOnly;
   return (
     <div class="preview-group">
-      {showExpanded ? (
-        <div
-          class="island-shell preset-expanded"
-          data-background={island.backgroundStyle}
-          style={{
-            width: auto ? 'max-content' : main.width + main.paddingX * 2 + 'px',
-            '--pad-x': main.paddingX + 'px',
-            '--pad-y': main.paddingY + 'px',
-            '--body-top':
-              (main.spanFullIsland
-                ? main.paddingY
-                : Math.max(main.paddingY, 30)) + 'px',
-            '--preferred-body': island.components.some((c) =>
-              ['WIDGET', 'NOTIFICATION_CONTENT', 'NOTIFICATION_IMAGE'].includes(
-                c.kind
-              )
-            )
-              ? main.width + 'px'
-              : 'auto',
-          }}
-        >
-          <div class="preview-cover" aria-hidden="true" />
-          <ExpandedBody island={island} onAction$={onAction$} />
-          <span class="preview-camera" aria-hidden="true" />
-        </div>
+      {interactive ? (
+        <PreviewMorph open={showExpanded}>
+          <CompactPreset q:slot="compact" island={island} />
+          <ExpandedPreset
+            q:slot="expanded"
+            island={island}
+            onAction$={onAction$}
+          />
+        </PreviewMorph>
+      ) : showExpanded ? (
+        <ExpandedPreset island={island} onAction$={onAction$} />
       ) : (
-        <div class="island-shell preset-compact">
-          {[island.LEFT, island.RIGHT].map((slot, i) => (
-            <div
-              key={i}
-              class={'compact-wing ' + (i === 0 ? 'leading' : 'trailing')}
-              data-text={String(!!slot.text)}
-              data-widget={String(!!slot.widgetProvider)}
-            >
-              <Wing slot={slot} compact />
-            </div>
-          ))}
-          <span class="preview-camera" aria-hidden="true" />
-        </div>
+        <CompactPreset island={island} />
       )}
       {mode === 'interactive' && hasExpanded && !swipeOnly && (
         <button

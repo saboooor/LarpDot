@@ -69,5 +69,8 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 23. **Islands page header**
     - Open the main Islands list with its actions. The bottom navigation label identifies the page.
 
+24. **Website preview outlines**
+    - Omit decorative outlines around island previews and camera dots in both compact and expanded states. Keep keyboard focus indicators on interactive controls.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.
