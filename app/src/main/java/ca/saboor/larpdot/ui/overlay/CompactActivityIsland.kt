@@ -774,7 +774,7 @@ internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = whe
         "glance:lock" -> LarpIcons.Lock
         "glance:verification" -> LarpIcons.Keyboard
         IslandGlances.ALARM -> LarpIcons.Timer
-        IslandGlances.SIGNAL -> LarpIcons.WifiTethering
+        "glance:wifi", IslandGlances.SIGNAL -> LarpIcons.WifiTethering
         else -> LarpIcons.Notifications
     }
     NotificationActivityKind.SYSTEM_STATUS -> systemStatusActivityIcon(activity)

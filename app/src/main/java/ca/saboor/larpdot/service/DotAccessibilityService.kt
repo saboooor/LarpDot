@@ -202,8 +202,10 @@ class DotAccessibilityService : AccessibilityService() {
         val info = serviceInfo ?: AccessibilityServiceInfo()
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+            AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         serviceInfo = info
+        serviceScope.launch { StatusBarIconBounds.observe(this@DotAccessibilityService) }
 
         if (OverlayPreferences.rightSwipeFullShadeEnabledFlow.value) {
             updateNotificationShadeState()
@@ -263,6 +265,7 @@ class DotAccessibilityService : AccessibilityService() {
         serviceJob.cancel()
         if (instance === this) {
             instance = null
+            StatusBarIconBounds.visible.value = emptyList()
             _isServiceConnected.value = false
             _isNotificationShadeOpen.value = false
             FullscreenStateTracker.reset()

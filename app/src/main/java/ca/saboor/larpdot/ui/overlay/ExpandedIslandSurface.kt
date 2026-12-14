@@ -17,6 +17,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
@@ -165,8 +167,6 @@ internal fun IslandSurfaceOverlay(
     modifier: Modifier = Modifier,
     onExpandedBoundsChanged: (Rect) -> Unit = {},
     configuredCustomIsland: CustomIsland? = null,
-    campfireSlots: List<IslandSlot> = emptyList(),
-    onCampfireSlot: (IslandSlot) -> Unit = {},
     interactiveProgress: Float? = null,
     interactiveReleaseVelocity: Float = 0f,
     onAppLaunch: (IslandLaunchRequest) -> Unit = {},
@@ -434,8 +434,13 @@ internal fun IslandSurfaceOverlay(
         if (fullyCollapsed && pageState != null && pageState.currentPage != 0) pageState.scrollToPage(0)
     }
     var dismissPanelOpen by remember(sideActionsOwner) { mutableStateOf(false) }
+    val campfireSearch = if (isExpanded && expandedType == IslandType.CUSTOM && customIsland?.usesCampfire == true &&
+        !dismissPanelOpen && (pageState?.settledPage ?: 0) == 0 &&
+        !ca.saboor.larpdot.service.ScreenStateTracker.isDeviceLocked.collectAsState().value
+    ) androidx.compose.runtime.key(customIsland.id) { rememberCampfireAppSearch(onCollapse) } else null
+    val showSearchResults = campfireSearch?.searching == true
     val revealDismiss: (() -> Unit)? = if (
-        isExpanded && !dismissPanelOpen && dismissIsland != null &&
+        isExpanded && !dismissPanelOpen && !showSearchResults && dismissIsland != null &&
         (pageState == null || pageState.settledPage == pageState.pageCount - 1)
     ) {
         { dismissPanelOpen = true }
@@ -536,8 +541,8 @@ internal fun IslandSurfaceOverlay(
         musicLyricsContent(mediaInfo, lookupLyrics = expandedElementVisibility.syncedLyrics)
     } else null
     val detachedLyrics = lyrics != null && lyricsPosition == OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER
-    var attachmentHeight by remember(detachedLyrics) { mutableStateOf(0.dp) }
-    val attachmentSpace = if (detachedLyrics && attachmentHeight > 0.dp) UP_NEXT_ISLAND_GAP_DP + attachmentHeight else 0.dp
+    var attachmentHeight by remember(detachedLyrics, showSearchResults) { mutableStateOf(0.dp) }
+    val attachmentSpace = if ((detachedLyrics || showSearchResults) && attachmentHeight > 0.dp) UP_NEXT_ISLAND_GAP_DP + attachmentHeight else 0.dp
     val minimumSidePadding = MIN_EXPANDED_SIDE_PADDING_DP.dp
     val customWidthLimit = (
         if (isLandscape) drawWindowWidthDp - horizontalMarginDp - minimumSidePadding
@@ -626,7 +631,7 @@ internal fun IslandSurfaceOverlay(
     )
     val awaitingHeightMeasurement = (expandedType == IslandType.MEDIA && measuredMediaHeight == null) ||
         (expandedType == IslandType.CUSTOM && measuredCustomHeight == null)
-    val expandedHeight = if (awaitingHeightMeasurement) {
+    val expandedHeight = if (awaitingHeightMeasurement || pageState?.isScrollInProgress == true) {
         cardHeight
     } else {
         animateDpAsState(
@@ -1047,7 +1052,7 @@ internal fun IslandSurfaceOverlay(
         val aboveCard = attachedEdge == CutoutEdge.BOTTOM
         val attachmentWidth = computeUpNextWidthDp(currentWidth.value, currentCornerRadius.value).dp
         val attachmentX = if (flushSide == null) currentOffsetX else currentLeft + (currentWidth - attachmentWidth) / 2f
-        if (detachedLyrics) {
+        if (detachedLyrics || showSearchResults) {
             val attachmentY = if (aboveCard) currentOffsetY - UP_NEXT_ISLAND_GAP_DP - attachmentHeight
                 else currentOffsetY + currentHeight + UP_NEXT_ISLAND_GAP_DP
             Column(
@@ -1056,7 +1061,13 @@ internal fun IslandSurfaceOverlay(
                     .graphicsLayer { alpha = morphPeekReveal }
                     .clip(upNextShape).background(backgroundColor),
             ) {
-                lyrics()
+                if (showSearchResults) {
+                    val available = if (aboveCard) currentOffsetY else with(density) {
+                        (drawView.height - WindowInsets.ime.getBottom(density)).toDp() - currentOffsetY - currentHeight
+                    }
+                    CampfireSearchResults(campfireSearch, Modifier.fillMaxWidth()
+                        .heightIn(max = (available - UP_NEXT_ISLAND_GAP_DP).coerceAtLeast(0.dp)))
+                } else lyrics?.invoke()
             }
         }
         val renderedUpNext = detachedUpNext ?: cachedUpNext
@@ -1464,8 +1475,8 @@ internal fun IslandSurfaceOverlay(
                                     onRequestKeyboardFocus = onRequestKeyboardFocus,
                                     pagerState = pageState,
                                     onCampfireLaunch = onCollapse,
-                                    campfireSlots = campfireSlots,
-                                    onCampfireSlot = onCampfireSlot,
+                                    campfireSearch = campfireSearch,
+                                    cutoutSpan = expandedCutoutSpan,
                                     modifier = Modifier.onSizeChanged { size ->
                                         measuredCustomHeight = with(density) { size.height.toDp() }
                                     },

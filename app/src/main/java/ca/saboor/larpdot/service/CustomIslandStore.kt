@@ -422,17 +422,17 @@ internal data class CustomIslandSettings(
     val swipeDownId: String? = null,
     val pending: PendingIslandWidget? = null,
 ) {
-    val activeIslands: List<CustomIsland> by lazy(LazyThreadSafetyMode.NONE) {
+    val activeIslands: List<CustomIsland> by lazy {
         islands.filter { it.id in activeIds && !it.isSwipeDownOnly && it.hasContent }
     }
     val activeIsland: CustomIsland? get() = activeIslands.firstOrNull()
-    val swipeDownIsland: CustomIsland? by lazy(LazyThreadSafetyMode.NONE) {
+    val swipeDownIsland: CustomIsland? by lazy {
         islands.firstOrNull { it.id == swipeDownId && it.isSwipeDownOnly && it.hasExpandedContent }
     }
-    val existingSwipeDownIsland: CustomIsland? by lazy(LazyThreadSafetyMode.NONE) {
+    val existingSwipeDownIsland: CustomIsland? by lazy {
         islands.firstOrNull { it.isSwipeDownOnly }
     }
-    val usesNotificationContentView: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+    val usesNotificationContentView: Boolean by lazy {
         islands.any { island ->
             island.expandedComponents.any { it.kind == CustomComponentKind.NOTIFICATION_CONTENT }
         }

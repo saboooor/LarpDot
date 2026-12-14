@@ -68,28 +68,39 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
         }
         return
     }
+    val agenda by IslandGlances.agenda.collectAsState()
+    val simultaneous = if (info.key == IslandGlances.CALENDAR) agenda.filter { it.postedAtMillis == info.postedAtMillis } else emptyList()
+    var selected by remember(info.calendarInstance) { mutableStateOf(info.calendarInstance) }
+    val event = simultaneous.firstOrNull { it.calendarInstance == selected } ?: info
     LazyColumn(modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = inset.coerceAtLeast(30.dp), bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item { Text(info.title, color = Color.White, style = MaterialTheme.typography.titleMedium) }
-        info.text?.takeIf(String::isNotBlank)?.let { item { Text(it, color = Color.LightGray) } }
+        if (simultaneous.size > 1) items(simultaneous, key = { it.calendarInstance }) { other ->
+            FilterChip(selected = other.calendarInstance == event.calendarInstance,
+                onClick = { selected = other.calendarInstance }, label = { Text(other.title) })
+        }
+        item { Text(event.title, color = Color.White, style = MaterialTheme.typography.titleMedium) }
+        event.text?.takeIf(String::isNotBlank)?.let { item { Text(it, color = Color.LightGray) } }
         if (digits != null) item { Text(digits, color = Color.White, style = MaterialTheme.typography.headlineMedium) }
         if (info.key == IslandGlances.CALENDAR) {
-            info.calendarName?.let { name -> item {
+            event.calendarName?.let { name -> item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(10.dp).background(info.notificationColor?.let { Color(it) } ?: Color.Gray, androidx.compose.foundation.shape.CircleShape))
+                    Box(Modifier.size(10.dp).background(event.notificationColor?.let { Color(it) } ?: Color.Gray, androidx.compose.foundation.shape.CircleShape))
                     Text(name, color = Color.White)
                 }
             } }
-            info.calendarDescription?.takeIf { it.isNotBlank() }?.let { item { Text(it, color = Color.LightGray) } }
+            event.calendarDescription?.takeIf { it.isNotBlank() }?.let { item { Text(it, color = Color.LightGray) } }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (info.contentIntent != null) TextButton(onClick = {
+                if (event.contentIntent != null) TextButton(onClick = {
                     NotificationActionUnlock.run(c) {
-                        NotificationActivityState.eligibleActivities.value.firstOrNull { it.key == info.key }?.let { NotificationActivityState.open(c, it) }
+                        val current = if (event.key == IslandGlances.CALENDAR)
+                            IslandGlances.agenda.value.firstOrNull { it.calendarInstance == event.calendarInstance }
+                        else NotificationActivityState.eligibleActivities.value.firstOrNull { it.key == info.key }
+                        current?.let { NotificationActivityState.open(c, it) }
                     }
                 }) { Text("Open") }
-                if (info.key == IslandGlances.CALENDAR) TextButton(onClick = { IslandGlances.hideEvent(c, info) }) { Text("Hide event") }
+                if (info.key == IslandGlances.CALENDAR) TextButton(onClick = { IslandGlances.hideEvent(c, event) }) { Text("Hide event") }
                 if (digits != null) TextButton(onClick = { VerificationCards.copy(c, digits) }) { Text("Copy code") }
                 val controls = LocalIslandControlFeedback.current
                 info.actions.forEach { action -> TextButton(onClick = { controls.performNotificationAction(c, info.key, action) }) { Text(action.title) } }

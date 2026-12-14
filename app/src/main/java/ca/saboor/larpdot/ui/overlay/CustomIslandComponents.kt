@@ -579,12 +579,14 @@ internal fun CustomExpandedComponents(
                         }
                         CustomComponentKind.WIDGET -> component.widgetId?.let { id ->
                             val widgetModifier = Modifier.fillMaxWidth().height(component.height.dp)
-                            if (preview) {
-                                val provider = remember(id) { CustomIslandWidgets.info(id) }
-                                if (provider != null) WidgetProviderPreview(provider, widgetModifier, component.colorKey)
-                                else Text("Widget unavailable", color = Color.White, modifier = widgetModifier)
-                            } else {
-                                CustomIslandWidget(id, interactive, widgetModifier, component.colorKey)
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                if (preview) {
+                                    val provider = remember(id) { CustomIslandWidgets.info(id) }
+                                    if (provider != null) WidgetProviderPreview(provider, widgetModifier, component.colorKey)
+                                    else Text("Widget unavailable", color = Color.White, modifier = widgetModifier)
+                                } else {
+                                    CustomIslandWidget(id, interactive, widgetModifier, component.colorKey)
+                                }
                             }
                         }
                         CustomComponentKind.ALBUM_ART,

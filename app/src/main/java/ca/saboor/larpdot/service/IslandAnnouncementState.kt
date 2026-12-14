@@ -9,6 +9,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -63,6 +65,38 @@ internal fun buildCustomNotificationAnnouncement(item: CustomNotification): Isla
     return IslandAnnouncement(key = item.key, title = resolvedTitle, subtitle = resolvedSubtitle)
 }
 
+/** Each presentation has its own readers, so a replaced or dismissed announcement cannot hold its successor. */
+internal class AnnouncementReading {
+    private val readers = MutableStateFlow(0)
+    fun begin() { readers.update { it + 1 } }
+    fun finish() { readers.update { it - 1 } }
+    suspend fun awaitFinished() { readers.first { it == 0 } }
+}
+
+internal class AnnouncementTimer {
+    val reading = MutableStateFlow<AnnouncementReading?>(null)
+    private var job: Job? = null
+
+    fun start(scope: CoroutineScope, durationMs: Long, expire: () -> Unit) {
+        job?.cancel()
+        val current = AnnouncementReading()
+        reading.value = current
+        job = scope.launch {
+            delay(durationMs)
+            current.awaitFinished()
+            if (reading.value === current) {
+                reading.value = null
+                expire()
+            }
+        }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        reading.value = null
+    }
+}
+
 /**
  * Tracks transient compact-island announcements for Live Updates and notification-backed Custom
  * Islands whenever their content is posted or updated, mirroring Music song announcements.
@@ -75,17 +109,11 @@ internal object IslandAnnouncementState {
     private class AnnouncementChannel {
         private val _state = MutableStateFlow<IslandAnnouncement?>(null)
         val state: StateFlow<IslandAnnouncement?> = _state.asStateFlow()
-        private var timerJob: Job? = null
+        val timer = AnnouncementTimer()
 
         fun trigger(announcement: IslandAnnouncement, durationMs: Long) {
-            timerJob?.cancel()
             _state.value = announcement
-            timerJob = scope.launch {
-                delay(durationMs)
-                if (_state.value == announcement) {
-                    _state.value = null
-                }
-            }
+            timer.start(scope, durationMs) { _state.value = null }
         }
 
         fun removeKey(key: String) {
@@ -93,14 +121,16 @@ internal object IslandAnnouncementState {
         }
 
         fun dismiss() {
-            timerJob?.cancel()
-            timerJob = null
+            timer.cancel()
             _state.value = null
         }
     }
 
     private val liveUpdateChannel = AnnouncementChannel()
     private val customChannel = AnnouncementChannel()
+
+    val liveReading = liveUpdateChannel.timer.reading
+    val customReading = customChannel.timer.reading
 
     val liveUpdateAnnouncement: StateFlow<IslandAnnouncement?> = liveUpdateChannel.state
     val customNotificationAnnouncement: StateFlow<IslandAnnouncement?> = customChannel.state

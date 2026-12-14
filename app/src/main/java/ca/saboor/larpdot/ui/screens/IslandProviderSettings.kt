@@ -43,6 +43,7 @@ internal fun rememberInstalledIslandProviders(): List<IslandProviders.Provider>?
 internal fun IslandProviderSettings(installed: List<IslandProviders.Provider>?) {
     val context = LocalContext.current
     val revision by IslandProviders.revision.collectAsState()
+    val sessions by IslandProviders.optionSessions.collectAsState()
     SectionHeader("Island providers")
     LarpCard {
         if (installed == null) {
@@ -71,6 +72,16 @@ internal fun IslandProviderSettings(installed: List<IslandProviders.Provider>?) 
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = approved, onCheckedChange = null)
+                    }
+                    if (approved) sessions[provider.grant]?.let { session ->
+                        for (option in session.options) key(option.id) {
+                            Row(Modifier.fillMaxWidth().toggleable(value = option.checked, role = Role.Switch,
+                                onValueChange = { session.set(option.id, it) }).padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(option.label, Modifier.weight(1f).padding(end = 12.dp))
+                                Switch(checked = option.checked, onCheckedChange = null)
+                            }
+                        }
                     }
                 }
             }

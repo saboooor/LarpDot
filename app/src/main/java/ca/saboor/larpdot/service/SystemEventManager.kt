@@ -128,6 +128,44 @@ object SystemEventManager {
 
     private val _isDoNotDisturbActive = MutableStateFlow(false)
     val isDoNotDisturbActive: StateFlow<Boolean> = _isDoNotDisturbActive.asStateFlow()
+    internal data class Accessory(val name: String, val battery: Int?, val earbuds: EarbudBatteryLevels?)
+    private val connectedAccessories = MutableStateFlow<Map<String, Accessory>>(emptyMap())
+    internal val accessories = connectedAccessories.asStateFlow()
+
+    private fun recordAccessory(id: String, name: String) {
+        connectedAccessories.update { it + (id to Accessory(name, bluetoothBatteryLevels[id], earbudBatteryLevels[id])) }
+    }
+
+    /** Read already connected audio profiles when opening Campfire, including before any connection broadcast. */
+    @SuppressLint("MissingPermission")
+    internal fun loadCampfireAccessories(context: Context): () -> Unit {
+        val app = context.applicationContext
+        val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter
+        if (adapter == null || !hasBluetoothPermission(app)) return {}
+        var visible = true
+        val seen = mutableSetOf<String>()
+        val listener = object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                try {
+                    if (visible) for (device in proxy.connectedDevices) {
+                        val id = bluetoothId(device)
+                        if (!seen.add(id)) continue
+                        readBluetoothBatteryReflection(device)?.let { bluetoothBatteryLevels[id] = it }
+                        recordAccessory(id, getDeviceName(device))
+                        refreshEarbudBatteries(device, id, onDemand = true)
+                    }
+                } catch (_: SecurityException) {
+                    // The user can revoke Nearby Devices while a profile connection is pending.
+                } finally { adapter.closeProfileProxy(profile, proxy) }
+            }
+            override fun onServiceDisconnected(profile: Int) {}
+        }
+        val profiles = listOfNotNull(BluetoothProfile.A2DP, BluetoothProfile.HEADSET,
+            BluetoothProfile.LE_AUDIO.takeIf { Build.VERSION.SDK_INT >= 33 })
+        for (profile in profiles) runCatching { adapter.getProfileProxy(app, listener, profile) }
+        return { visible = false }
+    }
+
     private val _placeholderData = MutableStateFlow(LiveSystemPlaceholderData())
     val placeholderData: StateFlow<LiveSystemPlaceholderData> = _placeholderData.asStateFlow()
     private var isChargingActive = false
@@ -300,7 +338,7 @@ object SystemEventManager {
                     val battery = intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1).takeIf { it in 0..100 }
                     if (battery != null) bluetoothBatteryLevels[id] = battery else bluetoothBatteryLevels.remove(id)
                     // Update an existing alert without restarting its lifetime or bringing it back.
-                    NotificationActivityState.updateBluetoothBattery("system_bluetooth_$id", battery)
+                    updateAccessoryBattery(id, battery)
                 }
                 BluetoothDevice.ACTION_ALIAS_CHANGED -> {
                     val device = getBluetoothDevice(intent) ?: return
@@ -1232,7 +1270,7 @@ object SystemEventManager {
             // Still update battery if a richer event arrived shortly after.
             if (battery != null && connected) {
                 bluetoothBatteryLevels[id] = battery
-                NotificationActivityState.updateBluetoothBattery("system_bluetooth_$id", battery)
+                updateAccessoryBattery(id, battery)
             }
             return
         }
@@ -1240,12 +1278,14 @@ object SystemEventManager {
 
         if (!connected) {
             bluetoothBatteryLevels.remove(id)
+            connectedAccessories.update { it - id }
             _placeholderData.update { data ->
-                if (data.bluetoothDevice == name) data.copy(bluetoothDevice = null) else data
+                if (data.bluetoothDevice == name) data.copy(bluetoothDevice = connectedAccessories.value.values.lastOrNull()?.name) else data
             }
         } else {
             val resolvedBattery = battery ?: readBluetoothBatteryReflection(device)
             if (resolvedBattery != null) bluetoothBatteryLevels[id] = resolvedBattery
+            recordAccessory(id, name)
             _placeholderData.update { it.copy(bluetoothDevice = name) }
         }
         if (!settings.bluetooth) return
@@ -1303,7 +1343,7 @@ object SystemEventManager {
     }
 
     @SuppressLint("MissingPermission")
-    private fun refreshEarbudBatteries(device: BluetoothDevice, id: String) {
+    private fun refreshEarbudBatteries(device: BluetoothDevice, id: String, onDemand: Boolean = false) {
         val context = appContext ?: return
         if (id in earbudBatteryJobs || !hasBluetoothPermission(context)) return
         val deviceType = try {
@@ -1313,8 +1353,7 @@ object SystemEventManager {
         }
         val supportsLe = deviceType != BluetoothDevice.DEVICE_TYPE_CLASSIC
         if (!supportsLe && ShizukuEarbudBattery.status.value != ShizukuBatteryStatus.READY) {
-            earbudBatteryLevels.remove(id)
-            NotificationActivityState.updateEarbudBatteries("system_bluetooth_$id", null)
+            updateEarbudLevels(id, null)
             return
         }
 
@@ -1325,7 +1364,7 @@ object SystemEventManager {
                 var standardPreviouslyComplete = false
                 while (hasBluetoothPermission(context)) {
                     val settings = OverlayPreferences.notificationActivitySettingsFlow.value
-                    if (!settings.enabled || !settings.bluetooth) break
+                    if (!onDemand && (!settings.enabled || !settings.bluetooth)) break
 
                     // Surface cached metadata promptly so the brief connection alert can show it
                     // while GATT discovery runs. Standard readings take precedence once available.
@@ -1349,7 +1388,7 @@ object SystemEventManager {
                     } else metadata
                     val levels = mergeEarbudBatteryLevels(standard, fallback)
                     updateEarbudLevels(id, levels)
-                    if (!settings.permanentBluetooth) {
+                    if (!settings.permanentBluetooth || !settings.bluetooth || !settings.enabled) {
                         if (levels?.left == null || levels.right == null) {
                             delay(700L)
                             val latest = ShizukuEarbudBattery.readMissingLevels(context, device, standard)
@@ -1366,8 +1405,14 @@ object SystemEventManager {
         }
     }
 
+    private fun updateAccessoryBattery(id: String, battery: Int?) {
+        connectedAccessories.value[id]?.let { recordAccessory(id, it.name) }
+        NotificationActivityState.updateBluetoothBattery("system_bluetooth_$id", battery)
+    }
+
     private fun updateEarbudLevels(id: String, levels: EarbudBatteryLevels?) {
         if (levels == null) earbudBatteryLevels.remove(id) else earbudBatteryLevels[id] = levels
+        connectedAccessories.value[id]?.let { recordAccessory(id, it.name) }
         NotificationActivityState.updateEarbudBatteries("system_bluetooth_$id", levels)
     }
 

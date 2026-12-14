@@ -232,29 +232,6 @@ internal fun rememberRequestedCompactMediaWings(
 }
 
 @Composable
-internal fun shouldHideSecondaryBubblesForAnnouncement(
-    requested: CompactMediaWings,
-    cameraDiameterDp: Float,
-    cameraCenterXPx: Float,
-    leadingBubbleExtentDp: Float,
-    trailingBubbleExtentDp: Float,
-): Boolean {
-    val percent by OverlayPreferences.minimizedMaxWidthPercent.collectAsState()
-    val density = LocalDensity.current.density
-    val screenWidth = LocalView.current.width.takeIf { it > 0 }?.let { it / density }
-        ?: LocalConfiguration.current.screenWidthDp.toFloat()
-    return shouldHideSecondaryBubblesForAnnouncement(
-        requested = requested,
-        diameter = cameraDiameterDp,
-        screenWidth = screenWidth,
-        cameraX = cameraCenterXPx / density,
-        maxWidthPercent = percent,
-        leftBubbleExtentDp = leadingBubbleExtentDp,
-        rightBubbleExtentDp = trailingBubbleExtentDp,
-    )
-}
-
-@Composable
 internal fun configuredCompactMediaWings(
     mediaInfo: MediaTrackInfo,
     extraWidthDp: Float,

@@ -569,9 +569,9 @@ internal fun CustomIslandScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically) {
-                                if (pageIds.size > 1) {
-                                    IslandPageNavigation(pageIndex, pageIds.size) { selectPage(pageIds[it]) }
-                                } else Text("Page 1", style = MaterialTheme.typography.titleMedium)
+                                Box(Modifier.weight(1f)) {
+                                    if (pageIds.size > 1) IslandPageNavigation(pageIndex, pageIds.size) { selectPage(pageIds[it]) }
+                                }
                                 Row {
                                     if (pageIndex > 0) IconButton(onClick = {
                                         if (CustomIslandStore.removePage(pageIsland.id, currentPageId)) {

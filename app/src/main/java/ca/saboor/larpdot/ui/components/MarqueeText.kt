@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
+import ca.saboor.larpdot.service.AnnouncementReading
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +49,9 @@ import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+
+internal class AnnouncementMarquee(val reading: AnnouncementReading, val lines: Set<String>)
+internal val LocalAnnouncementMarquee = compositionLocalOf<AnnouncementMarquee?> { null }
 
 /**
  * Finds the largest font size in `0.5sp` steps within `[minFontSizeSp, baseFontSizeSp]` that fits
@@ -275,16 +280,31 @@ private fun ScrollingText(
     var textWidth by remember { mutableIntStateOf(0) }
     val offset = remember(text, viewportWidth, isRtl) { Animatable(0f) }
 
-    LaunchedEffect(offset, textWidth, spacingPx, velocityPx, initialDelayMillis, repeatDelayMillis) {
+    val reading = LocalAnnouncementMarquee.current?.takeIf { text.text in it.lines }?.reading
+    LaunchedEffect(offset, textWidth, spacingPx, velocityPx, initialDelayMillis, repeatDelayMillis, reading) {
         offset.snapTo(0f)
-        if (textWidth <= viewportWidth || velocityPx <= 0f) return@LaunchedEffect
+        if (viewportWidth <= 0 || textWidth <= viewportWidth || velocityPx <= 0f) return@LaunchedEffect
         val period = (textWidth + spacingPx).toFloat()
         val duration = (period / velocityPx * 1000f).roundToInt().coerceAtLeast(1)
-        delay(initialDelayMillis.coerceAtLeast(0).toLong())
-        while (true) {
-            offset.animateTo(period, tween(duration, easing = LinearEasing))
-            offset.snapTo(0f)
-            delay(repeatDelayMillis.coerceAtLeast(1).toLong())
+        val readableOffset = textWidth - viewportWidth + if (fadeEnd) {
+            with(density) { fadeWidth.toPx() }.coerceIn(0f, viewportWidth * 0.35f)
+        } else 0f
+        var waiting = reading != null
+        reading?.begin()
+        try {
+            delay(initialDelayMillis.coerceAtLeast(0).toLong())
+            while (true) {
+                offset.animateTo(period, tween(duration, easing = LinearEasing)) {
+                    if (waiting && value >= readableOffset) {
+                        waiting = false
+                        reading?.finish()
+                    }
+                }
+                offset.snapTo(0f)
+                delay(repeatDelayMillis.coerceAtLeast(1).toLong())
+            }
+        } finally {
+            if (waiting) reading?.finish()
         }
     }
 

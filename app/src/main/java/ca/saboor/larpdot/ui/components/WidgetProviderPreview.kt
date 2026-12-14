@@ -33,6 +33,7 @@ import androidx.core.graphics.get
 import androidx.core.graphics.withTranslation
 import androidx.core.view.isVisible
 import ca.saboor.larpdot.service.WidgetColorKey
+import ca.saboor.larpdot.ui.rememberWidgetCrop
 import ca.saboor.larpdot.ui.WidgetColorKeyRenderer
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlin.math.roundToInt
@@ -137,6 +138,7 @@ internal fun WidgetProviderPreview(
             Icon(LarpIcons.Apps, contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.outline)
         }
     } else key(preview) {
+        val crop = rememberWidgetCrop(colorKey.takeIf { sampler == null })
         AndroidView(
             factory = { viewContext ->
                 val frame = WidgetPreviewFrame(viewContext)
@@ -159,12 +161,13 @@ internal fun WidgetProviderPreview(
                 sampler?.hostView = frame
                 frame
             },
-            modifier = modifier,
+            modifier = crop?.viewport(modifier) ?: modifier,
             update = {
                 sampler?.hostView = it
-                it.colorKeyRenderer.update(colorKey)
+                it.colorKeyRenderer.update(colorKey, crop)
             },
             onRelease = {
+                it.colorKeyRenderer.update(null)
                 if (sampler?.hostView === it) {
                     sampler.hostView = null
                     sampler.releaseSnapshot()
@@ -180,6 +183,11 @@ private class WidgetPreviewFrame(context: Context) : FrameLayout(context) {
     init {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+    }
+
+    override fun onDescendantInvalidated(child: View, target: View) {
+        super.onDescendantInvalidated(child, target)
+        colorKeyRenderer.contentChanged()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean = false

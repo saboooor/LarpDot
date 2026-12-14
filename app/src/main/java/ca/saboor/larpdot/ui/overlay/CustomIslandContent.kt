@@ -71,6 +71,7 @@ import ca.saboor.larpdot.service.WidgetColorKey
 import ca.saboor.larpdot.ui.components.MarqueeText
 import ca.saboor.larpdot.ui.components.RollingMarqueeText
 import ca.saboor.larpdot.ui.components.RollingText
+import ca.saboor.larpdot.ui.rememberWidgetCrop
 import ca.saboor.larpdot.ui.components.WidgetPreviewSampler
 import ca.saboor.larpdot.ui.components.resolveCustomIslandColor
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -662,12 +663,10 @@ internal fun CustomIslandWing(
     val widget = slot.widgetId
     val iconTint = resolveCustomIslandColor(slot.iconColor, MaterialTheme.colorScheme.primary, dominantColor)
     if (widget != null) {
-        CustomIslandWidget(
-            widget,
-            interactive = false,
-            modifier = Modifier.width(slot.width.dp).fillMaxHeight().padding(vertical = customWidgetWingInset),
-            colorKey = slot.colorKey,
-        )
+        Box(Modifier.padding(vertical = customWidgetWingInset), contentAlignment = Alignment.Center) {
+            CustomIslandWidget(widget, interactive = false, modifier = Modifier.width(slot.width.dp).fillMaxHeight(),
+                colorKey = slot.colorKey)
+        }
     } else if (!slot.text.isNullOrBlank()) {
         CustomWingText(
             slot = slot,
@@ -761,8 +760,8 @@ internal fun ExpandedCustomIslandContent(
     backgroundShape: Shape = RectangleShape,
     onRequestKeyboardFocus: (Boolean) -> Unit = {},
     onCampfireLaunch: () -> Unit = {},
-    campfireSlots: List<IslandSlot> = emptyList(),
-    onCampfireSlot: (IslandSlot) -> Unit = {},
+    campfireSearch: CampfireAppSearch? = null,
+    cutoutSpan: Dp = cutoutDiameterDp,
     pagerState: androidx.compose.foundation.pager.PagerState? = null,
 ) {
     val slot = island.main
@@ -799,16 +798,17 @@ internal fun ExpandedCustomIslandContent(
                 modifier = Modifier.matchParentSize().clip(backgroundShape),
             )
         }
-        CustomIslandPages(island, interactive, pagerState) { pageId ->
+        CustomIslandPages(island, interactive, pagerState, searching = campfireSearch?.searching == true) { pageId, currentPage ->
             val showCampfire = island.usesCampfire && pageId.isEmpty()
             val components = island.componentsOnPage(pageId)
-            CampfireLayout(showCampfire, topInset, interactive, keyboardFocus = onRequestKeyboardFocus,
-                onLaunch = onCampfireLaunch, slots = campfireSlots, onSlot = onCampfireSlot) { componentInset ->
+            CampfireLayout(showCampfire, topInset, interactive && currentPage, keyboardFocus = onRequestKeyboardFocus,
+                onLaunch = onCampfireLaunch, search = campfireSearch.takeIf { showCampfire }, cameraX = cutoutCenterX, cameraSpan = cutoutSpan, slot = slot) { componentInset ->
                 if (showCampfire && !hasWingIcons && components.isEmpty()) return@CampfireLayout
                 if (!hasWingIcons) {
                     CustomExpandedComponents(
                         island,
-                        Modifier.fillMaxWidth().padding(customIslandExpandedPadding(componentInset, slot.spanFullIsland, slot.paddingX.dp, slot.paddingY.dp)),
+                        Modifier.fillMaxWidth().then(if (showCampfire) Modifier else Modifier.padding(
+                            customIslandExpandedPadding(componentInset, slot.spanFullIsland, slot.paddingX.dp, slot.paddingY.dp))),
                         interactive,
                         preview = false,
                         pageId = pageId,
@@ -872,12 +872,13 @@ internal fun CustomExpandedWingLayout(
     rightWing: (@Composable () -> Unit)?,
     content: @Composable (Modifier) -> Unit,
 ) {
-    val paddingY = slot.paddingY.dp
+    val paddingX = if (scrollsWithCampfire) 0.dp else slot.paddingX.dp
+    val paddingY = if (scrollsWithCampfire) 0.dp else slot.paddingY.dp
     val wingTop = if (slot.spanFullIsland) 0.dp else paddingY
     val centerTop = if (slot.spanFullIsland) 0.dp else maxOf(paddingY, topInset)
     val bodyModifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(
-        start = slot.paddingX.dp,
-        end = slot.paddingX.dp,
+        start = paddingX,
+        end = paddingX,
         top = if (slot.spanFullIsland) paddingY else 0.dp,
         bottom = paddingY,
     )
@@ -942,6 +943,9 @@ internal fun CustomIslandWidget(
                     )
                 }
             }
+            // The eyedropper samples the original widget in full-frame coordinates.
+            val crop = rememberWidgetCrop(colorKey.takeIf { sampler == null })
+            val hostSize = modifier.onSizeChanged { measuredSize = it }
             AndroidView(
                 factory = { viewContext ->
                     val hostContext = if (interactive) viewContext else viewContext.applicationContext
@@ -949,13 +953,14 @@ internal fun CustomIslandWidget(
                         sampler?.hostView = it
                     }
                 },
-                modifier = modifier.onSizeChanged { measuredSize = it },
+                modifier = crop?.viewport(hostSize) ?: hostSize,
                 update = { widget ->
                     sampler?.hostView = widget
                     widget.interactive = interactive
-                    widget.setColorKey(colorKey)
+                    widget.setColorKey(colorKey, crop)
                 },
                 onRelease = { widget ->
+                    widget.setColorKey(null, null)
                     CustomIslandWidgets.releaseView(widgetId, widget)
                     if (sampler?.hostView === widget) {
                         sampler.hostView = null

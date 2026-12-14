@@ -66,6 +66,7 @@ private class SurfaceRequest(
         if (!authorized()) return
         val token = view.hostToken ?: return
         send(4, Bundle().apply {
+            endpoint.cardId?.let { putString("cardId", it) }
             putBinder("hostToken", token)
             putInt("displayId", view.display.displayId)
             putInt("widthPx", view.width)

@@ -9,6 +9,7 @@
 .cxx
 local.properties
 /app/build
+/starlink-provider/build
 *.apk
 *.aab
 *.jks

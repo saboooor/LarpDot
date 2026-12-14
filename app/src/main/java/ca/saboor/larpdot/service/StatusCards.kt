@@ -47,8 +47,26 @@ internal suspend fun watchLockIndicator() {
 }
 
 internal object VerificationCards {
-    private val adjacentCode = Regex("""(?i)\b(?:verification code|security code|login code|one[- ]time (?:code|password)|OTP|passcode)\s*(?:is\s*)?[:\-]?\s*(\d{4,8})\b|\b(\d{4,8})\s+(?:is\s+)?(?:your\s+)?(?:verification code|security code|login code|one[- ]time (?:code|password)|OTP|passcode)\b""")
-    internal fun extract(text: String): String? = adjacentCode.find(text)?.let { it.groups[1]?.value ?: it.groups[2]?.value }
+    private const val keyword = """(?:verification code|security code|login code|confirmation code|2FA code|MFA code|codice di verifica|one[- ]time (?:code|password)|OTP|passcode|code de (?:vérification|sécurité)|c[oó]digo de (?:verificaci[oó]n|seguridad|verificaç[aã]o)|bestätigungscode|sicherheitscode|验证码|驗證碼|認証コード|인증\s*번호)"""
+    private const val token = """(?:[0-9]{2,4}[- ][0-9]{2,4}|[A-Z0-9]{4,8})"""
+    private val after = Regex("""(?i:$keyword)\s*(?:(?i:is|es|est|ist|é|为|是)\s*)?[:：#-]?\s*(?:[A-Z]{1,3}-)?($token)(?![\p{L}\d]|[.,]\d)""")
+    private val domainBound = Regex("""@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\s+#([A-Za-z0-9]{4,10})(?![A-Za-z0-9])""")
+    private val currency = Regex("""(?i)^\s*(?:[$€£¥₹%]|USD\b|EUR\b|GBP\b|CAD\b)""")
+    private val before = Regex("""(?<![\p{L}\d$€£.,])($token)\s+(?:(?i:is|es|est|ist)\s+)?(?:(?i:your|tu|su|votre|ihr)\s+)?(?i:$keyword)""")
+    private val reference = Regex("""(?i)(?:order|invoice|tracking|ref(?:erence)?|commande|pedido)\s*(?:number|no\.?)?\s*[#:-]?\s*$""")
+
+    internal fun extract(text: String): String? {
+        domainBound.find(text)?.groupValues?.get(1)?.takeIf { it.any(Char::isDigit) }?.let { return it }
+        for (pattern in listOf(after, before)) for (match in pattern.findAll(text)) {
+            val group = match.groups[1] ?: continue
+            val value = group.value.replace("-", "").replace(" ", "")
+            if (value.length !in 4..8 || value.none(Char::isDigit)) continue
+            if (currency.containsMatchIn(text.substring(group.range.last + 1))) continue
+            if (reference.containsMatchIn(text.substring(0, group.range.first))) continue
+            return value
+        }
+        return null
+    }
     private data class Code(val key: String, val posted: Long, val digits: String)
     private var current: Code? = null
     val displayCode = MutableStateFlow<String?>(null)

@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.os.*
 import androidx.core.content.edit
 import androidx.core.content.ContextCompat
+import ca.saboor.larpdot.notification.NotificationActivityInfo
+import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.notification.NotificationActivityAction
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.awaitClose
@@ -20,9 +22,31 @@ internal object IslandProviders {
         fun matches(media: ca.saboor.larpdot.media.MediaTrackInfo): Boolean = media.hasMedia &&
             track.equals(media.title, true) && (artist.isBlank() || artist.equals(media.artist, true))
     }
-    data class SurfaceEndpoint(val provider: Provider, val remote: Messenger)
+    data class SurfaceEndpoint(val provider: Provider, val remote: Messenger, val cardId: String? = null)
+    data class CampfireCard(val title: String, val summary: String, val detail: String)
+    val campfireCards = MutableStateFlow<Map<String, CampfireCard>>(emptyMap())
     val surfaceConnections = MutableStateFlow<Map<String, SurfaceEndpoint>>(emptyMap())
     val attachments = MutableStateFlow<Map<String, Attachment>>(emptyMap())
+    data class Option(val id: String, val label: String, val checked: Boolean)
+    data class OptionSession(val options: List<Option>, val set: (String, Boolean) -> Unit)
+    val optionSessions = MutableStateFlow<Map<String, OptionSession>>(emptyMap())
+    private val validId = Regex("[A-Za-z0-9_.-]{1,64}")
+
+    private fun Bundle.text(field: String, limit: Int) = getString(field).orEmpty().trim().take(limit)
+
+    @Suppress("DEPRECATION")
+    private fun Bundle.action(field: String, pkg: String) =
+        (getParcelable<Parcelable>(field) as? PendingIntent)?.takeIf { it.creatorPackage == pkg }
+
+    @Suppress("DEPRECATION")
+    private fun Bundle.entries(field: String): Map<String, Bundle> = buildMap {
+        for (value in getParcelableArrayList<Parcelable>(field).orEmpty().take(32)) {
+            val entry = value as? Bundle ?: continue
+            val id = entry.getString("id") ?: continue
+            if (id.matches(validId) && id !in this) put(id, entry)
+        }
+    }
+
     val revision = MutableStateFlow(0)
     private fun prefs(c: Context) = c.getSharedPreferences("island_provider_grants", Context.MODE_PRIVATE)
     fun approved(c: Context, p: Provider) = prefs(c).getBoolean(p.grant, false)
@@ -78,41 +102,79 @@ internal object IslandProviders {
     private suspend fun connect(c: Context, p: Provider) {
         val key = "glance:provider:" + p.component.flattenToString()
         val pkg = p.component.packageName
+        var published = emptySet<String>()
+        var standalone = emptySet<String>()
         fun clear() {
-            surfaceConnections.update { it - key }
-            publishGlance(key, null)
+            optionSessions.update { it - p.grant }
+            campfireCards.update { it - published }
+            surfaceConnections.update { it - published }
+            NotificationActivityState.replaceProviderCards(standalone, emptyList())
             attachments.update { it - key }
+            published = emptySet()
+            standalone = emptySet()
         }
         while (currentCoroutineContext().isActive) {
             val disconnected = CompletableDeferred<Unit>()
             var remote: Messenger? = null
             var active = true
-            val host = Messenger(object : Handler(Looper.getMainLooper()) {
+            lateinit var host: Messenger
+            fun changeOption(id: String, checked: Boolean) {
+                if (!active || disconnected.isCompleted || !approved(c, p) || OverlayPreferences.isPackageBlacklisted(pkg) ||
+                    !OverlayPreferences.isEnabledFlow.value || !OverlayPreferences.notificationActivitySettingsFlow.value.enabled ||
+                    c.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
+                    optionSessions.value[p.grant]?.options?.any { it.id == id } != true) return
+                runCatching { remote?.send(Message.obtain(null, 8).apply {
+                    replyTo = host
+                    data = Bundle().apply { putString("id", id); putBoolean("checked", checked) }
+                }) }.onFailure { disconnected.complete(Unit) }
+            }
+            host = Messenger(object : Handler(Looper.getMainLooper()) {
                 override fun handleMessage(msg: Message) {
                     if (!active || disconnected.isCompleted || msg.what != 3 || msg.sendingUid != p.uid ||
                         !approved(c, p) || OverlayPreferences.isPackageBlacklisted(pkg)) return
                     runCatching {
                         val b = msg.data
-                        fun text(field: String, limit: Int) = b.getString(field).orEmpty().trim().take(limit)
-                        @Suppress("DEPRECATION")
-                        fun action(field: String) = (b.getParcelable<PendingIntent>(field))?.takeIf { it.creatorPackage == pkg }
-                        val title = text("title", 100)
-                        val label = text("actionLabel", 40)
-                        val button = action("action")
-                        val surfaceHeight = if (title.isNotEmpty() && b.getBoolean("expandedSurface") && Build.VERSION.SDK_INT >= 30)
-                            b.getInt("heightDp", 168).coerceIn(64, 320) else 0
-                        val endpoint = remote?.takeIf { surfaceHeight > 0 }?.let { SurfaceEndpoint(p, it) }
-                        surfaceConnections.update { if (endpoint == null) it - key else it + (key to endpoint) }
-                        val item = if (title.isEmpty()) null else glance(key, p.label, title, text("detail", 600),
-                            text("compact", 32), 0L, action("open"), pkg).copy(
-                            providerHeightDp = surfaceHeight,
-                            actions = if (button != null && label.isNotBlank()) listOf(NotificationActivityAction(label, button)) else emptyList())
-                        val track = text("track", 256)
-                        val lyric = text("attachment", 400)
-                        attachments.update {
-                            if (track.isBlank() || lyric.isBlank()) it - key else it + (key to Attachment(pkg, track, text("artist", 256), lyric, button))
+                        val cards = mutableListOf<NotificationActivityInfo>()
+                        val surfaces = mutableMapOf<String, SurfaceEndpoint>()
+                        val campfire = mutableMapOf<String, CampfireCard>()
+                        fun readCard(data: Bundle, id: String?) {
+                            val cardKey = if (id == null) key else "$key#$id"
+                            val title = data.text("title", 100)
+                            if (title.isNotEmpty()) {
+                                val height = if (Build.VERSION.SDK_INT >= 30 && data.getBoolean("expandedSurface"))
+                                    data.getInt("heightDp", 168).coerceIn(64, 320) else 0
+                                if (height > 0) remote?.let { surfaces[cardKey] = SurfaceEndpoint(p, it, id) }
+                                val label = data.text("actionLabel", 40)
+                                val button = data.action("action", pkg)
+                                cards += glance(cardKey, p.label, title, data.text("detail", 600),
+                                    data.text("compact", 32), 0L, data.action("open", pkg), pkg).copy(
+                                    providerHeightDp = height, actions = if (label.isEmpty() || button == null) emptyList()
+                                    else listOf(NotificationActivityAction(label, button)))
+                            }
+                            val campTitle = data.text("campfireTitle", 100)
+                            if (campTitle.isNotEmpty()) campfire[cardKey] = CampfireCard(campTitle,
+                                data.text("campfireSummary", 200), data.text("campfireDetail", 2000))
                         }
-                        publishGlance(key, item)
+                        readCard(b, null)
+                        for ((id, data) in b.entries("cards")) readCard(data, id)
+                        val options = b.entries("options").mapNotNull { (id, data) ->
+                            val label = data.text("label", 80)
+                            if (label.isBlank()) null else Option(id, label, data.getBoolean("checked"))
+                        }
+                        optionSessions.update { sessions ->
+                            if (options.isEmpty()) sessions - p.grant else sessions + (p.grant to OptionSession(options, ::changeOption))
+                        }
+                        val track = b.text("track", 256)
+                        val lyric = b.text("attachment", 400)
+                        attachments.update {
+                            if (track.isBlank() || lyric.isBlank()) it - key else it + (key to Attachment(pkg, track,
+                                b.text("artist", 256), lyric, b.action("action", pkg)))
+                        }
+                        surfaceConnections.update { it - published + surfaces }
+                        campfireCards.update { it - published + campfire }
+                        NotificationActivityState.replaceProviderCards(standalone, cards)
+                        standalone = cards.mapTo(mutableSetOf()) { it.key }
+                        published = standalone + campfire.keys
                     }.onFailure { clear() }
                 }
             })

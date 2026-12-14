@@ -1,6 +1,14 @@
 package ca.saboor.larpdot.ui.overlay
 
-import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.LauncherActivityInfo
+import android.os.Process
+import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.graphics.Bitmap
 import android.text.format.DateFormat
 import androidx.compose.foundation.Image
@@ -11,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,37 +27,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.platform.LocalWindowInfo
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import ca.saboor.larpdot.R
-import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActionUnlock
 import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.*
-import ca.saboor.larpdot.ui.components.LarpAppIcon
-import ca.saboor.larpdot.ui.screens.rememberLaunchableApps
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import java.util.Date
 import kotlinx.coroutines.delay
 
 private val Ember = Color(0xFFFFBB8B)
 private val Ash = Color(0xFFE6D4CA)
-private val Surface = Color(0xFF29232A)
-private val Mint = Color(0xFFA8DFBD)
+private val Surface = Color.White.copy(alpha = .08f)
 private val Sky = Color(0xFFB5CCFF)
 
 @Composable
@@ -61,19 +67,24 @@ internal fun CampfireLayout(
     preview: Boolean = false,
     keyboardFocus: (Boolean) -> Unit = {},
     onLaunch: () -> Unit = {},
-    slots: List<IslandSlot> = emptyList(),
-    onSlot: (IslandSlot) -> Unit = {},
+    cameraX: Dp,
+    cameraSpan: Dp,
+    slot: CustomIslandSlot,
+    search: CampfireAppSearch? = null,
     components: @Composable (Dp) -> Unit,
 ) {
     if (!enabled) {
         components(topInset)
         return
     }
-    Column(Modifier.fillMaxWidth().padding(top = topInset)
-        .verticalScroll(rememberScrollState(), enabled = interactive || preview)) {
-        Campfire(interactive = interactive, preview = preview, keyboardFocus = keyboardFocus,
-            onLaunch = onLaunch, slots = slots, onSlot = onSlot)
-        components(0.dp)
+    val x = slot.paddingX.dp
+    val y = slot.paddingY.dp
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), enabled = interactive || preview)
+        .padding(horizontal = x, vertical = y)) {
+        Campfire(search = search, interactive = interactive, preview = preview, keyboardFocus = keyboardFocus, onLaunch = onLaunch,
+            cameraX = cameraX - x, cameraSpan = cameraSpan,
+            cameraBottom = (topInset - y).coerceAtLeast(0.dp))
+        if (search?.searching != true) components(0.dp)
     }
 }
 
@@ -84,52 +95,59 @@ internal fun Campfire(
     keyboardFocus: (Boolean) -> Unit = {},
     onLaunch: () -> Unit = {},
     preview: Boolean = false,
-    slots: List<IslandSlot> = emptyList(),
-    onSlot: (IslandSlot) -> Unit = {},
+    cameraX: Dp = 0.dp,
+    cameraSpan: Dp = 0.dp,
+    cameraBottom: Dp = 0.dp,
+    search: CampfireAppSearch? = null,
 ) {
     val locked by ScreenStateTracker.isDeviceLocked.collectAsState()
-    var searching by remember(interactive, locked) { mutableStateOf(false) }
-    val focus by rememberUpdatedState(keyboardFocus)
-    if (searching) DisposableEffect(Unit) {
-        focus(true)
-        onDispose { focus(false) }
-    }
-    Column(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
-        .background(Color(0xFF1B181D), RoundedCornerShape(22.dp)).padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Campfire", Modifier.weight(1f).semantics { heading() }, color = Color.White,
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            if (!locked || preview) {
-                IconButton(onClick = { searching = !searching }, enabled = interactive) {
-                    Box(Modifier.size(36.dp).background(Surface, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(if (searching) LarpIcons.Close else LarpIcons.Search,
-                            if (searching) "Done" else "Search apps", tint = Ember, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
+    val context = LocalContext.current
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(60_000L - value % 60_000L)
         }
-        when {
-            locked && !preview -> CampfireRow("Unlock to view Campfire", "", LarpIcons.Lock, Ember)
-            searching -> CampfireSearch(onLaunch)
-            else -> {
-                val context = LocalContext.current
-                val now by produceState(System.currentTimeMillis()) {
-                    while (true) {
-                        value = System.currentTimeMillis()
-                        delay(60_000L - value % 60_000L)
-                    }
+    }
+    val date = Date(now)
+    val cards by IslandProviders.campfireCards.collectAsState()
+    var selectedCard by remember(locked) { mutableStateOf<String?>(null) }
+    val card = cards[selectedCard]
+    LaunchedEffect(selectedCard, card == null) { if (card == null) selectedCard = null }
+    Column(modifier.fillMaxWidth()) {
+        CampfireClock(DateFormat.getTimeFormat(context).format(date), DateFormat.getLongDateFormat(context).format(date),
+            cameraX, cameraSpan, cameraBottom)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) feed@{
+            when {
+                locked && !preview -> CampfireRow("Unlock to search apps", "", LarpIcons.Lock, Ember)
+                card != null -> {
+                    TextButton(onClick = { selectedCard = null }) { Text("Back", color = Ember) }
+                    Text(card.title, color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    if (card.summary.isNotEmpty()) Text(card.summary, color = Ember)
+                    if (card.detail.isNotEmpty()) Text(card.detail, color = Ash)
                 }
-                val date = Date(now)
-                val device by SystemEventManager.placeholderData.collectAsState()
-                CampfireClock(DateFormat.getTimeFormat(context).format(date), DateFormat.getLongDateFormat(context).format(date))
-                CampfireStatus(if (preview) 76 else device.batteryPercent, if (preview) "Earbuds" else device.bluetoothDevice)
-                if (preview) {
-                    SectionLabel("Coming up")
-                    CampfireRow("Next alarm · 7:30 AM", "Tomorrow", LarpIcons.Timer, Ember)
-                    CampfireRow("Team lunch", "12:30 PM", LarpIcons.Layers, Sky, date = date)
-                } else {
-                    CampfireFeed(now, slots, interactive, onSlot, onLaunch)
+                else -> {
+                    CampfireSearchField(search, interactive && !preview, keyboardFocus)
+                    if (search?.searching == true) return@feed
+                    if (preview) {
+                        CampfireRow("Next alarm · 7:30 AM", "Tomorrow", LarpIcons.Timer, Ember)
+                        CampfireRow("Team lunch", "12:30 PM", LarpIcons.Layers, Sky, date = date)
+                    } else {
+                        if (interactive) DisposableEffect(context) {
+                            val close = SystemEventManager.loadCampfireAccessories(context)
+                            onDispose(close)
+                        }
+                        val accessories by SystemEventManager.accessories.collectAsState()
+                        if (SystemEventManager.hasBluetoothPermission(context)) for (accessory in accessories.values) {
+                            val levels = accessory.earbuds
+                            val detail = listOfNotNull(accessory.battery?.let { "$it%" }, levels?.left?.let { "L $it%" },
+                                levels?.right?.let { "R $it%" }, levels?.case?.let { "Case $it%" }).joinToString(" · ")
+                            CampfireRow(accessory.name, detail.ifEmpty { "Connected" }, LarpIcons.BluetoothConnected, Sky)
+                        }
+                        if (cards.isNotEmpty()) SectionLabel("From providers")
+                        for ((key, provider) in cards) CampfireRow(provider.title, provider.summary, LarpIcons.Layers,
+                            Sky, onClick = if (interactive) ({ selectedCard = key }) else null)
+                        CampfireFeed(now, interactive, onLaunch)
+                    }
                 }
             }
         }
@@ -137,91 +155,62 @@ internal fun Campfire(
 }
 
 @Composable
-private fun CampfireClock(time: String, date: String) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(
-        Brush.horizontalGradient(listOf(Color(0xFF312731), Color(0xFF63404A), Color(0xFF463446))))) {
-        Image(painterResource(R.drawable.campfire_landscape), null, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
-        Column(Modifier.fillMaxWidth(.64f).heightIn(min = 90.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.Center) {
-            Text(time, color = Color.White, style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold)
+private fun CampfireClock(time: String, date: String, cameraX: Dp, cameraSpan: Dp, cameraBottom: Dp) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val hasCamera = cameraBottom > 0.dp && cameraSpan > 0.dp
+        val left = (cameraX - cameraSpan / 2 - 6.dp).coerceIn(0.dp, maxWidth)
+        val right = (maxWidth - cameraX - cameraSpan / 2 - 6.dp).coerceIn(0.dp, maxWidth)
+        val timeStyle = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold)
+        val measuredTime = rememberTextMeasurer().measure(time, style = timeStyle, softWrap = false).size
+        val textWidth = with(LocalDensity.current) { measuredTime.width.toDp() }
+        val useRight = hasCamera && left < textWidth && right >= textWidth
+        val available = if (!hasCamera) maxWidth else if (useRight) right else left
+        val beside = available >= textWidth
+        val top = if (hasCamera && !beside) cameraBottom else 0.dp
+        val sceneWidth = minOf(maxWidth * .46f, (maxWidth - textWidth).coerceAtLeast(0.dp))
+        val stackScene = sceneWidth < 44.dp
+        val sceneAlignment = if (useRight) AbsoluteAlignment.BottomLeft else AbsoluteAlignment.BottomRight
+        val clockWidth = if (stackScene) maxWidth else maxWidth - sceneWidth
+        Box(Modifier.matchParentSize()) {
+            CampfireScene(Modifier.align(sceneAlignment).then(
+                if (stackScene) Modifier.fillMaxWidth().height(72.dp) else Modifier.width(sceneWidth).fillMaxHeight()))
+        }
+        Column(Modifier.align(if (useRight && beside) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft)
+            .width(if (beside) minOf(available, clockWidth) else clockWidth)
+            .padding(bottom = if (stackScene) 72.dp else 0.dp)
+            .heightIn(min = maxOf(84.dp, cameraBottom))
+            .padding(top = top), verticalArrangement = Arrangement.Center) {
+            Text(time, color = Color.White, style = timeStyle)
             Text(date, color = Ash, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
 
 @Composable
-private fun CampfireStatus(battery: Int?, bluetooth: String?) {
-    if (battery == null && bluetooth == null) return
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (battery != null) {
-            Column(Modifier.weight(1f).background(Color(0xFF23302C), RoundedCornerShape(12.dp)).padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Battery", Modifier.weight(1f), color = Mint, style = MaterialTheme.typography.labelMedium)
-                    Text("${battery}%", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                }
-                Spacer(Modifier.height(5.dp))
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Mint.copy(alpha = .18f))) {
-                    Spacer(Modifier.fillMaxWidth(battery.coerceIn(0, 100) / 100f).fillMaxHeight().background(Mint, CircleShape))
-                }
-            }
-        }
-        if (bluetooth != null) {
-            Row(Modifier.weight(1f).background(Color(0xFF262C3B), RoundedCornerShape(12.dp)).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(LarpIcons.BluetoothConnected, null, Modifier.size(18.dp), tint = Sky)
-                Column {
-                    Text("Connected", color = Sky, style = MaterialTheme.typography.labelSmall)
-                    Text(bluetooth, color = Color.White, style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CampfireFeed(now: Long, slots: List<IslandSlot>, interactive: Boolean, onSlot: (IslandSlot) -> Unit, onLaunch: () -> Unit) {
+private fun CampfireFeed(now: Long, interactive: Boolean, onLaunch: () -> Unit) {
     val c = LocalContext.current
-    val track by MediaPlaybackState.currentTrack.collectAsState()
-    val activities by NotificationActivityState.eligibleActivities.collectAsState()
     val agenda by IslandGlances.agenda.collectAsState()
     val settings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
-    val custom by CustomIslandStore.settings.collectAsState()
     val nextAlarm = remember(now) { IslandGlances.nextAlarm(c, now) }
-    val visibleSlots = slots.filter { slot ->
-        when (slot.type) {
-            IslandType.CUSTOM -> custom.islands.any { it.id == slot.customIslandId }
-            IslandType.NOTIFICATION_ACTIVITY -> slot.activityKey != IslandGlances.CALENDAR &&
-                slot.activityKey != IslandGlances.PINNED && slot.activityKey != IslandGlances.ALARM && activities.any { it.key == slot.activityKey }
-            else -> true
-        }
-    }
-    if (visibleSlots.isNotEmpty()) SectionLabel("Active islands")
-    for (slot in visibleSlots) {
-        val open = if (interactive) ({ onSlot(slot) }) else null
-        when (slot.type) {
-            IslandType.MEDIA -> CampfireRow(track.title, track.artist, LarpIcons.MusicNote, Sky, bitmap = track.albumArt, onClick = open)
-            IslandType.FLASHLIGHT -> CampfireRow("Flashlight", "", LarpIcons.FlashlightOn, Ember, onClick = open)
-            IslandType.CUSTOM -> custom.islands.firstOrNull { it.id == slot.customIslandId }?.let {
-                CampfireRow(it.name.ifBlank { "Custom island" }, "", LarpIcons.BubbleChart, Mint, onClick = open.takeIf { _ -> it.hasExpandedContent })
-            }
-            IslandType.NOTIFICATION_ACTIVITY -> activities.firstOrNull { it.key == slot.activityKey }?.let {
-                CampfireRow(it.title, if (it.key == IslandGlances.CODE) "" else it.text.orEmpty(),
-                    activityIcon(it), Sky, bitmap = it.appIcon, onClick = open)
-            }
-        }
-    }
     val events = if (settings.enabled) agenda else emptyList()
-    if (nextAlarm != null || events.isNotEmpty()) SectionLabel("Coming up")
+    if (nextAlarm != null || events.isNotEmpty()) SectionLabel("Agenda")
     nextAlarm?.let { alarm ->
         CampfireRow(alarm.title, alarm.text.orEmpty(), LarpIcons.Timer, Ember, onClick = if (interactive) ({
             NotificationActionUnlock.run(c) { if (NotificationActivityState.open(c, alarm)) onLaunch() }
         }) else null)
     }
+    val hidden by IslandGlances.hiddenAgenda.collectAsState()
+    var showHidden by remember { mutableStateOf(false) }
+    if (hidden.isNotEmpty()) {
+        TextButton(onClick = { showHidden = !showHidden }, enabled = interactive) {
+            Text(if (showHidden) "Close hidden events" else "Hidden events (${hidden.size})", color = Ember)
+        }
+        if (showHidden) for (event in hidden) CampfireRow(event.title, "Restore event · ${event.text.orEmpty()}",
+            LarpIcons.Layers, Ash, onClick = if (interactive) ({ IslandGlances.restoreEvent(c, event.calendarInstance) }) else null)
+    }
     for (event in events) {
         val accent = event.notificationColor?.let { lerp(Color(it), Color.White, .45f) } ?: Sky
-        CampfireRow(event.title, event.text.orEmpty(), LarpIcons.Layers, accent, date = Date(event.postedAtMillis),
+        CampfireRow(event.title, if (event.postedAtMillis <= now) "Now · ${event.text.orEmpty()}" else event.text.orEmpty(), LarpIcons.Layers, accent, date = Date(event.postedAtMillis),
             onClick = if (interactive && event.contentIntent != null) ({
                 NotificationActionUnlock.run(c) {
                     val current = IslandGlances.agenda.value.firstOrNull { it.calendarInstance == event.calendarInstance }
@@ -240,7 +229,7 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun CampfireRow(
     title: String, detail: String, icon: ImageVector, accent: Color,
-    bitmap: Bitmap? = null, date: Date? = null, packageName: String? = null, onClick: (() -> Unit)? = null,
+    bitmap: Bitmap? = null, date: Date? = null, onClick: (() -> Unit)? = null,
 ) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface)
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
@@ -254,7 +243,6 @@ private fun CampfireRow(
                     Text(DateFormat.format("d", date).toString(), color = Color.White,
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 }
-                packageName != null -> LarpAppIcon(packageName, null, 32.dp, fallbackTint = accent)
                 bitmap != null && !bitmap.isRecycled -> Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else -> Icon(icon, null, Modifier.size(20.dp), tint = accent)
             }
@@ -269,35 +257,101 @@ private fun CampfireRow(
     }
 }
 
+internal class CampfireAppSearch(
+    val query: String,
+    val update: (String) -> Unit,
+    val matches: List<LauncherActivityInfo>?,
+    val launch: (LauncherActivityInfo) -> Unit,
+) {
+    val searching get() = query.isNotBlank()
+}
+
 @Composable
-private fun CampfireSearch(onLaunch: () -> Unit) {
+internal fun rememberCampfireAppSearch(onLaunch: () -> Unit): CampfireAppSearch {
     val c = LocalContext.current
-    val apps = rememberLaunchableApps()
+    val launcher = remember(c) { c.getSystemService(LauncherApps::class.java) }
     var query by remember { mutableStateOf("") }
+    val searching = query.isNotBlank()
+    val apps by produceState<List<LauncherActivityInfo>?>(null, launcher, searching) {
+        if (!searching) { value = null; return@produceState }
+        value = withContext(Dispatchers.IO) {
+            if (launcher == null) return@withContext emptyList()
+            launcher.profiles.flatMap { user ->
+                runCatching { launcher.getActivityList(null, user) }.getOrDefault(emptyList())
+            }.sortedBy { it.label.toString().lowercase() }
+        }
+    }
+    val matches = remember(apps, query) { apps?.mapNotNull { app ->
+        campfireSearchRank(app.label.toString(), query.trim())?.let { rank -> rank to app }
+    }?.sortedBy { it.first }?.map { it.second } }
+    fun launch(app: LauncherActivityInfo) {
+        NotificationActionUnlock.run(c) {
+            if (launcher != null && runCatching {
+                launcher.startMainActivity(app.componentName, app.user, null, null)
+            }.isSuccess) onLaunch()
+        }
+    }
+    return CampfireAppSearch(query, { query = it }, matches, ::launch)
+}
+
+@Composable
+private fun CampfireSearchField(search: CampfireAppSearch?, interactive: Boolean, keyboardFocus: (Boolean) -> Unit) {
+    val active = interactive && search != null
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        requester.requestFocus()
-        keyboard?.show()
+    val focus by rememberUpdatedState(keyboardFocus)
+    val window = LocalWindowInfo.current
+    if (active) {
+        DisposableEffect(Unit) {
+            focus(true)
+            onDispose { focus(false) }
+        }
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            snapshotFlow { window.isWindowFocused }.first { it }
+            requester.requestFocus()
+            keyboard?.show()
+        }
     }
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().focusRequester(requester), singleLine = true,
-        label = { Text("App name") }, shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-            focusedBorderColor = Ember, focusedLabelColor = Ember, cursorColor = Ember))
-    val matches = remember(apps, query) { apps.orEmpty().filter { it.second.contains(query.trim(), true) } }
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 190.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (matches.isEmpty()) item {
-            Text(if (apps == null) "Loading apps…" else "No matching apps", Modifier.padding(8.dp),
+    TextField(search?.query.orEmpty(), { search?.update(it) }, Modifier.fillMaxWidth().focusRequester(requester), singleLine = true, enabled = active,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { search?.matches?.firstOrNull()?.let(search.launch) }),
+        placeholder = { Text("Search apps") }, leadingIcon = { Icon(LarpIcons.Search, null) },
+        trailingIcon = if (search?.query.isNullOrEmpty()) null else { { IconButton(onClick = { search.update("") }) {
+            Icon(LarpIcons.Close, "Clear search")
+        } } }, shape = RoundedCornerShape(28.dp),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = Color.White.copy(alpha = .12f), unfocusedContainerColor = Surface, disabledContainerColor = Surface,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
+            focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = Ember,
+            focusedLeadingIconColor = Ember, unfocusedLeadingIconColor = Ash, disabledLeadingIconColor = Ash,
+            focusedPlaceholderColor = Ash, unfocusedPlaceholderColor = Ash, disabledPlaceholderColor = Ash))
+}
+
+@Composable
+internal fun CampfireSearchResults(search: CampfireAppSearch, modifier: Modifier = Modifier) {
+    val c = LocalContext.current
+    val matches = search.matches
+    LazyColumn(modifier.semantics { paneTitle = "App search results" }.heightIn(max = 206.dp), contentPadding = PaddingValues(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (matches.isNullOrEmpty()) item {
+            Text(if (matches == null) "Loading apps…" else "No matching apps", Modifier.padding(8.dp),
                 color = Ash, style = MaterialTheme.typography.bodySmall)
         }
-        items(matches, key = { it.first }) { (pkg, label) ->
-            CampfireRow(label, "", LarpIcons.Apps, Ember, packageName = pkg) {
-                NotificationActionUnlock.run(c) {
-                    val intent = c.packageManager.getLaunchIntentForPackage(pkg) ?: return@run
-                    if (runCatching { c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) onLaunch()
-                }
+        items(matches.orEmpty(), key = { "${it.user.hashCode()}/${it.componentName.flattenToString()}" }) { app ->
+            val icon by produceState<Bitmap?>(null, app) {
+                value = withContext(Dispatchers.IO) { runCatching { app.getBadgedIcon(0).toBitmap(96, 96) }.getOrNull() }
             }
+            val label = c.packageManager.getUserBadgedLabel(app.label, app.user).toString()
+            CampfireRow(label, if (app.user != Process.myUserHandle() && label == app.label.toString()) "Work profile" else "",
+                LarpIcons.Apps, Ember, bitmap = icon) { search.launch(app) }
         }
     }
+}
+
+internal fun campfireSearchRank(label: String, query: String): Int? = when {
+    label.startsWith(query, ignoreCase = true) -> 0
+    label.split(' ', '-', '_').any { it.startsWith(query, ignoreCase = true) } -> 1
+    label.contains(query, ignoreCase = true) -> 2
+    else -> null
 }

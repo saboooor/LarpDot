@@ -161,6 +161,7 @@ internal object ActivityAndBlacklistPrefsStore {
                 alarmRemaining = prefs.getBoolean("glance_alarmRemaining", false),
                 codeTimeoutSeconds = prefs.getInt("glance_codeTimeout", 60).coerceIn(15, 120),
                 weakSignal = prefs.getBoolean("glance_weakSignal", false),
+                wifiAnnouncements = prefs.getBoolean("glance_wifiAnnouncements", false),
                 pinnedClock = prefs.getBoolean("glance_pinnedClock", false),
                 pinnedBattery = prefs.getBoolean("glance_pinnedBattery", false),
                 pinnedBatteryLowOnly = prefs.getBoolean("glance_pinnedBatteryLowOnly", false),
@@ -265,6 +266,7 @@ internal object ActivityAndBlacklistPrefsStore {
             putBoolean("glance_alarmRemaining", settings.alarmRemaining)
             putInt("glance_codeTimeout", settings.codeTimeoutSeconds)
             putBoolean("glance_weakSignal", settings.weakSignal)
+            putBoolean("glance_wifiAnnouncements", settings.wifiAnnouncements)
             putBoolean("glance_pinnedClock", settings.pinnedClock)
             putBoolean("glance_pinnedBattery", settings.pinnedBattery)
             putBoolean("glance_pinnedBatteryLowOnly", settings.pinnedBatteryLowOnly)

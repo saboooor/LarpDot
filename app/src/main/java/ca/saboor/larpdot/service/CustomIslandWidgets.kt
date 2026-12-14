@@ -13,11 +13,13 @@ import android.os.Process
 import android.util.Log
 import android.util.SizeF
 import android.view.MotionEvent
+import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.activity.result.ActivityResultLauncher
+import ca.saboor.larpdot.ui.WidgetColorKeyCrop
 import ca.saboor.larpdot.ui.WidgetColorKeyRenderer
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
@@ -406,12 +408,18 @@ internal class CustomIslandWidgetView(
         boundWidgetId = widgetId
     }
 
-    fun setColorKey(key: WidgetColorKey?) = colorKeyRenderer.update(key)
+    fun setColorKey(key: WidgetColorKey?, crop: WidgetColorKeyCrop?) = colorKeyRenderer.update(key, crop)
+
+    override fun onDescendantInvalidated(child: View, target: View) {
+        super.onDescendantInvalidated(child, target)
+        colorKeyRenderer.contentChanged()
+    }
 
     fun applyForwardedRemoteViews(remoteViews: RemoteViews?) {
         applyingForwarded = true
         try {
             super.updateAppWidget(remoteViews)
+            colorKeyRenderer.contentChanged()
         } finally {
             applyingForwarded = false
         }
@@ -419,6 +427,7 @@ internal class CustomIslandWidgetView(
 
     override fun updateAppWidget(remoteViews: RemoteViews?) {
         super.updateAppWidget(remoteViews)
+        colorKeyRenderer.contentChanged()
         if (!applyingForwarded && boundWidgetId > 0) {
             onRemoteViewsUpdate?.invoke(boundWidgetId, this, remoteViews)
         }

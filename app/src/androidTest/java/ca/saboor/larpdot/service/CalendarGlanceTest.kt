@@ -45,17 +45,24 @@ class CalendarGlanceTest {
             })!!
             val id = ContentUris.parseId(calendar)
             calendarId = id
-            val start = System.currentTimeMillis() + 5 * 60_000
+            val start = System.currentTimeMillis() - 60_000
             val event = c.contentResolver.insert(CalendarContract.Events.CONTENT_URI, ContentValues().apply {
                 put("calendar_id", id)
                 put("title", account)
                 put("eventLocation", "Studio")
                 put("description", "Bring a sketchbook")
                 put("dtstart", start)
-                put("dtend", start + 60_000)
+                put("dtend", start + 6 * 60_000)
                 put("eventTimezone", "UTC")
             })
             assertNotNull(event)
+            c.contentResolver.insert(CalendarContract.Events.CONTENT_URI, ContentValues().apply {
+                put("calendar_id", id)
+                put("title", "Simultaneous meeting")
+                put("dtstart", start)
+                put("dtend", start + 6 * 60_000)
+                put("eventTimezone", "UTC")
+            })
             // Read through the ordinary app permission from here on.
             automation.dropShellPermissionIdentity()
             IslandGlances.selectCalendars(c, setOf(id.toString()))
@@ -64,6 +71,8 @@ class CalendarGlanceTest {
                 val info = NotificationActivityState.eligibleActivities.first { cards -> cards.any { it.title == account } }
                     .single { it.key == IslandGlances.CALENDAR }
                 assertTrue(info.text.orEmpty().contains("Studio"))
+                assertEquals("Now +1", info.shortCriticalText)
+                assertEquals(2, IslandGlances.agenda.value.count { it.postedAtMillis == info.postedAtMillis })
                 assertNotNull(info.contentIntent)
                 assertEquals(account, info.calendarName)
                 assertEquals(android.graphics.Color.CYAN, info.notificationColor)
@@ -71,6 +80,9 @@ class CalendarGlanceTest {
                 IslandGlances.hideEvent(c, info)
                 IslandGlances.agenda.first { events -> events.none { it.calendarInstance == info.calendarInstance } }
                 assertTrue(c.getSharedPreferences("hidden_calendar_instances", 0).contains(info.calendarInstance))
+                IslandGlances.hiddenAgenda.first { events -> events.any { it.calendarInstance == info.calendarInstance } }
+                IslandGlances.restoreEvent(c, info.calendarInstance)
+                IslandGlances.agenda.first { events -> events.any { it.calendarInstance == info.calendarInstance } }
                 IslandGlances.selectCalendars(c, emptySet())
                 NotificationActivityState.eligibleActivities.first { cards -> cards.none { it.key == IslandGlances.CALENDAR } }
             }

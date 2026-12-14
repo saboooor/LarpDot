@@ -13,16 +13,34 @@ import java.util.HashMap;
 
 public final class TestIslandProvider extends Service {
     private final HashMap<IBinder, SurfaceControlViewHost> views = new HashMap<>();
+    private boolean delivered;
     private Messenger subscriber;
     private int subscriberUid = -1;
 
     private void publish(String title) throws RemoteException {
         Bundle content = new Bundle();
         content.putString("title", title);
+        content.putString("campfireTitle", "Dish");
+        content.putString("campfireDetail", "Dish details");
         content.putString("compact", "1/4");
         content.putString("track", "Instrumented song");
         content.putString("attachment", "Current lyric");
         content.putBoolean("expandedSurface", Build.VERSION.SDK_INT >= 30);
+        Bundle first = new Bundle();
+        first.putString("id", "first");
+        first.putString("title", delivered ? "Order delivered" : "Order ready");
+        Bundle second = new Bundle();
+        second.putString("id", "second");
+        second.putString("title", "In transit");
+        java.util.ArrayList<Bundle> cards = new java.util.ArrayList<>();
+        cards.add(first);
+        if (!delivered) cards.add(second);
+        content.putParcelableArrayList("cards", cards);
+        Bundle option = new Bundle();
+        option.putString("id", "delivered");
+        option.putString("label", "Mark delivered");
+        option.putBoolean("checked", delivered);
+        content.putParcelableArrayList("options", new java.util.ArrayList<>(java.util.Collections.singletonList(option)));
         Message snapshot = Message.obtain(null, 3);
         snapshot.setData(content);
         subscriber.send(snapshot);
@@ -35,8 +53,13 @@ public final class TestIslandProvider extends Service {
                 if (message.what == 1 && message.arg1 == 1) {
                     String[] callers = getPackageManager().getPackagesForUid(message.sendingUid);
                     if (callers == null || !java.util.Arrays.asList(callers).contains("ca.saboor.larpdot")) return true;
+                    delivered = false;
                     subscriber = message.replyTo;
                     subscriberUid = message.sendingUid;
+                    publish("Instrumented provider");
+                } else if (message.what == 8 && message.sendingUid == subscriberUid && subscriber != null &&
+                        subscriber.getBinder().equals(message.replyTo.getBinder()) && "delivered".equals(message.getData().getString("id"))) {
+                    delivered = message.getData().getBoolean("checked");
                     publish("Instrumented provider");
                 } else if (message.sendingUid == subscriberUid && Build.VERSION.SDK_INT >= 30) {
                     IBinder id = message.replyTo.getBinder();
