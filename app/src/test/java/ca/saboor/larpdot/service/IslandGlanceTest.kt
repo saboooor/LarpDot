@@ -52,22 +52,56 @@ class IslandGlanceTest {
     @Test fun verificationCodesRequireContextAndBoundedDigits() {
         assertEquals("005021", VerificationCards.extract("Your verification code is 005021"))
         assertEquals("0317", VerificationCards.extract("0317 is your OTP."))
+        assertEquals("123456", VerificationCards.extract("Votre code de vérification : 123-456"))
+        assertEquals("3D90H", VerificationCards.extract("Código de verificación: 3D90H"))
+        assertEquals("234567", VerificationCards.extract("验证码：234 567"))
+        assertEquals("098765", VerificationCards.extract("Verification code: G-098765"))
+        assertEquals("7a1B9", VerificationCards.extract("@example.com #7a1B9"))
+        assertNull(VerificationCards.extract("Order 123456 is your OTP"))
+        assertNull(VerificationCards.extract("Verification code: 4321 USD"))
         assertNull(VerificationCards.extract("Order 123456 is ready"))
         assertNull(VerificationCards.extract("Verification code: 1234567890"))
     }
 
+    @Test fun searchRanksStartsThenWordsThenSubstrings() {
+        val labels = listOf("Dreamap", "Offline Map", "Maps", "Weather")
+        val matches = labels.mapNotNull { label ->
+            ca.saboor.larpdot.ui.overlay.campfireSearchRank(label, "map")?.let { it to label }
+        }.sortedBy { it.first }.map { it.second }
+        assertEquals(listOf("Maps", "Offline Map", "Dreamap"), matches)
+    }
+
+    @Test fun destinationProgressHandlesMovingAwayAndStartingAtTheDestination() {
+        val trip = Destination("Harbour", 43.645, -79.380)
+        assertNull(trip.progress)
+        assertEquals(75, trip.copy(initial = 1000f, remaining = 250f).progress)
+        assertEquals(0, trip.copy(initial = 1000f, remaining = 1100f).progress)
+        assertEquals(100, trip.copy(initial = 0f, remaining = 0f).progress)
+    }
+
+    @Test fun statusBarLimitsOnlyTheWingTouchingAnIcon() {
+        val icons = listOf(androidx.compose.ui.unit.IntRect(0, 3, 60, 18),
+            androidx.compose.ui.unit.IntRect(83, 120, 160, 140))
+        assertEquals(27f to 90f, statusBarWingRoom(icons, 100f, 10f, 20f, 18f, 200f, 3f))
+        assertEquals(90f to 90f, statusBarWingRoom(emptyList(), 100f, 10f, 20f, 18f, 200f, 3f))
+        assertEquals(0f to 0f, statusBarWingRoom(listOf(androidx.compose.ui.unit.IntRect(92, 0, 110, 20)),
+            100f, 10f, 20f, 18f, 200f, 3f))
+    }
+
     @Test fun providerOrderAppliesToBothTheCurrentAndSecondaryActivity() {
         val item = IslandPriorityItem.Provider("org.test/.Weather")
-        val weather = glance("glance:provider:" + item.component, "Weather", "Sunny", "", "20°", 0L)
         assertEquals(item, IslandPriorityItem.fromName(item.name))
         val alarm = glance(IslandGlances.ALARM, "Alarm", "Alarm", "", "8:00", 0L)
-        for (primary in listOf(weather, alarm)) {
-            fun slots(order: List<IslandPriorityItem>) = builtInIslandSlots(true, false, primary, emptyList(),
-                priorityOrder = order, eligibleActivities = listOf(weather, alarm)).ordered.map { it.content }
-            val high = slots(listOf(item, IslandPriorityItem.MEDIA))
-            assertEquals(weather.key, high.first().activityKey)
-            val low = slots(listOf(IslandPriorityItem.MEDIA, item))
-            assertNull(low.first().activityKey)
+        for (suffix in listOf("", "#forecast")) {
+            val weather = glance("glance:provider:" + item.component + suffix, "Weather", "Sunny", "", "20°", 0L)
+            for (primary in listOf(weather, alarm)) {
+                fun slots(order: List<IslandPriorityItem>) = builtInIslandSlots(true, false, primary, emptyList(),
+                    priorityOrder = order, eligibleActivities = listOf(weather, alarm)).ordered.map { it.content }
+                val high = slots(listOf(item, IslandPriorityItem.MEDIA))
+                assertEquals(weather.key, high.first().activityKey)
+                val low = slots(listOf(IslandPriorityItem.MEDIA, item))
+                assertNull(low.first().activityKey)
+            }
         }
     }
 

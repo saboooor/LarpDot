@@ -1076,19 +1076,6 @@ class IslandOverlayViewController(
                             compactPressScale = expansionSourceScale,
                             compactStretch = expansionSourceStretch,
                             configuredCustomIsland = expandedCustomIsland,
-                            campfireSlots = snapshot.stack.ordered.map { it.content },
-                            onCampfireSlot = { requested ->
-                                val active = currentStack().ordered.firstOrNull { it.content == requested }?.content
-                                if (active != null && isSwipeDownCustomExpanded && isIslandExpanded && !ScreenStateTracker.isDeviceLocked.value) {
-                                    expandOverlayInternal(
-                                        type = active.type, slot = active.takeUnless { it == compactSlot },
-                                        source = secondarySurfaceFrames[active] ?: compactSurfaceFrame ?: source,
-                                        autoExpandedKey = null, initialActivity = active.activity,
-                                        customOverride = snapshot.visibleCustomIslands.firstOrNull { it.id == active.customIslandId },
-                                        switchingFromCampfire = true,
-                                    )
-                                }
-                            },
                             interactiveProgress = swipeDownPullProgress,
                             interactiveReleaseVelocity = swipeDownReleaseVelocity,
                             onAppLaunch = ::handleAppLaunch,
@@ -1224,9 +1211,8 @@ class IslandOverlayViewController(
         initialActivity: NotificationActivityInfo?,
         customOverride: CustomIsland? = null,
         swipeDownCustom: Boolean = false,
-        switchingFromCampfire: Boolean = false,
     ) {
-        if (!isOverlayAdded || isHiding || (!switchingFromCampfire && (isOverlayMorphing || isIslandExpanded))) return
+        if (!isOverlayAdded || isHiding || isOverlayMorphing || isIslandExpanded) return
         if (type == IslandType.CUSTOM) {
             val targetId = slot?.customIslandId ?: currentStack().primary?.content?.customIslandId
             val custom = customOverride
@@ -1700,9 +1686,11 @@ class IslandOverlayViewController(
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        // Keep the forwarding window below the IME so keyboard taps do not generate ACTION_OUTSIDE.
+        val imeFlags = if (isIslandExpanded && isKeyboardFocusRequested) WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM else 0
+        val outsideFlags = if (isIslandExpanded) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0
         val tParams = WindowManager.LayoutParams(
-            region.width, region.height, windowType,
-            if (isIslandExpanded) baseFlags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else baseFlags,
+            region.width, region.height, windowType, baseFlags or imeFlags or outsideFlags,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT

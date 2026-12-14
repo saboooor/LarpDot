@@ -1,6 +1,13 @@
 package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.pager.HorizontalPager
@@ -9,39 +16,54 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.CustomIsland
-import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun CustomIslandPages(
-    island: CustomIsland, interactive: Boolean, pagerState: PagerState?,
-    content: @Composable (String) -> Unit,
+    island: CustomIsland, interactive: Boolean, pagerState: PagerState?, searching: Boolean = false,
+    content: @Composable (String, Boolean) -> Unit,
 ) {
     if (island.extraPages.isEmpty()) {
-        content("")
+        content("", true)
         return
     }
     val ids = remember(island.extraPages) { island.pageIds }
     val pager = pagerState ?: key(island.id) { rememberPagerState { ids.size } }
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalIslandReducedMotion.current
+    val heights = remember(island.id, ids) { mutableStateMapOf<String, Int>() }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-            verticalAlignment = Alignment.Top, userScrollEnabled = interactive,
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+            .clipToBounds().layout { measurable, constraints ->
+                // Measure both visible pages against the full available height before clipping the viewport.
+                val pages = measurable.measure(constraints)
+                val position = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, ids.lastIndex.toFloat())
+                val first = position.toInt()
+                val from = heights[ids[first]] ?: pages.height
+                val to = heights[ids[minOf(first + 1, ids.lastIndex)]] ?: from
+                layout(pages.width, constraints.constrainHeight(lerp(from, to, position - first))) { pages.place(0, 0) }
+            },
+            verticalAlignment = Alignment.Top, userScrollEnabled = interactive && !searching,
             reverseLayout = LocalLayoutDirection.current == LayoutDirection.Rtl,
             key = { ids[it] }) { index ->
-            Box(Modifier.fillMaxWidth().heightIn(min = 60.dp)) { content(ids[index]) }
+            val id = ids[index]
+            Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).onSizeChanged { heights[id] = it.height }) {
+                content(id, pager.settledPage == index)
+            }
         }
-        IslandPageNavigation(pager.currentPage, ids.size, interactive, overlay = true) { target ->
+        if (!searching) IslandPageNavigation(pager.currentPage, ids.size, interactive, overlay = true) { target ->
             scope.launch {
                 if (reducedMotion) pager.scrollToPage(target) else pager.animateScrollToPage(target)
             }
@@ -55,28 +77,20 @@ internal fun IslandPageNavigation(
     onPage: (Int) -> Unit,
 ) {
     val tint = if (overlay) Color.White else LocalContentColor.current
-    val container = if (overlay) Modifier.padding(bottom = 4.dp)
-        .background(Color.Black.copy(alpha = .64f), CircleShape) else Modifier
-    BoxWithConstraints(container, contentAlignment = Alignment.Center) {
-        val narrow = maxWidth < 148.dp
-        val buttonWidth = if (narrow) minOf(48.dp, maxWidth / 2) else 48.dp
-        val label = "Page ${index + 1} of $count"
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (narrow) Text(label, color = tint, style = MaterialTheme.typography.labelSmall)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                PageArrow(true, enabled && index > 0, tint, buttonWidth) { onPage(index - 1) }
-                if (!narrow) Text(label, color = tint, style = MaterialTheme.typography.labelMedium)
-                PageArrow(false, enabled && index < count - 1, tint, buttonWidth) { onPage(index + 1) }
+    val scroll = rememberLazyListState()
+    LaunchedEffect(index, count) {
+        if (scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.scrollToItem(index)
+    }
+    LazyRow(state = scroll, modifier = Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically,
+        reverseLayout = LocalLayoutDirection.current == LayoutDirection.Rtl) {
+        items(count) { page ->
+            val selected = page == index
+            Box(Modifier.size(width = 20.dp, height = 28.dp)
+                .selectable(selected, enabled = enabled, role = Role.Tab, onClick = { onPage(page) })
+                .semantics { contentDescription = "Page ${page + 1} of $count" }, contentAlignment = Alignment.Center) {
+                Spacer(Modifier.size(if (selected) 8.dp else 6.dp)
+                    .background(tint.copy(alpha = if (selected) 1f else .45f), CircleShape))
             }
         }
-    }
-}
-
-@Composable
-private fun PageArrow(previous: Boolean, enabled: Boolean, tint: Color, width: Dp, onClick: () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.width(width)) {
-        Icon(LarpIcons.ArrowForwardIos, if (previous) "Previous page" else "Next page",
-            Modifier.size(16.dp).rotate(if (previous) 180f else 0f),
-            tint = tint.copy(alpha = if (enabled) 1f else .35f))
     }
 }

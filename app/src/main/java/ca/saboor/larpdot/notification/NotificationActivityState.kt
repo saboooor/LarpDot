@@ -145,6 +145,7 @@ data class NotificationActivitySettings(
     val calendarAllDay: Boolean = false,
     val alarmRemaining: Boolean = false,
     val weakSignal: Boolean = false,
+    val wifiAnnouncements: Boolean = false,
     val hotspotUsage: Boolean = false,
     val notificationHub: Boolean = false,
     val stillWhenIdle: Boolean = false,
@@ -227,7 +228,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.DND -> autoExpandDnd
         NotificationActivityKind.BLUETOOTH -> autoExpandBluetooth
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
-        NotificationActivityKind.GLANCE -> AutoAlertMode.OFF
+        NotificationActivityKind.GLANCE -> if (info.key == "glance:wifi") AutoAlertMode.ANNOUNCE else AutoAlertMode.OFF
         NotificationActivityKind.SYSTEM_STATUS -> autoExpandSystemStatus
     }
 
@@ -241,7 +242,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.SOUND_MODE -> autoExpandSoundMode
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
         NotificationActivityKind.DND -> autoExpandDnd
-        NotificationActivityKind.GLANCE -> AutoAlertMode.OFF
+        NotificationActivityKind.GLANCE -> if (info.key == "glance:wifi") AutoAlertMode.ANNOUNCE else AutoAlertMode.OFF
         NotificationActivityKind.SYSTEM_STATUS -> autoExpandSystemStatus
         else -> AutoAlertMode.OFF
     }
@@ -585,6 +586,17 @@ object NotificationActivityState {
         }.onFailure {
             Log.w("NotificationActivity", "Could not send notification intent", it)
         }.isSuccess
+    }
+
+    internal fun replaceProviderCards(previous: Set<String>, cards: List<NotificationActivityInfo>) {
+        val removed = previous - cards.map { it.key }.toSet()
+        synchronized(lock) {
+            for (key in removed) activities.remove(key)
+            for (card in cards) activities[card.key] = card
+            if (removed.isNotEmpty()) ActivityMuteStore.pruneRemovedKeys(activities.keys)
+            publishBestLocked()
+        }
+        removed.forEach(ca.saboor.larpdot.service.IslandAnnouncementState::onLiveUpdateRemoved)
     }
 
     fun postSystemActivity(info: NotificationActivityInfo) {

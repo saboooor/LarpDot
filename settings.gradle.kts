@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 rootProject.name = "LarpDot"
 include(":app")
 
+includeBuild("starlink-provider")

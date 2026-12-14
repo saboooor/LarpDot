@@ -308,7 +308,7 @@ internal fun builtInIslandSlots(
     val musicScore = islandPriorityScore(IslandPriorityItem.MEDIA, normalized)
     fun providerScore(key: String?): Int? {
         if (key == null || !key.startsWith("glance:provider:")) return null
-        val provider = IslandPriorityItem.Provider(key.removePrefix("glance:provider:"))
+        val provider = IslandPriorityItem.Provider(key.removePrefix("glance:provider:").substringBefore('#'))
         return if (provider in normalized) islandPriorityScore(provider, normalized) else 50
     }
     fun glanceScore(key: String?, fallback: Int): Int = when (key) {

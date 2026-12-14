@@ -106,6 +106,9 @@ internal fun LarpConfigurationCard(includeExpandedCornerRadius: Boolean = true) 
         if (cutoutMode == IslandCutoutMode.AUTO) {
             Text("Detected ${resolvedMode.label.lowercase()} shape", style = MaterialTheme.typography.bodySmall)
         }
+        val liquidMotion by OverlayPreferences.liquidBubbleMotionFlow.collectAsState()
+        LarpSwitchRow("Liquid bubble motion", liquidMotion, { OverlayPreferences.setLiquidBubbleMotion(context, it) },
+            subtitle = "Briefly connect nearby bubbles as they appear or disappear.")
         if (resolvedMode.attachesToEdge) {
             LarpSwitchRow(
                 title = "Attach secondary bubbles",

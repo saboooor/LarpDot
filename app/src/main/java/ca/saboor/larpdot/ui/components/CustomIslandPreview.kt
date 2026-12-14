@@ -218,8 +218,9 @@ internal fun CustomIslandPreview(
                         modifier = Modifier.matchParentSize().clip(cardShape),
                     )
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.weight(1f, fill = false)) {
-                            CampfireLayout(showCampfire, cameraTop + diameter, interactive = false, preview = true) { componentInset ->
+                        Box(Modifier.weight(1f, fill = false).then(if (showCampfire) Modifier.clip(cardShape) else Modifier)) {
+                            CampfireLayout(showCampfire, cameraTop + diameter, interactive = false, preview = true,
+                                cameraX = cardWidth / 2, cameraSpan = cutoutSpan, slot = island.main) { componentInset ->
                                 if (showCampfire && fitContent && components.isEmpty() &&
                                     !island.expandedLeft.hasContent && !island.expandedRight.hasContent) return@CampfireLayout
                                 CustomExpandedWingLayout(
@@ -343,7 +344,7 @@ private fun CustomWingPreview(
     ) {
         CustomSlotPreview(
             slot = slot,
-            modifier = Modifier.width(slot.width.dp).fillMaxHeight().padding(vertical = customWidgetWingInset),
+            modifier = Modifier.width(slot.width.dp).fillMaxHeight(),
             iconSize = secondaryBubbleIconSize(diameter),
             sources = sources,
             placeholderValues = placeholderValues,
@@ -368,12 +369,9 @@ private fun CustomSlotPreview(
     val iconModifier = Modifier.size(iconSize)
     val iconTint = resolveCustomIslandColor(slot.iconColor, MaterialTheme.colorScheme.primary, dominantColor)
     when {
-        widgetId != null && provider != null -> CustomIslandWidget(
-            widgetId = widgetId,
-            interactive = false,
-            modifier = modifier,
-            colorKey = slot.colorKey,
-        )
+        widgetId != null && provider != null -> Box(Modifier.padding(vertical = customWidgetWingInset)) {
+            CustomIslandWidget(widgetId, interactive = false, modifier = modifier, colorKey = slot.colorKey)
+        }
         slot.text != null -> CustomWingText(
             slot = slot,
             placeholderValues = placeholderValues,

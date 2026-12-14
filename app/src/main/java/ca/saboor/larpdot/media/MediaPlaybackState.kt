@@ -158,21 +158,19 @@ object MediaPlaybackState {
 
     private val _isSongAnnouncementActive = MutableStateFlow(false)
     val isSongAnnouncementActive: StateFlow<Boolean> = _isSongAnnouncementActive.asStateFlow()
-    private var songAnnouncementJob: Job? = null
+    private val songTimer = ca.saboor.larpdot.service.AnnouncementTimer()
+    internal val songReading = songTimer.reading
     private var lastAnnouncedTrackKey: String = ""
 
     fun triggerSongAnnouncement(durationMs: Long = 3600L) {
-        songAnnouncementJob?.cancel()
         _isSongAnnouncementActive.value = true
-        songAnnouncementJob = playbackScope.launch {
-            delay(durationMs)
+        songTimer.start(playbackScope, durationMs) {
             _isSongAnnouncementActive.value = false
         }
     }
 
     fun dismissSongAnnouncement() {
-        songAnnouncementJob?.cancel()
-        songAnnouncementJob = null
+        songTimer.cancel()
         _isSongAnnouncementActive.value = false
     }
 

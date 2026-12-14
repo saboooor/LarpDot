@@ -721,6 +721,7 @@ object OverlayPreferences {
     )
     private val islandCutoutModePref = enumByNamePref("island_cutout_mode", IslandCutoutMode.AUTO)
     private val attachSecondaryBubblesPref = BooleanPref("attach_secondary_bubbles", false)
+    private val liquidBubbleMotionPref = BooleanPref("liquid_bubble_motion", true)
     private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, MAX_COMPACT_CORNER_RADIUS)
     private val notchUpperCornerRadiusPref = FloatPref(
         "notch_upper_corner_radius", DEFAULT_NOTCH_UPPER_CORNER_RADIUS, 0f, MAX_COMPACT_CORNER_RADIUS,
@@ -820,6 +821,7 @@ object OverlayPreferences {
     val textSizePercentFlow: StateFlow<Float> = textSizePercentPref.flow
     val islandCutoutModeFlow: StateFlow<IslandCutoutMode> = islandCutoutModePref.flow
     val attachSecondaryBubblesFlow: StateFlow<Boolean> = attachSecondaryBubblesPref.flow
+    val liquidBubbleMotionFlow: StateFlow<Boolean> = liquidBubbleMotionPref.flow
     val compactCornerRadiusFlow: StateFlow<Float> = compactCornerRadiusPref.flow
     val notchUpperCornerRadiusFlow: StateFlow<Float> = notchUpperCornerRadiusPref.flow
     val notchLowerCornerRadiusFlow: StateFlow<Float> = notchLowerCornerRadiusPref.flow
@@ -919,6 +921,7 @@ object OverlayPreferences {
         textSizePercentPref.reload(prefs)
         islandCutoutModePref.reload(prefs)
         attachSecondaryBubblesPref.reload(prefs)
+        liquidBubbleMotionPref.reload(prefs)
         compactCornerRadiusPref.reload(prefs)
         notchUpperCornerRadiusPref.reload(prefs)
         notchLowerCornerRadiusPref.reload(prefs)
@@ -1327,6 +1330,7 @@ object OverlayPreferences {
     fun setIslandCutoutMode(context: Context, mode: IslandCutoutMode) = islandCutoutModePref.set(getPrefs(context), mode)
     fun setTextSizePercent(context: Context, percent: Float) = textSizePercentPref.set(getPrefs(context), percent)
     fun setAttachSecondaryBubbles(context: Context, enabled: Boolean) = attachSecondaryBubblesPref.set(getPrefs(context), enabled)
+    fun setLiquidBubbleMotion(context: Context, enabled: Boolean) = liquidBubbleMotionPref.set(getPrefs(context), enabled)
     fun setCompactCornerRadius(context: Context, radius: Float) = compactCornerRadiusPref.set(getPrefs(context), radius)
     fun setNotchUpperCornerRadius(context: Context, radius: Float) = notchUpperCornerRadiusPref.set(getPrefs(context), radius)
     fun setNotchLowerCornerRadius(context: Context, radius: Float) = notchLowerCornerRadiusPref.set(getPrefs(context), radius)

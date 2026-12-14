@@ -44,6 +44,12 @@ internal object IslandGlances {
     const val CODE = "glance:verification"
     const val HUB = "glance:hub"
     internal val agenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
+    internal val hiddenAgenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
+    fun restoreEvent(c: Context, instance: String) {
+        c.getSharedPreferences("hidden_calendar_instances", 0).edit { remove(instance) }
+        calendarRevision.update { it + 1 }
+    }
+
     fun hideEvent(c: Context, event: NotificationActivityInfo) {
         if (event.key != CALENDAR || event.calendarInstance.isBlank() || agenda.value.none { it.calendarInstance == event.calendarInstance }) return
         c.getSharedPreferences("hidden_calendar_instances", 0).edit {
@@ -76,7 +82,7 @@ internal object IslandGlances {
             prefs.takeIf { active && it.enabled }
         }
         scope.launch {
-            combine(settings, calendarRevision) { opts, version -> opts to version }.collectLatest { (opts, _) ->
+            settings.distinctUntilChanged().collectLatest { opts ->
                 if (opts != null && (opts.alarmWindowHours > 0 || opts.calendarWindowMinutes > 0))
                     watchSchedule(c, opts)
             }
@@ -92,6 +98,7 @@ internal object IslandGlances {
                 if (enabled) watchLockIndicator()
             }
         }
+        scope.launch { settings.map { it?.wifiAnnouncements == true }.distinctUntilChanged().collectLatest { if (it) watchWifiChanges(c) } }
         scope.launch { settings.map { it?.weakSignal == true }.distinctUntilChanged().collectLatest { if (it) watchWeakSignal(c) } }
         scope.launch { settings.map { it?.notificationHub == true }.distinctUntilChanged().collectLatest { if (it) NotificationHub.observe(c) } }
         scope.launch { settings.map { it != null }.distinctUntilChanged().collectLatest { if (it) IslandProviders.observe(c) } }
@@ -113,6 +120,7 @@ internal object IslandGlances {
             override fun onChange(selfChange: Boolean) { changes.trySend(Unit) }
         }
         ContextCompat.registerReceiver(c, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val revisions = CoroutineScope(currentCoroutineContext()).launch { calendarRevision.collect { changes.trySend(Unit) } }
         var observingCalendar = false
         try {
             if (s.calendarWindowMinutes > 0) observingCalendar = runCatching {
@@ -122,18 +130,24 @@ internal object IslandGlances {
                 val now = System.currentTimeMillis()
                 if (s.alarmWindowHours > 0) publishGlance(ALARM, nextAlarm(c, now, s))
                 if (s.calendarWindowMinutes > 0) {
-                    val events = withContext(Dispatchers.IO) { upcomingEvents(c, now, s) }
+                    val (events, hidden) = withContext(Dispatchers.IO) { upcomingEvents(c, now, s) }
+                    hiddenAgenda.value = hidden
                     agenda.value = events
-                    publishGlance(CALENDAR, events.firstOrNull())
+                    publishGlance(CALENDAR, events.firstOrNull()?.let { first ->
+                        val others = events.count { it.postedAtMillis == first.postedAtMillis } - 1
+                        if (others > 0) first.copy(shortCriticalText = "${first.shortCriticalText} +$others") else first
+                    })
                 }
                 withTimeoutOrNull(60_000L - now % 60_000L) { changes.receive() }
             }
         } finally {
+            revisions.cancel()
             c.unregisterReceiver(receiver)
             if (observingCalendar) c.contentResolver.unregisterContentObserver(observer)
             changes.close()
             publishGlance(ALARM, null)
             agenda.value = emptyList()
+            hiddenAgenda.value = emptyList()
             publishGlance(CALENDAR, null)
         }
     }
@@ -148,12 +162,12 @@ internal object IslandGlances {
                 Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS), PendingIntent.FLAG_IMMUTABLE), alarm.showIntent?.creatorPackage ?: "android")
     }
 
-    private fun upcomingEvents(c: Context, now: Long, s: NotificationActivitySettings): List<NotificationActivityInfo> {
-        if (c.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return emptyList()
+    private fun upcomingEvents(c: Context, now: Long, s: NotificationActivitySettings): Pair<List<NotificationActivityInfo>, List<NotificationActivityInfo>> {
+        if (c.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return emptyList<NotificationActivityInfo>() to emptyList()
         val end = now + s.calendarWindowMinutes * 60_000L
         val dayMargin = if (s.calendarAllDay) 86_400_000L else 0L
         val ids = calendarIds(c)
-        if (ids?.isEmpty() == true) return emptyList()
+        if (ids?.isEmpty() == true) return emptyList<NotificationActivityInfo>() to emptyList()
         val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().apply {
             ContentUris.appendId(this, now - dayMargin)
             ContentUris.appendId(this, end + dayMargin)
@@ -163,31 +177,33 @@ internal object IslandGlances {
         hiddenPrefs.edit { hidden.forEach { (id, expiry) -> if ((expiry as? Long ?: 0L) <= now) remove(id) } }
         return runCatching {
             val result = mutableListOf<NotificationActivityInfo>()
+            val dismissed = mutableListOf<NotificationActivityInfo>()
+            val format = DateFormat.getTimeFormat(c)
             c.contentResolver.query(uri, arrayOf("event_id", "calendar_id", "title", "begin", "end", "eventLocation", "allDay", "calendar_displayName", "calendar_color", "description"),
-                "visible=1 AND (eventStatus!=2 OR eventStatus IS NULL)", null, "begin ASC")?.use { rows ->
-                while (result.size < 10 && rows.moveToNext()) {
+                "visible=1 AND (eventStatus!=2 OR eventStatus IS NULL)", null, "begin ASC, event_id ASC")?.use { rows ->
+                while (rows.moveToNext()) {
                     if (ids != null && rows.getString(1) !in ids) continue
                     val allDay = rows.getInt(6) != 0
                     val start = if (allDay) localAllDayBoundary(rows.getLong(3)) else rows.getLong(3)
                     val finish = if (allDay) localAllDayBoundary(rows.getLong(4)) else rows.getLong(4)
-                    if (allDay && !s.calendarAllDay || !allDay && start < now || start > end || finish <= now) continue
+                    if (allDay && !s.calendarAllDay || start > end || finish <= now) continue
+                    val instance = "${rows.getLong(0)}:${rows.getLong(3)}"
+                    val target = if (instance in hidden) dismissed else result
+                    if (target === result && target.size >= 10 && target.last().postedAtMillis != start) continue
                     val event = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, rows.getLong(0))
                     val open = PendingIntent.getActivity(c, 0, Intent(Intent.ACTION_VIEW, event), PendingIntent.FLAG_IMMUTABLE)
-                    val format = DateFormat.getTimeFormat(c)
-                    val time = if (allDay) "All day" else "${format.format(Date(start))} – ${format.format(Date(rows.getLong(4)))}"
-                    val instance = "${rows.getLong(0)}:${rows.getLong(3)}"
-                    if (instance in hidden) continue
-                    result += glance(CALENDAR, "Calendar", rows.getString(2).orEmpty().ifBlank { "Calendar event" },
+                    val time = if (allDay) "All day" else "${format.format(Date(start))} – ${format.format(Date(finish))}"
+                    target += glance(CALENDAR, "Calendar", rows.getString(2).orEmpty().ifBlank { "Calendar event" },
                         listOfNotNull(time, rows.getString(5)?.takeIf(String::isNotBlank)).joinToString(" · "),
-                        if (allDay) time else "in ${relativeMinutes(start - now)}", start, open).copy(
+                        if (allDay) time else if (start <= now) "Now" else "in ${relativeMinutes(start - now)}", start, open).copy(
                             calendarInstance = instance, calendarEnd = finish, calendarName = rows.getString(7),
                             notificationColor = if (rows.isNull(8)) null else rows.getInt(8),
                             calendarDescription = rows.getString(9)?.take(2000),
                         )
                 }
             }
-            result
-        }.getOrDefault(emptyList())
+            result to dismissed
+        }.getOrDefault(emptyList<NotificationActivityInfo>() to emptyList())
     }
 
     internal fun localAllDayBoundary(utcMillis: Long, zone: ZoneId = ZoneId.systemDefault()): Long =

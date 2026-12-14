@@ -47,6 +47,30 @@ class ProviderLifecycleTest {
         } finally { IslandProviders.approve(c, provider, initial) }
     }
 
+    @Test fun providerRowUpdatesOneCardAndWithdrawsItsSibling() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val c = instrumentation.targetContext
+        val provider = IslandProviders.discover(c).single { it.component.packageName == instrumentation.context.packageName }
+        val key = "glance:provider:" + provider.component.flattenToString()
+        val initial = IslandProviders.approved(c, provider)
+        val cards = NotificationActivityState.eligibleActivities
+        try {
+            IslandProviders.approve(c, provider, true)
+            compose.setContent { ca.saboor.larpdot.ui.screens.IslandProviderSettings(listOf(provider)) }
+            compose.waitUntil(10_000) { cards.value.any { it.key == "$key#second" } }
+            compose.onNodeWithText("Mark delivered").assertIsOff().performClick()
+            compose.waitUntil(10_000) {
+                val current = cards.value
+                current.any { it.key == "$key#first" && it.title == "Order delivered" } &&
+                    current.none { it.key == "$key#second" } && current.any { it.key == key }
+            }
+            compose.onNodeWithText("Mark delivered").assertIsOn()
+            compose.runOnIdle { IslandProviders.approve(c, provider, false) }
+            compose.waitUntil(10_000) { cards.value.none { it.key.startsWith(key) } }
+            compose.onNodeWithText("Mark delivered").assertDoesNotExist()
+        } finally { IslandProviders.approve(c, provider, initial) }
+    }
+
     @Test fun providerPublishesAfterApprovalAndWithdrawsWhenRevoked() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val c = instrumentation.targetContext
@@ -63,9 +87,11 @@ class ProviderLifecycleTest {
                 val snapshot = NotificationActivityState.eligibleActivities.first { cards -> cards.any { it.key == key } }
                 assertEquals("1/4", snapshot.single { it.key == key }.shortCriticalText)
                 assertEquals("Current lyric", IslandProviders.attachments.first { key in it }[key]?.text)
+                assertEquals("Dish details", IslandProviders.campfireCards.first { key in it }[key]?.detail)
                 IslandProviders.approve(c, provider, false)
                 NotificationActivityState.eligibleActivities.first { cards -> cards.none { it.key == key } }
                 IslandProviders.attachments.first { key !in it }
+                IslandProviders.campfireCards.first { key !in it }
             }
         } finally {
             IslandProviders.approve(c, provider, initial)

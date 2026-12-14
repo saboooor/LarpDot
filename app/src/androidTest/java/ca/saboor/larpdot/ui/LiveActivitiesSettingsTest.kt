@@ -2,6 +2,7 @@ package ca.saboor.larpdot.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -81,7 +82,7 @@ class LiveActivitiesSettingsTest {
             compose.onNodeWithText("New Island").performClick()
             compose.onNodeWithText("Hide preview").performClick()
             compose.onNodeWithText("Add page").performClick()
-            compose.onNodeWithText("Page 2 of 2").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Page 2 of 2").assertIsSelected()
             compose.onNodeWithText("Add component").performClick()
             compose.onNodeWithText("Text").performClick()
             val created = compose.runOnIdle { CustomIslandStore.settings.value.islands.single { it.id !in before } }

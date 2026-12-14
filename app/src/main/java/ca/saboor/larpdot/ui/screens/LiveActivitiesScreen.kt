@@ -423,6 +423,7 @@ fun LiveActivitiesScreen(
                         }
                     }
                     item("muted") { MutedActivitiesCard() }
+                    item("destination") { DestinationSettings() }
                     item("schedule") { UpcomingEventSettings(settings, ::updateSettings) }
                     activitySection("Battery & charging", batteryItems)
                     item("pinned_status") {
@@ -439,6 +440,9 @@ fun LiveActivitiesScreen(
                     activitySection("Connectivity & hardware", connectivityItems)
                     item("weak_signal") {
                         LarpCard {
+                            LarpSwitchRow("Wi-Fi connection changes", settings.wifiAnnouncements,
+                                { updateSettings { copy(wifiAnnouncements = it) } },
+                                subtitle = "Briefly show when Wi-Fi connects or disconnects.")
                             LarpSwitchRow("Weak signal", settings.weakSignal, { updateSettings { copy(weakSignal = it) } },
                                 subtitle = "Show when the active Wi-Fi or cellular connection drops to one bar or less.")
                         }

@@ -25,6 +25,7 @@ data class IslandBackupConfig(
     val textSizePercent: Float = OverlayPreferences.DEFAULT_TEXT_SIZE_PERCENT,
     val islandCutoutMode: IslandCutoutMode = IslandCutoutMode.AUTO,
     val attachSecondaryBubbles: Boolean = false,
+    val liquidBubbleMotion: Boolean = true,
     val compactCornerRadius: Float = 18f,
     val notchUpperCornerRadius: Float = OverlayPreferences.DEFAULT_NOTCH_UPPER_CORNER_RADIUS,
     val notchLowerCornerRadius: Float = OverlayPreferences.DEFAULT_NOTCH_LOWER_CORNER_RADIUS,
@@ -189,6 +190,7 @@ data class IslandBackupConfig(
     val activityCalendarAllDay: Boolean = false,
     val activityAlarmRemaining: Boolean = false,
     val activityWeakSignal: Boolean = false,
+    val activityWifiAnnouncements: Boolean = false,
     val activityHotspotUsage: Boolean = false,
     val activityNotificationHub: Boolean = false,
     val activityStillWhenIdle: Boolean = false,
@@ -243,6 +245,7 @@ object IslandConfigurationBackup {
         OverlayPreferences.setTextSizePercent(context, config.textSizePercent)
         OverlayPreferences.setIslandCutoutMode(context, config.islandCutoutMode)
         OverlayPreferences.setAttachSecondaryBubbles(context, config.attachSecondaryBubbles)
+        OverlayPreferences.setLiquidBubbleMotion(context, config.liquidBubbleMotion)
         OverlayPreferences.setCompactCornerRadius(context, config.compactCornerRadius)
         OverlayPreferences.setNotchUpperCornerRadius(context, config.notchUpperCornerRadius)
         OverlayPreferences.setNotchLowerCornerRadius(context, config.notchLowerCornerRadius)
@@ -370,6 +373,7 @@ object IslandConfigurationBackup {
             add("textSizePercent" to config.textSizePercent.toString())
             add("islandCutoutMode" to quote(config.islandCutoutMode.name))
             add("attachSecondaryBubbles" to config.attachSecondaryBubbles.toString())
+            add("liquidBubbleMotion" to config.liquidBubbleMotion.toString())
             add("compactCornerRadius" to config.compactCornerRadius.toString())
             add("notchUpperCornerRadius" to config.notchUpperCornerRadius.toString())
             add("notchLowerCornerRadius" to config.notchLowerCornerRadius.toString())
@@ -536,6 +540,7 @@ object IslandConfigurationBackup {
             add("activityCalendarAllDay" to config.activityCalendarAllDay.toString())
             add("activityAlarmRemaining" to config.activityAlarmRemaining.toString())
             add("activityWeakSignal" to config.activityWeakSignal.toString())
+            add("activityWifiAnnouncements" to config.activityWifiAnnouncements.toString())
             add("activityPinnedClock" to config.activityPinnedClock.toString())
             add("activityPinnedBattery" to config.activityPinnedBattery.toString())
             add("activityPinnedBatteryLowOnly" to config.activityPinnedBatteryLowOnly.toString())
@@ -629,6 +634,7 @@ object IslandConfigurationBackup {
             ),
             islandCutoutMode = enumOrDefault(r["islandCutoutMode"], defaults.islandCutoutMode),
             attachSecondaryBubbles = r.bool("attachSecondaryBubbles", defaults.attachSecondaryBubbles),
+            liquidBubbleMotion = r.bool("liquidBubbleMotion", defaults.liquidBubbleMotion),
             compactCornerRadius = r.float("compactCornerRadius", defaults.compactCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
             notchUpperCornerRadius = r.float("notchUpperCornerRadius", defaults.notchUpperCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
             notchLowerCornerRadius = r.float("notchLowerCornerRadius", defaults.notchLowerCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
@@ -835,6 +841,7 @@ object IslandConfigurationBackup {
             activityCalendarAllDay = r.bool("activityCalendarAllDay", defaults.activityCalendarAllDay),
             activityAlarmRemaining = r.bool("activityAlarmRemaining", defaults.activityAlarmRemaining),
             activityWeakSignal = r.bool("activityWeakSignal", defaults.activityWeakSignal),
+            activityWifiAnnouncements = r.bool("activityWifiAnnouncements", defaults.activityWifiAnnouncements),
             activityPinnedClock = r.bool("activityPinnedClock", defaults.activityPinnedClock),
             activityPinnedBattery = r.bool("activityPinnedBattery", defaults.activityPinnedBattery),
             activityPinnedBatteryLowOnly = r.bool("activityPinnedBatteryLowOnly", defaults.activityPinnedBatteryLowOnly),
@@ -952,6 +959,7 @@ object IslandConfigurationBackup {
             textSizePercent = OverlayPreferences.textSizePercentFlow.value,
             islandCutoutMode = OverlayPreferences.islandCutoutModeFlow.value,
             attachSecondaryBubbles = OverlayPreferences.attachSecondaryBubblesFlow.value,
+            liquidBubbleMotion = OverlayPreferences.liquidBubbleMotionFlow.value,
             compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.value,
             notchUpperCornerRadius = OverlayPreferences.notchUpperCornerRadiusFlow.value,
             notchLowerCornerRadius = OverlayPreferences.notchLowerCornerRadiusFlow.value,
@@ -1115,6 +1123,7 @@ object IslandConfigurationBackup {
             activityCalendarAllDay = activities.calendarAllDay,
             activityAlarmRemaining = activities.alarmRemaining,
             activityWeakSignal = activities.weakSignal,
+            activityWifiAnnouncements = activities.wifiAnnouncements,
             activityPinnedClock = activities.pinnedClock,
             activityPinnedBattery = activities.pinnedBattery,
             activityPinnedBatteryLowOnly = activities.pinnedBatteryLowOnly,
@@ -1260,6 +1269,7 @@ object IslandConfigurationBackup {
                     calendarAllDay = config.activityCalendarAllDay,
                     alarmRemaining = config.activityAlarmRemaining,
                     weakSignal = config.activityWeakSignal,
+                    wifiAnnouncements = config.activityWifiAnnouncements,
                     pinnedClock = config.activityPinnedClock,
                     pinnedBattery = config.activityPinnedBattery,
                     pinnedBatteryLowOnly = config.activityPinnedBatteryLowOnly,

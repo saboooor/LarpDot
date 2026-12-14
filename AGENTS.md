@@ -81,5 +81,8 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 27. **Custom island editor tabs and swipe-down visibility**
     - Keep layout, expanded background, visibility, condition and behavior in the custom island element grid. The swipe-down island has a dedicated entry in Islands. Campfire appears above its configured components and widgets in both the overlay and editor preview.
 
+28. **Campfire header and duplicate status**
+    - Draw the animated campfire, drifting ash and stars on the island background without a landscape image, terrain or a separate sky fill. Keep app search below the clock and its field borderless, including when focused or previewed. Omit the Campfire title, phone battery tile and active-island list. Use dots for custom island pagination.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

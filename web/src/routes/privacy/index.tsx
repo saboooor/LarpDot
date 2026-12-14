@@ -54,7 +54,13 @@ export default component$(() => {
             providers can send cards, actions and lyrics for matching songs. When
             you open a provider-drawn card, the provider receives its display
             dimensions and taps inside that card. Campfire searches launchable
-            apps on your device.
+            apps in the personal and work profiles Android makes available.
+            Optional Wi-Fi announcements show the connection name when Android
+            supplies it. Destination tracking uses location while a trip is
+            active to calculate straight-line distance on your phone. Pausing
+            stops location updates and stopping clears the trip. The optional
+            Starlink companion reads status from your dish on the local
+            network and shares it with LarpDot when you enable it.
           </p>
           <p>
             <strong>Other optional features.</strong> The device-audio
