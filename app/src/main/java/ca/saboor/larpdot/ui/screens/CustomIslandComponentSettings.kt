@@ -95,6 +95,10 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun CustomIslandDimensionSettings(island: CustomIsland) {
+    if (island.isSwipeDownOnly) LarpCard {
+        LarpSwitchRow("Campfire", island.showCampfire, { CustomIslandStore.setCampfire(island.id, it) },
+            subtitle = "Show your day, active islands and app search above your widgets and components.")
+    }
     val slot = island.main
     fun updateSlot(value: ca.saboor.larpdot.service.CustomIslandSlot) {
         CustomIslandStore.configureSlot(island.id, CustomIslandPosition.MAIN, value)
@@ -124,18 +128,18 @@ private val BACKGROUND_IMAGE_ROW1 = listOf(CustomIslandImage.ALBUM_ART, CustomIs
 private val BACKGROUND_IMAGE_ROW2 = listOf(CustomIslandImage.APP_ICON, CustomIslandImage.NOTIFICATION_ICON)
 
 @Composable
+private fun CustomBackgroundPicker(island: CustomIsland) {
+    ExpandedBackgroundPicker(
+        style = island.backgroundStyle, color = island.backgroundColor, sourceLabel = "App Color",
+        onStyle = { CustomIslandStore.setBackgroundStyle(island.id, it) },
+        onColor = { CustomIslandStore.setBackgroundColor(island.id, it) },
+    )
+}
+
+@Composable
 internal fun CustomIslandBackgroundSettings(island: CustomIsland) {
     LarpCard {
-        ExpandedBackgroundColorSettings(
-            setting = island.backgroundColor,
-            onChange = { CustomIslandStore.setBackgroundColor(island.id, it) },
-            sourceLabel = "App Color",
-        )
-        LarpDivider()
-        ExpandedBackgroundStylePicker(
-            selected = supportedExpandedArtworkStyle(island.backgroundStyle),
-            onSelect = { style -> CustomIslandStore.setBackgroundStyle(island.id, style) },
-        )
+        CustomBackgroundPicker(island)
         if (island.backgroundStyle != OverlayPreferences.ExpandedBackgroundStyle.NONE) {
             LarpDivider()
             Text("Background Image", style = MaterialTheme.typography.titleMedium)
@@ -181,13 +185,28 @@ internal fun CustomIslandComponentInspector(
     island: CustomIsland,
     component: CustomIslandComponent,
     onDismiss: () -> Unit,
+    onPageChange: (String) -> Unit,
 ) {
-    val components = island.expandedComponents
+    val components = island.componentsOnPage(component.pageId)
     val index = components.indexOfFirst { it.id == component.id }
     LarpCard {
         IslandPreviewInspectorHeader(component.kind.label, component.kind.editorIcon, onDismiss)
         CustomComponentSettings(island, component)
         LarpDivider()
+        if (island.extraPages.isNotEmpty()) {
+            val pages = island.pageIds
+            val pageIndex = pages.indexOf(component.pageId)
+            FlowRow {
+                for (target in listOf(pageIndex - 1, pageIndex + 1).filter { it in pages.indices }) {
+                    TextButton(onClick = {
+                        CustomIslandStore.editComponents(island.id) { items ->
+                            items.filterNot { it.id == component.id } + component.copy(pageId = pages[target])
+                        }
+                        onPageChange(pages[target])
+                    }) { Text("Move to page ${target + 1}") }
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconButton(
                 shapes = IconButtonDefaults.shapes(),
@@ -216,10 +235,10 @@ internal fun CustomIslandComponentInspector(
 private fun moveComponent(islandId: String, componentId: String, offset: Int) {
     CustomIslandStore.editComponents(islandId) { components ->
         val index = components.indexOfFirst { it.id == componentId }
-        val target = index + offset
-        if (index < 0 || target !in components.indices) components else {
-            components.toMutableList().apply { add(target, removeAt(index)) }
-        }
+        val component = components.getOrNull(index) ?: return@editComponents components
+        val siblings = components.indices.filter { components[it].pageId == component.pageId }
+        val target = siblings.getOrNull(siblings.indexOf(index) + offset) ?: return@editComponents components
+        components.toMutableList().apply { add(target, removeAt(index)) }
     }
 }
 
@@ -314,10 +333,7 @@ private fun CustomComponentSettings(island: CustomIsland, component: CustomIslan
                 },
             )
             if (isBackground) {
-                ExpandedBackgroundStylePicker(
-                    selected = supportedExpandedArtworkStyle(island.backgroundStyle),
-                    onSelect = { style -> CustomIslandStore.setBackground(island.id, style, imageKind) },
-                )
+                CustomBackgroundPicker(island)
             }
         }
         CustomComponentKind.NOTIFICATION_CONTENT -> {
@@ -469,12 +485,6 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
         Text(
             if (labels.isNotEmpty()) labels.joinToString(", ") else "Any app with custom notification content",
             style = MaterialTheme.typography.bodySmall,
-        )
-        AutoAlertModeSelectorRow(
-            title = "On notification",
-            subtitle = "Briefly expand or announce in the pill when a matching notification arrives or updates",
-            mode = island.effectiveAlertMode,
-            onModeChange = { CustomIslandStore.setAlertMode(island.id, it) },
         )
         if (rule.channelId.isNotBlank()) {
             LarpSwitchRow(

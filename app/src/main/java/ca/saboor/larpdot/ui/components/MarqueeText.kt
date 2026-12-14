@@ -36,6 +36,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
@@ -107,6 +108,51 @@ private fun TextMeasurer.measureSingleLineWidthPx(text: AnnotatedString, style: 
     }
 }
 
+internal fun TextAlign?.contentAlignment(): Alignment = when (this) {
+    TextAlign.Center -> Alignment.Center
+    TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
+    else -> Alignment.CenterStart
+}
+
+@Composable
+internal fun rememberFittedFontSizeSp(
+    text: AnnotatedString,
+    style: TextStyle,
+    constraints: Constraints,
+    minFontSize: TextUnit,
+): Float? {
+    val measurer = rememberTextMeasurer()
+    val overflowSlopPx = with(LocalDensity.current) { 1.5.dp.toPx() }
+    val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.toFloat() else Float.POSITIVE_INFINITY
+    return remember(text, style, measurer, maxWidthPx, overflowSlopPx, minFontSize) {
+        if (!constraints.hasBoundedWidth) {
+            if (style.fontSize.isSp) style.fontSize.value else -1f
+        } else if (minFontSize.isSpecified && minFontSize.isSp && style.fontSize.isSp) {
+            val baseSp = style.fontSize.value
+            resolveAutoFitFontSizeSp(
+                baseFontSizeSp = baseSp,
+                minFontSizeSp = minFontSize.value,
+                maxWidthPx = maxWidthPx,
+                overflowSlopPx = overflowSlopPx,
+            ) { candidateSp ->
+                val scale = (candidateSp / baseSp).coerceIn(0.1f, 1f)
+                val candidateStyle = style.copy(
+                    fontSize = candidateSp.sp,
+                    lineHeight = if (style.lineHeight.isSp) {
+                        (style.lineHeight.value * scale).sp
+                    } else style.lineHeight,
+                )
+                measurer.measureSingleLineWidthPx(text.scaleFontSizes(scale), candidateStyle)
+            }
+        } else {
+            val widthPx = measurer.measureSingleLineWidthPx(text, style)
+            if (widthPx <= maxWidthPx + overflowSlopPx) {
+                if (style.fontSize.isSp) style.fontSize.value else -1f
+            } else null
+        }
+    }
+}
+
 @Composable
 fun MarqueeText(
     text: String,
@@ -159,47 +205,13 @@ fun MarqueeText(
     fillWidth: Boolean = true,
     minFontSize: TextUnit = TextUnit.Unspecified,
 ) {
-    val measurer = rememberTextMeasurer()
     val baseStyle = LocalTextStyle.current
     val mergedStyle = remember(baseStyle, style, color) {
         baseStyle.merge(style).let { if (color != Color.Unspecified) it.copy(color = color) else it }
     }
-    val overflowSlopPx = with(LocalDensity.current) { 1.5.dp.toPx() }
-    val boxAlignment = when (textAlign) {
-        TextAlign.Center -> Alignment.Center
-        TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
-        else -> Alignment.CenterStart
-    }
 
-    BoxWithConstraints(modifier, contentAlignment = boxAlignment) {
-        val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.toFloat() else Float.POSITIVE_INFINITY
-        val fittedSizeSp = remember(text, mergedStyle, measurer, maxWidthPx, overflowSlopPx, minFontSize) {
-            if (!constraints.hasBoundedWidth) {
-                if (mergedStyle.fontSize.isSp) mergedStyle.fontSize.value else -1f
-            } else if (minFontSize.isSpecified && minFontSize.isSp && mergedStyle.fontSize.isSp) {
-                val baseSp = mergedStyle.fontSize.value
-                resolveAutoFitFontSizeSp(
-                    baseFontSizeSp = baseSp,
-                    minFontSizeSp = minFontSize.value,
-                    maxWidthPx = maxWidthPx,
-                    overflowSlopPx = overflowSlopPx,
-                ) { candidateSp ->
-                    val scale = (candidateSp / baseSp).coerceIn(0.1f, 1f)
-                    val candidateStyle = mergedStyle.copy(
-                        fontSize = candidateSp.sp,
-                        lineHeight = if (mergedStyle.lineHeight.isSp) {
-                            (mergedStyle.lineHeight.value * scale).sp
-                        } else mergedStyle.lineHeight,
-                    )
-                    measurer.measureSingleLineWidthPx(text.scaleFontSizes(scale), candidateStyle)
-                }
-            } else {
-                val widthPx = measurer.measureSingleLineWidthPx(text, mergedStyle)
-                if (widthPx <= maxWidthPx + overflowSlopPx) {
-                    if (mergedStyle.fontSize.isSp) mergedStyle.fontSize.value else -1f
-                } else null
-            }
-        }
+    BoxWithConstraints(modifier, contentAlignment = textAlign.contentAlignment()) {
+        val fittedSizeSp = rememberFittedFontSizeSp(text, mergedStyle, constraints, minFontSize)
 
         if (fittedSizeSp != null) {
             val baseSp = if (mergedStyle.fontSize.isSp) mergedStyle.fontSize.value else -1f
@@ -222,7 +234,7 @@ fun MarqueeText(
                 softWrap = false,
                 modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             )
-        } else if (LocalIslandReducedMotion.current) {
+        } else if (LocalIslandReducedMotion.current || ca.saboor.larpdot.ui.theme.LocalIslandStill.current) {
             Text(
                 text = text,
                 style = mergedStyle.copy(textAlign = textAlign),

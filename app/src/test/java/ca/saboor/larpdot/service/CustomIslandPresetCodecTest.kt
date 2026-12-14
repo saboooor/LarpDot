@@ -86,6 +86,25 @@ class CustomIslandPresetCodecTest {
     )
 
     @Test
+    fun pagesRoundTripWithEmptyPagesAndPendingWidgetDestination() {
+        val first = CustomIslandComponent(id = "first", kind = CustomComponentKind.TEXT)
+        val second = first.copy(id = "second", pageId = "details")
+        val widget = CustomIslandComponent(id = "widget", kind = CustomComponentKind.WIDGET, pageId = "details", widgetId = 17, textStyle = null)
+        val island = CustomIsland("paged", components = listOf(first, second, widget), extraPages = listOf("details", "empty"))
+        val settings = CustomIslandSettings(listOf(island), pending = PendingIslandWidget("paged", CustomIslandPosition.MAIN, 22, "empty"))
+        assertEquals(settings, CustomIslandJsonCodec.decodeSettings(CustomIslandJsonCodec.encodeSettings(settings)))
+        val removed = island.withoutPage("details")
+        assertEquals(listOf("", "empty"), removed.pageIds)
+        assertEquals(listOf(first.id, second.id, widget.id), removed.componentsOnPage("").map { it.id })
+        assertEquals(listOf(17), removed.widgetIds)
+        val preset = CustomIslandPreset(id = "preset", name = "Paged", island = island.copy(components = listOf(first, second)))
+        val imported = requireNotNull(CustomIslandPresetCodec.fromShareInput(CustomIslandPresetCodec.toShareCode(preset))).preset.island
+        assertEquals(island.pageIds, imported.pageIds)
+        assertEquals(1, imported.componentsOnPage("details").size)
+        assertTrue(imported.componentsOnPage("empty").isEmpty())
+    }
+
+    @Test
     fun shareJsonAndShareCodeRoundTripFullCustomIslandAndGenerateFreshIds() {
         val original = CustomIslandPreset(
             id = "preset-1",

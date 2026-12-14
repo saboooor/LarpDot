@@ -129,6 +129,8 @@ internal fun ExpandedIslandContent(
     cutoutCenterX: Dp,
     cutoutCenterY: Dp,
     modifier: Modifier = Modifier,
+    lyrics: (@Composable () -> Unit)? = null,
+    lyricsPosition: OverlayPreferences.ExpandedLyricsPosition = OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER,
     topContentInset: Dp = 0.dp,
     albumArtStyle: OverlayPreferences.ExpandedBackgroundStyle = OverlayPreferences.musicExpandedBackgroundFlow.collectAsState().value.artworkStyle,
     showAlbumArt: Boolean = OverlayPreferences.showExpandedAlbumArtFlow.collectAsState().value,
@@ -284,6 +286,7 @@ internal fun ExpandedIslandContent(
         if (drawBackground) {
             ExpandedImageBackground(
                 bitmap = mediaInfo.albumArt,
+                particleColor = musicColors.primary,
                 style = albumArtStyle,
                 isVertical = artworkAbove,
                 backgroundOpacity = backgroundOpacity,
@@ -377,7 +380,7 @@ internal fun ExpandedIslandContent(
             showHiddenElements = showHiddenElements,
         )
 
-        ExpandedPlayerLayout(layoutParams, artworkAbove)
+        ExpandedPlayerLayout(layoutParams, artworkAbove, lyrics, lyricsPosition)
     }
 }
 
@@ -961,7 +964,8 @@ internal fun computeExpandedTopChipSlots(
     if (innerWidth <= 0f) {
         return ExpandedTopChipSlots(0f, 0f, 0f, belowCamera = false)
     }
-    if (topContentInsetDp > 0f && cutoutSpanDp > 0f) {
+    val hasCutout = topContentInsetDp > 0f && cutoutSpanDp > 0f
+    if (hasCutout) {
         val cutoutEndDp = cutoutStartDp + cutoutSpanDp
         val leftRoom = (cutoutStartDp - horizontalPaddingDp - cameraMarginDp).coerceIn(0f, innerWidth)
         val rightRoom = ((cardWidthDp - horizontalPaddingDp) - (cutoutEndDp + cameraMarginDp)).coerceIn(0f, innerWidth)
@@ -975,24 +979,7 @@ internal fun computeExpandedTopChipSlots(
                 belowCamera = false,
             )
         }
-        // Corner cutout overlaps the requested top slot: place the chip row cleanly below the cutout.
-        val gap = if (hasTopLeft && hasTopRight) 8f else 0f
-        val left = when {
-            hasTopLeft && hasTopRight -> ((innerWidth - gap) / 2f).coerceAtLeast(0f)
-            hasTopLeft -> innerWidth
-            else -> 0f
-        }
-        val right = when {
-            hasTopLeft && hasTopRight -> (innerWidth - gap - left).coerceAtLeast(0f)
-            hasTopRight -> innerWidth
-            else -> 0f
-        }
-        return ExpandedTopChipSlots(
-            leftSlotWidthDp = left,
-            centerGapDp = (innerWidth - left - right).coerceAtLeast(0f),
-            rightSlotWidthDp = right,
-            belowCamera = true,
-        )
+        // The requested chips do not fit beside the cutout. Use the full row below it.
     }
     val gap = if (hasTopLeft && hasTopRight) 8f else 0f
     val left = when {
@@ -1009,7 +996,7 @@ internal fun computeExpandedTopChipSlots(
         leftSlotWidthDp = left,
         centerGapDp = (innerWidth - left - right).coerceAtLeast(0f),
         rightSlotWidthDp = right,
-        belowCamera = false,
+        belowCamera = hasCutout,
     )
 }
 
@@ -1153,7 +1140,12 @@ private fun ExpandedVisualizerChip(
 }
 
 @Composable
-private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean) {
+private fun ExpandedPlayerLayout(
+    p: ExpandedLayoutParams,
+    artworkAbove: Boolean,
+    lyrics: (@Composable () -> Unit)?,
+    lyricsPosition: OverlayPreferences.ExpandedLyricsPosition,
+) {
     val density = LocalDensity.current
     val artworkSizeOption by OverlayPreferences.expandedArtworkSizeFlow.collectAsState()
     val playPausePosition by OverlayPreferences.expandedPlayPausePositionFlow.collectAsState()
@@ -1190,8 +1182,10 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
     val visualizerWithActions = p.showsVisualizer &&
         visualizerPosition == OverlayPreferences.ExpandedVisualizerPosition.BESIDE_APP_ACTIONS
 
-    val hasTopLeft = bpmTopLeft || audioTopLeft || visualizerTopLeft
-    val hasTopRight = bpmTopRight || audioTopRight || visualizerTopRight
+    val lyricsTopLeft = lyrics != null && lyricsPosition == OverlayPreferences.ExpandedLyricsPosition.TOP_LEFT
+    val lyricsTopRight = lyrics != null && lyricsPosition == OverlayPreferences.ExpandedLyricsPosition.TOP_RIGHT
+    val hasTopLeft = lyricsTopLeft || bpmTopLeft || audioTopLeft || visualizerTopLeft
+    val hasTopRight = lyricsTopRight || bpmTopRight || audioTopRight || visualizerTopRight
     val hasTopRow = hasTopLeft || hasTopRight
     val largeText = trackTextSize == OverlayPreferences.ExpandedTrackTextSize.LARGE
     val roundedBars = visualizerStyle == OverlayPreferences.ExpandedVisualizerStyle.ROUNDED
@@ -1211,7 +1205,7 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
         hasTopLeft = hasTopLeft,
         hasTopRight = hasTopRight,
     )
-    val overlaysTopRow = hasTopRow && !topChipSlots.belowCamera && !hasTopLeft && hasHeader && !artworkOnTop && p.cardWidth >= 280.dp
+    val overlaysTopRow = hasTopRow && !lyricsTopRight && !topChipSlots.belowCamera && !hasTopLeft && hasHeader && !artworkOnTop && p.cardWidth >= 280.dp
     val topRowHeight = if (topChipSlots.belowCamera) 32.dp else maxOf(32.dp, p.topContentInset)
     val estimatedInfoHeight = if (hasTrackInfo) {
         rememberEstimatedTrackInfoHeightDp(
@@ -1276,34 +1270,38 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
         val leftSlotWidth = topChipSlots.leftSlotWidthDp.dp
         val centerGapWidth = topChipSlots.centerGapDp.dp
         val rightSlotWidth = topChipSlots.rightSlotWidthDp.dp
+        val maxCornerLyricsWidth = (p.cardWidth - startPadding * 2) / 2
         val leftMaxChipWidth = minOf(leftSlotWidth, 132.dp)
         val rightMaxChipWidth = minOf(rightSlotWidth, 132.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(topRowHeight),
+                .heightIn(min = topRowHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (hasTopLeft && leftSlotWidth > 0.dp) {
-                Row(
-                    modifier = Modifier.width(leftSlotWidth),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (audioTopLeft) ExpandedAudioOutputControl(
-                        p,
-                        modifier = Modifier.weight(1f, fill = false),
-                        compactButtonSize = 28.dp,
-                        maxChipWidth = leftMaxChipWidth,
-                    )
-                    if (bpmTopLeft) ExpandedBpmChip(p)
-                    if (visualizerTopLeft) ExpandedVisualizerChip(
-                        p = p,
-                        roundedBars = roundedBars,
-                        maxWidth = minOf(leftSlotWidth, 56.dp),
-                        height = 18.dp,
-                        contentAlignment = Alignment.CenterStart,
-                    )
+                Column(Modifier.width(leftSlotWidth)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (audioTopLeft) ExpandedAudioOutputControl(
+                            p,
+                            modifier = Modifier.weight(1f, fill = false),
+                            compactButtonSize = 28.dp,
+                            maxChipWidth = leftMaxChipWidth,
+                        )
+                        if (bpmTopLeft) ExpandedBpmChip(p)
+                        if (visualizerTopLeft) ExpandedVisualizerChip(
+                            p = p,
+                            roundedBars = roundedBars,
+                            maxWidth = minOf(leftSlotWidth, 56.dp),
+                            height = 18.dp,
+                            contentAlignment = Alignment.CenterStart,
+                        )
+                    }
+                    if (lyricsTopLeft) Box(Modifier.widthIn(max = maxCornerLyricsWidth)) { lyrics() }
                 }
             } else if (leftSlotWidth > 0.dp) {
                 Spacer(Modifier.width(leftSlotWidth))
@@ -1312,25 +1310,28 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
                 Spacer(Modifier.width(centerGapWidth))
             }
             if (hasTopRight && rightSlotWidth > 0.dp) {
-                Row(
-                    modifier = Modifier.width(rightSlotWidth),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (visualizerTopRight) ExpandedVisualizerChip(
-                        p = p,
-                        roundedBars = roundedBars,
-                        maxWidth = minOf(rightSlotWidth, 56.dp),
-                        height = 18.dp,
-                        contentAlignment = Alignment.CenterEnd,
-                    )
-                    if (bpmTopRight) ExpandedBpmChip(p)
-                    if (audioTopRight) ExpandedAudioOutputControl(
-                        p,
-                        modifier = Modifier.weight(1f, fill = false),
-                        compactButtonSize = 28.dp,
-                        maxChipWidth = rightMaxChipWidth,
-                    )
+                Column(Modifier.width(rightSlotWidth)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (visualizerTopRight) ExpandedVisualizerChip(
+                            p = p,
+                            roundedBars = roundedBars,
+                            maxWidth = minOf(rightSlotWidth, 56.dp),
+                            height = 18.dp,
+                            contentAlignment = Alignment.CenterEnd,
+                        )
+                        if (bpmTopRight) ExpandedBpmChip(p)
+                        if (audioTopRight) ExpandedAudioOutputControl(
+                            p,
+                            modifier = Modifier.weight(1f, fill = false),
+                            compactButtonSize = 28.dp,
+                            maxChipWidth = rightMaxChipWidth,
+                        )
+                    }
+                    if (lyricsTopRight) Box(Modifier.align(Alignment.End).widthIn(max = maxCornerLyricsWidth)) { lyrics() }
                 }
             } else if (rightSlotWidth > 0.dp) {
                 Spacer(Modifier.width(rightSlotWidth))
@@ -1467,7 +1468,9 @@ private fun ExpandedPlayerLayout(p: ExpandedLayoutParams, artworkAbove: Boolean)
             }
         }
 
+        if (lyricsPosition == OverlayPreferences.ExpandedLyricsPosition.BESIDE_ARTIST) lyrics?.invoke()
         ExpandedPlayerControls(
+            lyricsWithActions = lyrics.takeIf { lyricsPosition == OverlayPreferences.ExpandedLyricsPosition.BESIDE_APP_ACTIONS },
             p = p,
             playInHeader = playInHeader,
             contentWidth = p.cardWidth - startPadding * 2,
@@ -1641,6 +1644,7 @@ private fun ExpandedPlayerControls(
     playInHeader: Boolean,
     contentWidth: Dp,
     roundedBars: Boolean,
+    lyricsWithActions: (@Composable () -> Unit)?,
     bpmWithActions: Boolean = false,
     audioWithActions: Boolean = false,
     visualizerBesidePlayback: Boolean = false,
@@ -1666,7 +1670,7 @@ private fun ExpandedPlayerControls(
     val showSpeedChip = p.showsPlaybackSpeed
     val hasActionsOrUtility = actionCount > 0 || showSpeedChip
     val hasChipsWithActions = bpmWithActions || audioWithActions || effectiveVisualizerWithActions
-    if (!p.showsProgress && !hasPlaybackRow && !hasActionsOrUtility && !hasChipsWithActions) return
+    if (!p.showsProgress && !hasPlaybackRow && !hasActionsOrUtility && !hasChipsWithActions && lyricsWithActions == null) return
 
     val actionButton: @Composable (Int, Dp) -> Unit = { index, size ->
         val action = sessionActions.getOrNull(index)
@@ -1712,9 +1716,11 @@ private fun ExpandedPlayerControls(
     val actionsClusterWidth = actionsWidth +
         chipsWidth +
         (if (hasActionsOrUtility && hasChipsWithActions) 6.dp else 0.dp)
+    val minimumLyricsWidth = 112.dp
+    val inlineLyricsWidth = if (lyricsWithActions != null) minimumLyricsWidth + 6.dp else 0.dp
     val clusterBesideProgress = p.showsProgress && (hasActionsOrUtility || hasChipsWithActions) &&
         appActionsPosition == OverlayPreferences.ExpandedAppActionsPosition.BESIDE_PROGRESS &&
-        contentWidth >= stripButtonsWidth + actionsClusterWidth + minimumProgressWidth
+        contentWidth >= stripButtonsWidth + actionsClusterWidth + minimumProgressWidth + inlineLyricsWidth
     val actionsBesideProgress = clusterBesideProgress && hasActionsOrUtility
     val chipsBesideProgress = clusterBesideProgress && hasChipsWithActions
 
@@ -1729,7 +1735,7 @@ private fun ExpandedPlayerControls(
         (if (skipPrevInRow) 40.dp else 0.dp) +
         (if (skipNextInRow) 40.dp else 0.dp) +
         playbackVizReserve
-    val actionsBesidePlayback = !hasChipsWithActions && hasPlaybackRow && (actionCount > 0 || showSpeedChip) &&
+    val actionsBesidePlayback = lyricsWithActions == null && !hasChipsWithActions && hasPlaybackRow && (actionCount > 0 || showSpeedChip) &&
         appActionsPosition == OverlayPreferences.ExpandedAppActionsPosition.BESIDE &&
         contentWidth >= minPlaybackWidth + sideWidth * 2
 
@@ -1748,6 +1754,7 @@ private fun ExpandedPlayerControls(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (lyricsWithActions != null) Box(Modifier.width(minimumLyricsWidth)) { lyricsWithActions() }
                 if (actionsBesideProgress && actionCount > 0) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         repeat(actionCount) { actionButton(it, 30.dp) }
@@ -1809,12 +1816,16 @@ private fun ExpandedPlayerControls(
     val showBottomActions = actionCount > 0 && !actionsBesideProgress && !actionsBesidePlayback
     val showBottomSpeed = showSpeedChip && !actionsBesideProgress && !actionsBesidePlayback
     val showBottomChips = hasChipsWithActions && !chipsBesideProgress
-    if (showBottomActions || showBottomSpeed || showBottomChips) {
+    val hasBottomControls = showBottomActions || showBottomSpeed || showBottomChips
+    // Keep a readable line width when several controls share the action row.
+    val lyricsFitBesideActions = hasBottomControls && contentWidth >= actionsClusterWidth + 8.dp * actionCount + minimumLyricsWidth
+    if (hasBottomControls) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
+            if (lyricsFitBesideActions && lyricsWithActions != null) Box(Modifier.weight(1f)) { lyricsWithActions() }
             if (showBottomActions) {
                 repeat(actionCount) { actionButton(it, 32.dp) }
             }
@@ -1842,6 +1853,7 @@ private fun ExpandedPlayerControls(
             }
         }
     }
+    if (!clusterBesideProgress && !lyricsFitBesideActions) lyricsWithActions?.invoke()
 }
 
 @Composable

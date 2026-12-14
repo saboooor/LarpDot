@@ -173,14 +173,7 @@ object SystemEventManager {
                     }
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> {
-                    isChargingActive = false
-                    chargeLimitNotifiedForSession = false
-                    chargeLimitAlertActive = false
-                    lastChargingPercent = -1
-                    lastChargingState = null
-                    lastChargingSource = null
-                    chargingPdRefreshJob?.cancel()
-                    chargingPdRefreshJob = null
+                    resetChargingSession()
                     _placeholderData.update { it.copy(chargingWatts = null) }
                     dismissAlert("system_battery_charging")
                     dismissAlert("system_battery_charge_limit")
@@ -502,7 +495,7 @@ object SystemEventManager {
                 title = activeTitle,
                 text = activeText,
                 kind = NotificationActivityKind.SYSTEM_STATUS,
-                permanent = settings.permanentSystemStatus,
+                permanent = settings.permanentSystemStatus || (key == SYSTEM_STATUS_HOTSPOT_KEY && settings.hotspotUsage),
             )
         } else if (notifyInactive) {
             if (settings.permanentSystemStatus) {
@@ -554,6 +547,7 @@ object SystemEventManager {
     private fun handleHotspotStateChanged(enabled: Boolean, settings: NotificationActivitySettings) {
         if (isHotspotActive == enabled) return
         isHotspotActive = enabled
+        HotspotUsage.stateChanged(enabled)
         postOrDismissSystemStatus(
             key = SYSTEM_STATUS_HOTSPOT_KEY,
             active = enabled,
@@ -663,11 +657,6 @@ object SystemEventManager {
             } else {
                 dismissAlert(SYSTEM_STATUS_AIRPLANE_KEY)
             }
-            if (isHotspotActive == true) {
-                postAlert(SYSTEM_STATUS_HOTSPOT_KEY, "Hotspot Active", "Sharing mobile connection", NotificationActivityKind.SYSTEM_STATUS, permanent = true)
-            } else {
-                dismissAlert(SYSTEM_STATUS_HOTSPOT_KEY)
-            }
             val displayName = activeExternalDisplayName
             if (displayName != null) {
                 postAlert(SYSTEM_STATUS_DISPLAY_KEY, displayName, "Screen mirroring / display active", NotificationActivityKind.SYSTEM_STATUS, permanent = true)
@@ -677,8 +666,12 @@ object SystemEventManager {
         } else {
             dismissAlert(SYSTEM_STATUS_VPN_KEY)
             dismissAlert(SYSTEM_STATUS_AIRPLANE_KEY)
-            dismissAlert(SYSTEM_STATUS_HOTSPOT_KEY)
             dismissAlert(SYSTEM_STATUS_DISPLAY_KEY)
+        }
+        if (isHotspotActive == true && (settings.hotspotUsage || settings.permanentSystemStatus)) {
+            postAlert(SYSTEM_STATUS_HOTSPOT_KEY, "Hotspot Active", "Sharing mobile connection", NotificationActivityKind.SYSTEM_STATUS, permanent = true)
+        } else {
+            dismissAlert(SYSTEM_STATUS_HOTSPOT_KEY)
         }
         val thermalWarning = classifyThermalWarning(lastThermalStatus)
         if (thermalWarning != null) {
@@ -704,6 +697,24 @@ object SystemEventManager {
             .onFailure { runCatching { context.startActivity(fallback) } }
     }
 
+    private fun postActiveDndMode(
+        filter: Int,
+        activeMode: ActiveDndMode?,
+        permanent: Boolean,
+        isDndActive: Boolean = false,
+    ) {
+        val resolved = resolveDndStatus(filter, activeMode) ?: return
+        _placeholderData.update { it.copy(dndMode = resolved.title) }
+        postAlert(
+            key = "system_dnd",
+            title = resolved.title,
+            text = resolved.subtitle,
+            kind = NotificationActivityKind.DND,
+            permanent = permanent,
+            isDndActive = isDndActive,
+        )
+    }
+
     /** Keeps pinned Do Not Disturb status aligned with the current system interruption filter. */
     fun syncDoNotDisturbState(context: Context) {
         val settings = OverlayPreferences.getNotificationActivitySettings(context)
@@ -726,15 +737,7 @@ object SystemEventManager {
             dndModeResolveJob = scope.launch {
                 val activeMode = DndModeResolver.resolveActiveMode()
                 lastActiveDndModeName = activeMode?.name?.takeIf { it.isNotBlank() }
-                val resolved = resolveDndStatus(filter, activeMode) ?: return@launch
-                _placeholderData.update { it.copy(dndMode = resolved.title) }
-                postAlert(
-                    key = "system_dnd",
-                    title = resolved.title,
-                    text = resolved.subtitle,
-                    kind = NotificationActivityKind.DND,
-                    permanent = true,
-                )
+                postActiveDndMode(filter, activeMode, permanent = true)
             }
         } else {
             dismissAlert("system_dnd")
@@ -756,15 +759,7 @@ object SystemEventManager {
             val newName = activeMode?.name?.takeIf { it.isNotBlank() }
             if (newName == lastActiveDndModeName) return@launch
             lastActiveDndModeName = newName
-            val resolved = resolveDndStatus(filter, activeMode) ?: return@launch
-            _placeholderData.update { it.copy(dndMode = resolved.title) }
-            postAlert(
-                key = "system_dnd",
-                title = resolved.title,
-                text = resolved.subtitle,
-                kind = NotificationActivityKind.DND,
-                permanent = settings.permanentDnd,
-            )
+            postActiveDndMode(filter, activeMode, permanent = settings.permanentDnd)
         }
     }
 
@@ -807,16 +802,7 @@ object SystemEventManager {
             dndModeResolveJob = scope.launch {
                 val activeMode = DndModeResolver.resolveActiveMode()
                 lastActiveDndModeName = activeMode?.name?.takeIf { it.isNotBlank() }
-                val resolved = resolveDndStatus(filter, activeMode) ?: return@launch
-                _placeholderData.update { it.copy(dndMode = resolved.title) }
-                postAlert(
-                    key = "system_dnd",
-                    title = resolved.title,
-                    text = resolved.subtitle,
-                    kind = NotificationActivityKind.DND,
-                    permanent = settings.permanentDnd,
-                    isDndActive = true,
-                )
+                postActiveDndMode(filter, activeMode, permanent = settings.permanentDnd, isDndActive = true)
             }
         } else {
             val previousModeName = lastActiveDndModeName
@@ -976,6 +962,17 @@ object SystemEventManager {
         }
     }
 
+    private fun resetChargingSession() {
+        isChargingActive = false
+        chargeLimitNotifiedForSession = false
+        chargeLimitAlertActive = false
+        lastChargingPercent = -1
+        lastChargingState = null
+        lastChargingSource = null
+        chargingPdRefreshJob?.cancel()
+        chargingPdRefreshJob = null
+    }
+
     private fun handleBatteryChanged(
         context: Context,
         intent: Intent,
@@ -989,14 +986,7 @@ object SystemEventManager {
 
         if (!charging) {
             if (isChargingActive) {
-                isChargingActive = false
-                chargeLimitNotifiedForSession = false
-                chargeLimitAlertActive = false
-                lastChargingPercent = -1
-                lastChargingState = null
-                lastChargingSource = null
-                chargingPdRefreshJob?.cancel()
-                chargingPdRefreshJob = null
+                resetChargingSession()
             }
             if (BatteryStatusFormatter.shouldResetLowBatteryAlert(false, pct, settings.lowBatteryThresholdPercent)) {
                 if (lowBatteryNotifiedForSession) {

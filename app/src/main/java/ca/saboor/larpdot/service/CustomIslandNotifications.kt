@@ -1,10 +1,10 @@
 package ca.saboor.larpdot.service
 
+
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.drawable.BitmapDrawable
@@ -22,7 +22,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
-import ca.saboor.larpdot.notification.NotificationActionUnlock
+import ca.saboor.larpdot.notification.sendNotificationQuickReply
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -734,19 +734,7 @@ internal object CustomIslandNotifications {
         context: Context,
         replyAction: CustomReplyAction,
         replyText: String,
-    ): Boolean {
-        val trimmed = replyText.trim()
-        if (trimmed.isEmpty() || NotificationActionUnlock.isLocked(context)) return false
-        return runCatching {
-            val fillInIntent = Intent()
-            val results = Bundle().apply {
-                putCharSequence(replyAction.remoteInput.resultKey, trimmed)
-            }
-            RemoteInput.addResultsToIntent(arrayOf(replyAction.remoteInput), fillInIntent, results)
-            replyAction.pendingIntent.send(context, 0, fillInIntent)
-            true
-        }.getOrDefault(false)
-    }
+    ): Boolean = sendNotificationQuickReply(context, replyAction.remoteInput, replyAction.pendingIntent, replyText)
 
     fun updateRankings(rankingMap: NotificationListenerService.RankingMap?) {
         if (rankingMap == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
@@ -938,7 +926,7 @@ internal fun findAppCustomNotificationContent(
     locked: Boolean,
     lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
 ): CustomNotification? {
-    if (activity.isSystemActivity ||
+    if (!activity.hasBackingNotification ||
         activity.packageName.isBlank() ||
         activity.packageName == "android" ||
         activity.packageName == "system"
@@ -950,29 +938,6 @@ internal fun findAppCustomNotificationContent(
 
     notifications[activity.key]?.takeIf(::isEligible)?.let { return it }
     return notifications.values
-        .asSequence()
-        .filter { it.packageName == activity.packageName && isEligible(it) }
-        .maxByOrNull { it.postedAt }
-}
-
-internal fun findAppCustomNotificationContent(
-    activity: NotificationActivityInfo,
-    notifications: Collection<CustomNotification>,
-    locked: Boolean,
-    lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
-): CustomNotification? {
-    if (activity.isSystemActivity ||
-        activity.packageName.isBlank() ||
-        activity.packageName == "android" ||
-        activity.packageName == "system"
-    ) {
-        return null
-    }
-    fun isEligible(item: CustomNotification): Boolean =
-        item.hasCustomContent && (!locked || item.isVisibleOnLockScreen(lockScreenPolicy))
-
-    notifications.firstOrNull { it.key == activity.key && isEligible(it) }?.let { return it }
-    return notifications
         .asSequence()
         .filter { it.packageName == activity.packageName && isEligible(it) }
         .maxByOrNull { it.postedAt }

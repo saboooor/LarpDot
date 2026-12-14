@@ -105,6 +105,16 @@ internal fun CompactEarbudBatteryContent(
 }
 
 @Composable
+private fun earbudBatteryColor(percent: Int?, charging: Boolean): Color {
+    val primary = MaterialTheme.colorScheme.primary
+    return if (charging) {
+        Color(0xFF4CAF50)
+    } else {
+        percent?.let { batteryGaugeColor(NotificationActivityKind.BLUETOOTH, it, primary) } ?: primary
+    }
+}
+
+@Composable
 private fun CompactEarbudBattery(
     percent: Int?,
     left: Boolean,
@@ -112,15 +122,9 @@ private fun CompactEarbudBattery(
     diameter: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val ringColor = if (charging) {
-        Color(0xFF4CAF50)
-    } else {
-        percent?.let { batteryGaugeColor(NotificationActivityKind.BLUETOOTH, it, primary) } ?: primary
-    }
     RadialProgressIcon(
         progress = percent?.div(100f),
-        color = ringColor,
+        color = earbudBatteryColor(percent, charging),
         diameter = diameter,
         modifier = modifier.earbudBatterySemantics(left, percent, charging),
     ) { iconSize ->
@@ -158,15 +162,9 @@ private fun ExpandedEarbudBattery(
     diameter: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val ringColor = if (charging) {
-        Color(0xFF4CAF50)
-    } else {
-        percent?.let { batteryGaugeColor(NotificationActivityKind.BLUETOOTH, it, primary) } ?: primary
-    }
     ExpandedActivityGauge(
         percent = percent,
-        color = ringColor,
+        color = earbudBatteryColor(percent, charging),
         diameter = diameter,
         modifier = modifier.earbudBatterySemantics(left, percent, charging),
     )

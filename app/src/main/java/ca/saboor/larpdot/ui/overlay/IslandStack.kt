@@ -24,11 +24,13 @@ sealed class IslandPriorityItem(
     )
     data object NAVIGATION : IslandPriorityItem("NAVIGATION", "Navigation", "Turn-by-turn maps & trips")
     data object FLASHLIGHT : IslandPriorityItem("FLASHLIGHT", "Flashlight", "Torch status & brightness")
+    data class Provider(val component: String) : IslandPriorityItem("PROVIDER:$component", component.substringBefore('/'), "Island provider")
     data class Custom(val islandId: String) : IslandPriorityItem("CUSTOM:$islandId", "Custom Island", "Custom island layout")
 
     companion object {
         fun fromName(raw: String): IslandPriorityItem? {
             val name = raw.trim()
+            if (name.startsWith("PROVIDER:")) return name.removePrefix("PROVIDER:").takeIf { '/' in it }?.let(::Provider)
             if (name.startsWith("CUSTOM:")) {
                 return name.removePrefix("CUSTOM:").takeIf(String::isNotBlank)?.let(::Custom)
             }
@@ -284,7 +286,7 @@ internal fun builtInIslandSlots(
     eligibleActivities: List<ca.saboor.larpdot.notification.NotificationActivityInfo> = listOfNotNull(activity) + shortTerms,
     customIslands: List<CustomIsland> = listOfNotNull(custom),
     matchingNotificationIds: Set<String> = if (matchingNotification && custom != null) setOf(custom.id) else emptySet(),
-    activeNotifications: Collection<CustomNotification> = emptyList(),
+    activeNotifications: Map<String, CustomNotification> = emptyMap(),
     deviceLocked: Boolean = false,
     lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
 ): IslandStack<IslandSlot> {
@@ -304,18 +306,32 @@ internal fun builtInIslandSlots(
         ?.priority?.takeIf { activity?.kind == NotificationActivityKind.LIVE_UPDATE }
     val liveScore = islandPriorityScore(IslandPriorityItem.LIVE_ACTIVITIES, normalized)
     val musicScore = islandPriorityScore(IslandPriorityItem.MEDIA, normalized)
+    fun providerScore(key: String?): Int? {
+        if (key == null || !key.startsWith("glance:provider:")) return null
+        val provider = IslandPriorityItem.Provider(key.removePrefix("glance:provider:"))
+        return if (provider in normalized) islandPriorityScore(provider, normalized) else 50
+    }
+    fun glanceScore(key: String?, fallback: Int): Int = when (key) {
+        "glance:pinned" -> 1
+        else -> providerScore(key) ?: fallback
+    }
     val ongoingUpdates = eligibleActivities.filter { item ->
-        item.kind == NotificationActivityKind.LIVE_UPDATE && item.key != activity?.key && shortTerms.none { it.key == item.key }
+        (item.kind == NotificationActivityKind.LIVE_UPDATE || (item.kind == NotificationActivityKind.GLANCE && (!deviceLocked || item.key == "glance:lock"))) &&
+            item.key != activity?.key && shortTerms.none { it.key == item.key }
     }.distinctBy { it.key }.map { item ->
         val score = if (hasCompactStatusContent(item)) liveScore else minOf(liveScore, musicScore - 10)
         IslandCandidate(
             id = "live-update|${item.key}",
-            priority = if (primaryLiveScore != null) minOf(score, primaryLiveScore - 1) else score,
+            priority = when {
+                item.kind == NotificationActivityKind.GLANCE -> glanceScore(item.key, minOf(score, liveScore, musicScore) - 11)
+                primaryLiveScore != null -> minOf(score, primaryLiveScore - 1)
+                else -> score
+            },
             content = IslandSlot(IslandType.NOTIFICATION_ACTIVITY, item.key),
         )
     }
     val candidates = base.ordered.map {
-        IslandCandidate(it.id, it.priority, IslandSlot(it.content,
+        IslandCandidate(it.id, if (it.content == IslandType.NOTIFICATION_ACTIVITY) glanceScore(activity?.key, it.priority) else it.priority, IslandSlot(it.content,
             if (it.content == IslandType.NOTIFICATION_ACTIVITY) activity?.key else null))
     } + shortTerms.filter { it.key != activity?.key }.map { item ->
         val score = if (item.isPinnedShortTerm) pinnedSecondaryPriority else autoDismissSecondaryPriority

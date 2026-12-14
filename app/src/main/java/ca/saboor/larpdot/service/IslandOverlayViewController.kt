@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import ca.saboor.larpdot.R
 import ca.saboor.larpdot.cutout.CutoutDetector
 import ca.saboor.larpdot.cutout.CutoutEdge
@@ -211,6 +212,8 @@ class IslandOverlayViewController(
     private var pendingTouchLayoutAfterGesture = false
     private var liveTopSystemGestureInsetPx = 0f
     private var compactTopGestureBottomPx = 0f
+    private var interacting by mutableStateOf(false)
+    private var interactionCount by mutableIntStateOf(0)
     private val seenActivitySignatures = mutableMapOf<String, String>()
     private val seenCustomNotifSignatures = mutableMapOf<String, String>()
     private var autoCollapseJob: Job? = null
@@ -263,7 +266,9 @@ class IslandOverlayViewController(
                     notificationKey != null -> commit(notificationKey) {
                         dismissalTracker.dismissCustomNotification(island.id, notificationKey)
                     }
-                    activityKey != null -> commit(activityKey) { dismissalTracker.dismissActivity(activityKey) }
+                    activityKey != null -> commit(activityKey.takeIf { sources.activity?.hasBackingNotification == true }) {
+                        dismissalTracker.dismissActivity(activityKey)
+                    }
                     island.visibility == CustomIslandVisibility.CONDITIONAL &&
                         island.condition == CustomIslandCondition.NOTIFICATION -> onDismissed()
                     else -> commit { CustomIslandStore.setIslandActive(island.id, false) }
@@ -277,7 +282,7 @@ class IslandOverlayViewController(
                 val key = target?.activityKey ?: NotificationActivityState.current.value?.key ?: return
                 val activity = target?.activity ?: retainedExpandedActivity?.takeIf { it.key == key }
                     ?: NotificationActivityState.current.value?.takeIf { it.key == key }
-                commit(key.takeUnless { activity?.isSystemActivity == true }) { dismissalTracker.dismissActivity(key) }
+                commit(key.takeIf { activity?.hasBackingNotification != false }) { dismissalTracker.dismissActivity(key) }
             }
         }
     }
@@ -315,7 +320,7 @@ class IslandOverlayViewController(
         priorityOrder: List<IslandPriorityItem>,
         customIslands: List<CustomIsland>,
         eligibleActivities: List<NotificationActivityInfo> = NotificationActivityState.eligibleActivities.value,
-        customNotifications: Collection<CustomNotification> = CustomIslandNotifications.active.value.values,
+        customNotifications: Map<String, CustomNotification> = CustomIslandNotifications.active.value,
         deviceLocked: Boolean = ScreenStateTracker.isDeviceLocked.value,
         lockScreenPolicy: LockScreenNotificationPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value,
         foregroundPackage: String? = ForegroundAppTracker.foregroundPackage.value,
@@ -328,9 +333,10 @@ class IslandOverlayViewController(
         val isMusicAllowed = !dismissalTracker.isMediaDismissed(mediaDismissToken(track))
         val isFlashlightVisible = flashlightOn && showFlashlight &&
             !dismissalTracker.isFlashlightDismissed(flashlightOn, FlashlightController.lastFlashlightOnTime)
-        val filteredEligible = filterActivitiesForForeground(eligibleActivities, hideInRelatedApp, foregroundPackage)
+        val unlockedEligible = if (deviceLocked) eligibleActivities.filterNot { it.kind == NotificationActivityKind.GLANCE && it.key != IslandGlances.LOCK } else eligibleActivities
+        val filteredEligible = filterActivitiesForForeground(unlockedEligible, hideInRelatedApp, foregroundPackage)
         val filteredPrimary = selectBestVisibleActivity(
-            primaryActivity = primaryActivity,
+            primaryActivity = primaryActivity?.takeUnless { deviceLocked && it.kind == NotificationActivityKind.GLANCE && it.key != IslandGlances.LOCK },
             eligibleActivities = filteredEligible,
             hideInRelatedApp = hideInRelatedApp,
             foregroundPackage = foregroundPackage,
@@ -344,12 +350,12 @@ class IslandOverlayViewController(
             foregroundPackage = foregroundPackage,
             activeMediaPackage = track.playerPackageName,
             eligibleActivities = filteredEligible,
-            activeNotifications = customNotifications,
+            activeNotifications = customNotifications.values,
             resolveWidgetPackage = { CustomIslandWidgets.info(it)?.provider?.packageName },
         )
         val matchingNotificationIds = matchingCustomNotificationIds(
             customIslands = visibleCustomIslands,
-            notifications = customNotifications,
+            notifications = customNotifications.values,
             deviceLocked = deviceLocked,
             lockScreenPolicy = lockScreenPolicy,
             isDismissed = dismissalTracker::isCustomNotificationDismissed,
@@ -542,11 +548,16 @@ class IslandOverlayViewController(
                 override fun onViewAttachedToWindow(v: View) = Unit
                 override fun onViewDetachedFromWindow(v: View) {
                     activeTouchGesture = false
+                    interacting = false
                     pendingTouchLayoutAfterGesture = false
                     resetVelocityTracker()
                 }
             })
             setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { interacting = true; interactionCount++ }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { interacting = false; interactionCount++ }
+                }
                 if (event.action == MotionEvent.ACTION_OUTSIDE) {
                     if (isIslandExpanded) collapseOverlay()
                     return@setOnTouchListener false
@@ -907,7 +918,7 @@ class IslandOverlayViewController(
                     priorityOrder = priorityOrder,
                     customIslands = customIslands,
                     eligibleActivities = eligibleActivities,
-                    customNotifications = customNotifications.values,
+                    customNotifications = customNotifications,
                     deviceLocked = deviceLocked,
                     lockScreenPolicy = lockScreenPolicy,
                     foregroundPackage = foregroundPackage,
@@ -938,7 +949,16 @@ class IslandOverlayViewController(
                 }
             }
 
+            val glanceSettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
+            var idle by remember { mutableStateOf(false) }
             val morphing = isIslandExpanded || isOverlayMorphing || swipeDownPullProgress != null
+            LaunchedEffect(glanceSettings.stillWhenIdle, morphing, interacting, interactionCount) {
+                idle = false
+                if (glanceSettings.stillWhenIdle && !morphing && !interacting) {
+                    delay(5_000)
+                    idle = true
+                }
+            }
             val haptic = LocalHapticFeedback.current
             val accessibility = LocalAccessibilityManager.current
             var controlError by remember { mutableStateOf<String?>(null) }
@@ -959,6 +979,7 @@ class IslandOverlayViewController(
             }
             Box(Modifier.fillMaxSize()) {
                 CompositionLocalProvider(
+                    LocalIslandStill provides (idle && !interacting && !morphing && glanceSettings.stillWhenIdle),
                     LocalIslandControlFeedback provides controlActions,
                     LocalIslandAccessibility provides islandAccessibility,
                     LocalIslandBackdropBlurHost provides backdropBlurHost,
@@ -1030,7 +1051,7 @@ class IslandOverlayViewController(
                                 primaryActivity = snapshot.currentActivity,
                                 shortTerms = snapshot.visibleShortTerms,
                                 eligibleActivities = snapshot.visibleEligibleActivities,
-                            ) ?: retainedExpandedActivity
+                            ) ?: retainedExpandedActivity?.takeUnless { it.kind == NotificationActivityKind.GLANCE }
                         }
                         IslandSurfaceOverlay(
                             cutoutInfo = activeCutout,
@@ -1055,6 +1076,19 @@ class IslandOverlayViewController(
                             compactPressScale = expansionSourceScale,
                             compactStretch = expansionSourceStretch,
                             configuredCustomIsland = expandedCustomIsland,
+                            campfireSlots = snapshot.stack.ordered.map { it.content },
+                            onCampfireSlot = { requested ->
+                                val active = currentStack().ordered.firstOrNull { it.content == requested }?.content
+                                if (active != null && isSwipeDownCustomExpanded && isIslandExpanded && !ScreenStateTracker.isDeviceLocked.value) {
+                                    expandOverlayInternal(
+                                        type = active.type, slot = active.takeUnless { it == compactSlot },
+                                        source = secondarySurfaceFrames[active] ?: compactSurfaceFrame ?: source,
+                                        autoExpandedKey = null, initialActivity = active.activity,
+                                        customOverride = snapshot.visibleCustomIslands.firstOrNull { it.id == active.customIslandId },
+                                        switchingFromCampfire = true,
+                                    )
+                                }
+                            },
                             interactiveProgress = swipeDownPullProgress,
                             interactiveReleaseVelocity = swipeDownReleaseVelocity,
                             onAppLaunch = ::handleAppLaunch,
@@ -1190,8 +1224,9 @@ class IslandOverlayViewController(
         initialActivity: NotificationActivityInfo?,
         customOverride: CustomIsland? = null,
         swipeDownCustom: Boolean = false,
+        switchingFromCampfire: Boolean = false,
     ) {
-        if (!isOverlayAdded || isHiding || isOverlayMorphing || isIslandExpanded) return
+        if (!isOverlayAdded || isHiding || (!switchingFromCampfire && (isOverlayMorphing || isIslandExpanded))) return
         if (type == IslandType.CUSTOM) {
             val targetId = slot?.customIslandId ?: currentStack().primary?.content?.customIslandId
             val custom = customOverride
@@ -1380,7 +1415,10 @@ class IslandOverlayViewController(
         )
         while (pendingAutoExpandQueue.isNotEmpty()) {
             val next = pendingAutoExpandQueue.pollNext(dismissalTracker::isActivityDismissed) ?: return
-            if (!settings.allowsAutoExpand(next)) continue
+            val current = visibleEligible.firstOrNull { it.key == next.key }
+            val nearTurn = current?.kind == NotificationActivityKind.NAVIGATION && settings.turnDistanceMeters > 0 &&
+                NavigationApproach.parse(current)?.second?.let { it <= settings.turnDistanceMeters } == true
+            if (!settings.allowsAutoExpand(next) && !nearTurn) continue
             if (shouldHideForForegroundApp(hideInRelatedApp, foreground, next.packageName)) continue
             val live = visibleEligible.firstOrNull { it.key == next.key } ?: next
             autoExpandActivity(live, settings, fromQueue = true)
@@ -1391,7 +1429,7 @@ class IslandOverlayViewController(
     private fun scheduleExpandedAutoCollapse() {
         expandedInactivityJob?.cancel()
         expandedInactivityJob = null
-        if (!isOverlayAdded || !isIslandExpanded || autoExpandedActivityKey != null) return
+        if (!isOverlayAdded || !isIslandExpanded || isKeyboardFocusRequested || autoExpandedActivityKey != null) return
         val delayMs = resolveExpandedAutoCollapseDelayMs(OverlayPreferences.expandedAutoCollapseSecondsFlow.value) ?: return
         expandedInactivityJob = controllerScope.launch {
             delay(delayMs)
@@ -1878,6 +1916,7 @@ class IslandOverlayViewController(
 
     private fun observeAutoExpandActivities() {
         controllerScope.launch {
+            val turns = NavigationApproach.Tracker()
             NotificationActivityState.eligibleActivities.collectLatest { eligible ->
                 val settings = OverlayPreferences.notificationActivitySettingsFlow.value
                 val visibleActivities = filterActivitiesForForeground(
@@ -1907,12 +1946,16 @@ class IslandOverlayViewController(
                         seenActivitySignatures[it.key] = autoExpandActivitySignature(it)
                     }
                 }
-                val expandCandidates = selectAutoExpandActivities(
+                val approaches = turns.update(visibleActivities, settings.turnDistanceMeters).filter {
+                    ScreenStateTracker.isScreenOn.value && it.key !in suppressedKeys && !dismissalTracker.isActivityDismissed(it.key)
+                }
+                val normalExpansions = selectAutoExpandActivities(
                     activities = visibleActivities,
                     seenSignatures = seenActivitySignatures,
                     settings = settings,
                     isDismissed = dismissalTracker::isActivityDismissed,
                 )
+                val expandCandidates = (approaches + normalExpansions).distinctBy { it.key }
                 val announceCandidates = selectAutoAnnounceActivities(
                     activities = visibleActivities,
                     seenSignatures = seenActivitySignatures,
@@ -1950,6 +1993,7 @@ class IslandOverlayViewController(
 
     private fun observeCustomIsland() {
         controllerScope.launch {
+            var previousMatches = emptyMap<String, String>()
             val foregroundSignals = combine(
                 ForegroundAppTracker.foregroundPackage,
                 OverlayPreferences.hideInRelatedAppFlow,
@@ -1998,28 +2042,25 @@ class IslandOverlayViewController(
                 val visibleNotifications = notifications.values.visibleForLockState(deviceLocked, lockPolicy)
                 var expandTarget: CustomIsland? = null
                 var announceTarget: CustomNotification? = null
+                val announcingIds = mutableMapOf<String, MutableSet<String>>()
+                val currentMatches = mutableMapOf<String, String>()
                 for (island in visibleCustomIslands) {
                     if (island.visibility != CustomIslandVisibility.CONDITIONAL ||
                         island.condition != CustomIslandCondition.NOTIFICATION
                     ) continue
-                    val mode = island.effectiveAlertMode
-                    if (mode == AutoAlertMode.OFF) continue
                     val matched = island.matchingNotification(visibleNotifications) ?: continue
                     if (dismissalTracker.isCustomNotificationDismissed(island.id, matched.key)) continue
-                    val signature = customNotificationAnnouncementSignature(matched)
-                    val previous = seenCustomNotifSignatures[matched.key]
-                    if (previous != signature) {
-                        when (mode) {
-                            AutoAlertMode.EXPAND -> {
-                                if (island.hasExpandedContent) expandTarget = island
-                            }
-                            AutoAlertMode.ANNOUNCE -> {
-                                announceTarget = matched
-                            }
-                            AutoAlertMode.OFF -> Unit
+                    currentMatches[island.id] = matched.key
+                    when (island.notificationAlertMode(matched, previousMatches[island.id], seenCustomNotifSignatures[matched.key])) {
+                        AutoAlertMode.EXPAND -> if (island.hasExpandedContent) expandTarget = island
+                        AutoAlertMode.ANNOUNCE -> {
+                            announcingIds.getOrPut(matched.key) { mutableSetOf() }.add(island.id)
+                            announceTarget = matched
                         }
+                        AutoAlertMode.OFF -> Unit
                     }
                 }
+                previousMatches = currentMatches
                 seenCustomNotifSignatures.clear()
                 notifications.values.forEach {
                     seenCustomNotifSignatures[it.key] = customNotificationAnnouncementSignature(it)
@@ -2027,7 +2068,7 @@ class IslandOverlayViewController(
                 if (expandTarget != null) {
                     autoExpandCustomIsland(expandTarget)
                 } else if (announceTarget != null && !isIslandExpanded) {
-                    IslandAnnouncementState.announceCustomNotification(announceTarget)
+                    IslandAnnouncementState.announceCustomNotification(announceTarget, announcingIds.getValue(announceTarget.key))
                 }
 
                 updateOverlayLayout()
@@ -2126,6 +2167,7 @@ class IslandOverlayViewController(
         if (!wasAdded && compactView == null) return
         isOverlayAdded = false
         isHiding = false
+        interacting = false
         compactExitFinished = false
         runCatching { rotationDisplayManager?.unregisterDisplayListener(displayListener) }
         rotationDisplayManager = null

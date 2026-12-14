@@ -100,6 +100,30 @@ internal fun AppCategoryHeader(
 }
 
 @Composable
+private fun PresetDetailsFields(
+    nameLabel: String,
+    name: String,
+    description: String,
+    onNameChange: (String) -> Unit,
+    onDescriptionChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = name,
+        onValueChange = { onNameChange(it.take(48)) },
+        label = { Text(nameLabel) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = description,
+        onValueChange = { onDescriptionChange(it.take(160)) },
+        label = { Text("Description (optional)") },
+        maxLines = 2,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
 internal fun ShareBundleDialog(
     appPackage: String?,
     appName: String,
@@ -130,28 +154,11 @@ internal fun ShareBundleDialog(
         )
     }
 
-    val scope = rememberCoroutineScope()
-    val exportFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri != null && chosenPresets.isNotEmpty()) {
-            val json = CustomIslandPresetCodec.toBundleShareJson(currentBundle)
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(json.toByteArray(Charsets.UTF_8))
-                        }
-                    }.getOrNull() != null
-                }
-                Toast.makeText(
-                    context,
-                    if (ok) "Bundle exported" else "Could not export bundle",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
+    val exportFileLauncher = rememberJsonExportLauncher(
+        successMessage = "Bundle exported",
+        failureMessage = "Could not export bundle",
+        enabled = chosenPresets.isNotEmpty(),
+    ) { CustomIslandPresetCodec.toBundleShareJson(currentBundle) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -161,19 +168,12 @@ internal fun ShareBundleDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(48) },
-                    label = { Text("Bundle name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it.take(160) },
-                    label = { Text("Description (optional)") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
+                PresetDetailsFields(
+                    nameLabel = "Bundle name",
+                    name = name,
+                    description = description,
+                    onNameChange = { name = it },
+                    onDescriptionChange = { description = it },
                 )
                 Column(
                     modifier = Modifier.heightIn(max = 180.dp),
@@ -261,47 +261,22 @@ internal fun SharePresetDialog(
             island = portableIsland.copy(name = name.trim().ifBlank { "Custom Island" }),
         )
     }
-    val scope = rememberCoroutineScope()
-    val exportFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri != null) {
-            val json = CustomIslandPresetCodec.toShareJson(currentPreset)
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(json.toByteArray(Charsets.UTF_8))
-                        }
-                    }.getOrNull() != null
-                }
-                Toast.makeText(
-                    context,
-                    if (ok) "Preset exported" else "Could not export preset",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
+    val exportFileLauncher = rememberJsonExportLauncher(
+        successMessage = "Preset exported",
+        failureMessage = "Could not export preset",
+    ) { CustomIslandPresetCodec.toShareJson(currentPreset) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Share Preset") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(48) },
-                    label = { Text("Preset name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it.take(160) },
-                    label = { Text("Description (optional)") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
+                PresetDetailsFields(
+                    nameLabel = "Preset name",
+                    name = name,
+                    description = description,
+                    onNameChange = { name = it },
+                    onDescriptionChange = { description = it },
                 )
                 if (omittedWidgets > 0) {
                     Text(

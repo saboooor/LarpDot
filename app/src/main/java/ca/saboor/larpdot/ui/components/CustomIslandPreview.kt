@@ -51,6 +51,8 @@ import ca.saboor.larpdot.ui.overlay.rememberCustomExpandedWidths
 import ca.saboor.larpdot.ui.overlay.CustomIslandImageContent
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.overlay.IslandPageNavigation
+import ca.saboor.larpdot.ui.overlay.CampfireLayout
 import ca.saboor.larpdot.ui.overlay.CameraCover
 import ca.saboor.larpdot.ui.overlay.CustomExpandedWingIcon
 import ca.saboor.larpdot.ui.overlay.CustomExpandedWingLayout
@@ -83,6 +85,8 @@ internal fun CustomIslandPreview(
     onAddComponent: () -> Unit,
     onSelect: (CustomIslandPosition) -> Unit,
     showHiddenElements: Boolean = false,
+    pageId: String = "",
+    onPageChange: ((String) -> Unit)? = null,
 ) {
     val sources = customIslandSources(configuredIsland)
     val dominantColor = rememberCustomIslandDominantColor(configuredIsland, sources).first
@@ -93,6 +97,8 @@ internal fun CustomIslandPreview(
         expandedLeft = configuredIsland.expandedLeft.withoutBlankWingText(placeholderValues),
         expandedRight = configuredIsland.expandedRight.withoutBlankWingText(placeholderValues),
     )
+    val showCampfire = island.usesCampfire && pageId.isEmpty()
+    val components = island.componentsOnPage(pageId)
     val appOverride = island.tapAppPackage.takeIf { island.tapAction == CustomIslandTapAction.OPEN_APP }
     val density = LocalDensity.current
     val backgroundColor = rememberExpandedIslandColor(IslandType.CUSTOM, custom = island)
@@ -182,13 +188,7 @@ internal fun CustomIslandPreview(
                                 }
                             },
                         )
-                        PreviewCameraCutout(
-                            diameter = diameter,
-                            mode = cutoutMode,
-                            span = cutoutSpan,
-                            modifier = Modifier.align(if (cutoutMode.attachesToEdge) Alignment.TopCenter else Alignment.Center),
-                            minimized = true,
-                        )
+                        MinimizedPreviewCutout(diameter, cutoutMode, cutoutSpan)
                     }
                 }
             }
@@ -217,32 +217,48 @@ internal fun CustomIslandPreview(
                         diameter = diameter,
                         modifier = Modifier.matchParentSize().clip(cardShape),
                     )
-                    CustomExpandedWingLayout(
-                        slot = island.main,
-                        topInset = cameraTop + diameter,
-                        contentBelowWings = widths.contentBelowWings,
-                        leftWing = if (island.expandedLeft.hasContent || showHiddenElements && !fitContent) {
-                            { ExpandedWing(island.expandedLeft, CustomIslandPosition.EXPANDED_LEFT, widths.leftWing) }
-                        } else null,
-                        rightWing = if (island.expandedRight.hasContent || showHiddenElements && !fitContent) {
-                            { ExpandedWing(island.expandedRight, CustomIslandPosition.EXPANDED_RIGHT, widths.rightWing) }
-                        } else null,
-                    ) { centerModifier ->
-                        Column(
-                            modifier = centerModifier,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            if (island.expandedComponents.isNotEmpty()) {
-                                CustomExpandedComponents(
-                                    island,
-                                    Modifier.weight(1f, fill = false).fillMaxWidth(),
-                                    interactive = false,
-                                    preview = true,
-                                    selectedComponentId = selectedComponentId,
-                                    onSelectComponent = onSelectComponent,
-                                )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.weight(1f, fill = false)) {
+                            CampfireLayout(showCampfire, cameraTop + diameter, interactive = false, preview = true) { componentInset ->
+                                if (showCampfire && fitContent && components.isEmpty() &&
+                                    !island.expandedLeft.hasContent && !island.expandedRight.hasContent) return@CampfireLayout
+                                CustomExpandedWingLayout(
+                                    slot = island.main,
+                                    topInset = componentInset,
+                                    contentBelowWings = widths.contentBelowWings,
+                                    scrollsWithCampfire = showCampfire,
+                                    leftWing = if (island.expandedLeft.hasContent || showHiddenElements && !fitContent) {
+                                        { ExpandedWing(island.expandedLeft, CustomIslandPosition.EXPANDED_LEFT, widths.leftWing) }
+                                    } else null,
+                                    rightWing = if (island.expandedRight.hasContent || showHiddenElements && !fitContent) {
+                                        { ExpandedWing(island.expandedRight, CustomIslandPosition.EXPANDED_RIGHT, widths.rightWing) }
+                                    } else null,
+                                ) { centerModifier ->
+                                    Column(
+                                        modifier = centerModifier,
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        if (components.isNotEmpty()) {
+                                            CustomExpandedComponents(
+                                                island,
+                                                if (showCampfire) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false).fillMaxWidth(),
+                                                interactive = false,
+                                                preview = true,
+                                                pageId = pageId,
+                                                selectedComponentId = selectedComponentId,
+                                                onSelectComponent = onSelectComponent,
+                                            )
+                                        }
+                                        if (!fitContent) addComponent()
+                                    }
+                                }
                             }
-                            if (!fitContent) addComponent()
+                        }
+                        if (island.extraPages.isNotEmpty()) {
+                            val ids = island.pageIds
+                            IslandPageNavigation(ids.indexOf(pageId).coerceAtLeast(0), ids.size, onPageChange != null, overlay = true) {
+                                onPageChange?.invoke(ids[it])
+                            }
                         }
                     }
                     PreviewCameraCutout(

@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomIslandColor
+import ca.saboor.larpdot.ui.theme.toOpaqueColor
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlin.math.roundToInt
 
@@ -100,11 +101,11 @@ internal fun resolveCustomIslandColor(
 ): Color = when (colorChoice.mode) {
     CustomColorMode.MATERIAL_YOU -> materialYouColor
     CustomColorMode.DOMINANT -> dominantColor ?: materialYouColor
-    CustomColorMode.CUSTOM -> Color(colorChoice.rgb or 0xFF000000.toInt())
+    CustomColorMode.CUSTOM -> colorChoice.rgb.toOpaqueColor()
 }
 
 internal data class HsvColor(val hue: Float, val saturation: Float, val value: Float) {
-    fun toRgb(): Int = Color.hsv(((hue % 360f) + 360f) % 360f, saturation.coerceIn(0f, 1f), value.coerceIn(0f, 1f)).toArgb() and 0xFFFFFF
+    fun toRgb(): Int = Color.hsv(((hue % 360f) + 360f) % 360f, saturation.coerceIn(0f, 1f), value.coerceIn(0f, 1f)).toRgbInt()
 
     companion object {
         fun fromRgb(rgb: Int, fallbackHue: Float = 0f): HsvColor {
@@ -237,13 +238,13 @@ internal fun LarpColorPickerContent(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Contextual & Dynamic Presets (Material You, Dominant/App Color, Pick from screen)
+        // Contextual & Dynamic Presets (system color, Dominant/App Color, Pick from screen)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ColorOptionChip(
-                label = "Material You",
+                label = CustomColorMode.MATERIAL_YOU.label,
                 swatchColor = materialYouColor,
                 selected = if (supportsDynamicModes) {
                     selection.mode == CustomColorMode.MATERIAL_YOU
@@ -299,7 +300,7 @@ internal fun LarpColorPickerContent(
             }
         }
 
-        // Preset color swatches (including Material You secondary/tertiary + standard palette)
+        // Preset color swatches (including system secondary/tertiary colors + standard palette)
         val presets = remember(materialYouColor, materialPrimary, materialSecondary, materialTertiary, dominantColor) {
             buildList {
                 add(materialYouColor.toRgbInt())
@@ -317,7 +318,7 @@ internal fun LarpColorPickerContent(
             presets.forEach { presetRgb ->
                 val isSelected = (!supportsDynamicModes || selection.mode == CustomColorMode.CUSTOM) &&
                     resolvedRgb == presetRgb
-                val swatchColor = Color(presetRgb or 0xFF000000.toInt())
+                val swatchColor = presetRgb.toOpaqueColor()
                 Box(
                     modifier = Modifier
                         .size(28.dp)
@@ -473,7 +474,7 @@ internal fun LarpColorPickerButton(
     var open by remember { mutableStateOf(false) }
     val resolvedColor = resolveCustomIslandColor(selection, materialYouColor, dominantColor)
     val summary = when {
-        supportsDynamicModes && selection.mode == CustomColorMode.MATERIAL_YOU -> "Material You"
+        supportsDynamicModes && selection.mode == CustomColorMode.MATERIAL_YOU -> CustomColorMode.MATERIAL_YOU.label
         supportsDynamicModes && selection.mode == CustomColorMode.DOMINANT -> dominantLabel
         else -> "#${resolvedColor.toRgbInt().toRgbHex()}"
     }

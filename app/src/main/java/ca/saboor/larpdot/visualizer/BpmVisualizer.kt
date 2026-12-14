@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.isActive
@@ -143,7 +144,7 @@ fun rememberBpmPulse(
     isPlaying: Boolean,
     enabled: Boolean = true,
 ): State<Float> {
-    val reducedMotion = LocalIslandReducedMotion.current
+    val reducedMotion = LocalIslandReducedMotion.current || LocalIslandStill.current
     val pulseState = remember { mutableFloatStateOf(0f) }
     val latestPositionProvider by rememberUpdatedState(positionMsProvider)
 

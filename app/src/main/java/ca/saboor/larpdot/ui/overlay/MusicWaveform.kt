@@ -97,7 +97,7 @@ internal fun EqualizerWaveform(
     val visualizerMode by OverlayPreferences.visualizerModeFlow.collectAsState()
     val isPreviewPlaying by PreviewAudioPlayer.isPlaying.collectAsState()
 
-    val effectiveIsPlaying = !LocalIslandReducedMotion.current && (isPreviewPlaying || mediaInfo.isPlaying)
+    val effectiveIsPlaying = !ca.saboor.larpdot.ui.theme.LocalIslandStill.current && !LocalIslandReducedMotion.current && (isPreviewPlaying || mediaInfo.isPlaying)
     val positionMsProvider: () -> Long = {
         if (isPreviewPlaying) PreviewAudioPlayer.currentPositionMs.value
         else if (mediaInfo.hasMedia) MediaPlaybackState.positionMs.value

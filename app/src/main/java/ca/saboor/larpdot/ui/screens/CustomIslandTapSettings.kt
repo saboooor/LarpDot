@@ -50,12 +50,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun CustomIslandTapSettings(island: CustomIsland) {
+internal fun CustomIslandBehaviorSettings(island: CustomIsland) {
     val options = if (island.isSwipeDownOnly) {
         listOf(CustomIslandTapAction.OPEN_APP, CustomIslandTapAction.NONE)
     } else CustomIslandTapAction.entries
     val selected = island.tapAction.takeIf { it in options } ?: CustomIslandTapAction.NONE
     LarpCard {
+        Text("Tap action", style = MaterialTheme.typography.titleMedium)
         LarpConnectedButtons(
             options = options.map { action ->
                 LarpButtonOption(action.label, checked = selected == action) {
@@ -79,6 +80,18 @@ internal fun CustomIslandTapSettings(island: CustomIsland) {
         }
         if (island.hasExpandedContent && !island.isSwipeDownOnly) {
             Text("Long-press to open the expanded island.", style = MaterialTheme.typography.bodySmall)
+        }
+        if (island.isSwipeDownOnly) {
+            SwipeDownGestureSettings()
+        } else if (island.visibility == CustomIslandVisibility.CONDITIONAL && island.condition == CustomIslandCondition.NOTIFICATION) {
+            AutoAlertModeSelectorRow(
+                title = "On show", subtitle = "When a matching notification first appears",
+                mode = island.effectiveAlertMode, onModeChange = { CustomIslandStore.setAlertMode(island.id, it) },
+            )
+            AutoAlertModeSelectorRow(
+                title = "On update", subtitle = "When the matching notification changes",
+                mode = island.effectiveUpdateAlertMode, onModeChange = { CustomIslandStore.setUpdateAlertMode(island.id, it) },
+            )
         }
     }
 }

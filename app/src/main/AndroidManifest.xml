@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
     <!-- Direct device audio capture for real-time visualizer -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -39,6 +42,7 @@
 
     <!-- Package visibility for app and widget listings -->
     <queries>
+        <intent><action android:name="ca.saboor.larpdot.action.ISLAND_PROVIDER" /></intent>
         <package android:name="com.android.systemui" />
         <intent>
             <action android:name="com.android.settings.panel.action.MEDIA_OUTPUT" />

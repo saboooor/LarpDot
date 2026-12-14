@@ -128,5 +128,5 @@ internal suspend fun readEarbudBatteryLevels(context: Context, device: Bluetooth
     } catch (_: SecurityException) {
         // Nearby Devices permission can be revoked while a read is in progress.
     }
-    return if (left != null || right != null) EarbudBatteryLevels(left, right) else null
+    return earbudBatteryLevelsOrNull(left, right)
 }

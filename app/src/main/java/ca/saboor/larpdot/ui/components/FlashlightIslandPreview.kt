@@ -149,13 +149,7 @@ private fun FlashlightCompactPreview(
                     highlightIcon = selectedElement == FlashlightPreviewElement.MINIMIZED_PILL,
                     highlightRadial = selectedElement == FlashlightPreviewElement.MINIMIZED_RADIAL,
                 )
-                PreviewCameraCutout(
-                    diameter = cutoutDiameterDp,
-                    mode = cutoutMode,
-                    span = cutoutSpan,
-                    modifier = Modifier.align(if (cutoutMode.attachesToEdge) Alignment.TopCenter else Alignment.Center),
-                    minimized = true,
-                )
+                MinimizedPreviewCutout(cutoutDiameterDp, cutoutMode, cutoutSpan)
             }
         }
     }

@@ -70,29 +70,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun CustomIslandVisibilitySettings(island: CustomIsland, otherSwipeDownTitle: String?) {
+internal fun CustomIslandVisibilitySettings(island: CustomIsland) {
     LarpCard {
         Text("Show Island", style = MaterialTheme.typography.titleMedium)
         LarpConnectedButtons(
-            options = CustomIslandVisibility.entries.map { visibility ->
-                val enabled = visibility != CustomIslandVisibility.SWIPE_DOWN || otherSwipeDownTitle == null
+            options = CustomIslandVisibility.entries.filterNot { it == CustomIslandVisibility.SWIPE_DOWN }.map { visibility ->
                 LarpButtonOption(
                     label = visibility.label,
                     checked = island.visibility == visibility,
-                    enabled = enabled,
                 ) {
-                    if (enabled) CustomIslandStore.setVisibility(island.id, visibility)
+                    CustomIslandStore.setVisibility(island.id, visibility)
                 }
             },
             maxButtonsPerRow = 2,
         )
-        if (otherSwipeDownTitle != null && !island.isSwipeDownOnly) {
-            Text(
-                "Only one swipe-down island is allowed ($otherSwipeDownTitle).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         when (island.visibility) {
             CustomIslandVisibility.ALWAYS -> Text(
                 "Always shown when the overlay is enabled.",
@@ -104,35 +95,9 @@ internal fun CustomIslandVisibilitySettings(island: CustomIsland, otherSwipeDown
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            CustomIslandVisibility.SWIPE_DOWN -> {
-                val context = LocalContext.current
-                val swipeDownSensitivity by OverlayPreferences.swipeDownSensitivityFlow.collectAsState()
-                Text(
-                    "Opens expanded when swiping down from the camera cutout.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                LarpDivider()
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Swipe-Down Sensitivity",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    LarpConnectedButtons(
-                        options = SwipeDownSensitivity.entries.map { option ->
-                            LarpButtonOption(
-                                checked = swipeDownSensitivity == option,
-                                label = option.label,
-                                onCheckedChange = {
-                                    OverlayPreferences.setSwipeDownSensitivity(context, option)
-                                },
-                            )
-                        },
-                    )
-                }
-            }
+            CustomIslandVisibility.SWIPE_DOWN -> Unit
             CustomIslandVisibility.CONDITIONAL -> Text(
-                "Shown when its trigger condition is active. Configure it in the Condition tab.",
+                "Shown while the selected condition is active.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -147,6 +112,35 @@ internal fun CustomIslandVisibilitySettings(island: CustomIsland, otherSwipeDown
                 onCollapseRightWingChange = { CustomIslandStore.setCollapseRightWing(island.id, it) },
             )
         }
+    }
+}
+
+@Composable
+internal fun SwipeDownGestureSettings() {
+    val context = LocalContext.current
+    val swipeDownSensitivity by OverlayPreferences.swipeDownSensitivityFlow.collectAsState()
+    Text(
+        "Opens expanded when swiping down from the camera cutout.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    LarpDivider()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Swipe-Down Sensitivity",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        LarpConnectedButtons(
+            options = SwipeDownSensitivity.entries.map { option ->
+                LarpButtonOption(
+                    checked = swipeDownSensitivity == option,
+                    label = option.label,
+                    onCheckedChange = {
+                        OverlayPreferences.setSwipeDownSensitivity(context, option)
+                    },
+                )
+            },
+        )
     }
 }
 
@@ -319,18 +313,10 @@ internal fun CustomIslandSlotSettings(
                     Text("Reset Widget Size")
                 }
             }
-        } else if (slot.image == CustomIslandImage.NOTIFICATION_ICON) {
-            LarpColorPickerButton(
-                label = "Icon Color",
-                selection = slot.iconColor,
-                dominantColor = dominantColor,
-                dominantLabel = dominantLabel,
-                onSelectionChange = { color ->
-                    CustomIslandStore.configureSlot(island.id, position, slot.copy(iconColor = color))
-                },
-            )
-        } else if (slot.icon != null) {
-            Text(slot.icon.label, style = MaterialTheme.typography.titleSmall)
+        } else if (slot.image == CustomIslandImage.NOTIFICATION_ICON || slot.icon != null) {
+            if (slot.image != CustomIslandImage.NOTIFICATION_ICON && slot.icon != null) {
+                Text(slot.icon.label, style = MaterialTheme.typography.titleSmall)
+            }
             LarpColorPickerButton(
                 label = "Icon Color",
                 selection = slot.iconColor,

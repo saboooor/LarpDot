@@ -123,36 +123,35 @@ internal fun ExpandedBackgroundColorSettings(
 }
 
 @Composable
-internal fun ExpandedBackgroundStylePicker(
-    selected: ExpandedBackgroundStyle,
-    onSelect: (ExpandedBackgroundStyle) -> Unit,
-    solidColorOptions: (@Composable () -> Unit)? = null,
+internal fun ExpandedBackgroundPicker(
+    style: ExpandedBackgroundStyle,
+    color: IslandBackgroundColorSetting,
+    sourceLabel: String,
+    includeParticles: Boolean = false,
+    onStyle: (ExpandedBackgroundStyle) -> Unit,
+    onColor: (IslandBackgroundColorSetting) -> Unit,
 ) {
-    val includeNone = solidColorOptions == null
-    val styleRow1 = remember(includeNone) {
-        EXPANDED_BG_STYLE_ROW1_ALL.filter { (includeNone || it != ExpandedBackgroundStyle.NONE) && supportedExpandedArtworkStyle(it) == it }
+    val selected = supportedExpandedArtworkStyle(style)
+    val styleRow1 = remember {
+        EXPANDED_BG_STYLE_ROW1_ALL.filter { it != ExpandedBackgroundStyle.NONE && supportedExpandedArtworkStyle(it) == it }
     }
     val styleRow2 = remember { EXPANDED_BG_STYLE_ROW2_ALL.filter { supportedExpandedArtworkStyle(it) == it } }
     Text("Background Style", style = MaterialTheme.typography.titleMedium)
-    solidColorOptions?.invoke()
-    LarpConnectedButtons(
-        options = styleRow1.map { style ->
-            LarpButtonOption(
-                label = style.label,
-                checked = selected == style,
-                onCheckedChange = { onSelect(style) },
-            )
-        },
+    ExpandedBackgroundColorSettings(
+        setting = color, sourceLabel = sourceLabel, title = null,
+        selected = style == ExpandedBackgroundStyle.NONE, onChange = onColor,
     )
-    LarpConnectedButtons(
-        options = styleRow2.map { style ->
-            LarpButtonOption(
-                label = style.label,
-                checked = selected == style,
-                onCheckedChange = { onSelect(style) },
-            )
-        },
-    )
+    for (row in listOf(styleRow1, if (includeParticles) styleRow2 + ExpandedBackgroundStyle.PARTICLES else styleRow2)) {
+        LarpConnectedButtons(
+            options = row.map { style ->
+                LarpButtonOption(
+                    label = style.label,
+                    checked = selected == style,
+                    onCheckedChange = { onStyle(style) },
+                )
+            },
+        )
+    }
 }
 
 @Composable

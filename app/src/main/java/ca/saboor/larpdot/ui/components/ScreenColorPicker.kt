@@ -76,6 +76,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import ca.saboor.larpdot.R
 import ca.saboor.larpdot.service.DotAccessibilityService
+import ca.saboor.larpdot.ui.theme.toOpaqueColor
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import java.lang.ref.WeakReference
 import kotlin.math.abs
@@ -476,7 +477,7 @@ private fun ScreenColorReadout(sampledRgbState: State<Int>) {
         modifier = Modifier
             .size(28.dp)
             .clip(CircleShape)
-            .background(Color(sampledRgb or 0xFF000000.toInt()))
+            .background(sampledRgb.toOpaqueColor())
             .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
     )
     Text(
@@ -559,7 +560,7 @@ private fun ScreenColorLoupeOverlay(
                             val top = center.y + (dy - 0.5f) * cellSize
                             for (dx in -gridHalf..gridHalf) {
                                 val clampedX = (bmpX + dx).coerceIn(srcLeft, srcRight) - srcLeft
-                                val pixelColor = Color(pixelBuf[rowOffset + clampedX] or 0xFF000000.toInt())
+                                val pixelColor = pixelBuf[rowOffset + clampedX].toOpaqueColor()
                                 drawRect(
                                     color = pixelColor,
                                     topLeft = Offset(center.x + (dx - 0.5f) * cellSize, top),
@@ -575,7 +576,7 @@ private fun ScreenColorLoupeOverlay(
                         )
                     }
 
-                    drawCircle(Color(sampledRgbState.value or 0xFF000000.toInt()), loupeRadius, center, style = colorRingStroke)
+                    drawCircle(sampledRgbState.value.toOpaqueColor(), loupeRadius, center, style = colorRingStroke)
                     drawCircle(Color.White, whiteRingRadius, center, style = whiteRingStroke)
                     drawCircle(Color.Black.copy(alpha = 0.6f), shadowRingRadius, center, style = shadowRingStroke)
                 }

@@ -3,7 +3,7 @@ package ca.saboor.larpdot.service
 import android.Manifest
 import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothCodecConfig
+import android.bluetooth.BluetoothCodecStatus
 import android.bluetooth.BluetoothCodecType
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -141,26 +141,24 @@ internal object ShizukuEarbudBattery {
                 ).apply { isAccessible = true }
             }.getOrNull() ?: return@withContext null
             val codecStatus = runCatching { getCodecStatus.invoke(a2dp, device) }.getOrNull() ?: return@withContext null
-            val codecConfig = runCatching {
-                val m = codecStatus.javaClass.getDeclaredMethod("getCodecConfig")
-                    .apply { isAccessible = true }
-                m.invoke(codecStatus) as? BluetoothCodecConfig
-            }.getOrNull() ?: return@withContext null
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                val extended = runCatching { codecConfig.extendedCodecType }.getOrNull()
-                if (extended != null) {
-                    return@withContext formatBluetoothCodecIdLabel(extended.codecId, extended.codecName)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val config = (codecStatus as? BluetoothCodecStatus)?.codecConfig ?: return@withContext null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    config.extendedCodecType?.let { extended ->
+                        formatBluetoothCodecIdLabel(extended.codecId, extended.codecName)?.let { return@withContext it }
+                    }
                 }
+                @Suppress("DEPRECATION")
+                formatBluetoothCodecLabel(config.codecType)
+            } else {
+                // Some older Bluetooth stacks expose the codec before it became a public API.
+                runCatching {
+                    val config = codecStatus.javaClass.getMethod("getCodecConfig").invoke(codecStatus)
+                        ?: return@runCatching null
+                    val type = config.javaClass.getMethod("getCodecType").invoke(config) as? Int
+                    type?.let { formatBluetoothCodecLabel(it) }
+                }.getOrNull()
             }
-            val codecType = readLegacyCodecType(codecConfig)
-            val codecName = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val m = BluetoothCodecConfig::class.java.getDeclaredMethod("getCodecName")
-                        .apply { isAccessible = true }
-                    m.invoke(codecConfig) as? String
-                } else null
-            }.getOrNull()
-            formatBluetoothCodecLabel(codecType, codecName)
         } finally {
             if (!deferred.complete(null)) {
                 withContext(NonCancellable) { closeProxy(deferred.await()) }
@@ -186,16 +184,7 @@ internal object ShizukuEarbudBattery {
         val leftCharging = standardLevels?.leftCharging == true || readBoolean(proxy, device, LEFT_CHARGING, source)
         val rightCharging = standardLevels?.rightCharging == true || readBoolean(proxy, device, RIGHT_CHARGING, source)
         val caseCharging = standardLevels?.caseCharging == true || readBoolean(proxy, device, CASE_CHARGING, source)
-        return if (left != null || right != null || case != null) {
-            EarbudBatteryLevels(
-                left = left,
-                right = right,
-                case = case,
-                leftCharging = leftCharging,
-                rightCharging = rightCharging,
-                caseCharging = caseCharging,
-            )
-        } else null
+        return earbudBatteryLevelsOrNull(left, right, case, leftCharging, rightCharging, caseCharging)
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
@@ -258,11 +247,6 @@ internal const val LEGACY_CODEC_TYPE_LDAC = 4
 internal const val LEGACY_CODEC_TYPE_LC3 = 5
 internal const val LEGACY_CODEC_TYPE_OPUS = 6
 internal const val LEGACY_CODEC_TYPE_INVALID = 1_000_000
-
-private fun readLegacyCodecType(codecConfig: BluetoothCodecConfig): Int = runCatching {
-    @Suppress("DEPRECATION")
-    codecConfig.codecType
-}.getOrDefault(LEGACY_CODEC_TYPE_INVALID)
 
 private fun cleanBluetoothCodecName(rawCodecName: String?): String? =
     rawCodecName?.trim()?.takeIf {

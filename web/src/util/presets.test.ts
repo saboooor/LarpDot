@@ -17,6 +17,9 @@ const sampleIsland: PortableCustomIsland = {
   visibility: 'CONDITIONAL',
   condition: 'NOTIFICATION',
   tapAction: 'OPEN_APP',
+  alertMode: 'EXPAND',
+  updateAlertMode: 'OFF',
+  backgroundColor: 'custom:123abc',
   tapAppPackage: 'com.spotify.music',
   notificationRule: {
     package: 'com.spotify.music',
@@ -30,6 +33,7 @@ const sampleIsland: PortableCustomIsland = {
       { field: 'TITLE', operator: 'CONTAINS', pattern: 'Podcast', join: 'OR' },
     ],
   },
+  pages: ['controls', 'empty'],
   components: [
     {
       kind: 'TEXT',
@@ -47,6 +51,7 @@ const sampleIsland: PortableCustomIsland = {
     },
     {
       kind: 'BUTTONS',
+      page: 'controls',
       height: 56,
       buttonStyle: {
         playBackground: true,
@@ -115,6 +120,11 @@ describe('LarpDot preset codec', () => {
     expect(decoded?.appPackage).toBe('com.spotify.music');
     expect(decoded?.appName).toBe('Spotify');
     expect(decoded?.islands).toHaveLength(1);
+    expect(decoded?.islands[0].island.pages).toEqual(['controls', 'empty']);
+    expect(decoded?.islands[0].island.components[1].page).toBe('controls');
+    expect(decoded?.islands[0].island.alertMode).toBe('EXPAND');
+    expect(decoded?.islands[0].island.updateAlertMode).toBe('OFF');
+    expect(decoded?.islands[0].island.backgroundColor).toBe('custom:123abc');
     expect(decoded?.islands[0].island.RIGHT.icon).toBe('WAVEFORM');
     expect(decoded?.islands[0].island.RIGHT.iconColor?.rgb).toBe(0x1db954);
     expect(decoded?.islands[0].island.notificationRule.additionalPackages).toEqual([

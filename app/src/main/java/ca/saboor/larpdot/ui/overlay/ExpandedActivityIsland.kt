@@ -500,6 +500,23 @@ internal fun expandedActivitySize(
     preview: Boolean = false,
 ): DpSize {
     if (activity == null) return DpSize(maxWidth, 80.dp)
+    if (activity.kind == NotificationActivityKind.GLANCE) {
+        val height = when {
+            activity.providerHeightDp > 0 && android.os.Build.VERSION.SDK_INT >= 30 -> activity.providerHeightDp.dp + topInset.coerceAtLeast(22.dp) + 12.dp
+            activity.key == ca.saboor.larpdot.service.IslandGlances.CALENDAR && !activity.calendarDescription.isNullOrBlank() -> {
+                val density = LocalDensity.current
+                val measure = rememberTextMeasurer()
+                val body = MaterialTheme.typography.bodyLarge
+                val width = (minOf(maxWidth, 336.dp) - 36.dp).coerceAtLeast(1.dp)
+                val description = measure.measure(activity.calendarDescription, body,
+                    constraints = androidx.compose.ui.unit.Constraints(maxWidth = with(density) { width.roundToPx() }))
+                188.dp + with(density) { description.size.height.toDp() }
+            }
+            activity.key == ca.saboor.larpdot.service.IslandGlances.HUB -> 300.dp
+            else -> 188.dp
+        }
+        return DpSize(minOf(maxWidth, 336.dp), minOf(maxHeight, height))
+    }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
@@ -688,8 +705,13 @@ internal fun ExpandedNotificationActivityContent(
     onOpenMuteOptions: (() -> Unit)? = null,
     onCloseMuteOptions: () -> Unit = {},
     preview: Boolean = false,
+    providerLive: Boolean = false,
 ) {
     val context = LocalContext.current
+    if (activity.kind == NotificationActivityKind.GLANCE) {
+        GlancePanel(activity, topContentInset, modifier, providerLive)
+        return
+    }
     val openApp = {
         val launched = when {
             activity.kind == NotificationActivityKind.AUDIO_OUTPUT || activity.kind == NotificationActivityKind.BLUETOOTH -> {

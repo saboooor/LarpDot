@@ -460,6 +460,7 @@ internal fun Modifier.islandSideSwipe(
     onSwipeRight: ((Float) -> Unit)?,
     threshold: Dp = expandedIslandSwipeThreshold,
     prioritizeOverVerticalScroll: Boolean = false,
+    passUnsupportedDirection: Boolean = false,
     onPull: ((Float?) -> Unit)? = null,
     onRelease: ((Float) -> Unit)? = null,
 ): Modifier {
@@ -467,13 +468,14 @@ internal fun Modifier.islandSideSwipe(
     val swipeRight by rememberUpdatedState(onSwipeRight)
     val pull by rememberUpdatedState(onPull)
     val release by rememberUpdatedState(onRelease)
-    return pointerInput(identity, onSwipeLeft != null, onSwipeRight != null, threshold, prioritizeOverVerticalScroll) {
+    return pointerInput(identity, onSwipeLeft != null, onSwipeRight != null, threshold, prioritizeOverVerticalScroll, passUnsupportedDirection) {
         if (swipeLeft == null && swipeRight == null) return@pointerInput
         val thresholdPx = threshold.toPx()
         var travel = 0f
         detectIslandAxisDrag(
             axis = IslandSwipeAxis.HORIZONTAL,
             pass = if (prioritizeOverVerticalScroll) PointerEventPass.Initial else PointerEventPass.Main,
+            canStart = { distance -> !passUnsupportedDirection || if (distance < 0) swipeLeft != null else swipeRight != null },
             onStart = { travel = 0f },
             onEnd = { velocity ->
                 if (travel <= -thresholdPx) swipeLeft?.invoke(velocity)
@@ -494,6 +496,7 @@ internal fun Modifier.islandSideSwipe(
 private suspend fun PointerInputScope.detectIslandAxisDrag(
     axis: IslandSwipeAxis,
     pass: PointerEventPass = PointerEventPass.Main,
+    canStart: (Float) -> Boolean = { true },
     onStart: () -> Unit,
     onEnd: (Float) -> Unit,
     onCancel: () -> Unit,
@@ -527,7 +530,7 @@ private suspend fun PointerInputScope.detectIslandAxisDrag(
             }
             travel += delta
             val startedAxis = islandSwipeAxis(travel.x, travel.y, slop) ?: continue
-            if (startedAxis != axis) break
+            if (startedAxis != axis || !canStart(travel.alongAxis())) break
             dragging = true
             change.consume()
             onStart()

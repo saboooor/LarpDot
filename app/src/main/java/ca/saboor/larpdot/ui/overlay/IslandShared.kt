@@ -114,24 +114,6 @@ internal fun islandOutlineColor(visibility: Float, enabled: Boolean = true, colo
 internal fun Modifier.islandOutline(
     shape: Shape,
     cornerRadius: Dp,
-    visibility: Float = 1f,
-    enabled: Boolean = true,
-    color: Color = Color.White,
-): Modifier = if (!enabled) {
-    this
-} else {
-    islandFluidProgressBorder(
-        progressFraction = null,
-        cornerRadius = cornerRadius,
-        shape = shape,
-        trackColor = { islandOutlineColor(visibility, color = color) },
-        progressColor = { Color.Transparent },
-    )
-}
-
-internal fun Modifier.islandOutline(
-    shape: Shape,
-    cornerRadius: Dp,
     visibilityProvider: () -> Float,
     enabled: Boolean = true,
     color: Color = Color.White,
@@ -331,7 +313,8 @@ internal fun rememberLiveMediaPositionMs(
     mediaInfo: MediaTrackInfo,
     useLiveStream: Boolean = true,
 ): State<Long> {
-    val live = useLiveStream && mediaInfo.hasMedia
+    val still = ca.saboor.larpdot.ui.theme.LocalIslandStill.current
+    val live = useLiveStream && mediaInfo.hasMedia && !still
     val position = remember { mutableLongStateOf(mediaInfo.positionMs) }
     LaunchedEffect(mediaInfo.title, mediaInfo.artist, mediaInfo.playerPackageName, live) {
         if (live) {
@@ -339,8 +322,8 @@ internal fun rememberLiveMediaPositionMs(
             MediaPlaybackState.positionMs.collect { pos -> position.longValue = pos }
         }
     }
-    LaunchedEffect(live, mediaInfo.positionMs) {
-        if (!live) position.longValue = mediaInfo.positionMs
+    LaunchedEffect(live, if (still) null else mediaInfo.positionMs) {
+        if (!live && !still) position.longValue = mediaInfo.positionMs
     }
     return position
 }
@@ -516,47 +499,31 @@ internal const val PROGRESSIVE_BLUR_SHADER = """
         float progress = 0.0;
         float fadeFactor = 1.0;
 
-        if (direction < 0.5) {
-            // ONLY blur and fade on the RIGHT side towards the dot:
-            // The left perimeter and body of the album art remain 100% unblurred and solid.
-            // The right boundary curves outward in the center like a circular dome: )
-            float yc = size.y * 0.5;
-            float dy = coord.y - yc;
-            float rCurve = size.y * 0.85;
-            float curveOffset = rCurve - sqrt(max(rCurve * rCurve - dy * dy, 0.0));
-            float xEff = coord.x + curveOffset;
+        if (direction < 1.5 || direction >= 3.5) {
+            // Measure along the wing toward the cutout. Trailing wings mirror this axis.
+            bool horizontal = direction < 0.5 || (direction >= 3.5 && direction < 4.5);
+            float2 extent = horizontal ? size : size.yx;
+            float2 point = horizontal ? coord : coord.yx;
+            float along = direction >= 3.5 ? extent.x - point.x : point.x;
+            float dy = point.y - extent.y * 0.5;
+            float radius = extent.y * 0.85;
+            float curveOffset = radius - sqrt(max(radius * radius - dy * dy, 0.0));
+            float distanceAlongWing = along + curveOffset;
 
-            float blurStart = size.x * 0.40;
-            float blurEnd = size.x * 0.90;
-            float blurT = clamp((xEff - blurStart) / max(blurEnd - blurStart, 1.0), 0.0, 1.0);
+            float blurStart = extent.x * 0.40;
+            float blurEnd = extent.x * 0.90;
+            float blurT = clamp((distanceAlongWing - blurStart) / max(blurEnd - blurStart, 1.0), 0.0, 1.0);
             progress = smoothstep(0.0, 1.0, blurT);
 
-            float fadeStart = size.x * 0.50;
-            float fadeEnd = size.x * 0.96;
-            float fadeT = clamp((xEff - fadeStart) / max(fadeEnd - fadeStart, 1.0), 0.0, 1.0);
-            fadeFactor = 1.0 - smoothstep(0.0, 1.0, fadeT);
-        } else if (direction < 1.5) {
-            // Landscape: ONLY blur and fade on the BOTTOM side towards the dot
-            float xc = size.x * 0.5;
-            float dx = coord.x - xc;
-            float rCurve = size.x * 0.85;
-            float curveOffset = rCurve - sqrt(max(rCurve * rCurve - dx * dx, 0.0));
-            float yEff = coord.y + curveOffset;
-
-            float blurStart = size.y * 0.40;
-            float blurEnd = size.y * 0.90;
-            float blurT = clamp((yEff - blurStart) / max(blurEnd - blurStart, 1.0), 0.0, 1.0);
-            progress = smoothstep(0.0, 1.0, blurT);
-
-            float fadeStart = size.y * 0.50;
-            float fadeEnd = size.y * 0.96;
-            float fadeT = clamp((yEff - fadeStart) / max(fadeEnd - fadeStart, 1.0), 0.0, 1.0);
+            float fadeStart = extent.x * 0.50;
+            float fadeEnd = extent.x * 0.96;
+            float fadeT = clamp((distanceAlongWing - fadeStart) / max(fadeEnd - fadeStart, 1.0), 0.0, 1.0);
             fadeFactor = 1.0 - smoothstep(0.0, 1.0, fadeT);
         } else if (direction < 2.5) {
             // Vertical: bottom (0) -> top (1) with startFraction leak
             float t = 1.0 - (coord.y / size.y);
             progress = clamp((t - startFraction) / max(1.0 - startFraction, 0.001), 0.0, 1.0);
-        } else if (direction < 3.5) {
+        } else {
             // Direction 3: 2D leak for expanded island
             float leakTop = 20.0;
             float topBound = uTopSeam + leakTop;
@@ -566,40 +533,6 @@ internal const val PROGRESSIVE_BLUR_SHADER = """
             float rightBound = uRightSeam - leakRight;
             float progRight = clamp((coord.x - rightBound) / max(size.x - rightBound, 1.0), 0.0, 1.0);
             progress = max(progTop, progRight);
-        } else if (direction < 4.5) {
-            // Direction 4: Mirrored portrait right wing (blur & fade on LEFT side towards the dot)
-            float yc = size.y * 0.5;
-            float dy = coord.y - yc;
-            float rCurve = size.y * 0.85;
-            float curveOffset = rCurve - sqrt(max(rCurve * rCurve - dy * dy, 0.0));
-            float xEff = (size.x - coord.x) + curveOffset;
-
-            float blurStart = size.x * 0.40;
-            float blurEnd = size.x * 0.90;
-            float blurT = clamp((xEff - blurStart) / max(blurEnd - blurStart, 1.0), 0.0, 1.0);
-            progress = smoothstep(0.0, 1.0, blurT);
-
-            float fadeStart = size.x * 0.50;
-            float fadeEnd = size.x * 0.96;
-            float fadeT = clamp((xEff - fadeStart) / max(fadeEnd - fadeStart, 1.0), 0.0, 1.0);
-            fadeFactor = 1.0 - smoothstep(0.0, 1.0, fadeT);
-        } else {
-            // Direction 5: Mirrored landscape bottom wing (blur & fade on TOP side towards the dot)
-            float xc = size.x * 0.5;
-            float dx = coord.x - xc;
-            float rCurve = size.x * 0.85;
-            float curveOffset = rCurve - sqrt(max(rCurve * rCurve - dx * dx, 0.0));
-            float yEff = (size.y - coord.y) + curveOffset;
-
-            float blurStart = size.y * 0.40;
-            float blurEnd = size.y * 0.90;
-            float blurT = clamp((yEff - blurStart) / max(blurEnd - blurStart, 1.0), 0.0, 1.0);
-            progress = smoothstep(0.0, 1.0, blurT);
-
-            float fadeStart = size.y * 0.50;
-            float fadeEnd = size.y * 0.96;
-            float fadeT = clamp((yEff - fadeStart) / max(fadeEnd - fadeStart, 1.0), 0.0, 1.0);
-            fadeFactor = 1.0 - smoothstep(0.0, 1.0, fadeT);
         }
 
         // If completely faded out past the fade edge, return transparent black immediately

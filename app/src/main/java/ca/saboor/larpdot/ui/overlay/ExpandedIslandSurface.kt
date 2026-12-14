@@ -17,9 +17,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.requiredWidth
@@ -118,7 +120,7 @@ internal fun rememberExpandedIslandColor(
         IslandType.MEDIA -> OverlayPreferences.musicExpandedBackgroundFlow.collectAsState().value.baseColor
         IslandType.NOTIFICATION_ACTIVITY -> OverlayPreferences.activityExpandedBackgroundColorFlow.collectAsState().value
         IslandType.FLASHLIGHT -> OverlayPreferences.flashlightExpandedBackgroundColorFlow.collectAsState().value
-        IslandType.CUSTOM -> custom?.backgroundColor ?: OverlayPreferences.IslandBackgroundColorSetting()
+        IslandType.CUSTOM -> custom?.let { it.backgroundStyle.baseColor(it.backgroundColor) } ?: OverlayPreferences.IslandBackgroundColorSetting()
     }
     val sourceColor = if (override.mode == OverlayPreferences.IslandBackgroundColorMode.DOMINANT) {
         when (type) {
@@ -163,6 +165,8 @@ internal fun IslandSurfaceOverlay(
     modifier: Modifier = Modifier,
     onExpandedBoundsChanged: (Rect) -> Unit = {},
     configuredCustomIsland: CustomIsland? = null,
+    campfireSlots: List<IslandSlot> = emptyList(),
+    onCampfireSlot: (IslandSlot) -> Unit = {},
     interactiveProgress: Float? = null,
     interactiveReleaseVelocity: Float = 0f,
     onAppLaunch: (IslandLaunchRequest) -> Unit = {},
@@ -413,9 +417,19 @@ internal fun IslandSurfaceOverlay(
     val dismissIsland = onDismissIsland.takeIf {
         expandedType == IslandType.CUSTOM || (expandedType == IslandType.NOTIFICATION_ACTIVITY && notificationActivity != null)
     }
+    val pageState = if (expandedType == IslandType.CUSTOM && customIsland != null && customIsland.extraPages.isNotEmpty()) {
+        androidx.compose.runtime.key(customIsland.id) {
+            androidx.compose.foundation.pager.rememberPagerState { customIsland.extraPages.size + 1 }
+        }
+    } else null
+    val fullyCollapsed = !isExpanded && expansion <= 0f
+    LaunchedEffect(pageState, fullyCollapsed) {
+        if (fullyCollapsed && pageState != null && pageState.currentPage != 0) pageState.scrollToPage(0)
+    }
     var dismissPanelOpen by remember(sideActionsOwner) { mutableStateOf(false) }
     val revealDismiss: (() -> Unit)? = if (
-        isExpanded && !dismissPanelOpen && dismissIsland != null
+        isExpanded && !dismissPanelOpen && dismissIsland != null &&
+        (pageState == null || pageState.settledPage == pageState.pageCount - 1)
     ) {
         { dismissPanelOpen = true }
     } else null
@@ -464,6 +478,17 @@ internal fun IslandSurfaceOverlay(
     val activityMaxHeight = (minOf(screenHeightDp, with(density) {
         drawView.height.takeIf { it > 0 }?.toDp() ?: 460.dp
     }) - 24.dp).coerceAtLeast(80.dp)
+    val resizeKey = notificationActivity?.takeIf { expandedType == IslandType.NOTIFICATION_ACTIVITY }?.let {
+        when {
+            it.key == ca.saboor.larpdot.service.IslandGlances.CALENDAR -> "calendar"
+            it.hasBackingNotification -> it.kind.name
+            else -> null
+        }
+    }
+    val heightPrefs = remember(drawView) { drawView.context.getSharedPreferences("expanded_card_heights", 0) }
+    var savedHeight by remember(resizeKey) { mutableStateOf(resizeKey?.let { heightPrefs.getFloat(it, 0f) } ?: 0f) }
+    var resizing by remember(resizeKey) { mutableStateOf(false) }
+    val handleHeight = if (resizeKey != null) 22.dp else 0.dp
     val activitySize = if (expandedType == IslandType.NOTIFICATION_ACTIVITY) {
         expandedActivitySize(
             notificationActivity,
@@ -499,6 +524,13 @@ internal fun IslandSurfaceOverlay(
         mediaInfo.upNext
     } else null
     var measuredUpNextHeight by remember { mutableStateOf(UP_NEXT_ISLAND_DEFAULT_HEIGHT_DP) }
+    val lyricsPosition by OverlayPreferences.expandedLyricsPositionFlow.collectAsState()
+    val lyrics = if (isExpanded && expandedType == IslandType.MEDIA) {
+        musicLyricsContent(mediaInfo, lookupLyrics = expandedElementVisibility.syncedLyrics)
+    } else null
+    val detachedLyrics = lyrics != null && lyricsPosition == OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER
+    var attachmentHeight by remember(detachedLyrics) { mutableStateOf(0.dp) }
+    val attachmentSpace = if (detachedLyrics && attachmentHeight > 0.dp) UP_NEXT_ISLAND_GAP_DP + attachmentHeight else 0.dp
     val minimumSidePadding = MIN_EXPANDED_SIDE_PADDING_DP.dp
     val customWidthLimit = (
         if (isLandscape) drawWindowWidthDp - horizontalMarginDp - minimumSidePadding
@@ -532,7 +564,9 @@ internal fun IslandSurfaceOverlay(
         } else if (isLandscape) minOf(screenHeightDp - 36.dp, 290.dp) else 290.dp
         IslandType.NOTIFICATION_ACTIVITY -> {
             val inlineHeight = with(density) { measuredInlineActionsHeight.toDp() } * inlineActionsReveal
-            ((activitySize?.height ?: 120.dp) + inlineHeight).coerceAtMost(activityMaxHeight)
+            val naturalHeight = activitySize?.height ?: 120.dp
+            val contentHeight = if (savedHeight > 0) minOf(naturalHeight, savedHeight.dp) else naturalHeight
+            (contentHeight + handleHeight + inlineHeight).coerceAtMost(activityMaxHeight)
         }
         IslandType.MEDIA -> measuredMediaHeight ?: with(density) { sourceFrame.bounds.height.toDp() }
     }
@@ -587,7 +621,7 @@ internal fun IslandSurfaceOverlay(
     } else {
         animateDpAsState(
             cardHeight,
-            if (inlineActionsPull != null || inlineActionsReveal in 0.001f..0.999f) snap() else expandedResizeSpec,
+            if (resizing || inlineActionsPull != null || inlineActionsReveal in 0.001f..0.999f) snap() else expandedResizeSpec,
             label = "expanded_height",
         ).value
     }
@@ -718,13 +752,15 @@ internal fun IslandSurfaceOverlay(
         targetExpandedBounds,
         detachedUpNext != null,
         measuredUpNextHeight,
+        attachmentSpace,
         attachedEdge,
         density,
     ) {
-        if (detachedUpNext == null) {
+        if (detachedUpNext == null && attachmentSpace == 0.dp) {
             targetExpandedBounds
         } else {
-            val extraPx = with(density) { (UP_NEXT_ISLAND_GAP_DP + measuredUpNextHeight).toPx() }
+            val queueSpace = if (detachedUpNext != null) UP_NEXT_ISLAND_GAP_DP + measuredUpNextHeight else 0.dp
+            val extraPx = with(density) { (attachmentSpace + queueSpace).toPx() }
             if (attachedEdge == CutoutEdge.BOTTOM) {
                 targetExpandedBounds.copy(top = (targetExpandedBounds.top - extraPx).coerceAtLeast(0f))
             } else {
@@ -994,20 +1030,28 @@ internal fun IslandSurfaceOverlay(
                 modifier = panelModifier,
             )
         }
+        val aboveCard = attachedEdge == CutoutEdge.BOTTOM
+        val attachmentWidth = computeUpNextWidthDp(currentWidth.value, currentCornerRadius.value).dp
+        val attachmentX = if (flushSide == null) currentOffsetX else currentLeft + (currentWidth - attachmentWidth) / 2f
+        if (detachedLyrics) {
+            val attachmentY = if (aboveCard) currentOffsetY - UP_NEXT_ISLAND_GAP_DP - attachmentHeight
+                else currentOffsetY + currentHeight + UP_NEXT_ISLAND_GAP_DP
+            Column(
+                Modifier.absoluteOffset(x = attachmentX, y = attachmentY).width(attachmentWidth)
+                    .onSizeChanged { attachmentHeight = with(density) { it.height.toDp() } }
+                    .graphicsLayer { alpha = morphPeekReveal }
+                    .clip(upNextShape).background(backgroundColor),
+            ) {
+                lyrics()
+            }
+        }
         val renderedUpNext = detachedUpNext ?: cachedUpNext
         if (expandedType == IslandType.MEDIA && upNextAlpha > 0.01f && renderedUpNext != null) {
             val detachedGlassReveal = minOf(glassReveal, upNextGlassReveal)
-            val aboveCard = attachedEdge == CutoutEdge.BOTTOM
-            val upNextWidth = computeUpNextWidthDp(currentWidth.value, currentCornerRadius.value).dp
-            val upNextOffsetX = if (flushSide == null) {
-                currentOffsetX
-            } else {
-                currentLeft + (currentWidth - upNextWidth) / 2f
-            }
             val upNextOffsetY = if (aboveCard) {
-                currentOffsetY - UP_NEXT_ISLAND_GAP_DP - measuredUpNextHeight
+                currentOffsetY - attachmentSpace - UP_NEXT_ISLAND_GAP_DP - measuredUpNextHeight
             } else {
-                currentOffsetY + currentHeight + UP_NEXT_ISLAND_GAP_DP
+                currentOffsetY + currentHeight + attachmentSpace + UP_NEXT_ISLAND_GAP_DP
             }
             val slideSign = if (aboveCard) 1f else -1f
             ExpandedUpNextIsland(
@@ -1021,7 +1065,7 @@ internal fun IslandSurfaceOverlay(
                 },
                 backdropBlur = if (showBackdrop && upNextReadyForTransparency) {
                     {
-                        val upNextBlurCornerRadius = upNextCornerRadius.coerceAtMost(minOf(upNextWidth, measuredUpNextHeight) / 2f)
+                        val upNextBlurCornerRadius = upNextCornerRadius.coerceAtMost(minOf(attachmentWidth, measuredUpNextHeight) / 2f)
                         IslandBackdropBlur(
                             region = BackdropBlurRegion.UP_NEXT,
                             mode = blurMode,
@@ -1032,8 +1076,8 @@ internal fun IslandSurfaceOverlay(
                     }
                 } else null,
                 modifier = Modifier
-                    .absoluteOffset(x = upNextOffsetX, y = upNextOffsetY)
-                    .width(upNextWidth)
+                    .absoluteOffset(x = attachmentX, y = upNextOffsetY)
+                    .width(attachmentWidth)
                     .onSizeChanged { size ->
                         val h = with(density) { size.height.toDp() }
                         if (h > 0.dp && measuredUpNextHeight != h) measuredUpNextHeight = h
@@ -1070,7 +1114,8 @@ internal fun IslandSurfaceOverlay(
                     identity = sideActionsOwner,
                     onSwipeLeft = revealDismiss?.let { reveal -> { _ -> reveal() } },
                     onSwipeRight = if (isExpanded && dismissPanelOpen) ({ dismissPanelOpen = false }) else null,
-                    prioritizeOverVerticalScroll = expandedType == IslandType.NOTIFICATION_ACTIVITY,
+                    prioritizeOverVerticalScroll = expandedType == IslandType.NOTIFICATION_ACTIVITY || pageState != null,
+                    passUnsupportedDirection = pageState != null,
                     onPull = { if (!reducedMotion) sideActionsDrag = it },
                     onRelease = { velocity ->
                         sideActionsReleaseVelocity = velocity
@@ -1209,6 +1254,7 @@ internal fun IslandSurfaceOverlay(
                             ) { sessionMedia ->
                                 ExpandedImageBackground(
                                     bitmap = sessionMedia.albumArt,
+                                    particleColor = musicArtworkColors(sessionMedia).primary,
                                     style = background.artworkStyle,
                                     isVertical = artworkAbove,
                                     backgroundOpacity = backgroundOpacity,
@@ -1386,7 +1432,12 @@ internal fun IslandSurfaceOverlay(
                                 ExpandedCustomIslandContent(
                                     it,
                                     expandedCutoutClearanceDp,
-                                    interactive = isExpanded,
+                                    interactive = isExpanded && !dismissPanelOpen,
+                                    onRequestKeyboardFocus = onRequestKeyboardFocus,
+                                    pagerState = pageState,
+                                    onCampfireLaunch = onCollapse,
+                                    campfireSlots = campfireSlots,
+                                    onCampfireSlot = onCampfireSlot,
                                     modifier = Modifier.onSizeChanged { size ->
                                         measuredCustomHeight = with(density) { size.height.toDp() }
                                     },
@@ -1406,6 +1457,10 @@ internal fun IslandSurfaceOverlay(
                                 if (notificationActivity != null) {
                                     ExpandedNotificationActivityContent(
                                         activity = notificationActivity,
+                                        providerLive = isExpanded && expansion >= .999f && !resizing && !dismissPanelOpen && stationary,
+                                        modifier = Modifier.padding(
+                                            top = if (attachedEdge == CutoutEdge.BOTTOM) handleHeight else 0.dp,
+                                            bottom = if (attachedEdge != CutoutEdge.BOTTOM) handleHeight else 0.dp),
                                         cardWidth = cardWidth,
                                         onCollapse = onCollapse,
                                         onAppLaunched = { pkg ->
@@ -1433,6 +1488,21 @@ internal fun IslandSurfaceOverlay(
                                         onOpenMuteOptions = openActivityMuteOptions,
                                         onCloseMuteOptions = { activityPanel = ExpandedActivityPanel.NONE },
                                     )
+                                    if (resizeKey != null && isExpanded) {
+                                        val fromBottom = attachedEdge == CutoutEdge.BOTTOM
+                                        CardResizeHandle(
+                                            modifier = Modifier.align(if (fromBottom) Alignment.TopCenter else Alignment.BottomCenter),
+                                            current = ((cardHeight - handleHeight) - with(density) { measuredInlineActionsHeight.toDp() } * inlineActionsReveal).value,
+                                            limit = (activityMaxHeight - handleHeight).value,
+                                            inverted = fromBottom,
+                                            onDrag = { resizing = true; savedHeight = it },
+                                            onCommit = { height ->
+                                                resizing = false
+                                                savedHeight = height
+                                                heightPrefs.edit().putFloat(resizeKey, height).apply()
+                                            },
+                                        )
+                                    }
                                 }
                             }
                             IslandType.FLASHLIGHT -> {
@@ -1464,30 +1534,31 @@ internal fun IslandSurfaceOverlay(
                                             )
                                         }
                                     }
-                                    ExpandedIslandContent(
-                                        mediaInfo = sessionMedia,
-                                        cutoutDiameterDp = cutoutDiameterDp,
-                                        isExpanded = isExpanded,
-                                        onCollapse = onCollapse,
-                                        modifier = Modifier.onSizeChanged { size ->
-                                            if (isCurrentTarget) {
-                                                measuredMediaHeight = with(density) { size.height.toDp() }
-                                            }
-                                        },
-                                        cardWidth = expandedWidth,
-                                        cutoutCenterX = mediaCutoutCenterX,
-                                        cutoutCenterY = mediaCutoutCenterY,
-                                        topContentInset = expandedCutoutClearanceDp,
-                                        artworkAnchor = artworkMotion?.expanded,
-                                        visualizerAnchor = visualizerMotion?.expanded,
-                                        timestampPlacement = timestampPlacement,
-                                        onAlbumArtClick = openMusicFromExpanded,
-                                        onTrackInfoClick = openMusicFromExpanded,
-                                        backgroundShape = expandedBackgroundShape,
-                                        expandedCutoutSpan = expandedCutoutSpan,
-                                        drawBackground = false,
-                                        drawCameraCover = false,
-                                    )
+                                    Column(Modifier.onSizeChanged { size ->
+                                        if (isCurrentTarget) measuredMediaHeight = with(density) { size.height.toDp() }
+                                    }) {
+                                        ExpandedIslandContent(
+                                            mediaInfo = sessionMedia,
+                                            lyrics = if (isCurrentTarget && !detachedLyrics) lyrics else null,
+                                            lyricsPosition = lyricsPosition,
+                                            cutoutDiameterDp = cutoutDiameterDp,
+                                            isExpanded = isExpanded,
+                                            onCollapse = onCollapse,
+                                            cardWidth = expandedWidth,
+                                            cutoutCenterX = mediaCutoutCenterX,
+                                            cutoutCenterY = mediaCutoutCenterY,
+                                            topContentInset = expandedCutoutClearanceDp,
+                                            artworkAnchor = artworkMotion?.expanded,
+                                            visualizerAnchor = visualizerMotion?.expanded,
+                                            timestampPlacement = timestampPlacement,
+                                            onAlbumArtClick = openMusicFromExpanded,
+                                            onTrackInfoClick = openMusicFromExpanded,
+                                            backgroundShape = expandedBackgroundShape,
+                                            expandedCutoutSpan = expandedCutoutSpan,
+                                            drawBackground = false,
+                                            drawCameraCover = false,
+                                        )
+                                    }
                                 }
                             }
                         }

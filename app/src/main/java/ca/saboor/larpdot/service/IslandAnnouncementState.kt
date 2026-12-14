@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,10 +17,21 @@ data class IslandAnnouncement(
     val key: String,
     val title: String,
     val subtitle: String,
+    val customIslandIds: Set<String> = emptySet(),
 )
 
 internal fun customNotificationAnnouncementSignature(item: CustomNotification): String =
-    "${item.title.trim()}|${item.text.trim()}"
+    "${item.postedAt}|${item.title.trim()}|${item.text.trim()}"
+
+internal fun CustomIsland.notificationAlertMode(
+    notification: CustomNotification,
+    previousMatchKey: String?,
+    previousSignature: String?,
+): AutoAlertMode = when {
+    previousSignature == customNotificationAnnouncementSignature(notification) -> AutoAlertMode.OFF
+    previousSignature != null && previousMatchKey == notification.key -> effectiveUpdateAlertMode
+    else -> effectiveAlertMode
+}
 
 internal fun buildActivityAnnouncement(info: NotificationActivityInfo): IslandAnnouncement? {
     val title = info.title.trim().ifBlank { info.appName.trim() }
@@ -103,10 +115,11 @@ internal object IslandAnnouncementState {
 
     fun announceCustomNotification(
         item: CustomNotification,
+        islandIds: Set<String>,
         durationMs: Long = DEFAULT_DURATION_MS,
     ) {
         val announcement = buildCustomNotificationAnnouncement(item) ?: return
-        customChannel.trigger(announcement, durationMs)
+        customChannel.trigger(announcement.copy(customIslandIds = islandIds), durationMs)
     }
 
     fun onLiveUpdateRemoved(key: String) = liveUpdateChannel.removeKey(key)

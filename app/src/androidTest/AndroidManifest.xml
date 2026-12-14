@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service
+            android:name="ca.saboor.larpdot.service.TestIslandProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="ca.saboor.larpdot.action.ISLAND_PROVIDER" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

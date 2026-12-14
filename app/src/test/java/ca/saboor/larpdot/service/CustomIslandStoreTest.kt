@@ -1,11 +1,38 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.notification.AutoAlertMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CustomIslandStoreTest {
+
+    @Test
+    fun legacyNotificationModeAppliesToBothEventsUntilEdited() {
+        val island = CustomIsland("n", visibility = CustomIslandVisibility.CONDITIONAL,
+            condition = CustomIslandCondition.NOTIFICATION, alertMode = AutoAlertMode.EXPAND)
+        val legacy = CustomIslandJsonCodec.encodeIsland(island, includeWidgets = true, includeIds = true)
+        val restored = CustomIslandJsonCodec.decodeIsland(legacy, includeWidgets = true, freshIds = false)
+        assertEquals(AutoAlertMode.EXPAND, restored.effectiveUpdateAlertMode)
+        legacy.addProperty("updateAlertMode", "OFF")
+        val edited = CustomIslandJsonCodec.decodeIsland(legacy, includeWidgets = true, freshIds = false)
+        assertEquals(AutoAlertMode.EXPAND, edited.effectiveAlertMode)
+        assertEquals(AutoAlertMode.OFF, edited.effectiveUpdateAlertMode)
+        assertEquals("OFF", CustomIslandJsonCodec.encodeIsland(edited, true, true)["updateAlertMode"].asString)
+    }
+
+    @Test
+    fun onlyNewPostsAndUpdatesTriggerTheirRespectiveAlerts() {
+        val island = CustomIsland("n", alertMode = AutoAlertMode.EXPAND, updateAlertMode = AutoAlertMode.ANNOUNCE)
+        val post = CustomNotification("key", "app", "channel", "Title", "Text", 100, emptyList())
+        val signature = customNotificationAnnouncementSignature(post)
+        assertEquals(AutoAlertMode.EXPAND, island.notificationAlertMode(post, null, null))
+        assertEquals(AutoAlertMode.OFF, island.notificationAlertMode(post, post.key, signature))
+        val update = post.copy(postedAt = 200)
+        assertEquals(AutoAlertMode.ANNOUNCE, island.notificationAlertMode(update, post.key, signature))
+        assertEquals(AutoAlertMode.EXPAND, island.notificationAlertMode(update, null, signature))
+    }
 
     private fun island(
         id: String,

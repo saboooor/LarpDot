@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.overlay.rememberMinimizedArtworkStyle
-import ca.saboor.larpdot.ui.overlay.supportedExpandedArtworkStyle
 import ca.saboor.larpdot.ui.overlay.supportedMinimizedArtworkStyle
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.appTourTarget
@@ -77,6 +76,7 @@ internal fun MusicPreviewInspectorCard(
         MusicPreviewElement.PLAYBACK_CONTROLS -> "Playback Controls" to LarpIcons.PlayArrow
         MusicPreviewElement.AUDIO_OUTPUT -> "Playing On" to LarpIcons.Speaker
         MusicPreviewElement.TRACK_INFO -> "Track Info" to LarpIcons.MusicNote
+        MusicPreviewElement.LYRICS -> "Lyrics" to LarpIcons.Mic
         MusicPreviewElement.BPM_CHIP -> "BPM Chip" to LarpIcons.Speed
         MusicPreviewElement.APP_ACTIONS -> "App Actions" to LarpIcons.Apps
         MusicPreviewElement.PLAYBACK_SPEED -> "Playback Speed" to LarpIcons.Speed
@@ -233,6 +233,35 @@ internal fun MusicPreviewInspectorCard(
                 }
                 MusicPreviewElement.TRACK_INFO -> {
                     TrackInfoSettingsContent(context = context)
+                }
+                MusicPreviewElement.LYRICS -> {
+                    val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+                    val position by OverlayPreferences.expandedLyricsPositionFlow.collectAsState()
+                    LarpSwitchRow(
+                        title = "Synced lyrics",
+                        subtitle = "Look up synced lyrics on LRCLIB using the song title, artist, album and duration.",
+                        checked = expandedElementVisibility.syncedLyrics,
+                        onCheckedChange = { enabled ->
+                            OverlayPreferences.setExpandedElementVisibility(context, expandedElementVisibility.copy(syncedLyrics = enabled))
+                        },
+                    )
+                    MusicOptionRow(
+                        title = "Lyrics position",
+                        options = OverlayPreferences.ExpandedLyricsPosition.entries,
+                        selected = position,
+                        label = { it.label },
+                        icon = {
+                            when (it) {
+                                OverlayPreferences.ExpandedLyricsPosition.TOP_LEFT,
+                                OverlayPreferences.ExpandedLyricsPosition.TOP_RIGHT -> LarpIcons.KeyboardArrowUp
+                                OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER,
+                                OverlayPreferences.ExpandedLyricsPosition.BESIDE_ARTIST -> LarpIcons.KeyboardArrowDown
+                                OverlayPreferences.ExpandedLyricsPosition.BESIDE_APP_ACTIONS -> LarpIcons.Apps
+                            }
+                        },
+                        onSelected = { OverlayPreferences.setExpandedLyricsPosition(context, it) },
+                        maxButtonsPerRow = 2,
+                    )
                 }
                 MusicPreviewElement.BPM_CHIP -> {
                     val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
@@ -398,25 +427,12 @@ private fun ExpandedBackgroundSettingsContent(context: Context) {
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ExpandedBackgroundStylePicker(
-            selected = supportedExpandedArtworkStyle(background.artworkStyle),
-            onSelect = { style ->
-                OverlayPreferences.setMusicExpandedBackground(context, background.copy(artworkStyle = style))
-            },
-            solidColorOptions = {
-                ExpandedBackgroundColorSettings(
-                    setting = background.solidColor,
-                    sourceLabel = "Album Color",
-                    title = null,
-                    selected = background.artworkStyle == OverlayPreferences.ExpandedBackgroundStyle.NONE,
-                    onChange = { color ->
-                        OverlayPreferences.setMusicExpandedBackground(
-                            context,
-                            background.copy(artworkStyle = OverlayPreferences.ExpandedBackgroundStyle.NONE, solidColor = color),
-                        )
-                    },
-                )
-            },
+        ExpandedBackgroundPicker(
+            includeParticles = true, style = background.artworkStyle, color = background.solidColor, sourceLabel = "Album Color",
+            onStyle = { OverlayPreferences.setMusicExpandedBackground(context, background.copy(artworkStyle = it)) },
+            onColor = { OverlayPreferences.setMusicExpandedBackground(context, background.copy(
+                artworkStyle = OverlayPreferences.ExpandedBackgroundStyle.NONE, solidColor = it,
+            )) },
         )
 
         LarpDivider()

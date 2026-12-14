@@ -1,0 +1,75 @@
+package ca.saboor.larpdot.service
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.filters.SdkSuppress
+import ca.saboor.larpdot.ui.overlay.ProviderExpandedCard
+import org.junit.Rule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import ca.saboor.larpdot.notification.NotificationActivityState
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ProviderLifecycleTest {
+    @get:Rule val compose = createComposeRule()
+
+    @SdkSuppress(minSdkVersion = 30)
+    @Test fun providerDrawsAndReceivesTapThenShowsSnapshotDuringCollapse() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val c = instrumentation.targetContext
+        val provider = IslandProviders.discover(c).single { it.component.packageName == instrumentation.context.packageName }
+        val key = "glance:provider:" + provider.component.flattenToString()
+        val initial = IslandProviders.approved(c, provider)
+        var live by mutableStateOf(true)
+        try {
+            IslandProviders.approve(c, provider, true)
+            compose.setContent {
+                val cards by NotificationActivityState.eligibleActivities.collectAsState()
+                val endpoints by IslandProviders.surfaceConnections.collectAsState()
+                val endpoint = endpoints[key]
+                val info = cards.firstOrNull { it.key == key }
+                if (endpoint != null && info != null) ProviderExpandedCard(endpoint, info, live, Modifier.size(220.dp, 120.dp))
+            }
+            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Instrumented provider").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Instrumented provider").performTouchInput { click(center) }
+            compose.waitUntil(10_000) { NotificationActivityState.eligibleActivities.value.any { it.key == key && it.title == "Provider tap received" } }
+            compose.runOnIdle { live = false }
+            compose.onNodeWithContentDescription("Provider tap received").assertIsDisplayed()
+        } finally { IslandProviders.approve(c, provider, initial) }
+    }
+
+    @Test fun providerPublishesAfterApprovalAndWithdrawsWhenRevoked() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val c = instrumentation.targetContext
+        val provider = IslandProviders.discover(c).single {
+            it.component.packageName == instrumentation.context.packageName && it.component.className.endsWith(".TestIslandProvider")
+        }
+        val key = "glance:provider:" + provider.component.flattenToString()
+        val initial = IslandProviders.approved(c, provider)
+        try {
+            IslandProviders.approve(c, provider, false)
+            assertFalse(IslandProviders.approved(c, provider))
+            IslandProviders.approve(c, provider, true)
+            withTimeout(10_000) {
+                val snapshot = NotificationActivityState.eligibleActivities.first { cards -> cards.any { it.key == key } }
+                assertEquals("1/4", snapshot.single { it.key == key }.shortCriticalText)
+                assertEquals("Current lyric", IslandProviders.attachments.first { key in it }[key]?.text)
+                IslandProviders.approve(c, provider, false)
+                NotificationActivityState.eligibleActivities.first { cards -> cards.none { it.key == key } }
+                IslandProviders.attachments.first { key !in it }
+            }
+        } finally {
+            IslandProviders.approve(c, provider, initial)
+        }
+        Unit
+    }
+}

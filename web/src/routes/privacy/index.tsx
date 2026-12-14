@@ -10,7 +10,7 @@ export default component$(() => {
           LarpDot Privacy Policy
         </h1>
         <p class="text-lum-text-secondary mt-3 text-sm">
-          Last updated <time dateTime="2026-12-12">December 12, 2026</time>
+          Last updated <time dateTime="2026-12-13">December 13, 2026</time>
         </p>
         <p class="text-lum-text-secondary mt-5 text-lg leading-relaxed">
           This policy covers the LarpDot Android app, website, and community
@@ -28,7 +28,10 @@ export default component$(() => {
             uses this information to show music, notifications, live activities
             and custom islands. When you use a notification action or playback
             control, LarpDot sends the command to the originating app through
-            Android. Notification content stays on your device.
+            Android. If you enable verification-code cards, LarpDot looks for codes
+            locally in allowed notifications while unlocked. Tapping Copy
+            places the selected code on the Android clipboard as sensitive text.
+            Notification content stays on your device.
           </p>
           <p>
             <strong>Accessibility and Usage Access.</strong> If enabled, the
@@ -39,6 +42,19 @@ export default component$(() => {
             screenshots stay on the device and are discarded after sampling.
             Configured gestures can operate the shade or pass taps through the
             overlay. Optional Usage Access can also identify the foreground app.
+          </p>
+          <p>
+            <strong>Optional island cards.</strong> Calendar access lets LarpDot
+            read event titles, times, locations, descriptions and calendar names
+            and colors from calendars you select.
+            The next-alarm and weak-signal cards read Android’s alarm time and
+            network signal level. Hotspot usage reads tethering totals with
+            Usage Access and a device count when Shizuku supplies it. These
+            cards use the information on your device. Apps you approve as island
+            providers can send cards, actions and lyrics for matching songs. When
+            you open a provider-drawn card, the provider receives its display
+            dimensions and taps inside that card. Campfire searches launchable
+            apps on your device.
           </p>
           <p>
             <strong>Other optional features.</strong> The device-audio
@@ -60,8 +76,10 @@ export default component$(() => {
             can send search terms such as song title and artist to ReccoBeats,
             Deezer or Apple over HTTPS. LarpDot uses the results to get tempo
             information or download a short audio preview for on-device
-            analysis. Each provider handles the requests under its own privacy
-            policy.
+            analysis. If you enable synced lyrics, expanding the music player
+            can send the song title, artist, album and duration to LRCLIB to
+            find timed lyrics. Each provider handles the requests under its own
+            privacy policy.
           </p>
           <p>
             <strong>Website and catalog.</strong> Catalog requests include your

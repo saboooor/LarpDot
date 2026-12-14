@@ -39,6 +39,7 @@ import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.service.CustomColorMode
 import ca.saboor.larpdot.service.CustomIsland
+import ca.saboor.larpdot.service.CustomIslandSlot
 import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandTapAction
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -295,6 +296,11 @@ internal fun SecondaryDotContent(
             rememberCustomIslandPlaceholderValues(customIsland, sources, preview = false)
         } else emptyMap()
         val appOverride = customIsland?.tapAppPackage.takeIf { customIsland?.tapAction == CustomIslandTapAction.OPEN_APP }
+        @Composable
+        fun BubbleWing(slot: CustomIslandSlot, anchor: IslandElementAnchor?) {
+            CustomIslandWing(slot, bubbleIconSize, sources, placeholderValues, appOverride, dominantColor, anchor)
+        }
+
 
         if (isAnnouncing && activeAnnouncement != null && customIsland != null) {
             val hasLeft = customIsland.left.hasContent
@@ -309,13 +315,13 @@ internal fun SecondaryDotContent(
                 } else 0.dp,
                 leading = {
                     if (hasLeft) {
-                        CustomIslandWing(customIsland.left, bubbleIconSize, sources, placeholderValues, appOverride, dominantColor, iconAnchor)
+                        BubbleWing(customIsland.left, iconAnchor)
                     } else {
                         Icon(LarpIcons.Apps, contentDescription = customIsland.name, modifier = Modifier.size(bubbleIconSize))
                     }
                 },
                 trailing = {
-                    CustomIslandWing(customIsland.right, bubbleIconSize, sources, placeholderValues, appOverride, dominantColor, progressAnchor)
+                    BubbleWing(customIsland.right, progressAnchor)
                 },
                 captureReveal = if (hasCaptureReveal) captureReveal.value else null,
                 isExiting = announcement == null,
@@ -334,26 +340,10 @@ internal fun SecondaryDotContent(
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        CustomIslandWing(
-                            slot = customIsland.left,
-                            iconSize = bubbleIconSize,
-                            sources = sources,
-                            placeholderValues = placeholderValues,
-                            appOverride = appOverride,
-                            dominantColor = dominantColor,
-                            anchor = iconAnchor,
-                        )
+                        BubbleWing(customIsland.left, iconAnchor)
                     }
                     Box(contentAlignment = Alignment.Center) {
-                        CustomIslandWing(
-                            slot = customIsland.right,
-                            iconSize = bubbleIconSize,
-                            sources = sources,
-                            placeholderValues = placeholderValues,
-                            appOverride = appOverride,
-                            dominantColor = dominantColor,
-                            anchor = progressAnchor,
-                        )
+                        BubbleWing(customIsland.right, progressAnchor)
                     }
                 }
             } else {
@@ -368,29 +358,13 @@ internal fun SecondaryDotContent(
                         modifier = Modifier.weight(1f, fill = false).swipeAnchoredWing(trailing = false),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        CustomIslandWing(
-                            slot = customIsland.left,
-                            iconSize = bubbleIconSize,
-                            sources = sources,
-                            placeholderValues = placeholderValues,
-                            appOverride = appOverride,
-                            dominantColor = dominantColor,
-                            anchor = iconAnchor,
-                        )
+                        BubbleWing(customIsland.left, iconAnchor)
                     }
                     Box(
                         modifier = Modifier.weight(1f, fill = false).swipeAnchoredWing(trailing = true),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        CustomIslandWing(
-                            slot = customIsland.right,
-                            iconSize = bubbleIconSize,
-                            sources = sources,
-                            placeholderValues = placeholderValues,
-                            appOverride = appOverride,
-                            dominantColor = dominantColor,
-                            anchor = progressAnchor,
-                        )
+                        BubbleWing(customIsland.right, progressAnchor)
                     }
                 }
             }
@@ -403,15 +377,7 @@ internal fun SecondaryDotContent(
         } else MaterialTheme.colorScheme.primary
         Box(Modifier.fillMaxSize().swipeAnchoredBubbleCenter(), contentAlignment = Alignment.Center) {
             if (customIsland != null && dotSlot != null) {
-                CustomIslandWing(
-                    slot = dotSlot,
-                    iconSize = bubbleIconSize,
-                    sources = sources,
-                    placeholderValues = placeholderValues,
-                    appOverride = appOverride,
-                    dominantColor = dominantColor,
-                    anchor = wingAnchor,
-                )
+                BubbleWing(dotSlot, wingAnchor)
             } else {
                 Icon(
                     LarpIcons.Apps,

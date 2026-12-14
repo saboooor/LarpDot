@@ -58,6 +58,7 @@ import ca.saboor.larpdot.ui.components.parseRgbHex
 import ca.saboor.larpdot.ui.components.toRgbHex
 import ca.saboor.larpdot.ui.overlay.CustomIslandWidget
 import ca.saboor.larpdot.ui.overlay.rememberAppDominantColor
+import ca.saboor.larpdot.ui.theme.toOpaqueColor
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -176,7 +177,7 @@ internal fun WidgetColorKeyDialog(
                             )
                             drawCircle(Color.Black, dotRadius + 1.5.dp.toPx(), point)
                             drawCircle(Color.White, dotRadius, point)
-                            drawCircle(Color(sampledRgb or 0xFF000000.toInt()), ringRadius, swatchCenter)
+                            drawCircle(sampledRgb.toOpaqueColor(), ringRadius, swatchCenter)
                             drawCircle(Color.White, ringRadius, swatchCenter, style = Stroke(2.5.dp.toPx()))
                             drawCircle(Color.Black, ringRadius + 1.5.dp.toPx(), swatchCenter, style = Stroke(1.dp.toPx()))
                         }

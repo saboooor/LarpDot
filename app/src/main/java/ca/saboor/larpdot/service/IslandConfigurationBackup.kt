@@ -183,6 +183,15 @@ data class IslandBackupConfig(
     val activityAutoExpandBluetooth: AutoAlertMode = AutoAlertMode.OFF,
     val activityAutoExpandAudioOutput: AutoAlertMode = AutoAlertMode.OFF,
     val activityAutoExpandSystemStatus: AutoAlertMode = AutoAlertMode.OFF,
+    val activityTurnDistanceMeters: Int = 0,
+    val activityAlarmWindowHours: Int = 0,
+    val activityCalendarWindowMinutes: Int = 0,
+    val activityCalendarAllDay: Boolean = false,
+    val activityAlarmRemaining: Boolean = false,
+    val activityWeakSignal: Boolean = false,
+    val activityHotspotUsage: Boolean = false,
+    val activityNotificationHub: Boolean = false,
+    val activityStillWhenIdle: Boolean = false,
     val activityProgressOutline: Boolean = true,
     val activityHideStatusBarLiveUpdates: Boolean = false,
     val activityMinimizeStatusBarLiveUpdates: Boolean = false,
@@ -206,6 +215,14 @@ data class IslandBackupConfig(
     val mutedNotificationChannels: Set<String>? = null,
     val customIslandsJson: String? = null,
     val automationIntentsEnabled: Boolean = false,
+    val expandedShowSyncedLyrics: Boolean = false,
+    val expandedLyricsPosition: OverlayPreferences.ExpandedLyricsPosition = OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER,
+    val activityPinnedClock: Boolean = false,
+    val activityPinnedBattery: Boolean = false,
+    val activityPinnedBatteryLowOnly: Boolean = false,
+    val activityLockIndicator: Boolean = false,
+    val activityVerificationCodes: Boolean = false,
+    val activityCodeTimeoutSeconds: Int = 60,
 )
 
 data class BackupRestoreSummary(
@@ -259,6 +276,7 @@ object IslandConfigurationBackup {
         OverlayPreferences.setExpandedPlayPausePosition(context, config.expandedPlayPausePosition)
         OverlayPreferences.setExpandedSkipPosition(context, config.expandedSkipPosition)
         OverlayPreferences.setExpandedBpmPosition(context, config.expandedBpmPosition)
+        OverlayPreferences.setExpandedLyricsPosition(context, config.expandedLyricsPosition)
         OverlayPreferences.setExpandedTrackTextSize(context, config.expandedTrackTextSize)
         OverlayPreferences.setExpandedVisualizerStyle(context, config.expandedVisualizerStyle)
         OverlayPreferences.setExpandedVisualizerPosition(context, config.expandedVisualizerPosition)
@@ -387,6 +405,7 @@ object IslandConfigurationBackup {
             add("expandedPlayPausePosition" to quote(config.expandedPlayPausePosition.name))
             add("expandedSkipPosition" to quote(config.expandedSkipPosition.name))
             add("expandedBpmPosition" to quote(config.expandedBpmPosition.name))
+            add("expandedLyricsPosition" to quote(config.expandedLyricsPosition.name))
             add("expandedTrackTextSize" to quote(config.expandedTrackTextSize.name))
             add("expandedVisualizerStyle" to quote(config.expandedVisualizerStyle.name))
             add("expandedVisualizerPosition" to quote(config.expandedVisualizerPosition.name))
@@ -466,6 +485,7 @@ object IslandConfigurationBackup {
             add("expandedShowPlaybackSpeed" to config.expandedShowPlaybackSpeed.toString())
             add("expandedShowSessionSwitcher" to config.expandedShowSessionSwitcher.toString())
             add("expandedShowUpNext" to config.expandedShowUpNext.toString())
+            add("expandedShowSyncedLyrics" to config.expandedShowSyncedLyrics.toString())
             add("visualizerMode" to quote(config.visualizerMode.name))
             add("previewAudioSource" to quote(config.previewAudioSource.name))
             add("activitiesEnabled" to config.activitiesEnabled.toString())
@@ -509,6 +529,21 @@ object IslandConfigurationBackup {
             add("activityAutoExpandBluetooth" to quote(config.activityAutoExpandBluetooth.name))
             add("activityAutoExpandAudioOutput" to quote(config.activityAutoExpandAudioOutput.name))
             add("activityAutoExpandSystemStatus" to quote(config.activityAutoExpandSystemStatus.name))
+            add("activityTurnDistanceMeters" to config.activityTurnDistanceMeters.toString())
+            add("activityCodeTimeoutSeconds" to config.activityCodeTimeoutSeconds.toString())
+            add("activityAlarmWindowHours" to config.activityAlarmWindowHours.toString())
+            add("activityCalendarWindowMinutes" to config.activityCalendarWindowMinutes.toString())
+            add("activityCalendarAllDay" to config.activityCalendarAllDay.toString())
+            add("activityAlarmRemaining" to config.activityAlarmRemaining.toString())
+            add("activityWeakSignal" to config.activityWeakSignal.toString())
+            add("activityPinnedClock" to config.activityPinnedClock.toString())
+            add("activityPinnedBattery" to config.activityPinnedBattery.toString())
+            add("activityPinnedBatteryLowOnly" to config.activityPinnedBatteryLowOnly.toString())
+            add("activityLockIndicator" to config.activityLockIndicator.toString())
+            add("activityVerificationCodes" to config.activityVerificationCodes.toString())
+            add("activityHotspotUsage" to config.activityHotspotUsage.toString())
+            add("activityNotificationHub" to config.activityNotificationHub.toString())
+            add("activityStillWhenIdle" to config.activityStillWhenIdle.toString())
             add("activityProgressOutline" to config.activityProgressOutline.toString())
             add("activityHideStatusBarLiveUpdates" to config.activityHideStatusBarLiveUpdates.toString())
             add("activityMinimizeStatusBarLiveUpdates" to config.activityMinimizeStatusBarLiveUpdates.toString())
@@ -650,6 +685,7 @@ object IslandConfigurationBackup {
             expandedPlayPausePosition = enumOrDefault(r["expandedPlayPausePosition"], legacyPlayerOptions?.playPausePosition ?: defaults.expandedPlayPausePosition),
             expandedSkipPosition = enumOrDefault(r["expandedSkipPosition"], legacyPlayerOptions?.skipPosition ?: defaults.expandedSkipPosition),
             expandedBpmPosition = enumOrDefault(r["expandedBpmPosition"], legacyPlayerOptions?.bpmPosition ?: defaults.expandedBpmPosition),
+            expandedLyricsPosition = enumOrDefault(r["expandedLyricsPosition"], defaults.expandedLyricsPosition),
             expandedTrackTextSize = enumOrDefault(r["expandedTrackTextSize"], legacyPlayerOptions?.trackTextSize ?: defaults.expandedTrackTextSize),
             expandedVisualizerStyle = enumOrDefault(r["expandedVisualizerStyle"], legacyPlayerOptions?.visualizerStyle ?: defaults.expandedVisualizerStyle),
             expandedVisualizerPosition = enumOrDefault(r["expandedVisualizerPosition"], defaults.expandedVisualizerPosition),
@@ -748,6 +784,7 @@ object IslandConfigurationBackup {
             expandedShowPlaybackSpeed = r.bool("expandedShowPlaybackSpeed", defaults.expandedShowPlaybackSpeed),
             expandedShowSessionSwitcher = r.bool("expandedShowSessionSwitcher", defaults.expandedShowSessionSwitcher),
             expandedShowUpNext = r.bool("expandedShowUpNext", defaults.expandedShowUpNext),
+            expandedShowSyncedLyrics = r.bool("expandedShowSyncedLyrics", defaults.expandedShowSyncedLyrics),
             visualizerMode = enumOrDefault(r["visualizerMode"], defaults.visualizerMode),
             previewAudioSource = enumOrDefault(r["previewAudioSource"], defaults.previewAudioSource),
             activitiesEnabled = r.bool("activitiesEnabled", defaults.activitiesEnabled),
@@ -791,6 +828,21 @@ object IslandConfigurationBackup {
             activityAutoExpandBluetooth = AutoAlertMode.fromName(r["activityAutoExpandBluetooth"], defaults.activityAutoExpandBluetooth),
             activityAutoExpandAudioOutput = AutoAlertMode.fromName(r["activityAutoExpandAudioOutput"], defaults.activityAutoExpandAudioOutput),
             activityAutoExpandSystemStatus = AutoAlertMode.fromName(r["activityAutoExpandSystemStatus"], defaults.activityAutoExpandSystemStatus),
+            activityTurnDistanceMeters = r.int("activityTurnDistanceMeters", defaults.activityTurnDistanceMeters, 0, 2000),
+            activityCodeTimeoutSeconds = r.int("activityCodeTimeoutSeconds", defaults.activityCodeTimeoutSeconds, 15, 120),
+            activityAlarmWindowHours = r.int("activityAlarmWindowHours", defaults.activityAlarmWindowHours, 0, 24),
+            activityCalendarWindowMinutes = r.int("activityCalendarWindowMinutes", defaults.activityCalendarWindowMinutes, 0, 1440),
+            activityCalendarAllDay = r.bool("activityCalendarAllDay", defaults.activityCalendarAllDay),
+            activityAlarmRemaining = r.bool("activityAlarmRemaining", defaults.activityAlarmRemaining),
+            activityWeakSignal = r.bool("activityWeakSignal", defaults.activityWeakSignal),
+            activityPinnedClock = r.bool("activityPinnedClock", defaults.activityPinnedClock),
+            activityPinnedBattery = r.bool("activityPinnedBattery", defaults.activityPinnedBattery),
+            activityPinnedBatteryLowOnly = r.bool("activityPinnedBatteryLowOnly", defaults.activityPinnedBatteryLowOnly),
+            activityLockIndicator = r.bool("activityLockIndicator", defaults.activityLockIndicator),
+            activityVerificationCodes = r.bool("activityVerificationCodes", defaults.activityVerificationCodes),
+            activityHotspotUsage = r.bool("activityHotspotUsage", defaults.activityHotspotUsage),
+            activityNotificationHub = r.bool("activityNotificationHub", defaults.activityNotificationHub),
+            activityStillWhenIdle = r.bool("activityStillWhenIdle", defaults.activityStillWhenIdle),
             activityProgressOutline = r.bool("activityProgressOutline", defaults.activityProgressOutline),
             activityHideStatusBarLiveUpdates = r.bool("activityHideStatusBarLiveUpdates", defaults.activityHideStatusBarLiveUpdates),
             activityMinimizeStatusBarLiveUpdates = r.bool("activityMinimizeStatusBarLiveUpdates", defaults.activityMinimizeStatusBarLiveUpdates),
@@ -933,6 +985,7 @@ object IslandConfigurationBackup {
             expandedPlayPausePosition = OverlayPreferences.getExpandedPlayPausePosition(context),
             expandedSkipPosition = OverlayPreferences.getExpandedSkipPosition(context),
             expandedBpmPosition = OverlayPreferences.getExpandedBpmPosition(context),
+            expandedLyricsPosition = OverlayPreferences.getExpandedLyricsPosition(context),
             expandedTrackTextSize = OverlayPreferences.getExpandedTrackTextSize(context),
             expandedVisualizerStyle = OverlayPreferences.getExpandedVisualizerStyle(context),
             expandedVisualizerPosition = OverlayPreferences.getExpandedVisualizerPosition(context),
@@ -1011,6 +1064,7 @@ object IslandConfigurationBackup {
             expandedShowPlaybackSpeed = expandedVisibility.playbackSpeed,
             expandedShowSessionSwitcher = expandedVisibility.sessionSwitcher,
             expandedShowUpNext = expandedVisibility.upNext,
+            expandedShowSyncedLyrics = expandedVisibility.syncedLyrics,
             visualizerMode = OverlayPreferences.getVisualizerMode(context),
             previewAudioSource = OverlayPreferences.getPreviewAudioSource(context),
             activitiesEnabled = activities.enabled,
@@ -1054,6 +1108,21 @@ object IslandConfigurationBackup {
             activityAutoExpandBluetooth = activities.autoExpandBluetooth,
             activityAutoExpandAudioOutput = activities.autoExpandAudioOutput,
             activityAutoExpandSystemStatus = activities.autoExpandSystemStatus,
+            activityTurnDistanceMeters = activities.turnDistanceMeters,
+            activityCodeTimeoutSeconds = activities.codeTimeoutSeconds,
+            activityAlarmWindowHours = activities.alarmWindowHours,
+            activityCalendarWindowMinutes = activities.calendarWindowMinutes,
+            activityCalendarAllDay = activities.calendarAllDay,
+            activityAlarmRemaining = activities.alarmRemaining,
+            activityWeakSignal = activities.weakSignal,
+            activityPinnedClock = activities.pinnedClock,
+            activityPinnedBattery = activities.pinnedBattery,
+            activityPinnedBatteryLowOnly = activities.pinnedBatteryLowOnly,
+            activityLockIndicator = activities.lockIndicator,
+            activityVerificationCodes = activities.verificationCodes,
+            activityHotspotUsage = activities.hotspotUsage,
+            activityNotificationHub = activities.notificationHub,
+            activityStillWhenIdle = activities.stillWhenIdle,
             activityProgressOutline = activities.progressOutline,
             activityHideStatusBarLiveUpdates = activities.hideStatusBarLiveUpdates,
             activityMinimizeStatusBarLiveUpdates = activities.minimizeStatusBarLiveUpdates,
@@ -1135,6 +1204,7 @@ object IslandConfigurationBackup {
                     playbackSpeed = config.expandedShowPlaybackSpeed,
                     sessionSwitcher = config.expandedShowSessionSwitcher,
                     upNext = config.expandedShowUpNext,
+                    syncedLyrics = config.expandedShowSyncedLyrics,
                 ),
             )
             OverlayPreferences.setVisualizerMode(context, config.visualizerMode)
@@ -1183,6 +1253,21 @@ object IslandConfigurationBackup {
                     autoExpandBluetooth = config.activityAutoExpandBluetooth,
                     autoExpandAudioOutput = config.activityAutoExpandAudioOutput,
                     autoExpandSystemStatus = config.activityAutoExpandSystemStatus,
+                    turnDistanceMeters = config.activityTurnDistanceMeters,
+                    codeTimeoutSeconds = config.activityCodeTimeoutSeconds,
+                    alarmWindowHours = config.activityAlarmWindowHours,
+                    calendarWindowMinutes = config.activityCalendarWindowMinutes,
+                    calendarAllDay = config.activityCalendarAllDay,
+                    alarmRemaining = config.activityAlarmRemaining,
+                    weakSignal = config.activityWeakSignal,
+                    pinnedClock = config.activityPinnedClock,
+                    pinnedBattery = config.activityPinnedBattery,
+                    pinnedBatteryLowOnly = config.activityPinnedBatteryLowOnly,
+                    lockIndicator = config.activityLockIndicator,
+                    verificationCodes = config.activityVerificationCodes,
+                    hotspotUsage = config.activityHotspotUsage,
+                    notificationHub = config.activityNotificationHub,
+                    stillWhenIdle = config.activityStillWhenIdle,
                     progressOutline = config.activityProgressOutline,
                     hideStatusBarLiveUpdates = config.activityHideStatusBarLiveUpdates,
                     minimizeStatusBarLiveUpdates = config.activityMinimizeStatusBarLiveUpdates,

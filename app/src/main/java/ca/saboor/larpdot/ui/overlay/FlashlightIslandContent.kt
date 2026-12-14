@@ -526,6 +526,40 @@ internal fun ExpandedFlashlightContent(
         onButtonClick?.invoke()
     }
 
+    @Composable
+    fun StrengthControl(controlModifier: Modifier) {
+        if (isSlider) {
+            FlashlightSliderControl(
+                horizontal = isHorizontal,
+                isFlashlightOn = isFlashlightOn,
+                torchStrength = torchStrength,
+                maxStrength = maxStrength,
+                showStepDots = showStepDots,
+                accentColor = accentColor,
+                highlight = highlightBeam,
+                highlightColor = highlightColor,
+                onControlClick = onBeamClick,
+                modifier = if (isHorizontal) controlModifier else controlModifier.width(76.dp),
+            )
+        } else {
+            FlashlightBeamControl(
+                horizontal = isHorizontal,
+                blurred = useBlurredBeam,
+                isFlashlightOn = isFlashlightOn,
+                maxStrength = maxStrength,
+                showStepDots = showStepDots,
+                accentColor = accentColor,
+                intensityFraction = liveBeamFraction,
+                onFractionChange = { liveBeamFraction = it },
+                onDraggingChange = { isBeamDragging = it },
+                highlight = highlightBeam,
+                highlightColor = highlightColor,
+                onBeamClick = onBeamClick,
+                modifier = if (isHorizontal) controlModifier.fillMaxHeight() else controlModifier.width(140.dp),
+            )
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize().then(backgroundTapModifier)) {
         if (drawAmbientGlow) {
             ExpandedFlashlightAmbientGlow(
@@ -563,36 +597,7 @@ internal fun ExpandedFlashlightContent(
                     iconAnchor = iconAnchor,
                     progressAnchor = progressAnchor,
                 )
-                if (isSlider) {
-                    FlashlightSliderControl(
-                        horizontal = true,
-                        isFlashlightOn = isFlashlightOn,
-                        torchStrength = torchStrength,
-                        maxStrength = maxStrength,
-                        showStepDots = showStepDots,
-                        accentColor = accentColor,
-                        highlight = highlightBeam,
-                        highlightColor = highlightColor,
-                        onControlClick = onBeamClick,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    FlashlightBeamControl(
-                        horizontal = true,
-                        blurred = useBlurredBeam,
-                        isFlashlightOn = isFlashlightOn,
-                        maxStrength = maxStrength,
-                        showStepDots = showStepDots,
-                        accentColor = accentColor,
-                        intensityFraction = liveBeamFraction,
-                        onFractionChange = { liveBeamFraction = it },
-                        onDraggingChange = { isBeamDragging = it },
-                        highlight = highlightBeam,
-                        highlightColor = highlightColor,
-                        onBeamClick = onBeamClick,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    )
-                }
+                StrengthControl(Modifier.weight(1f))
             }
         } else {
             Column(
@@ -605,36 +610,7 @@ internal fun ExpandedFlashlightContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (isSlider) 8.dp else 0.dp),
             ) {
-                if (isSlider) {
-                    FlashlightSliderControl(
-                        horizontal = false,
-                        isFlashlightOn = isFlashlightOn,
-                        torchStrength = torchStrength,
-                        maxStrength = maxStrength,
-                        showStepDots = showStepDots,
-                        accentColor = accentColor,
-                        highlight = highlightBeam,
-                        highlightColor = highlightColor,
-                        onControlClick = onBeamClick,
-                        modifier = Modifier.weight(1f).width(76.dp),
-                    )
-                } else {
-                    FlashlightBeamControl(
-                        horizontal = false,
-                        blurred = useBlurredBeam,
-                        isFlashlightOn = isFlashlightOn,
-                        maxStrength = maxStrength,
-                        showStepDots = showStepDots,
-                        accentColor = accentColor,
-                        intensityFraction = liveBeamFraction,
-                        onFractionChange = { liveBeamFraction = it },
-                        onDraggingChange = { isBeamDragging = it },
-                        highlight = highlightBeam,
-                        highlightColor = highlightColor,
-                        onBeamClick = onBeamClick,
-                        modifier = Modifier.weight(1f).width(140.dp),
-                    )
-                }
+                StrengthControl(Modifier.weight(1f))
                 FlashlightTorchToggleButton(
                     isFlashlightOn = isFlashlightOn,
                     accentColor = accentColor,

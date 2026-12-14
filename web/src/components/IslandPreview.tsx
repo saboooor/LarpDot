@@ -365,6 +365,16 @@ export const ExpandedPreset = component$<{
   island: PortableCustomIsland;
   onAction$?: QRL<(label: string) => void>;
 }>(({ island, onAction$ }) => {
+  const page = useSignal(0);
+  const extraPages = island.pages ?? [];
+  const index = Math.min(page.value, extraPages.length);
+  const pageId = index === 0 ? undefined : extraPages[index - 1];
+  const visibleIsland = extraPages.length
+    ? {
+        ...island,
+        components: island.components.filter((item) => item.page === pageId),
+      }
+    : island;
   const main = island.MAIN;
   const auto = main.autoWidth ?? main.width === 300;
   return (
@@ -388,7 +398,34 @@ export const ExpandedPreset = component$<{
       }}
     >
       <div class="preview-cover" aria-hidden="true" />
-      <ExpandedBody island={island} onAction$={onAction$} />
+      <ExpandedBody island={visibleIsland} onAction$={onAction$} />
+      {extraPages.length > 0 && (
+        <div class="preset-pages">
+          <button
+            type="button"
+            aria-label="Previous page"
+            disabled={index === 0}
+            onClick$={() => {
+              page.value = index - 1;
+            }}
+          >
+            ‹
+          </button>
+          <span aria-live="polite">
+            Page {index + 1} of {extraPages.length + 1}
+          </span>
+          <button
+            type="button"
+            aria-label="Next page"
+            disabled={index === extraPages.length}
+            onClick$={() => {
+              page.value = index + 1;
+            }}
+          >
+            ›
+          </button>
+        </div>
+      )}
       <span class="preview-camera" aria-hidden="true" />
     </div>
   );

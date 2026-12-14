@@ -229,6 +229,21 @@ hr {
 .preset-expanded[data-background='BLURRED_FULL_BACKGROUND'] {
   background-image: linear-gradient(#a5c8ff57, #a5c8ff38, #a5c8ff1f);
 }
+.preset-pages {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  padding-bottom: 4px;
+  font-size: 12px;
+}
+.preset-pages button {
+  padding: 6px 12px;
+  font-size: 20px;
+}
+.preset-pages button:disabled {
+  opacity: 0.35;
+}
 .preset-layout {
   display: flex;
   align-items: center;

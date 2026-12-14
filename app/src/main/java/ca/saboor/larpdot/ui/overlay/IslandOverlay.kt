@@ -96,6 +96,20 @@ private fun rememberIslandVisibility(visible: Boolean, label: String): Transitio
     return rememberTransition(state, label = label)
 }
 
+@Composable
+private fun Transition<Boolean>.animateIslandReveal(enterDamping: Float, speed: Float, label: String) =
+    animateFloat(
+        transitionSpec = {
+            LarpMotion.islandSpring(
+                dampingRatio = if (targetState) enterDamping else 0.92f,
+                stiffness = if (targetState) 210f else 260f,
+                speedMultiplier = speed,
+                visibilityThreshold = 0.0005f,
+            )
+        },
+        label = label,
+    ) { visible -> if (visible) 1f else 0f }
+
 private fun Transition<Boolean>.isIdleAndHidden(): Boolean =
     !targetState && !currentState && !isRunning
 
@@ -334,10 +348,9 @@ internal fun CompactIslandOverlay(
     )
     val activeCustomAnnouncement = if (!preview && activeDisplayType == IslandType.CUSTOM &&
         displayCustomIsland != null && matchedPrimaryCustomNotif != null &&
-        displayCustomIsland.effectiveAlertMode == ca.saboor.larpdot.notification.AutoAlertMode.ANNOUNCE &&
         !isExpanded && !isExiting
     ) {
-        customNotificationAnnouncement?.takeIf { it.key == matchedPrimaryCustomNotif.key }?.let {
+        customNotificationAnnouncement?.takeIf { it.key == matchedPrimaryCustomNotif.key && displayCustomIsland.id in it.customIslandIds }?.let {
             remember(it, displayCustomIsland, matchedPrimaryCustomNotif) {
                 customIslandAnnouncementText(it, displayCustomIsland, matchedPrimaryCustomNotif)
             }
@@ -348,7 +361,7 @@ internal fun CompactIslandOverlay(
         val announcingCustomIds = announcingCustomIslandIds(
             customIslands = visibleCustomIslands,
             notifications = customNotifications.values,
-            announcementKey = customNotificationAnnouncement?.key,
+            announcement = customNotificationAnnouncement,
             deviceLocked = deviceLocked,
             lockScreenPolicy = lockScreenPolicy,
         )
@@ -735,26 +748,7 @@ internal fun CompactIslandOverlay(
     val mainShape = RoundedCornerShape(currentCornerRadius)
 
     val pillVisibility = rememberIslandVisibility(isPillActive, "compact_pill")
-    val pillProgress by pillVisibility.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                LarpMotion.islandSpring(
-                    dampingRatio = 0.80f,
-                    stiffness = 210f,
-                    speedMultiplier = bubbleSpeedMult,
-                    visibilityThreshold = 0.0005f,
-                )
-            } else {
-                LarpMotion.islandSpring(
-                    dampingRatio = 0.92f,
-                    stiffness = 260f,
-                    speedMultiplier = bubbleSpeedMult,
-                    visibilityThreshold = 0.0005f,
-                )
-            }
-        },
-        label = "compact_pill_progress",
-    ) { visible -> if (visible) 1f else 0f }
+    val pillProgress by pillVisibility.animateIslandReveal(0.80f, bubbleSpeedMult, "compact_pill_progress")
     val animatedTargetWings by animateOffsetAsState(
         targetValue = Offset(
             if (hideLeadingWing) 0f else compactWings.leadingDp,
@@ -1234,26 +1228,7 @@ internal fun CompactIslandOverlay(
                 label = "${sideLabel}_slot_extent",
             )
             val visibility = rememberIslandVisibility(isSlotActive, "${sideLabel}_bubble")
-            val reveal by visibility.animateFloat(
-                transitionSpec = {
-                    if (targetState) {
-                        LarpMotion.islandSpring(
-                            dampingRatio = 0.82f,
-                            stiffness = 210f,
-                            speedMultiplier = bubbleSpeedMult,
-                            visibilityThreshold = 0.0005f,
-                        )
-                    } else {
-                        LarpMotion.islandSpring(
-                            dampingRatio = 0.92f,
-                            stiffness = 260f,
-                            speedMultiplier = bubbleSpeedMult,
-                            visibilityThreshold = 0.0005f,
-                        )
-                    }
-                },
-                label = "${sideLabel}_reveal",
-            ) { visible -> if (visible) 1f else 0f }
+            val reveal by visibility.animateIslandReveal(0.82f, bubbleSpeedMult, "${sideLabel}_reveal")
             val alpha = motionFraction(reveal, 0f, 0.55f)
             val idleHidden = visibility.isIdleAndHidden()
             LaunchedEffect(idleHidden, isSlotActive) {
@@ -1568,6 +1543,46 @@ internal fun CompactIslandOverlay(
         val mainShoulderLimit = if (secondaryBubblesAttached && (leftAnimatedSlots.isNotEmpty() || rightAnimatedSlots.isNotEmpty())) {
             shoulderLimit
         } else Dp.Unspecified
+        @Composable
+        fun SecondarySlots(items: List<AnimatedSecondarySlotState>, leading: Boolean) {
+            items.forEach { item ->
+                key(if (leading) "left_render" else "right_render", item.slot) {
+                    val gap = if (isLandscape) Modifier.height(item.slotGap) else Modifier.width(item.slotGap)
+                    if (!leading && item.slotGap > 0.dp) Spacer(gap)
+                    Box(
+                        modifier = Modifier.size(
+                            width = if (isLandscape) secondaryDotSize else item.slotExtent,
+                            height = if (isLandscape) item.slotExtent else secondaryDotSize,
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SecondaryDotBubble(
+                            type = item.slot,
+                            fullWidth = if (isLandscape) secondaryDotSize else item.fullExtent,
+                            fullHeight = if (isLandscape) item.fullExtent else secondaryDotSize,
+                            reveal = item.reveal,
+                            bubbleAlpha = item.alpha,
+                            slideFromLeading = leading,
+                            isActive = item.isActive,
+                            isMiniPill = isSlotMiniPill(item.slot),
+                            edgeExtension = secondaryEdgeExtension,
+                            shoulderLimit = shoulderLimit,
+                        )
+                    }
+                    if (leading && item.slotGap > 0.dp) Spacer(gap)
+                }
+            }
+        }
+
+        @Composable
+        fun IslandSlotsContent() {
+            SecondarySlots(leftAnimatedSlots, leading = true)
+            Box(modifier = mainPillModifier.zIndex(1f)) {
+                mainPill(edgeExtension, mainShoulderLimit)
+            }
+            SecondarySlots(rightAnimatedSlots, leading = false)
+        }
+
         if (isLandscape) {
             val colTopOffset = pillTopOffsetDp - leftTotalOffset
 
@@ -1581,53 +1596,7 @@ internal fun CompactIslandOverlay(
                     .wrapContentHeight(Alignment.Top, unbounded = true),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                leftAnimatedSlots.forEach { item ->
-                    key("left_render", item.slot) {
-                        Box(
-                            modifier = Modifier.size(width = secondaryDotSize, height = item.slotExtent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            SecondaryDotBubble(
-                                type = item.slot,
-                                fullWidth = secondaryDotSize,
-                                fullHeight = item.fullExtent,
-                                reveal = item.reveal,
-                                bubbleAlpha = item.alpha,
-                                slideFromLeading = true,
-                                isActive = item.isActive,
-                                isMiniPill = isSlotMiniPill(item.slot),
-                                edgeExtension = secondaryEdgeExtension,
-                                shoulderLimit = shoulderLimit,
-                            )
-                        }
-                        if (item.slotGap > 0.dp) Spacer(modifier = Modifier.height(item.slotGap))
-                    }
-                }
-                Box(modifier = mainPillModifier.zIndex(1f)) {
-                    mainPill(edgeExtension, mainShoulderLimit)
-                }
-                rightAnimatedSlots.forEach { item ->
-                    key("right_render", item.slot) {
-                        if (item.slotGap > 0.dp) Spacer(modifier = Modifier.height(item.slotGap))
-                        Box(
-                            modifier = Modifier.size(width = secondaryDotSize, height = item.slotExtent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            SecondaryDotBubble(
-                                type = item.slot,
-                                fullWidth = secondaryDotSize,
-                                fullHeight = item.fullExtent,
-                                reveal = item.reveal,
-                                bubbleAlpha = item.alpha,
-                                slideFromLeading = false,
-                                isActive = item.isActive,
-                                isMiniPill = isSlotMiniPill(item.slot),
-                                edgeExtension = secondaryEdgeExtension,
-                                shoulderLimit = shoulderLimit,
-                            )
-                        }
-                    }
-                }
+                IslandSlotsContent()
             }
         } else {
             val rowStartOffset = pillStartOffset - leftTotalOffset
@@ -1639,53 +1608,7 @@ internal fun CompactIslandOverlay(
                     .wrapContentWidth(Alignment.Start, unbounded = true),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                leftAnimatedSlots.forEach { item ->
-                    key("left_render", item.slot) {
-                        Box(
-                            modifier = Modifier.size(width = item.slotExtent, height = secondaryDotSize),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            SecondaryDotBubble(
-                                type = item.slot,
-                                fullWidth = item.fullExtent,
-                                fullHeight = secondaryDotSize,
-                                reveal = item.reveal,
-                                bubbleAlpha = item.alpha,
-                                slideFromLeading = true,
-                                isActive = item.isActive,
-                                isMiniPill = isSlotMiniPill(item.slot),
-                                edgeExtension = secondaryEdgeExtension,
-                                shoulderLimit = shoulderLimit,
-                            )
-                        }
-                        if (item.slotGap > 0.dp) Spacer(modifier = Modifier.width(item.slotGap))
-                    }
-                }
-                Box(modifier = mainPillModifier.zIndex(1f)) {
-                    mainPill(edgeExtension, mainShoulderLimit)
-                }
-                rightAnimatedSlots.forEach { item ->
-                    key("right_render", item.slot) {
-                        if (item.slotGap > 0.dp) Spacer(modifier = Modifier.width(item.slotGap))
-                        Box(
-                            modifier = Modifier.size(width = item.slotExtent, height = secondaryDotSize),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            SecondaryDotBubble(
-                                type = item.slot,
-                                fullWidth = item.fullExtent,
-                                fullHeight = secondaryDotSize,
-                                reveal = item.reveal,
-                                bubbleAlpha = item.alpha,
-                                slideFromLeading = false,
-                                isActive = item.isActive,
-                                isMiniPill = isSlotMiniPill(item.slot),
-                                edgeExtension = secondaryEdgeExtension,
-                                shoulderLimit = shoulderLimit,
-                            )
-                        }
-                    }
-                }
+                IslandSlotsContent()
             }
         }
     }

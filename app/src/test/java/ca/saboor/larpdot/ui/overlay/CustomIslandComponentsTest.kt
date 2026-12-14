@@ -779,7 +779,7 @@ class CustomIslandComponentsTest {
             shortTerms = emptyList(),
             eligibleActivities = listOf(navActivity),
             customIslands = listOf(navCustomIsland),
-            activeNotifications = listOf(plainNavNotif, otherAppCustomNotif),
+            activeNotifications = notifications - mapsSiblingCustomNotif.key,
         )
         assertFalse(stackWithoutCustom.ordered.any { it.content.customIslandId == navCustomIsland.id })
 
@@ -790,7 +790,7 @@ class CustomIslandComponentsTest {
             shortTerms = emptyList(),
             eligibleActivities = listOf(navActivity),
             customIslands = listOf(navCustomIsland),
-            activeNotifications = listOf(plainNavNotif, mapsSiblingCustomNotif),
+            activeNotifications = notifications - otherAppCustomNotif.key,
         )
         assertTrue(stackWithCustom.ordered.any { it.content.customIslandId == navCustomIsland.id })
 

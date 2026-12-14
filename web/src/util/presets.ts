@@ -207,6 +207,7 @@ export interface CustomIslandSlot {
 }
 
 export interface CustomIslandComponent {
+  page?: string;
   widgetProvider?: string;
   colorKey?: WidgetColorKey;
   kind: PortableComponentKind;
@@ -214,6 +215,14 @@ export interface CustomIslandComponent {
   text?: string;
   textStyle?: CustomTextStyle;
   buttonStyle?: CustomButtonStyle;
+}
+
+type AlertMode = 'OFF' | 'ANNOUNCE' | 'EXPAND';
+
+function alertMode(value: unknown): AlertMode | undefined {
+  return value === 'OFF' || value === 'ANNOUNCE' || value === 'EXPAND'
+    ? value
+    : undefined;
 }
 
 export interface PortableCustomIsland {
@@ -224,9 +233,14 @@ export interface PortableCustomIsland {
   notificationActionTitle?: string;
   tapAppPackage?: string;
   activityKind?: string;
+  alertMode?: AlertMode;
+  updateAlertMode?: AlertMode;
+  backgroundColor?: string;
   backgroundStyle?: ExpandedBackgroundStyle;
   backgroundImage?: CustomIslandImage;
   notificationRule: CustomNotificationRule;
+  showBrief?: boolean;
+  pages?: string[];
   components: CustomIslandComponent[];
   LEFT: CustomIslandSlot;
   RIGHT: CustomIslandSlot;
@@ -391,6 +405,7 @@ export function slotHasContent(slot: CustomIslandSlot): boolean {
 
 export function islandHasExpandedContent(island: PortableCustomIsland): boolean {
   return (
+    Boolean(island.pages?.length) ||
     island.components.length > 0 ||
     slotHasContent(island.EXPANDED_LEFT) ||
     slotHasContent(island.EXPANDED_RIGHT)
@@ -827,6 +842,11 @@ function normalizeIsland(
     ...(ruleConditions.length > 0 ? { conditions: ruleConditions } : {}),
   };
 
+  const pages = new Set<string>(
+    Array.isArray(raw.pages)
+      ? raw.pages.filter((id): id is string => typeof id === 'string' && id.trim().length > 0 && id.length <= 64)
+      : [],
+  );
   const components: CustomIslandComponent[] = [];
   if (Array.isArray(raw.components)) {
     for (const item of raw.components) {
@@ -839,6 +859,7 @@ function normalizeIsland(
       const comp: CustomIslandComponent = {
         kind,
         height: clampInt(item.height, 24, 300, 150),
+        ...(typeof item.page === 'string' && pages.has(item.page) ? { page: item.page } : {}),
       };
       if (kind === 'WIDGET') {
         const widgetProvider = normalizeWidgetProvider(item.widgetProvider);
@@ -872,6 +893,9 @@ function normalizeIsland(
     }
   }
 
+  const backgroundColor = readString(raw.backgroundColor);
+  const showAlert = alertMode(raw.alertMode);
+  const updateAlert = alertMode(raw.updateAlertMode);
   const rawBgStyle = readString(raw.backgroundStyle);
   const backgroundStyle = BACKGROUND_STYLE_SET.has(rawBgStyle)
     ? (rawBgStyle as ExpandedBackgroundStyle)
@@ -906,11 +930,18 @@ function normalizeIsland(
     ...(notificationActionTitle ? { notificationActionTitle } : {}),
     ...(tapAppPackage ? { tapAppPackage } : {}),
     ...(activityKind ? { activityKind } : {}),
+    ...(showAlert ? { alertMode: showAlert } : {}),
+    ...(updateAlert ? { updateAlertMode: updateAlert } : {}),
+    ...(/^(default|black|dominant|custom|material_you):[0-9a-f]{6}$/i.test(backgroundColor)
+      ? { backgroundColor }
+      : {}),
     ...(backgroundStyle && backgroundStyle !== 'NONE'
       ? { backgroundStyle }
       : {}),
     ...(backgroundImage ? { backgroundImage } : {}),
     notificationRule,
+    ...(visibility === 'SWIPE_DOWN' && raw.showBrief === true ? { showBrief: true } : {}),
+    ...(pages.size ? { pages: [...pages] } : {}),
     components,
     LEFT: normalizeSlot('LEFT', raw.LEFT, leftWidget),
     RIGHT: normalizeSlot('RIGHT', raw.RIGHT, rightWidget),

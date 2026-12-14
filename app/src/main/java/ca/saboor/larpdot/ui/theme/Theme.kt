@@ -113,6 +113,7 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(34.dp),
 )
 
+internal val LocalIslandStill = staticCompositionLocalOf { false }
 internal val LocalIslandReducedMotion = staticCompositionLocalOf { false }
 
 internal fun Density.withLarpDotTextScale(percent: Float): Density =
@@ -195,8 +196,10 @@ internal fun rememberDefaultExpandedIslandBackgroundColor(): Color {
     val useMaterialYou by OverlayPreferences.islandBackgroundColorMaterialYou.collectAsState()
     if (useMaterialYou) return rememberIslandMaterialYouBackgroundColor()
     val rgb by OverlayPreferences.islandBackgroundColorRgb.collectAsState()
-    return Color((rgb and 0xFFFFFF) or 0xFF000000.toInt())
+    return rgb.toOpaqueColor()
 }
+
+internal fun Int.toOpaqueColor(): Color = Color(this or 0xFF000000.toInt())
 
 internal fun Color.tonedForIslandBackground(): Color {
     val hsv = FloatArray(3)
@@ -220,7 +223,7 @@ internal fun resolveExpandedIslandBackgroundColor(
         }
         OverlayPreferences.IslandBackgroundColorMode.MATERIAL_YOU -> rememberIslandMaterialYouBackgroundColor()
         OverlayPreferences.IslandBackgroundColorMode.CUSTOM ->
-            Color((override.rgb and 0xFFFFFF) or 0xFF000000.toInt())
+            override.rgb.toOpaqueColor()
     }
 }
 

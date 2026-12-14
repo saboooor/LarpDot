@@ -169,14 +169,16 @@ internal fun rememberRequestedCompactMediaWings(
             return@remember CompactMediaWings(leadingDp = leftLeadingDp, trailingDp = 0f)
         }
 
+        fun renderedNestedArtworkSize(thickness: Dp): Dp {
+            val nested = compactNestedArtworkSize(thickness)
+            return if (showProgressRing && hasMedia && mediaDurationMs > 0L) {
+                maxOf(nested, compactBatteryRingDiameter(thickness))
+            } else nested
+        }
+
         if (!landscape && announcing) {
             val thickness = cameraDiameterDp.dp
-            val nestedArtworkSize = compactNestedArtworkSize(thickness)
-            val renderedArtworkSize = if (showProgressRing && hasMedia && mediaDurationMs > 0L) {
-                maxOf(nestedArtworkSize, compactBatteryRingDiameter(thickness))
-            } else {
-                nestedArtworkSize
-            }
+            val renderedArtworkSize = renderedNestedArtworkSize(thickness)
             val baseExtra = when {
                 !hasArtSide -> compactMediaBaseExtraDp(OverlayPreferences.AlbumArtStyle.NESTED, thickness, false).value
                 albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED -> cameraDiameterDp + renderedArtworkSize.value
@@ -200,12 +202,7 @@ internal fun rememberRequestedCompactMediaWings(
             )
         } else if (!landscape && (hasTitleSide || showTitle)) {
             val thickness = cameraDiameterDp.dp
-            val nestedArtworkSize = compactNestedArtworkSize(thickness)
-            val renderedArtworkSize = if (showProgressRing && hasMedia && mediaDurationMs > 0L) {
-                maxOf(nestedArtworkSize, compactBatteryRingDiameter(thickness))
-            } else {
-                nestedArtworkSize
-            }
+            val renderedArtworkSize = renderedNestedArtworkSize(thickness)
             val baseExtra = when {
                 !hasArtSide -> maxOf(extraWidthDp, sideTimestampWidth(leftSide) * 2f, sideTimestampWidth(rightSide) * 2f)
                 albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED -> cameraDiameterDp + renderedArtworkSize.value

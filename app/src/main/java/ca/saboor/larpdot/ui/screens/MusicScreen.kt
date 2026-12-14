@@ -64,6 +64,7 @@ private fun musicPreviewElementLabel(element: MusicPreviewElement): String = whe
     MusicPreviewElement.PROGRESS_BAR -> "Progress Bar"
     MusicPreviewElement.PLAYBACK_CONTROLS -> "Playback Controls"
     MusicPreviewElement.AUDIO_OUTPUT -> "Playing On"
+    MusicPreviewElement.LYRICS -> "Lyrics"
     MusicPreviewElement.TRACK_INFO -> "Track Info"
     MusicPreviewElement.BPM_CHIP -> "BPM Chip"
     MusicPreviewElement.APP_ACTIONS -> "App Actions"
@@ -82,6 +83,7 @@ private fun musicPreviewElementIcon(element: MusicPreviewElement) = when (elemen
     MusicPreviewElement.PROGRESS_BAR -> LarpIcons.Tune
     MusicPreviewElement.PLAYBACK_CONTROLS -> LarpIcons.PlayArrow
     MusicPreviewElement.AUDIO_OUTPUT -> LarpIcons.Speaker
+    MusicPreviewElement.LYRICS -> LarpIcons.Mic
     MusicPreviewElement.TRACK_INFO -> LarpIcons.MusicNote
     MusicPreviewElement.BPM_CHIP,
     MusicPreviewElement.PLAYBACK_SPEED,

@@ -246,6 +246,7 @@ internal fun CustomIslandExpandedBackground(
                     1.00f to Color.Transparent,
                 ),
             )
+            OverlayPreferences.ExpandedBackgroundStyle.PARTICLES,
             OverlayPreferences.ExpandedBackgroundStyle.BLENDED -> Brush.horizontalGradient(
                 colorStops = arrayOf(
                     0.00f to accent.copy(alpha = 0.52f),

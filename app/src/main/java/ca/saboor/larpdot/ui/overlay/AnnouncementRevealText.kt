@@ -12,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -28,18 +27,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.ui.components.MarqueeText
-import ca.saboor.larpdot.ui.components.resolveAutoFitFontSizeSp
+import ca.saboor.larpdot.ui.components.contentAlignment
+import ca.saboor.larpdot.ui.components.rememberFittedFontSizeSp
 import ca.saboor.larpdot.ui.theme.motionBlur
 import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import kotlin.math.roundToInt
@@ -111,15 +108,6 @@ internal fun combinedAnnouncementRevealRange(announcement: CompactAnnouncementTe
     }
 }
 
-private fun TextMeasurer.measureWidthPx(text: String, style: TextStyle): Float {
-    val result = measure(AnnotatedString(text), style, maxLines = 1, softWrap = false)
-    return if (result.lineCount > 0) {
-        (result.getLineRight(0) - result.getLineLeft(0)).coerceAtLeast(0f)
-    } else {
-        result.size.width.toFloat()
-    }
-}
-
 /**
  * Renders announcement text that animates in with a blur wave radiating outwards from [highlightRange]
  * while keeping the matched regex capture crisp and anchored in place. When [highlightRange] is null,
@@ -170,51 +158,18 @@ internal fun AnnouncementRevealText(
         return
     }
 
-    val measurer = rememberTextMeasurer()
+    val annotatedText = remember(text) { AnnotatedString(text) }
     val baseStyle = LocalTextStyle.current
     val mergedStyle = remember(baseStyle, style, color) {
         baseStyle.merge(style).let { if (color != Color.Unspecified) it.copy(color = color) else it }
     }
     val density = LocalDensity.current
-    val overflowSlopPx = with(density) { 1.5.dp.toPx() }
-    val boxAlignment = when (textAlign) {
-        TextAlign.Center -> Alignment.Center
-        TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
-        else -> Alignment.CenterStart
-    }
     val prefix = remember(text, validRange) { text.substring(0, validRange.first) }
     val anchor = remember(text, validRange) { text.substring(validRange.first, validRange.last + 1) }
     val suffix = remember(text, validRange) { text.substring(validRange.last + 1) }
 
-    BoxWithConstraints(modifier, contentAlignment = boxAlignment) {
-        val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.toFloat() else Float.POSITIVE_INFINITY
-        val fittedSizeSp = remember(text, mergedStyle, measurer, maxWidthPx, overflowSlopPx, minFontSize) {
-            if (!constraints.hasBoundedWidth) {
-                if (mergedStyle.fontSize.isSp) mergedStyle.fontSize.value else -1f
-            } else if (minFontSize.isSpecified && minFontSize.isSp && mergedStyle.fontSize.isSp) {
-                val baseSp = mergedStyle.fontSize.value
-                resolveAutoFitFontSizeSp(
-                    baseFontSizeSp = baseSp,
-                    minFontSizeSp = minFontSize.value,
-                    maxWidthPx = maxWidthPx,
-                    overflowSlopPx = overflowSlopPx,
-                ) { candidateSp ->
-                    val scale = (candidateSp / baseSp).coerceIn(0.1f, 1f)
-                    val candidateStyle = mergedStyle.copy(
-                        fontSize = candidateSp.sp,
-                        lineHeight = if (mergedStyle.lineHeight.isSp) {
-                            (mergedStyle.lineHeight.value * scale).sp
-                        } else mergedStyle.lineHeight,
-                    )
-                    measurer.measureWidthPx(text, candidateStyle)
-                }
-            } else {
-                val widthPx = measurer.measureWidthPx(text, mergedStyle)
-                if (widthPx <= maxWidthPx + overflowSlopPx) {
-                    if (mergedStyle.fontSize.isSp) mergedStyle.fontSize.value else -1f
-                } else null
-            }
-        }
+    BoxWithConstraints(modifier, contentAlignment = textAlign.contentAlignment()) {
+        val fittedSizeSp = rememberFittedFontSizeSp(annotatedText, mergedStyle, constraints, minFontSize)
 
         val p = reveal.coerceIn(0f, 1f)
         if (p >= 0.999f && !isExiting && fittedSizeSp == null) {
@@ -459,24 +414,26 @@ private fun BlurWaveSegment(
         )
     }
 
+    fun outwardMask(sharp: Boolean): Modifier = Modifier
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val brush = buildOutwardMaskBrush(
+                totalWidth = size.width,
+                padX = padXPx.toFloat(),
+                outwardsLeft = outwardsLeft,
+                reveal = reveal,
+                useSharp = sharp,
+            )
+            drawRect(brush = brush, blendMode = BlendMode.DstIn)
+        }
+
     Layout(
         content = {
             // Pass 1: blurred leading wave radiating outwards from the regex.
             // Padding sits inside the RenderEffect layer so BlurEffect has room to spread without clipping.
             Box(
-                modifier = Modifier
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        val brush = buildOutwardMaskBrush(
-                            totalWidth = size.width,
-                            padX = padXPx.toFloat(),
-                            outwardsLeft = outwardsLeft,
-                            reveal = reveal,
-                            useSharp = false,
-                        )
-                        drawRect(brush = brush, blendMode = BlendMode.DstIn)
-                    },
+                modifier = outwardMask(sharp = false),
             ) {
                 Box(
                     modifier = Modifier
@@ -496,19 +453,7 @@ private fun BlurWaveSegment(
             }
             // Pass 2: crisp text sharpening behind the blurred wavefront.
             Box(
-                modifier = Modifier
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        val brush = buildOutwardMaskBrush(
-                            totalWidth = size.width,
-                            padX = padXPx.toFloat(),
-                            outwardsLeft = outwardsLeft,
-                            reveal = reveal,
-                            useSharp = true,
-                        )
-                        drawRect(brush = brush, blendMode = BlendMode.DstIn)
-                    }
+                modifier = outwardMask(sharp = true)
                     .padding(horizontal = padX, vertical = padY),
             ) {
                 Text(

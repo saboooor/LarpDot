@@ -145,16 +145,18 @@ internal fun IslandsScreen(
                     subtitle = island.subtitle,
                     onBack = { activeBuiltIn = null },
                     actions = {
-                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showBehaviour = true }) {
-                            Icon(LarpIcons.Tune, contentDescription = "${island.title} behaviour")
+                        if (island != BuiltInIsland.LIVE_ACTIVITIES) {
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showBehaviour = true }) {
+                                Icon(LarpIcons.Tune, contentDescription = "${island.title} behaviour")
+                            }
+                            Switch(
+                                checked = enabled,
+                                onCheckedChange = { island.setEnabled(context, it) },
+                                modifier = Modifier.padding(end = 8.dp).semantics {
+                                    contentDescription = "Show ${island.title} in island"
+                                },
+                            )
                         }
-                        Switch(
-                            checked = enabled,
-                            onCheckedChange = { island.setEnabled(context, it) },
-                            modifier = Modifier.padding(end = 8.dp).semantics {
-                                contentDescription = "Show ${island.title} in island"
-                            },
-                        )
                     },
                 )
             }
@@ -167,8 +169,6 @@ internal fun IslandsScreen(
                 BuiltInIsland.LIVE_ACTIVITIES -> LiveActivitiesScreen(
                     cutoutInfo = cutoutInfo,
                     modifier = Modifier.fillMaxSize(),
-                    showBehaviour = behaviourOpen,
-                    onDismissBehaviour = { showBehaviour = false },
                 )
                 BuiltInIsland.FLASHLIGHT -> FlashlightScreen(
                     cutoutInfo = cutoutInfo,

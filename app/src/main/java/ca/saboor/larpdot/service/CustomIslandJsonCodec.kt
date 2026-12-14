@@ -40,12 +40,12 @@ internal fun matchingCustomNotificationIds(
 internal fun announcingCustomIslandIds(
     customIslands: List<CustomIsland>,
     notifications: Collection<CustomNotification>,
-    announcementKey: String?,
+    announcement: IslandAnnouncement?,
     deviceLocked: Boolean,
     lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
     isExiting: Boolean = false,
 ): Set<String> {
-    if (isExiting || announcementKey == null || customIslands.isEmpty() || notifications.isEmpty()) {
+    if (isExiting || announcement == null || customIslands.isEmpty() || notifications.isEmpty()) {
         return emptySet()
     }
     val visibleNotifications = notifications.visibleForLockState(deviceLocked, lockScreenPolicy)
@@ -54,8 +54,8 @@ internal fun announcingCustomIslandIds(
         for (island in customIslands) {
             if (island.visibility == CustomIslandVisibility.CONDITIONAL &&
                 island.condition == CustomIslandCondition.NOTIFICATION &&
-                island.effectiveAlertMode == AutoAlertMode.ANNOUNCE &&
-                island.matchingNotification(visibleNotifications)?.key == announcementKey
+                island.id in announcement.customIslandIds &&
+                island.matchingNotification(visibleNotifications)?.key == announcement.key
             ) {
                 add(island.id)
             }
@@ -83,6 +83,7 @@ internal object CustomIslandJsonCodec {
                 addProperty("island", pending.islandId)
                 addProperty("position", pending.position.name)
                 addProperty("id", pending.widgetId)
+                if (pending.pageId.isNotEmpty()) addProperty("page", pending.pageId)
             })
         }
     }
@@ -111,7 +112,7 @@ internal object CustomIslandJsonCodec {
             val position = json.enumOrNull<CustomIslandPosition>("position")
             val islandId = json.str("island")
             if (id > 0 && position != null && islands.any { it.id == islandId }) {
-                PendingIslandWidget(islandId, position, id)
+                PendingIslandWidget(islandId, position, id, json.str("page"))
             } else null
         }
         val swipeDownId = root.str("swipeDown").takeIf(String::isNotBlank)
@@ -156,9 +157,12 @@ internal object CustomIslandJsonCodec {
             addProperty("backgroundColor", island.backgroundColor.serialize())
         }
         island.alertMode?.let { addProperty("alertMode", it.name) }
+        island.updateAlertMode?.let { addProperty("updateAlertMode", it.name) }
+        if (island.usesCampfire) addProperty("showBrief", true)
         if (island.alwaysShowSecondaryInfo) addProperty("alwaysShowSecondaryInfo", true)
         if (island.collapseRightWing) addProperty("collapseRightWing", true)
         add("notificationRule", encodeNotificationRule(island.notificationRule))
+        if (island.extraPages.isNotEmpty()) add("pages", JsonArray().apply { island.extraPages.forEach(::add) })
         val componentsToEncode = if (includeWidgets) {
             island.components
         } else {
@@ -188,10 +192,14 @@ internal object CustomIslandJsonCodec {
         } else {
             defaultName
         }
+        val pages = json.get("pages")?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull {
+            it.takeIf { value -> value.isJsonPrimitive && value.asJsonPrimitive.isString }?.asString?.takeIf { id -> id.isNotBlank() && id.length <= 64 }
+        }?.distinct().orEmpty()
+        val validPages = pages.toSet()
         val componentsArray = json.get("components")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
         val components = componentsArray?.mapNotNull { elem ->
             val entry = elem.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
-            decodeComponent(entry, includeWidgets, freshIds, includeWidgetProviders)
+            decodeComponent(entry, includeWidgets, freshIds, includeWidgetProviders, entry.str("page").takeIf { it in validPages }.orEmpty())
         }.orEmpty()
 
         return CustomIsland(
@@ -207,6 +215,7 @@ internal object CustomIslandJsonCodec {
             activityKind = json.enumOrNull<NotificationActivityKind>("activityKind"),
             notificationRule = decodeNotificationRule(json.obj("notificationRule")),
             components = components,
+            extraPages = pages,
             tapAction = json.enumOrNull<CustomIslandTapAction>("tapAction") ?: CustomIslandTapAction.EXPAND,
             notificationActionTitle = json.str("notificationActionTitle").take(150),
             tapAppPackage = json.str("tapAppPackage").takeIf(String::isNotBlank)?.take(200),
@@ -215,6 +224,8 @@ internal object CustomIslandJsonCodec {
             backgroundImage = json.enumOrNull<CustomIslandImage>("backgroundImage"),
             backgroundColor = OverlayPreferences.IslandBackgroundColorSetting.parse(json.str("backgroundColor").takeIf(String::isNotBlank)),
             alertMode = json.enumOrNull<AutoAlertMode>("alertMode"),
+            updateAlertMode = json.enumOrNull<AutoAlertMode>("updateAlertMode"),
+            showCampfire = json.bool("showBrief", false),
             alwaysShowSecondaryInfo = json.bool("alwaysShowSecondaryInfo", false),
             collapseRightWing = json.bool("collapseRightWing", false),
         )
@@ -289,6 +300,7 @@ internal object CustomIslandJsonCodec {
     ): JsonObject = JsonObject().apply {
         if (includeIds) addProperty("id", component.id)
         addProperty("kind", component.kind.name)
+        if (component.pageId.isNotEmpty()) addProperty("page", component.pageId)
         if (includeWidgets && component.widgetId != null) addProperty("widget", component.widgetId)
         if (includeWidgetProviders) component.widgetProvider?.let { addProperty("widgetProvider", it) }
         addProperty("height", component.height)
@@ -309,6 +321,7 @@ internal object CustomIslandJsonCodec {
         includeWidgets: Boolean,
         freshIds: Boolean,
         includeWidgetProviders: Boolean,
+        pageId: String,
     ): CustomIslandComponent? {
         val kind = entry.enumOrNull<CustomComponentKind>("kind") ?: return null
         val widgetId = if (includeWidgets) entry.int("widget", -1).takeIf { it > 0 } else null
@@ -325,6 +338,7 @@ internal object CustomIslandJsonCodec {
         return CustomIslandComponent(
             id = if (freshIds) UUID.randomUUID().toString() else entry.str("id").ifBlank { UUID.randomUUID().toString() },
             kind = kind,
+            pageId = pageId,
             widgetId = widgetId,
             widgetProvider = widgetProvider,
             height = entry.int("height", 150).coerceIn(24, 300),

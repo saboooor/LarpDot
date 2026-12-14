@@ -1,6 +1,9 @@
 package ca.saboor.larpdot.ui.components
 
+import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,7 +58,6 @@ internal fun parseRollingNumericValue(text: String): Double? {
     if (trimmed.isEmpty()) return null
     val clockMatch = CLOCK_TIME_REGEX.matchEntire(trimmed)
     if (clockMatch != null) {
-        val negativeSign = clockMatch.groupValues[1] == "-"
         val part1 = clockMatch.groupValues[2].toLongOrNull() ?: return null
         val part2 = clockMatch.groupValues[3].toLongOrNull() ?: return null
         val part3 = clockMatch.groupValues[4].takeIf(String::isNotEmpty)?.toLongOrNull()
@@ -64,7 +67,7 @@ internal fun parseRollingNumericValue(text: String): Double? {
             part1 * 60L + part2
         }
         // Remaining countdowns like "-1:24" -> "-1:23" decrease in remaining seconds, so magnitude drops.
-        return if (negativeSign) totalSeconds.toDouble() else totalSeconds.toDouble()
+        return totalSeconds.toDouble()
     }
     val numMatch = LEADING_NUMBER_REGEX.find(trimmed) ?: return null
     return numMatch.groupValues[1].toDoubleOrNull()
@@ -104,12 +107,36 @@ internal fun isRollingCounterCandidate(text: String): Boolean {
 internal fun rollingDurationMs(baseMs: Int, speedMultiplier: Float): Int =
     (baseMs * speedMultiplier.coerceIn(0.45f, 2.0f)).roundToInt().coerceAtLeast(80)
 
+@Composable
+private fun rememberRollDirection(text: String, forcedDirection: Int?): IntState {
+    var previousText by remember { mutableStateOf(text) }
+    val direction = remember { mutableIntStateOf(forcedDirection ?: 1) }
+    if (text != previousText) {
+        direction.intValue = inferRollDirection(previousText, text, forcedDirection)
+    }
+    SideEffect { previousText = text }
+    return direction
+}
+
+@Composable
+private fun currentRollingDurationMs(baseMs: Int): Int {
+    val speed by OverlayPreferences.animationSpeedFlow.collectAsState()
+    return if (LocalIslandStill.current) 0 else rollingDurationMs(baseMs, speed.durationMultiplier)
+}
+
+private fun TextAlign?.counterArrangement(): Arrangement.Horizontal = when (this) {
+    TextAlign.End, TextAlign.Right -> Arrangement.End
+    TextAlign.Center -> Arrangement.Center
+    else -> Arrangement.Start
+}
+
 internal fun rollingVerticalTransition(
     direction: Int,
     durationMs: Int,
     travelFraction: Float = 1f,
     withSubtleScale: Boolean = false,
 ): ContentTransform {
+    if (durationMs == 0) return ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
     val sign = if (direction >= 0) 1 else -1
     val enterSlide = slideInVertically(
         animationSpec = spring(
@@ -161,16 +188,7 @@ fun RollingCounterText(
     shrinkPercentSymbol: Boolean = false,
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
 ) {
-    val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
-    var previousText by remember { mutableStateOf(text) }
-    var direction by remember { mutableIntStateOf(forcedDirection ?: 1) }
-
-    if (text != previousText) {
-        direction = inferRollDirection(previousText, text, forcedDirection)
-    }
-    SideEffect {
-        previousText = text
-    }
+    val direction by rememberRollDirection(text, forcedDirection)
 
     val effectiveStyle = remember(style, fontWeight) {
         val base = if (fontWeight != null) style.copy(fontWeight = fontWeight) else style
@@ -180,7 +198,7 @@ fun RollingCounterText(
             base
         }
     }
-    val durationMs = rollingDurationMs(220, speedMultiplier.durationMultiplier)
+    val durationMs = currentRollingDurationMs(220)
 
     Row(
         modifier = modifier.clipToBounds(),
@@ -249,11 +267,6 @@ fun RollingText(
     forcedDirection: Int? = null,
 ) {
     if (autoOdometer && maxLines == 1 && isRollingCounterCandidate(text)) {
-        val arrangement = when (textAlign) {
-            TextAlign.End, TextAlign.Right -> Arrangement.End
-            TextAlign.Center -> Arrangement.Center
-            else -> Arrangement.Start
-        }
         RollingCounterText(
             text = text,
             modifier = modifier,
@@ -262,33 +275,19 @@ fun RollingText(
             fontWeight = fontWeight,
             forcedDirection = forcedDirection,
             shrinkPercentSymbol = shrinkPercentSymbol,
-            horizontalArrangement = arrangement,
+            horizontalArrangement = textAlign.counterArrangement(),
         )
         return
     }
 
-    val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
-    var previousText by remember { mutableStateOf(text) }
-    var direction by remember { mutableIntStateOf(forcedDirection ?: 1) }
+    val direction by rememberRollDirection(text, forcedDirection)
 
-    if (text != previousText) {
-        direction = inferRollDirection(previousText, text, forcedDirection)
-    }
-    SideEffect {
-        previousText = text
-    }
-
-    val durationMs = rollingDurationMs(230, speedMultiplier.durationMultiplier)
-    val contentAlignment = when (textAlign) {
-        TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
-        TextAlign.Center -> Alignment.Center
-        else -> Alignment.CenterStart
-    }
+    val durationMs = currentRollingDurationMs(230)
 
     AnimatedContent(
         targetState = text,
         modifier = modifier.clipToBounds(),
-        contentAlignment = contentAlignment,
+        contentAlignment = textAlign.contentAlignment(),
         transitionSpec = {
             rollingVerticalTransition(
                 direction = direction,
@@ -334,11 +333,6 @@ fun RollingMarqueeText(
     forcedDirection: Int? = null,
 ) {
     if (autoOdometer && isRollingCounterCandidate(text)) {
-        val arrangement = when (textAlign) {
-            TextAlign.End, TextAlign.Right -> Arrangement.End
-            TextAlign.Center -> Arrangement.Center
-            else -> Arrangement.Start
-        }
         RollingCounterText(
             text = text,
             modifier = modifier,
@@ -346,33 +340,19 @@ fun RollingMarqueeText(
             style = style,
             forcedDirection = forcedDirection,
             shrinkPercentSymbol = shrinkPercentSymbol,
-            horizontalArrangement = arrangement,
+            horizontalArrangement = textAlign.counterArrangement(),
         )
         return
     }
 
-    val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
-    var previousText by remember { mutableStateOf(text) }
-    var direction by remember { mutableIntStateOf(forcedDirection ?: 1) }
+    val direction by rememberRollDirection(text, forcedDirection)
 
-    if (text != previousText) {
-        direction = inferRollDirection(previousText, text, forcedDirection)
-    }
-    SideEffect {
-        previousText = text
-    }
-
-    val durationMs = rollingDurationMs(240, speedMultiplier.durationMultiplier)
-    val contentAlignment = when (textAlign) {
-        TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
-        TextAlign.Center -> Alignment.Center
-        else -> Alignment.CenterStart
-    }
+    val durationMs = currentRollingDurationMs(240)
 
     AnimatedContent(
         targetState = text,
         modifier = modifier.clipToBounds(),
-        contentAlignment = contentAlignment,
+        contentAlignment = textAlign.contentAlignment(),
         transitionSpec = {
             rollingVerticalTransition(
                 direction = direction,
@@ -415,11 +395,6 @@ fun RollingAnnotatedMarqueeText(
     forcedDirection: Int? = null,
 ) {
     if (isRollingCounterCandidate(rawText)) {
-        val arrangement = when (textAlign) {
-            TextAlign.End, TextAlign.Right -> Arrangement.End
-            TextAlign.Center -> Arrangement.Center
-            else -> Arrangement.Start
-        }
         RollingCounterText(
             text = rawText,
             modifier = modifier,
@@ -427,34 +402,20 @@ fun RollingAnnotatedMarqueeText(
             style = style,
             forcedDirection = forcedDirection,
             shrinkPercentSymbol = rawText.contains('%'),
-            horizontalArrangement = arrangement,
+            horizontalArrangement = textAlign.counterArrangement(),
         )
         return
     }
 
-    val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
-    var previousText by remember { mutableStateOf(rawText) }
-    var direction by remember { mutableIntStateOf(forcedDirection ?: 1) }
+    val direction by rememberRollDirection(rawText, forcedDirection)
 
-    if (rawText != previousText) {
-        direction = inferRollDirection(previousText, rawText, forcedDirection)
-    }
-    SideEffect {
-        previousText = rawText
-    }
-
-    val durationMs = rollingDurationMs(230, speedMultiplier.durationMultiplier)
-    val contentAlignment = when (textAlign) {
-        TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
-        TextAlign.Center -> Alignment.Center
-        else -> Alignment.CenterStart
-    }
+    val durationMs = currentRollingDurationMs(230)
 
     AnimatedContent(
         targetState = rawText to annotatedText,
         contentKey = { it.first },
         modifier = modifier.clipToBounds(),
-        contentAlignment = contentAlignment,
+        contentAlignment = textAlign.contentAlignment(),
         transitionSpec = {
             rollingVerticalTransition(
                 direction = direction,

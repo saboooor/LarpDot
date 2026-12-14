@@ -1,5 +1,8 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.service.CustomIslandJsonCodec.bool
+import ca.saboor.larpdot.service.CustomIslandJsonCodec.int
+import ca.saboor.larpdot.service.CustomIslandJsonCodec.str
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -171,13 +174,4 @@ internal object CustomIslandCatalogClient {
 
     private fun encodeQuery(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
-
-    private fun JsonObject.str(key: String): String =
-        get(key)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-
-    private fun JsonObject.int(key: String, default: Int): Int =
-        runCatching { get(key)?.takeIf { it.isJsonPrimitive }?.asInt }.getOrNull() ?: default
-
-    private fun JsonObject.bool(key: String, default: Boolean): Boolean =
-        runCatching { get(key)?.takeIf { it.isJsonPrimitive }?.asBoolean }.getOrNull() ?: default
 }

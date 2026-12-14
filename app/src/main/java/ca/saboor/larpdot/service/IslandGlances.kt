@@ -1,0 +1,200 @@
+package ca.saboor.larpdot.service
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.*
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.CalendarContract
+import android.text.format.DateFormat
+import androidx.core.content.edit
+import androidx.core.content.ContextCompat
+import ca.saboor.larpdot.notification.NotificationActivityInfo
+import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.notification.NotificationActivitySettings
+import ca.saboor.larpdot.notification.NotificationActivityState
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Date
+
+internal fun glance(key: String, label: String, title: String, detail: String, compact: String,
+                    time: Long, open: PendingIntent? = null, owner: String = "android") =
+    NotificationActivityInfo(key, owner, label, title, detail, NotificationActivityKind.GLANCE,
+        null, null, false, null, false, time, open, emptyList(), shortCriticalText = compact)
+
+internal fun publishGlance(key: String, value: NotificationActivityInfo?) {
+    if (value == null) NotificationActivityState.removeSystemActivity(key)
+    else NotificationActivityState.postSystemActivity(value)
+}
+
+internal object IslandGlances {
+    const val ALARM = "glance:alarm"
+    const val CALENDAR = "glance:calendar"
+    const val SIGNAL = "glance:signal"
+    const val PINNED = "glance:pinned"
+    const val LOCK = "glance:lock"
+    const val CODE = "glance:verification"
+    const val HUB = "glance:hub"
+    internal val agenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
+    fun hideEvent(c: Context, event: NotificationActivityInfo) {
+        if (event.key != CALENDAR || event.calendarInstance.isBlank() || agenda.value.none { it.calendarInstance == event.calendarInstance }) return
+        c.getSharedPreferences("hidden_calendar_instances", 0).edit {
+            putLong(event.calendarInstance, event.calendarEnd)
+        }
+        calendarRevision.update { it + 1 }
+    }
+
+    private val calendarRevision = MutableStateFlow(0)
+    fun calendarIds(c: Context): Set<String>? =
+        c.getSharedPreferences("calendar_sources", 0).getStringSet("ids", null)?.toSet()
+
+    fun selectCalendars(c: Context, ids: Set<String>?) {
+        c.getSharedPreferences("calendar_sources", 0).edit { putStringSet("ids", ids) }
+        calendarRevision.update { it + 1 }
+    }
+
+    fun calendars(c: Context): List<Pair<String, String>> = runCatching {
+        val cols = arrayOf("_id", "calendar_displayName")
+        c.contentResolver.query(CalendarContract.Calendars.CONTENT_URI, cols, "visible=1", null, "calendar_displayName")?.use { rows ->
+            buildList { while (rows.moveToNext()) add(rows.getString(0) to rows.getString(1).orEmpty()) }
+        }.orEmpty()
+    }.getOrDefault(emptyList())
+
+    fun start(c: Context) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val available = combine(OverlayPreferences.isEnabledFlow, ScreenStateTracker.isScreenOn,
+            ScreenStateTracker.isDeviceLocked) { enabled, screen, locked -> enabled && screen && !locked }
+        val settings = combine(available, OverlayPreferences.notificationActivitySettingsFlow) { active, prefs ->
+            prefs.takeIf { active && it.enabled }
+        }
+        scope.launch {
+            combine(settings, calendarRevision) { opts, version -> opts to version }.collectLatest { (opts, _) ->
+                if (opts != null && (opts.alarmWindowHours > 0 || opts.calendarWindowMinutes > 0))
+                    watchSchedule(c, opts)
+            }
+        }
+        scope.launch { settings.map { prefs -> prefs?.takeIf { it.verificationCodes }?.codeTimeoutSeconds }.distinctUntilChanged()
+            .collectLatest { if (it != null) VerificationCards.observe(c, it) } }
+        scope.launch { settings.map { it?.takeIf { s -> s.pinnedClock || s.pinnedBattery } }.distinctUntilChanged()
+            .collectLatest { if (it != null) watchPinned(c, it) } }
+        scope.launch {
+            combine(OverlayPreferences.isEnabledFlow, OverlayPreferences.notificationActivitySettingsFlow, ScreenStateTracker.isScreenOn) {
+                enabled, prefs, screen -> enabled && prefs.enabled && prefs.lockIndicator && screen
+            }.distinctUntilChanged().collectLatest { enabled ->
+                if (enabled) watchLockIndicator()
+            }
+        }
+        scope.launch { settings.map { it?.weakSignal == true }.distinctUntilChanged().collectLatest { if (it) watchWeakSignal(c) } }
+        scope.launch { settings.map { it?.notificationHub == true }.distinctUntilChanged().collectLatest { if (it) NotificationHub.observe(c) } }
+        scope.launch { settings.map { it != null }.distinctUntilChanged().collectLatest { if (it) IslandProviders.observe(c) } }
+        scope.launch { settings.map { it?.hotspotUsage == true && it.systemStatus }.distinctUntilChanged().collectLatest { if (it) HotspotUsage.observe(c) } }
+    }
+
+    private suspend fun watchSchedule(c: Context, s: NotificationActivitySettings) {
+        val changes = Channel<Unit>(Channel.CONFLATED)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { changes.trySend(Unit) }
+        }
+        val filter = IntentFilter().apply {
+            addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+        }
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { changes.trySend(Unit) }
+        }
+        ContextCompat.registerReceiver(c, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        var observingCalendar = false
+        try {
+            if (s.calendarWindowMinutes > 0) observingCalendar = runCatching {
+                c.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
+            }.isSuccess
+            while (currentCoroutineContext().isActive) {
+                val now = System.currentTimeMillis()
+                if (s.alarmWindowHours > 0) publishGlance(ALARM, nextAlarm(c, now, s))
+                if (s.calendarWindowMinutes > 0) {
+                    val events = withContext(Dispatchers.IO) { upcomingEvents(c, now, s) }
+                    agenda.value = events
+                    publishGlance(CALENDAR, events.firstOrNull())
+                }
+                withTimeoutOrNull(60_000L - now % 60_000L) { changes.receive() }
+            }
+        } finally {
+            c.unregisterReceiver(receiver)
+            if (observingCalendar) c.contentResolver.unregisterContentObserver(observer)
+            changes.close()
+            publishGlance(ALARM, null)
+            agenda.value = emptyList()
+            publishGlance(CALENDAR, null)
+        }
+    }
+
+    internal fun nextAlarm(c: Context, now: Long, s: NotificationActivitySettings? = null): NotificationActivityInfo? {
+        val alarm = c.getSystemService(AlarmManager::class.java)?.nextAlarmClock ?: return null
+        val remaining = alarm.triggerTime - now
+        if (remaining <= 0 || (s != null && remaining > s.alarmWindowHours * 3_600_000L)) return null
+        val clock = DateFormat.getTimeFormat(c).format(Date(alarm.triggerTime))
+        return glance(ALARM, "Clock", "Next alarm · $clock", "In ${relativeMinutes(remaining)}",
+            if (s?.alarmRemaining == true) relativeMinutes(remaining) else clock, alarm.triggerTime, alarm.showIntent ?: PendingIntent.getActivity(c, 0,
+                Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS), PendingIntent.FLAG_IMMUTABLE), alarm.showIntent?.creatorPackage ?: "android")
+    }
+
+    private fun upcomingEvents(c: Context, now: Long, s: NotificationActivitySettings): List<NotificationActivityInfo> {
+        if (c.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return emptyList()
+        val end = now + s.calendarWindowMinutes * 60_000L
+        val dayMargin = if (s.calendarAllDay) 86_400_000L else 0L
+        val ids = calendarIds(c)
+        if (ids?.isEmpty() == true) return emptyList()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().apply {
+            ContentUris.appendId(this, now - dayMargin)
+            ContentUris.appendId(this, end + dayMargin)
+        }.build()
+        val hiddenPrefs = c.getSharedPreferences("hidden_calendar_instances", 0)
+        val hidden = hiddenPrefs.all
+        hiddenPrefs.edit { hidden.forEach { (id, expiry) -> if ((expiry as? Long ?: 0L) <= now) remove(id) } }
+        return runCatching {
+            val result = mutableListOf<NotificationActivityInfo>()
+            c.contentResolver.query(uri, arrayOf("event_id", "calendar_id", "title", "begin", "end", "eventLocation", "allDay", "calendar_displayName", "calendar_color", "description"),
+                "visible=1 AND (eventStatus!=2 OR eventStatus IS NULL)", null, "begin ASC")?.use { rows ->
+                while (result.size < 10 && rows.moveToNext()) {
+                    if (ids != null && rows.getString(1) !in ids) continue
+                    val allDay = rows.getInt(6) != 0
+                    val start = if (allDay) localAllDayBoundary(rows.getLong(3)) else rows.getLong(3)
+                    val finish = if (allDay) localAllDayBoundary(rows.getLong(4)) else rows.getLong(4)
+                    if (allDay && !s.calendarAllDay || !allDay && start < now || start > end || finish <= now) continue
+                    val event = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, rows.getLong(0))
+                    val open = PendingIntent.getActivity(c, 0, Intent(Intent.ACTION_VIEW, event), PendingIntent.FLAG_IMMUTABLE)
+                    val format = DateFormat.getTimeFormat(c)
+                    val time = if (allDay) "All day" else "${format.format(Date(start))} – ${format.format(Date(rows.getLong(4)))}"
+                    val instance = "${rows.getLong(0)}:${rows.getLong(3)}"
+                    if (instance in hidden) continue
+                    result += glance(CALENDAR, "Calendar", rows.getString(2).orEmpty().ifBlank { "Calendar event" },
+                        listOfNotNull(time, rows.getString(5)?.takeIf(String::isNotBlank)).joinToString(" · "),
+                        if (allDay) time else "in ${relativeMinutes(start - now)}", start, open).copy(
+                            calendarInstance = instance, calendarEnd = finish, calendarName = rows.getString(7),
+                            notificationColor = if (rows.isNull(8)) null else rows.getInt(8),
+                            calendarDescription = rows.getString(9)?.take(2000),
+                        )
+                }
+            }
+            result
+        }.getOrDefault(emptyList())
+    }
+
+    internal fun localAllDayBoundary(utcMillis: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
+        Instant.ofEpochMilli(utcMillis).atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+
+    internal fun relativeMinutes(millis: Long): String {
+        val minutes = (millis + 59_999) / 60_000
+        return if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m"
+    }
+}

@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -169,6 +170,17 @@ internal fun IslandPreviewInspectorHeader(title: String, icon: ImageVector, onDi
 }
 
 private val MinimizedPreviewEdgeGap = 8.dp
+
+@Composable
+internal fun BoxScope.MinimizedPreviewCutout(diameter: Dp, mode: IslandCutoutMode, span: Dp) {
+    PreviewCameraCutout(
+        diameter = diameter,
+        mode = mode,
+        span = span,
+        modifier = Modifier.align(if (mode.attachesToEdge) Alignment.TopCenter else Alignment.Center),
+        minimized = true,
+    )
+}
 
 /** Shared camera or edge cutout shown in the in-app island previews. */
 @Composable

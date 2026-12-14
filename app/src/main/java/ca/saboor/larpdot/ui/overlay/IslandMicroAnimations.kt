@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
@@ -118,7 +119,7 @@ internal fun Modifier.islandSpringPress(
     enabled: Boolean = true,
     pressedScale: Float = 0.93f,
 ): Modifier = if (!enabled) this else composed {
-    if (LocalIslandReducedMotion.current) return@composed this
+    if (LocalIslandReducedMotion.current || LocalIslandStill.current) return@composed this
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
@@ -173,7 +174,7 @@ internal fun animateIslandColor(
 @Composable
 internal fun rememberDirectionalIconKick(direction: Int): Pair<State<Float>, () -> Unit> {
     val scope = rememberCoroutineScope()
-    val reducedMotion = LocalIslandReducedMotion.current
+    val reducedMotion = LocalIslandReducedMotion.current || LocalIslandStill.current
     val offset = remember { Animatable(0f) }
     val trigger = remember(direction, reducedMotion) {
         {
@@ -204,7 +205,7 @@ internal fun rememberDirectionalIconKick(direction: Int): Pair<State<Float>, () 
 @Composable
 internal fun rememberStatusIconRotation(activity: NotificationActivityInfo?): State<Float> {
     val rotation = remember { Animatable(0f) }
-    val motionKind = if (LocalIslandReducedMotion.current) StatusIconMotionKind.NONE else classifyStatusIconMotion(activity)
+    val motionKind = if (LocalIslandReducedMotion.current || LocalIslandStill.current) StatusIconMotionKind.NONE else classifyStatusIconMotion(activity)
     LaunchedEffect(activity?.key, activity?.postedAtMillis, activity?.title, motionKind) {
         when (motionKind) {
             StatusIconMotionKind.BELL_SWING -> {

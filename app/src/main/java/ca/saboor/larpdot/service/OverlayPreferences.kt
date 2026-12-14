@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal const val SYSTEM_COLOR_LABEL = "System color"
+
 object OverlayPreferences {
     const val AUTO_ISLAND_CORNER_RADIUS = -1f
     const val MAX_COMPACT_CORNER_RADIUS = 72f
@@ -95,6 +97,7 @@ object OverlayPreferences {
     private const val KEY_SHOW_EXPANDED_PLAYBACK_SPEED = "show_expanded_playback_speed"
     private const val KEY_SHOW_EXPANDED_SESSION_SWITCHER = "show_expanded_session_switcher"
     private const val KEY_SHOW_EXPANDED_UP_NEXT = "show_expanded_up_next"
+    private const val KEY_SHOW_SYNCED_LYRICS = "show_synced_lyrics"
     private const val KEY_MINIMIZED_ALBUM_ART_SHAPE = "minimized_album_art_shape"
     private const val KEY_EXPANDED_ALBUM_ART_SHAPE = "expanded_album_art_shape"
     private const val KEY_SHOW_MUSIC_ISLAND = "show_music_island"
@@ -208,6 +211,10 @@ object OverlayPreferences {
         BLENDED("Blended"),
         FULL_BACKGROUND("Full Background"),
         BLURRED_FULL_BACKGROUND("Blurred Full"),
+        PARTICLES("Particles");
+
+        fun baseColor(solidColor: IslandBackgroundColorSetting): IslandBackgroundColorSetting =
+            if (this == NONE) solidColor else IslandBackgroundColorSetting(mode = IslandBackgroundColorMode.BLACK)
     }
 
     enum class IslandBackgroundColorMode(val key: String, val label: String) {
@@ -215,7 +222,7 @@ object OverlayPreferences {
         BLACK("black", "Black"),
         DOMINANT("dominant", "App Color"),
         CUSTOM("custom", "Custom"),
-        MATERIAL_YOU("material_you", "Material You"),
+        MATERIAL_YOU("material_you", SYSTEM_COLOR_LABEL),
         ;
 
         companion object {
@@ -247,8 +254,7 @@ object OverlayPreferences {
         val solidColor: IslandBackgroundColorSetting = IslandBackgroundColorSetting(),
     ) {
         val baseColor: IslandBackgroundColorSetting
-            get() = if (artworkStyle == ExpandedBackgroundStyle.NONE) solidColor
-            else IslandBackgroundColorSetting(mode = IslandBackgroundColorMode.BLACK)
+            get() = artworkStyle.baseColor(solidColor)
 
         companion object {
             fun fromSaved(styleName: String?, color: String?): MusicExpandedBackground = MusicExpandedBackground(
@@ -303,6 +309,13 @@ object OverlayPreferences {
         }
     }
     enum class ExpandedBpmPosition(val label: String) {
+        TOP_LEFT("Top left"),
+        TOP_RIGHT("Top right"),
+        BESIDE_ARTIST("Under track info"),
+        BESIDE_APP_ACTIONS("Beside actions"),
+    }
+    enum class ExpandedLyricsPosition(val label: String) {
+        BELOW_PLAYER("Below player"),
         TOP_LEFT("Top left"),
         TOP_RIGHT("Top right"),
         BESIDE_ARTIST("Under track info"),
@@ -427,6 +440,7 @@ object OverlayPreferences {
         val playbackSpeed: Boolean = true,
         val sessionSwitcher: Boolean = true,
         val upNext: Boolean = true,
+        val syncedLyrics: Boolean = false,
     )
 
     data class ExpandedGlowSides(
@@ -440,7 +454,7 @@ object OverlayPreferences {
 
     enum class ButtonColorMode(val label: String) {
         DEFAULT("Default"),
-        MATERIAL_YOU("Material You"),
+        MATERIAL_YOU(SYSTEM_COLOR_LABEL),
         APP_COLOR("App Color"),
     }
 
@@ -576,6 +590,7 @@ object OverlayPreferences {
     private val expandedPlayPausePositionPref = enumByNamePref("expanded_play_pause_position", ExpandedPlayPausePosition.AUTO)
     private val expandedSkipPositionPref = enumByNamePref("expanded_skip_position", ExpandedSkipPosition.AUTO)
     private val expandedBpmPositionPref = enumByNamePref("expanded_bpm_position", ExpandedBpmPosition.TOP_RIGHT)
+    private val expandedLyricsPositionPref = enumByNamePref("expanded_lyrics_position", ExpandedLyricsPosition.BELOW_PLAYER)
     private val expandedTrackTextSizePref = enumByNamePref("expanded_track_text_size", ExpandedTrackTextSize.LARGE)
     private val expandedVisualizerStylePref = enumByNamePref("expanded_visualizer_style", ExpandedVisualizerStyle.ROUNDED)
     private val expandedVisualizerPositionPref = enumByNamePref("expanded_visualizer_position", ExpandedVisualizerPosition.HEADER)
@@ -746,6 +761,7 @@ object OverlayPreferences {
     val expandedPlayPausePositionFlow: StateFlow<ExpandedPlayPausePosition> = expandedPlayPausePositionPref.flow
     val expandedSkipPositionFlow: StateFlow<ExpandedSkipPosition> = expandedSkipPositionPref.flow
     val expandedBpmPositionFlow: StateFlow<ExpandedBpmPosition> = expandedBpmPositionPref.flow
+    val expandedLyricsPositionFlow: StateFlow<ExpandedLyricsPosition> = expandedLyricsPositionPref.flow
     val expandedTrackTextSizeFlow: StateFlow<ExpandedTrackTextSize> = expandedTrackTextSizePref.flow
     val expandedVisualizerStyleFlow: StateFlow<ExpandedVisualizerStyle> = expandedVisualizerStylePref.flow
     val expandedVisualizerPositionFlow: StateFlow<ExpandedVisualizerPosition> = expandedVisualizerPositionPref.flow
@@ -1091,6 +1107,7 @@ object OverlayPreferences {
         expandedPlayPausePositionPref.reload(prefs)
         expandedSkipPositionPref.reload(prefs)
         expandedBpmPositionPref.reload(prefs)
+        expandedLyricsPositionPref.reload(prefs)
         expandedTrackTextSizePref.reload(prefs)
         expandedVisualizerStylePref.reload(prefs)
         expandedVisualizerPositionPref.reload(prefs)
@@ -1142,6 +1159,8 @@ object OverlayPreferences {
     fun setExpandedSkipPosition(context: Context, value: ExpandedSkipPosition) = expandedSkipPositionPref.set(getPrefs(context), value)
     fun getExpandedBpmPosition(context: Context): ExpandedBpmPosition = expandedBpmPositionPref.get(getPrefs(context))
     fun setExpandedBpmPosition(context: Context, value: ExpandedBpmPosition) = expandedBpmPositionPref.set(getPrefs(context), value)
+    fun getExpandedLyricsPosition(context: Context): ExpandedLyricsPosition = expandedLyricsPositionPref.get(getPrefs(context))
+    fun setExpandedLyricsPosition(context: Context, value: ExpandedLyricsPosition) = expandedLyricsPositionPref.set(getPrefs(context), value)
     fun getExpandedTrackTextSize(context: Context): ExpandedTrackTextSize = expandedTrackTextSizePref.get(getPrefs(context))
     fun setExpandedTrackTextSize(context: Context, value: ExpandedTrackTextSize) = expandedTrackTextSizePref.set(getPrefs(context), value)
     fun getExpandedVisualizerStyle(context: Context): ExpandedVisualizerStyle = expandedVisualizerStylePref.get(getPrefs(context))
@@ -1446,10 +1465,7 @@ object OverlayPreferences {
         return profileKey
     }
 
-    fun syncCutoutProfileForDisplay(context: Context): CutoutConfig {
-        ensureCutoutProfilesLoaded(context)
-        return _cutoutConfigFlow.value
-    }
+    fun syncCutoutProfileForDisplay(context: Context): CutoutConfig = getCutoutConfig(context)
 
     // ---- Compound Preference Accessors ----
     fun getCutoutConfig(context: Context): CutoutConfig {
@@ -1576,6 +1592,7 @@ object OverlayPreferences {
                 playbackSpeed = prefs.getBoolean(KEY_SHOW_EXPANDED_PLAYBACK_SPEED, true),
                 sessionSwitcher = prefs.getBoolean(KEY_SHOW_EXPANDED_SESSION_SWITCHER, true),
                 upNext = prefs.getBoolean(KEY_SHOW_EXPANDED_UP_NEXT, true),
+                syncedLyrics = prefs.getBoolean(KEY_SHOW_SYNCED_LYRICS, false),
             )
             isExpandedElementVisibilityInitialized = true
         }
@@ -1596,6 +1613,7 @@ object OverlayPreferences {
             putBoolean(KEY_SHOW_EXPANDED_PLAYBACK_SPEED, visibility.playbackSpeed)
             putBoolean(KEY_SHOW_EXPANDED_SESSION_SWITCHER, visibility.sessionSwitcher)
             putBoolean(KEY_SHOW_EXPANDED_UP_NEXT, visibility.upNext)
+            putBoolean(KEY_SHOW_SYNCED_LYRICS, visibility.syncedLyrics)
         }
         _expandedElementVisibilityFlow.value = visibility
         isExpandedElementVisibilityInitialized = true

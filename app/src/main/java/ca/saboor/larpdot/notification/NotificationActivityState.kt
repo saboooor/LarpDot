@@ -57,6 +57,7 @@ enum class NotificationActivityKind {
     BLUETOOTH,
     AUDIO_OUTPUT,
     SYSTEM_STATUS,
+    GLANCE,
 }
 
 enum class AutoAlertMode(val label: String) {
@@ -138,6 +139,21 @@ data class NotificationActivitySettings(
     val buttonStyle: OverlayPreferences.PlaybackControlsStyle = DEFAULT_ACTIVITY_BUTTON_STYLE,
     val alwaysShowSecondaryInfoIds: Set<String> = emptySet(),
     val collapseRightWingIds: Set<String> = emptySet(),
+    val turnDistanceMeters: Int = 0,
+    val alarmWindowHours: Int = 0,
+    val calendarWindowMinutes: Int = 0,
+    val calendarAllDay: Boolean = false,
+    val alarmRemaining: Boolean = false,
+    val weakSignal: Boolean = false,
+    val hotspotUsage: Boolean = false,
+    val notificationHub: Boolean = false,
+    val stillWhenIdle: Boolean = false,
+    val pinnedClock: Boolean = false,
+    val pinnedBattery: Boolean = false,
+    val pinnedBatteryLowOnly: Boolean = false,
+    val lockIndicator: Boolean = false,
+    val verificationCodes: Boolean = false,
+    val codeTimeoutSeconds: Int = 60,
 ) {
     companion object {
         val DEFAULT_ACTIVITY_BUTTON_STYLE = OverlayPreferences.PlaybackControlsStyle(
@@ -163,11 +179,12 @@ data class NotificationActivitySettings(
             NotificationActivityKind.BLUETOOTH -> "bluetooth"
             NotificationActivityKind.AUDIO_OUTPUT -> "audio_output"
             NotificationActivityKind.SYSTEM_STATUS -> "system_status"
+            NotificationActivityKind.GLANCE -> info.key
         }
     }
 
     fun alwaysShowsSecondaryInfo(info: NotificationActivityInfo): Boolean =
-        secondaryInfoId(info) in alwaysShowSecondaryInfoIds
+        info.key == "glance:pinned" || secondaryInfoId(info) in alwaysShowSecondaryInfoIds
 
     fun withAlwaysShowSecondaryInfo(id: String, enabled: Boolean): NotificationActivitySettings =
         copy(alwaysShowSecondaryInfoIds = if (enabled) alwaysShowSecondaryInfoIds + id else alwaysShowSecondaryInfoIds - id)
@@ -192,6 +209,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.BLUETOOTH -> bluetooth
         NotificationActivityKind.AUDIO_OUTPUT -> audioOutput
         NotificationActivityKind.SYSTEM_STATUS -> systemStatus
+        NotificationActivityKind.GLANCE -> true
     }
 
     fun alertModeOnStart(info: NotificationActivityInfo): AutoAlertMode = when (info.kind) {
@@ -209,6 +227,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.DND -> autoExpandDnd
         NotificationActivityKind.BLUETOOTH -> autoExpandBluetooth
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
+        NotificationActivityKind.GLANCE -> AutoAlertMode.OFF
         NotificationActivityKind.SYSTEM_STATUS -> autoExpandSystemStatus
     }
 
@@ -222,6 +241,7 @@ data class NotificationActivitySettings(
         NotificationActivityKind.SOUND_MODE -> autoExpandSoundMode
         NotificationActivityKind.AUDIO_OUTPUT -> autoExpandAudioOutput
         NotificationActivityKind.DND -> autoExpandDnd
+        NotificationActivityKind.GLANCE -> AutoAlertMode.OFF
         NotificationActivityKind.SYSTEM_STATUS -> autoExpandSystemStatus
         else -> AutoAlertMode.OFF
     }
@@ -252,6 +272,40 @@ data class NotificationReplyAction(
     internal val remoteInput: RemoteInput,
     internal val pendingIntent: PendingIntent,
 )
+
+internal fun PendingIntent.sendForActivity(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val launchMode = if (Build.VERSION.SDK_INT >= 36) {
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+        } else {
+            @Suppress("DEPRECATION")
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        }
+        val options = ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(launchMode)
+            .toBundle()
+        send(context, 0, null, null, null, null, options)
+    } else {
+        send()
+    }
+}
+
+internal fun sendNotificationQuickReply(
+    context: Context,
+    remoteInput: RemoteInput,
+    pendingIntent: PendingIntent,
+    replyText: String,
+    onFailure: (Throwable) -> Unit = {},
+): Boolean {
+    val trimmed = replyText.trim()
+    if (trimmed.isEmpty() || NotificationActionUnlock.isLocked(context)) return false
+    return runCatching {
+        val fillInIntent = Intent()
+        val results = Bundle().apply { putCharSequence(remoteInput.resultKey, trimmed) }
+        RemoteInput.addResultsToIntent(arrayOf(remoteInput), fillInIntent, results)
+        pendingIntent.send(context, 0, fillInIntent)
+    }.onFailure(onFailure).isSuccess
+}
 
 data class NotificationActivityInfo(
     val key: String,
@@ -292,9 +346,17 @@ data class NotificationActivityInfo(
     val smartReplies: List<String> = emptyList(),
     val recentMessages: List<String> = emptyList(),
     internal val startedAtMillis: Long = postedAtMillis,
+    val providerHeightDp: Int = 0,
+    val calendarInstance: String = "",
+    val calendarEnd: Long = 0,
+    val calendarName: String? = null,
+    val calendarDescription: String? = null,
 ) {
     internal val isSystemActivity: Boolean
         get() = packageName == "android" && key.startsWith("system_")
+
+    internal val hasBackingNotification: Boolean
+        get() = !isSystemActivity && kind != NotificationActivityKind.GLANCE
 
     internal val pairedEarbudBatteryLevels: EarbudBatteryLevels?
         get() = earbudBatteryLevels?.takeIf { it.left != null && it.right != null }
@@ -465,27 +527,15 @@ object NotificationActivityState {
         context: Context,
         replyAction: NotificationReplyAction,
         replyText: String,
-    ): Boolean {
-        val trimmed = replyText.trim()
-        if (trimmed.isEmpty() || NotificationActionUnlock.isLocked(context)) return false
-        return runCatching {
-            val fillInIntent = Intent()
-            val results = Bundle().apply {
-                putCharSequence(replyAction.remoteInput.resultKey, trimmed)
-            }
-            RemoteInput.addResultsToIntent(arrayOf(replyAction.remoteInput), fillInIntent, results)
-            replyAction.pendingIntent.send(context, 0, fillInIntent)
-            true
-        }.onFailure {
-            Log.w("NotificationActivity", "Could not send quick reply", it)
-        }.getOrDefault(false)
+    ): Boolean = sendNotificationQuickReply(context, replyAction.remoteInput, replyAction.pendingIntent, replyText) {
+        Log.w("NotificationActivity", "Could not send quick reply", it)
     }
 
     internal fun clearNotificationActivities() {
         synchronized(lock) {
             suppressedInitialAlertKeys.clear()
             progressSamples.clear()
-            activities.values.removeAll { !it.isSystemActivity }
+            activities.values.removeAll { !it.isSystemActivity && it.kind != NotificationActivityKind.GLANCE }
             publishBestLocked()
         }
         ca.saboor.larpdot.service.IslandAnnouncementState.clearLiveUpdates()
@@ -528,16 +578,7 @@ object NotificationActivityState {
         if (pendingIntent == null) return false
         return runCatching {
             if (context != null && Build.VERSION.SDK_INT >= 34 && pendingIntent.isActivity) {
-                val launchMode = if (Build.VERSION.SDK_INT >= 36) {
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
-                } else {
-                    @Suppress("DEPRECATION")
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                }
-                val options = ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(launchMode)
-                    .toBundle()
-                pendingIntent.send(context, 0, null, null, null, null, options)
+                pendingIntent.sendForActivity(context)
             } else {
                 pendingIntent.send()
             }
@@ -626,6 +667,7 @@ object NotificationActivityState {
         NotificationActivityKind.BLUETOOTH -> 4
         NotificationActivityKind.AUDIO_OUTPUT -> 4
         NotificationActivityKind.SYSTEM_STATUS -> 4
+        NotificationActivityKind.GLANCE -> 0
         NotificationActivityKind.NAVIGATION -> 3
         NotificationActivityKind.LIVE_UPDATE -> 3
         NotificationActivityKind.MESSAGE -> 3

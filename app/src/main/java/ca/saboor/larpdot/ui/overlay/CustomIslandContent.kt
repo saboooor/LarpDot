@@ -759,6 +759,11 @@ internal fun ExpandedCustomIslandContent(
     rightWingWidth: Dp = Dp.Unspecified,
     contentBelowWings: Boolean = false,
     backgroundShape: Shape = RectangleShape,
+    onRequestKeyboardFocus: (Boolean) -> Unit = {},
+    onCampfireLaunch: () -> Unit = {},
+    campfireSlots: List<IslandSlot> = emptyList(),
+    onCampfireSlot: (IslandSlot) -> Unit = {},
+    pagerState: androidx.compose.foundation.pager.PagerState? = null,
 ) {
     val slot = island.main
     val hasWingIcons = island.expandedLeft.hasContent || island.expandedRight.hasContent
@@ -794,53 +799,63 @@ internal fun ExpandedCustomIslandContent(
                 modifier = Modifier.matchParentSize().clip(backgroundShape),
             )
         }
-        if (!hasWingIcons) {
-            CustomExpandedComponents(
-                island,
-                Modifier.fillMaxWidth().padding(customIslandExpandedPadding(topInset, slot.spanFullIsland, slot.paddingX.dp, slot.paddingY.dp)),
-                interactive,
-                preview = false,
-            )
-        } else {
-            val placeholderValues = if (sources != null && (island.expandedLeft.text != null || island.expandedRight.text != null)) {
-                rememberCustomIslandPlaceholderValues(island, sources, preview = false)
-            } else emptyMap()
-            val appOverride = island.tapAppPackage.takeIf { island.tapAction == CustomIslandTapAction.OPEN_APP }
-            @Composable
-            fun Wing(wing: CustomIslandSlot, width: Dp, anchor: IslandElementAnchor?) {
-                val wingModifier = when {
-                    width.isSpecified -> Modifier.width(width)
-                    wing.text != null -> Modifier.widthIn(min = 24.dp, max = 140.dp)
-                    else -> Modifier.width(48.dp)
-                }
-                Box(wingModifier, contentAlignment = Alignment.Center) {
-                    CustomExpandedWingIcon(
-                        slot = wing,
-                        sources = sources,
-                        appOverride = appOverride,
+        CustomIslandPages(island, interactive, pagerState) { pageId ->
+            val showCampfire = island.usesCampfire && pageId.isEmpty()
+            val components = island.componentsOnPage(pageId)
+            CampfireLayout(showCampfire, topInset, interactive, keyboardFocus = onRequestKeyboardFocus,
+                onLaunch = onCampfireLaunch, slots = campfireSlots, onSlot = onCampfireSlot) { componentInset ->
+                if (showCampfire && !hasWingIcons && components.isEmpty()) return@CampfireLayout
+                if (!hasWingIcons) {
+                    CustomExpandedComponents(
+                        island,
+                        Modifier.fillMaxWidth().padding(customIslandExpandedPadding(componentInset, slot.spanFullIsland, slot.paddingX.dp, slot.paddingY.dp)),
+                        interactive,
                         preview = false,
-                        placeholderValues = placeholderValues,
-                        dominantColor = dominantColor,
-                        anchor = anchor,
+                        pageId = pageId,
                     )
-                }
-            }
-
-            CustomExpandedWingLayout(
-                slot = slot,
-                topInset = topInset,
-                contentBelowWings = contentBelowWings,
-                leftWing = if (island.expandedLeft.hasContent) {
-                    { Wing(island.expandedLeft, leftWingWidth, leftWingAnchor) }
-                } else null,
-                rightWing = if (island.expandedRight.hasContent) {
-                    { Wing(island.expandedRight, rightWingWidth, rightWingAnchor) }
-                } else null,
-            ) { centerModifier ->
-                if (island.expandedComponents.isNotEmpty()) {
-                    CustomExpandedComponents(island, centerModifier, interactive, preview = false)
                 } else {
-                    Spacer(centerModifier)
+                    val placeholderValues = if (sources != null && (island.expandedLeft.text != null || island.expandedRight.text != null)) {
+                        rememberCustomIslandPlaceholderValues(island, sources, preview = false)
+                    } else emptyMap()
+                    val appOverride = island.tapAppPackage.takeIf { island.tapAction == CustomIslandTapAction.OPEN_APP }
+                    @Composable
+                    fun Wing(wing: CustomIslandSlot, width: Dp, anchor: IslandElementAnchor?) {
+                        val wingModifier = when {
+                            width.isSpecified -> Modifier.width(width)
+                            wing.text != null -> Modifier.widthIn(min = 24.dp, max = 140.dp)
+                            else -> Modifier.width(48.dp)
+                        }
+                        Box(wingModifier, contentAlignment = Alignment.Center) {
+                            CustomExpandedWingIcon(
+                                slot = wing,
+                                sources = sources,
+                                appOverride = appOverride,
+                                preview = false,
+                                placeholderValues = placeholderValues,
+                                dominantColor = dominantColor,
+                                anchor = anchor,
+                            )
+                        }
+                    }
+
+                    CustomExpandedWingLayout(
+                        slot = slot,
+                        topInset = componentInset,
+                        contentBelowWings = contentBelowWings,
+                        scrollsWithCampfire = showCampfire,
+                        leftWing = if (island.expandedLeft.hasContent) {
+                            { Wing(island.expandedLeft, leftWingWidth, leftWingAnchor) }
+                        } else null,
+                        rightWing = if (island.expandedRight.hasContent) {
+                            { Wing(island.expandedRight, rightWingWidth, rightWingAnchor) }
+                        } else null,
+                    ) { centerModifier ->
+                        if (components.isNotEmpty()) {
+                            CustomExpandedComponents(island, centerModifier, interactive, preview = false, pageId = pageId)
+                        } else {
+                            Spacer(centerModifier)
+                        }
+                    }
                 }
             }
         }
@@ -852,6 +867,7 @@ internal fun CustomExpandedWingLayout(
     slot: CustomIslandSlot,
     topInset: Dp,
     contentBelowWings: Boolean,
+    scrollsWithCampfire: Boolean,
     leftWing: (@Composable () -> Unit)?,
     rightWing: (@Composable () -> Unit)?,
     content: @Composable (Modifier) -> Unit,
@@ -883,7 +899,7 @@ internal fun CustomExpandedWingLayout(
     if (contentBelowWings) {
         Column(bodyModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             WingRow(Modifier, inline = false)
-            content(Modifier.weight(1f, fill = false).fillMaxWidth())
+            content(if (scrollsWithCampfire) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false).fillMaxWidth())
         }
     } else {
         WingRow(bodyModifier, inline = true)

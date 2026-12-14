@@ -1258,6 +1258,7 @@ class FeatureServicesTest {
             expandedShowUpNext = false,
             expandedAudioOutputPosition = OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_ARTIST,
             expandedBpmPosition = OverlayPreferences.ExpandedBpmPosition.BESIDE_ARTIST,
+            expandedLyricsPosition = OverlayPreferences.ExpandedLyricsPosition.TOP_RIGHT,
         )
         val parsed = IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(original))!!
         assertFalse(parsed.expandedShowSkipPrevious)
@@ -1270,6 +1271,7 @@ class FeatureServicesTest {
         assertEquals(OverlayPreferences.ExpandedBpmPosition.BESIDE_ARTIST, parsed.expandedBpmPosition)
         assertEquals("Under track info", OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_ARTIST.label)
         assertEquals("Under track info", OverlayPreferences.ExpandedBpmPosition.BESIDE_ARTIST.label)
+        assertEquals(OverlayPreferences.ExpandedLyricsPosition.TOP_RIGHT, parsed.expandedLyricsPosition)
 
         val legacyParsed = IslandConfigurationBackup.fromJson("""{"expandedShowMainControls":true}""")!!
         assertTrue(legacyParsed.expandedShowSkipPrevious)
@@ -1278,6 +1280,7 @@ class FeatureServicesTest {
         assertTrue(legacyParsed.expandedShowPlaybackSpeed)
         assertTrue(legacyParsed.expandedShowSessionSwitcher)
         assertTrue(legacyParsed.expandedShowUpNext)
+        assertEquals(OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER, legacyParsed.expandedLyricsPosition)
     }
 
     @Test fun computeSessionPeekLayoutReservesThinSideIslandsWithinTotalWidth() {

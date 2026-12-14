@@ -1,0 +1,159 @@
+package ca.saboor.larpdot.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.service.CustomIslandCondition
+import ca.saboor.larpdot.service.CustomIslandStore
+import ca.saboor.larpdot.service.CustomIslandVisibility
+import ca.saboor.larpdot.service.IslandProviders
+import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.screens.AppearanceScreen
+import ca.saboor.larpdot.ui.screens.IslandsScreen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LiveActivitiesSettingsTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun approveProviderOnMainIslandsList() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val provider = IslandProviders.discover(context).single { it.component.packageName == instrumentation.context.packageName }
+        val original = IslandProviders.approved(context, provider)
+        try {
+            compose.setContent {
+                MaterialTheme { IslandsScreen(CutoutInfo(180f, 24f, 12f, true)) }
+            }
+            compose.onNode(hasScrollToIndexAction()).performScrollToKey("island_providers")
+            val serviceName = provider.component.flattenToShortString()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(serviceName)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(serviceName))
+            compose.onNodeWithText(serviceName).assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(!original, IslandProviders.approved(context, provider)) }
+        } finally {
+            IslandProviders.approve(context, provider, original)
+        }
+    }
+
+    @Test fun editNewNotificationIslandBehaviorFromTheGrid() {
+        val before = CustomIslandStore.settings.value.islands.map { it.id }.toSet()
+        compose.setContent { MaterialTheme { IslandsScreen(CutoutInfo(180f, 24f, 12f, true)) } }
+        try {
+            compose.onNodeWithText("New Island").performClick()
+            compose.runOnIdle {
+                val created = CustomIslandStore.settings.value.islands.single { it.id !in before }
+                assertEquals(CustomIslandVisibility.CONDITIONAL, created.visibility)
+                assertEquals(CustomIslandCondition.NOTIFICATION, created.condition)
+            }
+            compose.onNodeWithText("Hide preview").performClick()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Behavior"))
+            compose.onNodeWithText("Behavior").performClick()
+            compose.onNodeWithText("On show").assertExists()
+            compose.onNodeWithText("On update").assertExists()
+            compose.onNodeWithContentDescription("Close Behavior settings").performClick()
+            compose.onNodeWithText("Condition").assertExists()
+        } finally {
+            compose.runOnIdle {
+                CustomIslandStore.settings.value.islands.filter { it.id !in before }.forEach { CustomIslandStore.remove(it.id) }
+            }
+        }
+    }
+
+    @Test fun createAndRemoveCustomIslandPageWithComponents() {
+        val before = CustomIslandStore.settings.value.islands.map { it.id }.toSet()
+        compose.setContent { MaterialTheme { IslandsScreen(CutoutInfo(180f, 24f, 12f, true)) } }
+        try {
+            compose.onNodeWithText("New Island").performClick()
+            compose.onNodeWithText("Hide preview").performClick()
+            compose.onNodeWithText("Add page").performClick()
+            compose.onNodeWithText("Page 2 of 2").assertIsDisplayed()
+            compose.onNodeWithText("Add component").performClick()
+            compose.onNodeWithText("Text").performClick()
+            val created = compose.runOnIdle { CustomIslandStore.settings.value.islands.single { it.id !in before } }
+            assertEquals(created.extraPages.single(), created.components.single().pageId)
+            compose.onNodeWithContentDescription("Close Text settings").performClick()
+            compose.onNodeWithContentDescription("Remove page").performClick()
+            compose.runOnIdle {
+                val updated = CustomIslandStore.settings.value.islands.single { it.id == created.id }
+                assertTrue(updated.extraPages.isEmpty())
+                assertEquals(created.components.single().id, updated.componentsOnPage("").single().id)
+            }
+        } finally {
+            compose.runOnIdle {
+                CustomIslandStore.settings.value.islands.filter { it.id !in before }.forEach { CustomIslandStore.remove(it.id) }
+            }
+        }
+    }
+
+    @Test fun swipeDownIslandHasItsOwnEditor() {
+        compose.setContent { MaterialTheme { IslandsScreen(CutoutInfo(180f, 24f, 12f, true)) } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("swipe_down_island")
+        compose.onNodeWithText("Swipe-down island").performClick()
+        compose.onNodeWithText("Hide preview").performClick()
+        compose.onNodeWithText("Visibility").assertDoesNotExist()
+        compose.onNodeWithText("Condition").assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Behavior"))
+        compose.onNodeWithText("Behavior").performClick()
+        compose.onNodeWithText("Swipe-Down Sensitivity").assertExists()
+        compose.runOnIdle {
+            val slot = requireNotNull(CustomIslandStore.settings.value.existingSwipeDownIsland)
+            assertEquals(slot.id, CustomIslandStore.openSwipeDownEditor())
+        }
+    }
+
+    @Test fun compactIdleMotionIsInMinimizedAppearance() {
+        compose.setContent { MaterialTheme { AppearanceScreen() } }
+        compose.onNodeWithText("Hide preview").performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Still when idle"))
+        compose.onNodeWithText("Still when idle").assertIsDisplayed()
+    }
+
+    @Test fun editNavigationFromTheActivityListAndReturnFromAppearance() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = OverlayPreferences.getNotificationActivitySettings(context)
+        try {
+            OverlayPreferences.setNotificationActivitySettings(context, original.copy(navigation = true, turnDistanceMeters = 0))
+            compose.setContent {
+                MaterialTheme { IslandsScreen(CutoutInfo(180f, 24f, 12f, true)) }
+            }
+            fun reveal(label: String) = compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+            reveal("Live Activities")
+            compose.onNodeWithText("Live Activities").performClick()
+            compose.onNodeWithText("Show preview").assertIsDisplayed()
+            reveal("Navigation")
+            compose.onNodeWithText("Navigation").performClick()
+            reveal("200 m")
+            compose.onNodeWithText("200 m").performClick()
+            compose.runOnIdle { assertEquals(200, OverlayPreferences.notificationActivitySettingsFlow.value.turnDistanceMeters) }
+            compose.onNodeWithText("Appearance").performClick()
+            compose.onNodeWithText("Hide preview").assertIsDisplayed().performClick()
+            reveal("Radial Progress")
+            compose.onNodeWithText("Radial Progress").assertIsDisplayed()
+            compose.onNodeWithText("Activities").performClick()
+            reveal("Expand near a turn")
+            compose.onNodeWithText("Expand near a turn").assertIsDisplayed()
+            reveal("Navigation")
+            compose.onNodeWithContentDescription("Show Navigation").performClick()
+            compose.runOnIdle { assertEquals(false, OverlayPreferences.notificationActivitySettingsFlow.value.navigation) }
+            compose.onNodeWithText("Navigation").performClick()
+            compose.onNodeWithText("Expand near a turn").assertDoesNotExist()
+        } finally {
+            compose.runOnIdle { OverlayPreferences.setNotificationActivitySettings(context, original) }
+        }
+    }
+}

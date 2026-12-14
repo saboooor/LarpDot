@@ -1,6 +1,7 @@
 package ca.saboor.larpdot
 
 import android.app.Application
+import ca.saboor.larpdot.service.IslandGlances
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityState
@@ -35,6 +36,7 @@ class LarpDotApplication : Application() {
         FullscreenStateTracker.updateOrientation(resources.configuration)
         AudioOutputTracker.init(this)
         SystemEventManager.init(this)
+        IslandGlances.start(this)
         ShizukuLiveUpdateSuppressor.initialize(this)
         ProximityWakeController.init(this)
     }

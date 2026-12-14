@@ -379,16 +379,7 @@ private fun IslandBehaviorCard() {
         )
 
         if (hideInRelatedApp && !usageAccessGranted) {
-            Text(
-                text = "Allow usage access to detect which app is currently open.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TextButton(shapes = ButtonDefaults.shapes(), onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }) {
-                Icon(LarpIcons.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Grant usage access")
-            }
+            UsageAccessPrompt()
         }
 
         LarpDivider()
@@ -435,6 +426,21 @@ private fun IslandBehaviorCard() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun UsageAccessPrompt() {
+    val context = LocalContext.current
+    Text(
+        text = "Allow usage access to detect which app is currently open.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    TextButton(shapes = ButtonDefaults.shapes(), onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }) {
+        Icon(LarpIcons.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Grant usage access")
     }
 }
 
@@ -546,16 +552,7 @@ private fun AdditionalFeaturesCard() {
         }
 
         if (breadcrumbsEnabled && !isAccessibilityConnected && !usageAccessGranted) {
-            Text(
-                text = "Allow usage access to detect which app is currently open.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TextButton(shapes = ButtonDefaults.shapes(), onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }) {
-                Icon(LarpIcons.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Grant usage access")
-            }
+            UsageAccessPrompt()
         }
 
         LarpDivider()

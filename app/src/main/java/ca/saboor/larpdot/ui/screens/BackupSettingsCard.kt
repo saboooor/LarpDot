@@ -55,30 +55,16 @@ internal fun BackupSettingsCard() {
         return if (extras.isEmpty()) "Backup imported" else "Backup imported (${extras.joinToString(", ")})"
     }
 
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val json = IslandConfigurationBackup.exportFromPreferences(
-                        context = context,
-                        includeCustomIslands = includeCustomIslands,
-                        includeBlacklist = includeBlacklist,
-                        includeCutout = includeCutout,
-                    )
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    }
-                }.getOrNull() != null
-            }
-            Toast.makeText(
-                context,
-                if (ok) "Backup exported" else "Failed to export backup",
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
+    val exportBackupLauncher = rememberJsonExportLauncher(
+        successMessage = "Backup exported",
+        failureMessage = "Failed to export backup",
+    ) {
+        IslandConfigurationBackup.exportFromPreferences(
+            context = context,
+            includeCustomIslands = includeCustomIslands,
+            includeBlacklist = includeBlacklist,
+            includeCutout = includeCutout,
+        )
     }
 
     val importBackupLauncher = rememberLauncherForActivityResult(

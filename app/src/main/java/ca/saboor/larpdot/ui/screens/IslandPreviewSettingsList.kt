@@ -55,12 +55,13 @@ internal fun IslandPreviewSettingsList(
     allowHiddenElements: Boolean = false,
     expandPreviewForTour: Boolean = false,
     previewControls: (@Composable () -> Unit)? = null,
+    previewInitiallyCollapsed: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     val navigationPadding = LocalFloatingNavigationPadding.current
     Column(modifier.fillMaxSize()) {
         if (preview != null) {
-            var collapsed by rememberSaveable { mutableStateOf(false) }
+            var collapsed by rememberSaveable { mutableStateOf(previewInitiallyCollapsed) }
             var showHiddenElements by rememberSaveable { mutableStateOf(false) }
             val previewState = rememberSaveableStateHolder()
             val expanded = !collapsed || expandPreviewForTour

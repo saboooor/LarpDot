@@ -19,17 +19,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import ca.saboor.larpdot.notification.sendForActivity
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.components.RollingCounterText
 import ca.saboor.larpdot.ui.theme.LarpIcons
-import android.app.ActivityOptions
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.drawable.BitmapDrawable
-import android.os.Build
 import androidx.core.graphics.createBitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
@@ -194,24 +192,6 @@ internal fun loadMediaSessionActionIcon(
 }
 
 
-private fun sendActivityPendingIntent(context: Context, pendingIntent: PendingIntent): Boolean = runCatching {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        val launchMode = if (Build.VERSION.SDK_INT >= 36) {
-            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
-        } else {
-            @Suppress("DEPRECATION")
-            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-        }
-        val options = ActivityOptions.makeBasic()
-            .setPendingIntentBackgroundActivityStartMode(launchMode)
-            .toBundle()
-        pendingIntent.send(context, 0, null, null, null, null, options)
-    } else {
-        pendingIntent.send()
-    }
-    true
-}.getOrDefault(false)
-
 internal fun openPlayerApp(context: Context, track: MediaTrackInfo): Boolean {
     val controller = track.controller
 
@@ -222,7 +202,7 @@ internal fun openPlayerApp(context: Context, track: MediaTrackInfo): Boolean {
         runCatching { controller?.sessionActivity }.getOrNull(),
     ).distinct()
     for (pendingIntent in candidates) {
-        if (sendActivityPendingIntent(context, pendingIntent)) return true
+        if (runCatching { pendingIntent.sendForActivity(context) }.isSuccess) return true
     }
 
     val pkg = track.playerPackageName ?: controller?.packageName ?: return false

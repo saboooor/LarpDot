@@ -2,6 +2,10 @@
 
 package ca.saboor.larpdot.ui.overlay
 
+import ca.saboor.larpdot.service.HotspotUsage
+
+import ca.saboor.larpdot.service.SystemEventManager
+
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -49,6 +53,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +98,6 @@ import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.BatteryStatusFormatter
-import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.ui.components.RollingCounterText
 import ca.saboor.larpdot.ui.components.RollingText
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -1002,7 +1006,7 @@ internal fun ExpandedSystemStatusSection(
         when (activity.key) {
             "system_status_vpn" -> Triple("VPN Active", LarpIcons.Security, null)
             "system_status_airplane" -> Triple("Airplane", LarpIcons.AirplanemodeActive, null)
-            "system_status_hotspot" -> Triple("Hotspot", LarpIcons.WifiTethering, null)
+            SystemEventManager.SYSTEM_STATUS_HOTSPOT_KEY -> Triple("Hotspot", LarpIcons.WifiTethering, null)
             "system_status_display" -> Triple("Display", LarpIcons.Tv, null)
             "system_status_usb", "system_status_usb_mode" -> Triple("USB", LarpIcons.Usb, null)
             "system_status_thermal" -> {
@@ -1046,7 +1050,7 @@ internal fun ExpandedSystemStatusSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ActivityMetaPill(
-                text = categoryLabel,
+                text = if (activity.key == SystemEventManager.SYSTEM_STATUS_HOTSPOT_KEY) HotspotUsage.summary.collectAsState().value ?: categoryLabel else categoryLabel,
                 icon = categoryIcon,
                 tint = accentColor,
                 containerColor = accentColor.copy(alpha = 0.20f),

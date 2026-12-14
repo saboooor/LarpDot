@@ -383,13 +383,14 @@ internal fun fitCustomExpandedWidths(
     maxWidth: Dp,
     buttonsWidth: Dp = 0.dp,
     fixedWidth: Dp? = null,
+    minCardWidth: Dp = 64.dp,
 ): CustomExpandedWidths {
     val wingCount = listOf(leftWingWidth, rightWingWidth).count { it > 0.dp }
     val spacing = expandedCustomWingSpacing * wingCount
     val chrome = horizontalPadding * 2 + spacing
     val wings = leftWingWidth + rightWingWidth
     val centerWidth = if (wingCount == 2) maxOf(contentWidth, cameraDiameter) else contentWidth
-    val cardWidth = (fixedWidth ?: maxOf(64.dp, cameraDiameter, centerWidth + chrome + wings)).coerceAtMost(maxWidth)
+    val cardWidth = (fixedWidth ?: maxOf(minCardWidth, cameraDiameter, centerWidth + chrome + wings)).coerceAtMost(maxWidth)
     val hasInlineRoom = buttonsWidth <= cardWidth - chrome - wings
     if (wingCount > 0 && buttonsWidth > 0.dp && !hasInlineRoom) {
         val cameraGap = if (wingCount == 2) cameraDiameter else 0.dp
@@ -498,6 +499,11 @@ internal fun rememberCustomExpandedWidths(
         maxWidth,
         buttonsWidth = buttonsWidth,
         fixedWidth = fixedWidth,
+        minCardWidth = when {
+            island.usesCampfire -> 336.dp
+            island.extraPages.isNotEmpty() -> 180.dp
+            else -> 64.dp
+        },
     )
 }
 
@@ -509,6 +515,7 @@ internal fun CustomExpandedComponents(
     preview: Boolean,
     selectedComponentId: String? = null,
     onSelectComponent: ((String) -> Unit)? = null,
+    pageId: String = "",
 ) {
     val sources = customIslandSources(island)
     val needsDominant = island.expandedComponents.any {
@@ -524,12 +531,15 @@ internal fun CustomExpandedComponents(
     val values = rememberCustomIslandPlaceholderValues(island, sources, preview)
     val actions = sources.notificationActions
 
-    val scrollState = rememberScrollState()
+    val scrolling = if (island.usesCampfire && pageId.isEmpty()) Modifier else {
+        val scrollState = rememberScrollState()
+        Modifier.verticalScroll(scrollState, enabled = (interactive || preview) && scrollState.maxValue > 0)
+    }
     Column(
-        modifier = modifier.verticalScroll(scrollState, enabled = (interactive || preview) && scrollState.maxValue > 0),
+        modifier = modifier.then(scrolling),
         verticalArrangement = Arrangement.spacedBy(componentSpacing),
     ) {
-        island.expandedComponents.forEach { component ->
+        island.componentsOnPage(pageId).forEach { component ->
             key(component.id) {
                 val content: @Composable () -> Unit = {
                     when (component.kind) {

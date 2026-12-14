@@ -39,7 +39,6 @@ internal data class ActiveDndMode(
  */
 internal object DndModeResolver {
     private const val SHIZUKU_TIMEOUT_MS = 450L
-    private const val MAX_DUMP_CHARS = 128 * 1024
 
     internal val MODE_NOTIFICATION_PACKAGES = setOf(
         "com.google.android.apps.wellbeing",
@@ -64,37 +63,7 @@ internal object DndModeResolver {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ShizukuCompat.isBinderReadyAndPermitted()
 
     private fun resolveViaZenDump(): ActiveDndMode? {
-        val wrapped = ShizukuCompat.wrapSystemService(Context.NOTIFICATION_SERVICE) ?: return null
-        val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: return null
-        val readPfd = pipe[0]
-        val writePfd = pipe[1]
-        val writerThread = Thread({
-            try {
-                wrapped.dump(writePfd.fileDescriptor, arrayOf("zen", "--noredact"))
-            } catch (_: Throwable) {
-            } finally {
-                runCatching { writePfd.close() }
-            }
-        }, "larpdot-zen-dump").apply { isDaemon = true }
-        writerThread.start()
-
-        val dumpText = try {
-            ParcelFileDescriptor.AutoCloseInputStream(readPfd).bufferedReader().use { reader ->
-                val sb = StringBuilder()
-                val buffer = CharArray(4096)
-                while (sb.length < MAX_DUMP_CHARS) {
-                    val count = reader.read(buffer, 0, minOf(buffer.size, MAX_DUMP_CHARS - sb.length))
-                    if (count <= 0) break
-                    sb.append(buffer, 0, count)
-                }
-                sb.toString()
-            }
-        } catch (_: Throwable) {
-            runCatching { readPfd.close() }
-            null
-        } finally {
-            runCatching { writerThread.join(150L) }
-        }
+        val dumpText = readServiceDump(Context.NOTIFICATION_SERVICE, arrayOf("zen", "--noredact"))
         return dumpText?.let(::parseActiveModeFromZenDump)
     }
 
@@ -509,4 +478,46 @@ private fun selectPrimaryActiveMode(rules: List<ParsedZenRule>): ActiveDndMode? 
         extraActiveModeCount = (prioritized.size - 1).coerceAtLeast(0),
         triggerSummary = primary.triggerSummary,
     )
+}
+
+internal fun readServiceDump(service: String, args: Array<String>): String? {
+    val wrapped = ShizukuCompat.wrapSystemService(service) ?: return null
+    val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: return null
+    val readPfd = pipe[0]
+    val writePfd = pipe[1]
+    // dump() on a ShizukuBinderWrapper delegates to the original binder as the app UID.
+    val request = android.os.Parcel.obtain()
+    try {
+        request.writeFileDescriptor(writePfd.fileDescriptor)
+        request.writeStringArray(args)
+        if (!wrapped.transact(android.os.IBinder.DUMP_TRANSACTION, request, null, android.os.IBinder.FLAG_ONEWAY)) {
+            readPfd.close()
+            return null
+        }
+    } catch (_: Exception) {
+        readPfd.close()
+        return null
+    } finally {
+        request.recycle()
+        writePfd.close()
+    }
+    return runCatching {
+        ParcelFileDescriptor.AutoCloseInputStream(readPfd).use { input ->
+            val poll = android.system.StructPollfd().apply {
+                fd = readPfd.fileDescriptor
+                events = android.system.OsConstants.POLLIN.toShort()
+            }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 1500L
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            while (output.size() < 128 * 1024) {
+                val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+                if (remaining <= 0 || android.system.Os.poll(arrayOf(poll), remaining.toInt()) == 0) return@use null
+                val count = input.read(buffer, 0, minOf(buffer.size, 128 * 1024 - output.size()))
+                if (count < 0) break
+                output.write(buffer, 0, count)
+            }
+            output.toString("UTF-8")
+        }
+    }.getOrNull()
 }

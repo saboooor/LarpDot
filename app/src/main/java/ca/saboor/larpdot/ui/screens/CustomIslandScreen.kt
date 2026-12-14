@@ -86,13 +86,13 @@ import ca.saboor.larpdot.service.groupByApp
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.appTourTarget
+import ca.saboor.larpdot.ui.overlay.IslandPageNavigation
 import ca.saboor.larpdot.ui.components.CustomIslandPreview
 import ca.saboor.larpdot.ui.components.IslandPreviewInspectorHeader
 import ca.saboor.larpdot.ui.components.IslandElementGrid
 import ca.saboor.larpdot.ui.components.IslandElementTile
-import ca.saboor.larpdot.ui.components.LarpButtonOption
+import androidx.compose.ui.graphics.vector.ImageVector
 import ca.saboor.larpdot.ui.components.LarpColorPickerButton
-import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.LarpSliderRow
@@ -113,8 +113,12 @@ import kotlinx.coroutines.launch
 
 private val SORTED_CUSTOM_ISLAND_ICONS = CustomIslandIcon.entries.sortedBy { it.label }
 
-private enum class CustomIslandSettingsSection(val label: String) {
-    PREVIEW("Tap to Edit"), LAYOUT("Layout"), BACKGROUND("Background"), VISIBILITY("Visibility"), CONDITION("Condition"), TAP("Tap Action"),
+private enum class CustomIslandSettingsSection(val label: String, val icon: ImageVector) {
+    LAYOUT("Layout", LarpIcons.Tune),
+    BACKGROUND("Expanded background", LarpIcons.Palette),
+    VISIBILITY("Visibility", LarpIcons.Layers),
+    CONDITION("Condition", LarpIcons.NotificationsActive),
+    BEHAVIOR("Behavior", LarpIcons.TouchApp),
 }
 
 private sealed interface IslandsPage {
@@ -166,8 +170,9 @@ internal fun CustomIslandScreen(
     var iconPosition by rememberSaveable { mutableStateOf<CustomIslandPosition?>(null) }
     var editPosition by rememberSaveable(editingIsland?.id) { mutableStateOf<CustomIslandPosition?>(null) }
 
+    var selectedPageId by rememberSaveable(editingIsland?.id) { mutableStateOf("") }
     var editComponentId by rememberSaveable(editingIsland?.id) { mutableStateOf<String?>(null) }
-    var settingsSection by rememberSaveable(editingIsland?.id) { mutableStateOf(CustomIslandSettingsSection.PREVIEW) }
+    var settingsSection by rememberSaveable(editingIsland?.id) { mutableStateOf<CustomIslandSettingsSection?>(null) }
     var addingComponent by rememberSaveable(editingIsland?.id) { mutableStateOf(false) }
 
     fun displayInfo(island: CustomIsland): CustomIslandDisplayInfo =
@@ -256,9 +261,10 @@ internal fun CustomIslandScreen(
             settings.islands.firstOrNull { it.id == editor.islandId }
         }
         if (pageIsland == null) {
+            val providers = rememberInstalledIslandProviders()
             val islandGroups = remember(settings.islands, context) {
                 groupByApp(
-                    items = settings.islands,
+                    items = settings.islands.filterNot { it.isSwipeDownOnly },
                     packageOf = { island ->
                         island.associatedAppPackage { widgetId ->
                             CustomIslandWidgets.info(widgetId)?.provider?.packageName
@@ -298,9 +304,31 @@ internal fun CustomIslandScreen(
                     }
                 }
                 item(key = "island_priority") {
-                    IslandPriorityListItem(customIslands = settings.islands, onClick = { priorityOpen = true })
+                    IslandPriorityListItem(customIslands = settings.islands, installed = providers, onClick = { priorityOpen = true })
                 }
                 builtInItems()
+                item(key = "swipe_down_island") {
+                    val swipeDown = settings.existingSwipeDownIsland
+                    val enabled = settings.swipeDownIsland != null
+                    LarpListItem(
+                        title = "Swipe-down island",
+                        subtitle = swipeDown?.name?.takeIf(String::isNotBlank) ?: "Open by swiping down from the camera cutout",
+                        icon = LarpIcons.KeyboardArrowDown,
+                        highlighted = enabled,
+                        onClick = { CustomIslandStore.openSwipeDownEditor()?.let { editingId = it } },
+                        trailing = {
+                            Switch(
+                                checked = enabled, enabled = swipeDown?.hasExpandedContent == true,
+                                onCheckedChange = { CustomIslandStore.setSwipeDownActive(if (it) swipeDown?.id else null) },
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(LarpIcons.ArrowForwardIos, null, Modifier.padding(end = 4.dp).size(14.dp))
+                        },
+                    )
+                }
+                if (!providers.isNullOrEmpty()) {
+                    item(key = "island_providers") { IslandProviderSettings(providers) }
+                }
                 islandGroups.forEach { group ->
                     if (group.packageName != null || group.items.size > 1) {
                         item(key = "custom_group:${group.packageName.orEmpty()}") {
@@ -391,33 +419,43 @@ internal fun CustomIslandScreen(
                         )
                     }
                 }
+                if (providers.isNullOrEmpty()) {
+                    item(key = "island_providers") { IslandProviderSettings(providers) }
+                }
             }
         } else {
             val active = isIslandActive(pageIsland)
             val info = remember(pageIsland) { displayInfo(pageIsland) }
-            val otherSwipeDown = settings.existingSwipeDownIsland?.takeUnless { it.id == pageIsland.id }
-            val otherSwipeDownTitle = remember(otherSwipeDown) { otherSwipeDown?.let(::displayInfo)?.title }
             val editorScroll = rememberLazyListState()
             LaunchedEffect(tour?.step) {
                 if (tour?.step == AppTourStep.ADD_COMPONENT) editorScroll.requestScrollToItem(0)
             }
-            val selectedComponent = pageIsland.expandedComponents.firstOrNull { it.id == editComponentId }
-            val editingPreview = settingsSection == CustomIslandSettingsSection.PREVIEW
+            val pageIds = remember(pageIsland.extraPages) { pageIsland.pageIds }
+            val pageIndex = pageIds.indexOf(selectedPageId).coerceAtLeast(0)
+            val currentPageId = pageIds[pageIndex]
+            val pageComponents = pageIsland.componentsOnPage(currentPageId)
+            val selectedComponent = pageComponents.firstOrNull { it.id == editComponentId }
+            val editingPreview = settingsSection == null
             val activePosition = editPosition.takeIf { editingPreview }
             val activeComponent = selectedComponent.takeIf { editingPreview }
             val inspectorItemKey = activeComponent?.let { "component:${it.id}" }
-                ?: activePosition?.let { "${pageIsland.id}/${it.name}" }
+                ?: activePosition?.let { "${pageIsland.id}/${it.name}" } ?: settingsSection?.name
             ScrollToInspectorEffect(
                 scrollState = editorScroll,
                 selectedKey = inspectorItemKey,
-                inspectorIndex = 1,
+                inspectorIndex = 0,
             )
 
             fun showElementGrid() {
                 editPosition = null
                 editComponentId = null
-                settingsSection = CustomIslandSettingsSection.PREVIEW
+                settingsSection = null
                 editorScroll.requestScrollToItem(0)
+            }
+
+            fun selectPage(id: String) {
+                selectedPageId = id
+                showElementGrid()
             }
 
             fun selectPosition(position: CustomIslandPosition) {
@@ -426,7 +464,7 @@ internal fun CustomIslandScreen(
                 } else {
                     editComponentId = null
                     editPosition = position
-                    settingsSection = CustomIslandSettingsSection.PREVIEW
+                    settingsSection = null
                 }
             }
 
@@ -436,7 +474,7 @@ internal fun CustomIslandScreen(
                 } else {
                     editPosition = null
                     editComponentId = id
-                    settingsSection = CustomIslandSettingsSection.PREVIEW
+                    settingsSection = null
                 }
             }
 
@@ -446,24 +484,29 @@ internal fun CustomIslandScreen(
             }
 
             if (editingId == pageIsland.id) {
-                BackHandler { editingId = null }
+                val navigateBack: () -> Unit = {
+                    if (inspectorItemKey != null) showElementGrid() else editingId = null
+                }
+                BackHandler(onBack = navigateBack)
                 BindSubPageTopBar(
                     key = "custom_island:${pageIsland.id}",
-                    title = info.title,
+                    title = if (pageIsland.isSwipeDownOnly) "Swipe-down island" else info.title,
                     subtitle = info.subtitle,
-                    onBack = { editingId = null },
-                    onTitleClick = { renamingId = pageIsland.id },
+                    onBack = navigateBack,
+                    onTitleClick = if (pageIsland.isSwipeDownOnly) null else ({ renamingId = pageIsland.id }),
                     actions = {
-                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
-                            CustomIslandStore.duplicate(pageIsland.id)?.let { newId ->
-                                editingId = newId
-                                Toast.makeText(context, "Island duplicated", Toast.LENGTH_SHORT).show()
+                        if (!pageIsland.isSwipeDownOnly) {
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
+                                CustomIslandStore.duplicate(pageIsland.id)?.let { newId ->
+                                    editingId = newId
+                                    Toast.makeText(context, "Island duplicated", Toast.LENGTH_SHORT).show()
+                                }
+                            }) {
+                                Icon(LarpIcons.ContentCopy, contentDescription = "Duplicate island")
                             }
-                        }) {
-                            Icon(LarpIcons.ContentCopy, contentDescription = "Duplicate island")
-                        }
-                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { shareIslandId = pageIsland.id }) {
-                            Icon(LarpIcons.Share, contentDescription = "Share preset")
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { shareIslandId = pageIsland.id }) {
+                                Icon(LarpIcons.Share, contentDescription = "Share preset")
+                            }
                         }
                         Switch(
                             checked = active,
@@ -482,6 +525,8 @@ internal fun CustomIslandScreen(
                 preview = { showHiddenElements ->
                     CustomIslandPreview(
                         configuredIsland = pageIsland,
+                        pageId = currentPageId,
+                        onPageChange = ::selectPage,
                         cutoutInfo = cutoutInfo,
                         selected = activePosition,
                         selectedComponentId = activeComponent?.id,
@@ -492,71 +537,77 @@ internal fun CustomIslandScreen(
                     )
                 },
             ) {
-                item(key = "settings_sections") {
-                    LarpConnectedButtons(
-                        options = CustomIslandSettingsSection.entries.map { section ->
-                            val icon = when (section) {
-                                CustomIslandSettingsSection.PREVIEW -> LarpIcons.Edit
-                                CustomIslandSettingsSection.LAYOUT -> LarpIcons.Tune
-                                CustomIslandSettingsSection.BACKGROUND -> LarpIcons.Palette
-                                CustomIslandSettingsSection.VISIBILITY -> LarpIcons.Layers
-                                CustomIslandSettingsSection.CONDITION -> LarpIcons.NotificationsActive
-                                CustomIslandSettingsSection.TAP -> LarpIcons.TouchApp
-                            }
-                            LarpButtonOption(section.label, checked = settingsSection == section, icon = icon) {
-                                if (section == CustomIslandSettingsSection.PREVIEW) showElementGrid()
-                                else settingsSection = section
-                            }
-                        },
-                        scrollable = true,
-                    )
-                }
-                when (settingsSection) {
-                    CustomIslandSettingsSection.PREVIEW -> {
-                        when {
-                            activePosition != null -> item(key = "${pageIsland.id}/${activePosition.name}") {
-                                CustomIslandSlotSettings(
-                                    pageIsland, activePosition,
-                                    onDismiss = ::showElementGrid,
-                                    onChooseWidget = { widgetPosition = activePosition },
-                                    onChooseIcon = { iconPosition = activePosition },
-                                )
-                            }
-                            activeComponent != null -> item(key = "component:${activeComponent.id}") {
-                                CustomIslandComponentInspector(pageIsland, activeComponent, onDismiss = ::showElementGrid)
-                            }
-                            else -> item(key = "preview_elements") {
-                                val components = pageIsland.expandedComponents
-                                val kindCounts = components.groupingBy { it.kind }.eachCount()
-                                val seenKinds = mutableMapOf<CustomComponentKind, Int>()
-                                IslandElementGrid(buildList {
-                                    for (position in CustomIslandPosition.entries) {
-                                        if (position == CustomIslandPosition.MAIN || pageIsland.isSwipeDownOnly && !position.isExpandedWing) continue
-                                        add(IslandElementTile(position.label, position.editorIcon) { selectPosition(position) })
-                                    }
-                                    for (component in components) {
-                                        val kind = component.kind
-                                        val label = if (kindCounts.getValue(kind) == 1) kind.label else {
-                                            val number = (seenKinds[kind] ?: 0) + 1
-                                            seenKinds[kind] = number
-                                            "${kind.label} $number"
-                                        }
-                                        add(IslandElementTile(label, kind.editorIcon) { selectComponent(component.id) })
-                                    }
-                                    add(IslandElementTile("Add component", LarpIcons.Add, ::addComponent))
-                                })
+                val section = settingsSection
+                when {
+                    section != null -> item(key = section.name) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            IslandPreviewInspectorHeader(section.label, section.icon, ::showElementGrid)
+                            when (section) {
+                                CustomIslandSettingsSection.LAYOUT -> CustomIslandDimensionSettings(pageIsland)
+                                CustomIslandSettingsSection.BACKGROUND -> CustomIslandBackgroundSettings(pageIsland)
+                                CustomIslandSettingsSection.VISIBILITY -> CustomIslandVisibilitySettings(pageIsland)
+                                CustomIslandSettingsSection.CONDITION -> CustomIslandConditionSettings(pageIsland)
+                                CustomIslandSettingsSection.BEHAVIOR -> CustomIslandBehaviorSettings(pageIsland)
                             }
                         }
                     }
-
-                    else -> item(key = "active_settings") {
-                        when (settingsSection) {
-                            CustomIslandSettingsSection.PREVIEW -> Unit
-                            CustomIslandSettingsSection.LAYOUT -> CustomIslandDimensionSettings(pageIsland)
-                            CustomIslandSettingsSection.BACKGROUND -> CustomIslandBackgroundSettings(pageIsland)
-                            CustomIslandSettingsSection.VISIBILITY -> CustomIslandVisibilitySettings(pageIsland, otherSwipeDownTitle)
-                            CustomIslandSettingsSection.CONDITION -> CustomIslandConditionSettings(pageIsland)
-                            CustomIslandSettingsSection.TAP -> CustomIslandTapSettings(pageIsland)
+                    activePosition != null -> item(key = "${pageIsland.id}/${activePosition.name}") {
+                        CustomIslandSlotSettings(
+                            pageIsland, activePosition,
+                            onDismiss = ::showElementGrid,
+                            onChooseWidget = { widgetPosition = activePosition },
+                            onChooseIcon = { iconPosition = activePosition },
+                        )
+                    }
+                    activeComponent != null -> item(key = "component:${activeComponent.id}") {
+                        CustomIslandComponentInspector(pageIsland, activeComponent, onDismiss = ::showElementGrid, onPageChange = ::selectPage)
+                    }
+                    else -> item(key = "preview_elements") {
+                        val components = pageComponents
+                        val kindCounts = components.groupingBy { it.kind }.eachCount()
+                        val seenKinds = mutableMapOf<CustomComponentKind, Int>()
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                if (pageIds.size > 1) {
+                                    IslandPageNavigation(pageIndex, pageIds.size) { selectPage(pageIds[it]) }
+                                } else Text("Page 1", style = MaterialTheme.typography.titleMedium)
+                                Row {
+                                    if (pageIndex > 0) IconButton(onClick = {
+                                        if (CustomIslandStore.removePage(pageIsland.id, currentPageId)) {
+                                            selectPage(pageIds[pageIndex - 1])
+                                            Toast.makeText(context, "Page removed. Its components are on page $pageIndex.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) { Icon(LarpIcons.DeleteOutline, "Remove page") }
+                                    TextButton(onClick = {
+                                        CustomIslandStore.addPage(pageIsland.id)?.let(::selectPage)
+                                    }) {
+                                        Icon(LarpIcons.Add, null, Modifier.size(18.dp))
+                                        Text("Add page")
+                                    }
+                                }
+                            }
+                            IslandElementGrid(buildList {
+                                for (position in CustomIslandPosition.entries) {
+                                    if (position == CustomIslandPosition.MAIN || pageIsland.isSwipeDownOnly && !position.isExpandedWing) continue
+                                    add(IslandElementTile(position.label, position.editorIcon) { selectPosition(position) })
+                                }
+                                for (component in components) {
+                                    val kind = component.kind
+                                    val label = if (kindCounts.getValue(kind) == 1) kind.label else {
+                                        val number = (seenKinds[kind] ?: 0) + 1
+                                        seenKinds[kind] = number
+                                        "${kind.label} $number"
+                                    }
+                                    add(IslandElementTile(label, kind.editorIcon) { selectComponent(component.id) })
+                                }
+                                add(IslandElementTile("Add component", LarpIcons.Add, ::addComponent))
+                                for (option in CustomIslandSettingsSection.entries) {
+                                    if (pageIsland.isSwipeDownOnly && (option == CustomIslandSettingsSection.CONDITION ||
+                                            option == CustomIslandSettingsSection.VISIBILITY)) continue
+                                    add(IslandElementTile(option.label, option.icon) { settingsSection = option })
+                                }
+                            })
                         }
                     }
                 }
@@ -672,11 +723,11 @@ internal fun CustomIslandScreen(
                                 if (kind == CustomComponentKind.WIDGET) {
                                     widgetPosition = CustomIslandPosition.MAIN
                                 } else {
-                                    val component = CustomIslandComponent(kind = kind)
+                                    val component = CustomIslandComponent(kind = kind, pageId = selectedPageId.takeIf { it in editingIsland.extraPages }.orEmpty())
                                     CustomIslandStore.editComponents(editingIsland.id) { it + component }
                                     editPosition = null
                                     editComponentId = component.id
-                                    settingsSection = CustomIslandSettingsSection.PREVIEW
+                                    settingsSection = null
                                 }
                             },
                         ) { Text(kind.label) }
@@ -693,7 +744,7 @@ internal fun CustomIslandScreen(
             onDismiss = { widgetPosition = null },
             onPick = { provider ->
                 widgetPosition = null
-                activity?.let { CustomIslandWidgets.bind(it, editingIsland.id, chooseWidget, provider) }
+                activity?.let { CustomIslandWidgets.bind(it, editingIsland.id, chooseWidget, provider, selectedPageId) }
             },
         )
     }

@@ -41,9 +41,15 @@ The overlay works best on a device with a front camera cutout. Use **Settings �
 | Notification access | Reads media and ongoing notification state for music and live activities. |
 | Accessibility service | Allows the island to appear over the notification shade and lock screen. It can also manage the overlay in place of the standard overlay service. |
 | Audio capture consent | Requested when starting the device audio visualizer; Android's MediaProjection prompt grants a live capture session. This mode requires Android 10 or newer. |
-| Internet | Fetches optional 30 second music previews from Deezer or iTunes for the audio preview visualizer. |
+| Internet | Fetches optional 30 second music previews from Deezer or iTunes for the audio preview visualizer and looks up synced lyrics on LRCLIB when enabled. |
 
 The setup screen links to the Android settings for notification, overlay, and accessibility access. The flashlight feature requires a device with a camera flash. Boost additionally requires camera permission and supported Pixel vendor controls. Levels through 100% use the standard torch API. Only levels above the standard maximum open a camera session and foreground camera service, with a turn-off action. Returning to 100% or below closes the camera and resumes the standard torch. Camera output buffers are discarded; no photos or videos are saved.
+
+In **Islands → Live Activities → Activities**, enable individual cards for upcoming alarms, calendar events, weak signal and grouped notifications. Calendar access is requested when you choose a time window. Hotspot totals use optional Usage Access, and device counts use optional Shizuku access. Under **Islands → Island providers**, approve individual apps to supply cards and music attachments through the [island provider protocol](docs/island-providers.md). **Appearance → Minimized → Motion** controls whether compact islands pause their animations when idle.
+
+Use **Add page** in a custom island or the swipe-down island to organize its expanded components. Swipe horizontally or tap the page arrows to navigate. A further left swipe on the last page reveals Dismiss. Removing a page moves its contents to the preceding page.
+
+Turn on **Campfire** under **Islands → Swipe-down island → Layout** to see upcoming events, active islands and app search above your own widgets and components. In **Live Activities**, you can pin the clock and battery, enable the lock indicator, or show verification codes from allowed notifications. Long-press and drag the handle on a notification or calendar card to change its maximum height, or double-tap it to restore automatic sizing.
 
 ## Development
 

@@ -7,6 +7,18 @@ import android.media.AudioManager
 import android.view.Display
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 
+internal fun earbudBatteryLevelsOrNull(
+    left: Int?,
+    right: Int?,
+    case: Int? = null,
+    leftCharging: Boolean = false,
+    rightCharging: Boolean = false,
+    caseCharging: Boolean = false,
+): EarbudBatteryLevels? {
+    if (left == null && right == null && case == null) return null
+    return EarbudBatteryLevels(left, right, case, leftCharging, rightCharging, caseCharging)
+}
+
 internal fun mergeEarbudBatteryLevels(
     standard: EarbudBatteryLevels?,
     metadata: EarbudBatteryLevels?,
@@ -17,16 +29,7 @@ internal fun mergeEarbudBatteryLevels(
     val leftCharging = (standard?.leftCharging == true) || (metadata?.leftCharging == true)
     val rightCharging = (standard?.rightCharging == true) || (metadata?.rightCharging == true)
     val caseCharging = (standard?.caseCharging == true) || (metadata?.caseCharging == true)
-    return if (left != null || right != null || case != null) {
-        EarbudBatteryLevels(
-            left = left,
-            right = right,
-            case = case,
-            leftCharging = leftCharging,
-            rightCharging = rightCharging,
-            caseCharging = caseCharging,
-        )
-    } else null
+    return earbudBatteryLevelsOrNull(left, right, case, leftCharging, rightCharging, caseCharging)
 }
 
 private val RAW_MAC_REGEX = Regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")

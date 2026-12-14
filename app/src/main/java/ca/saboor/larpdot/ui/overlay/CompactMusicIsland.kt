@@ -259,92 +259,44 @@ private fun CompactMusicBlendedArtwork(
             )
             .artworkTile(artworkAnchor, firstSquare = !isTrailing),
     ) {
-        if (isLandscape) {
-            val w = size.width
-            val artH = w
-            val refH = (size.height - artH).coerceAtLeast(0f)
-            if (isTrailing) {
-                if (refH > 0.5f) {
-                    scale(scaleX = 1f, scaleY = -1f, pivot = Offset(w / 2f, refH / 2f)) {
-                        drawImage(
-                            image = imageBitmap,
-                            srcOffset = IntOffset(cropX, cropY),
-                            srcSize = IntSize(side, eighth),
-                            dstOffset = IntOffset.Zero,
-                            dstSize = IntSize(w.roundToInt(), refH.roundToInt()),
-                        )
-                    }
+        val artSize = if (isLandscape) size.width else size.height
+        val wingLength = if (isLandscape) size.height else size.width
+        val reflection = (wingLength - artSize).coerceAtLeast(0f)
+        if (reflection > 0.5f) {
+            val reflectionStart = if (isTrailing) 0f else artSize
+            val sourceInset = if (isTrailing) 0 else side - eighth
+            val pivot = reflectionStart + reflection / 2f
+            if (isLandscape) {
+                scale(scaleX = 1f, scaleY = -1f, pivot = Offset(artSize / 2f, pivot)) {
+                    drawImage(
+                        imageBitmap,
+                        srcOffset = IntOffset(cropX, cropY + sourceInset),
+                        srcSize = IntSize(side, eighth),
+                        dstOffset = IntOffset(0, reflectionStart.roundToInt()),
+                        dstSize = IntSize(artSize.roundToInt(), reflection.roundToInt()),
+                    )
                 }
-                if (artworkAnchor?.isMoving() != true) drawImage(
-                    image = imageBitmap,
-                    srcOffset = IntOffset(cropX, cropY),
-                    srcSize = IntSize(side, side),
-                    dstOffset = IntOffset(0, refH.roundToInt()),
-                    dstSize = IntSize(w.roundToInt(), artH.roundToInt()),
-                )
             } else {
-                if (refH > 0.5f) {
-                    scale(scaleX = 1f, scaleY = -1f, pivot = Offset(w / 2f, artH + refH / 2f)) {
-                        drawImage(
-                            image = imageBitmap,
-                            srcOffset = IntOffset(cropX, cropY + side - eighth),
-                            srcSize = IntSize(side, eighth),
-                            dstOffset = IntOffset(0, artH.roundToInt()),
-                            dstSize = IntSize(w.roundToInt(), refH.roundToInt()),
-                        )
-                    }
+                scale(scaleX = -1f, scaleY = 1f, pivot = Offset(pivot, artSize / 2f)) {
+                    drawImage(
+                        imageBitmap,
+                        srcOffset = IntOffset(cropX + sourceInset, cropY),
+                        srcSize = IntSize(eighth, side),
+                        dstOffset = IntOffset(reflectionStart.roundToInt(), 0),
+                        dstSize = IntSize(reflection.roundToInt(), artSize.roundToInt()),
+                    )
                 }
-                if (artworkAnchor?.isMoving() != true) drawImage(
-                    image = imageBitmap,
-                    srcOffset = IntOffset(cropX, cropY),
-                    srcSize = IntSize(side, side),
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(w.roundToInt(), artH.roundToInt()),
-                )
             }
-        } else {
-            val h = size.height
-            val artW = h
-            val refW = (size.width - artW).coerceAtLeast(0f)
-            if (isTrailing) {
-                if (refW > 0.5f) {
-                    scale(scaleX = -1f, scaleY = 1f, pivot = Offset(refW / 2f, h / 2f)) {
-                        drawImage(
-                            image = imageBitmap,
-                            srcOffset = IntOffset(cropX, cropY),
-                            srcSize = IntSize(eighth, side),
-                            dstOffset = IntOffset.Zero,
-                            dstSize = IntSize(refW.roundToInt(), h.roundToInt()),
-                        )
-                    }
-                }
-                if (artworkAnchor?.isMoving() != true) drawImage(
-                    image = imageBitmap,
-                    srcOffset = IntOffset(cropX, cropY),
-                    srcSize = IntSize(side, side),
-                    dstOffset = IntOffset(refW.roundToInt(), 0),
-                    dstSize = IntSize(artW.roundToInt(), h.roundToInt()),
-                )
-            } else {
-                if (refW > 0.5f) {
-                    scale(scaleX = -1f, scaleY = 1f, pivot = Offset(artW + refW / 2f, h / 2f)) {
-                        drawImage(
-                            image = imageBitmap,
-                            srcOffset = IntOffset(cropX + side - eighth, cropY),
-                            srcSize = IntSize(eighth, side),
-                            dstOffset = IntOffset(artW.roundToInt(), 0),
-                            dstSize = IntSize(refW.roundToInt(), h.roundToInt()),
-                        )
-                    }
-                }
-                if (artworkAnchor?.isMoving() != true) drawImage(
-                    image = imageBitmap,
-                    srcOffset = IntOffset(cropX, cropY),
-                    srcSize = IntSize(side, side),
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(artW.roundToInt(), h.roundToInt()),
-                )
-            }
+        }
+        if (artworkAnchor?.isMoving() != true) {
+            val artStart = if (isTrailing) reflection.roundToInt() else 0
+            drawImage(
+                imageBitmap,
+                srcOffset = IntOffset(cropX, cropY),
+                srcSize = IntSize(side, side),
+                dstOffset = if (isLandscape) IntOffset(0, artStart) else IntOffset(artStart, 0),
+                dstSize = IntSize(artSize.roundToInt(), artSize.roundToInt()),
+            )
         }
     }
 }
@@ -988,6 +940,21 @@ private fun CompactMusicArtworkWing(
             val renderedArtSize = if (hasProgressRing) maxOf(albumArtSize, compactRingDiameter) else albumArtSize
             val innerArtSize = if (hasProgressRing) (renderedArtSize - 5.dp).coerceAtLeast(11.dp) else albumArtSize
             val artInset = if (padOuterEdge) compactEndInset(cutoutDiameterDp, renderedArtSize) else 0.dp
+            @Composable
+            fun NestedArtwork() {
+                CompactMusicNestedArtworkWithRing(
+                    bitmap = albumArt,
+                    queuedArtwork = queuedArtwork,
+                    artworkSwipe = artworkSwipe,
+                    renderedSize = renderedArtSize,
+                    innerSize = innerArtSize,
+                    shape = artworkShape,
+                    artworkAnchor = artworkAnchor,
+                    hasProgressRing = hasProgressRing,
+                    progressProvider = progressProvider,
+                    accentColor = accentColor,
+                )
+            }
             if (isLandscape) {
                 Box(
                     modifier = modifier.padding(
@@ -997,57 +964,16 @@ private fun CompactMusicArtworkWing(
                     contentAlignment = if (wingsTogether) joinAlignment
                         else if (isTrailing) Alignment.BottomCenter else Alignment.TopCenter,
                 ) {
-                    CompactMusicNestedArtworkWithRing(
-                        bitmap = albumArt,
-                        queuedArtwork = queuedArtwork,
-                        artworkSwipe = artworkSwipe,
-                        renderedSize = renderedArtSize,
-                        innerSize = innerArtSize,
-                        shape = artworkShape,
-                        artworkAnchor = artworkAnchor,
-                        hasProgressRing = hasProgressRing,
-                        progressProvider = progressProvider,
-                        accentColor = accentColor,
-                    )
-                }
-            } else if (isTrailing) {
-                Row(
-                    modifier = modifier.padding(end = artInset),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, if (wingsTogether) Alignment.Start else Alignment.End),
-                ) {
-                    CompactMusicNestedArtworkWithRing(
-                        bitmap = albumArt,
-                        queuedArtwork = queuedArtwork,
-                        artworkSwipe = artworkSwipe,
-                        renderedSize = renderedArtSize,
-                        innerSize = innerArtSize,
-                        shape = artworkShape,
-                        artworkAnchor = artworkAnchor,
-                        hasProgressRing = hasProgressRing,
-                        progressProvider = progressProvider,
-                        accentColor = accentColor,
-                    )
+                    NestedArtwork()
                 }
             } else {
                 Row(
-                    modifier = modifier.padding(start = artInset),
+                    modifier = modifier.padding(start = if (isTrailing) 0.dp else artInset, end = if (isTrailing) artInset else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, if (wingsTogether) Alignment.End else Alignment.Start),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, if (wingsTogether != isTrailing) Alignment.End else Alignment.Start),
                 ) {
-                    CompactMusicNestedArtworkWithRing(
-                        bitmap = albumArt,
-                        queuedArtwork = queuedArtwork,
-                        artworkSwipe = artworkSwipe,
-                        renderedSize = renderedArtSize,
-                        innerSize = innerArtSize,
-                        shape = artworkShape,
-                        artworkAnchor = artworkAnchor,
-                        hasProgressRing = hasProgressRing,
-                        progressProvider = progressProvider,
-                        accentColor = accentColor,
-                    )
-                    if (showAnnouncementText) {
+                    NestedArtwork()
+                    if (!isTrailing && showAnnouncementText) {
                         CompactMusicAnnouncementTitle(
                             title = mediaInfo.title,
                             alpha = announcementAlpha,

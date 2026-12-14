@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.*
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,9 +41,14 @@ internal fun ExpandedImageBackground(
     isVertical: Boolean = false,
     backgroundOpacity: Float = 1f,
     tint: Color? = null,
+    particleColor: Color = Color.White,
     modifier: Modifier = Modifier,
 ) {
     val supportedStyle = supportedExpandedArtworkStyle(style)
+    if (supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.PARTICLES) {
+        ParticleBackground(modifier.graphicsLayer { alpha = backgroundOpacity }, particleColor)
+        return
+    }
     if (bitmap == null || supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.NONE) return
     val density = LocalDensity.current
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
@@ -50,7 +56,7 @@ internal fun ExpandedImageBackground(
 
     Box(modifier.graphicsLayer { alpha = backgroundOpacity }) {
         when (supportedStyle) {
-            OverlayPreferences.ExpandedBackgroundStyle.NONE -> Unit
+            OverlayPreferences.ExpandedBackgroundStyle.PARTICLES, OverlayPreferences.ExpandedBackgroundStyle.NONE -> Unit
             OverlayPreferences.ExpandedBackgroundStyle.FULL_BACKGROUND,
             OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND -> {
                 Image(
@@ -344,3 +350,25 @@ private val ExpandedHorizontalFadedStops = arrayOf(
     0.00f to Color.White.copy(alpha = 0.65f),
     1.00f to Color.Transparent,
 )
+
+
+@Composable
+private fun ParticleBackground(modifier: Modifier, tint: Color) {
+    val still = ca.saboor.larpdot.ui.theme.LocalIslandStill.current || ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion.current
+    val phase = if (still) null else rememberInfiniteTransition(label = "Music particles").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(16000, easing = LinearEasing)), label = "Particle drift",
+    )
+    val points = remember {
+        val random = kotlin.random.Random(67)
+        List(52) { Triple(random.nextFloat(), random.nextFloat(), 0.4f + random.nextFloat()) }
+    }
+    Canvas(modifier) {
+        val time = phase?.value ?: 0f
+        points.forEach { (x, y, weight) ->
+            val angle = (time + x) * 2f * Math.PI
+            val center = Offset(size.width * x + (kotlin.math.sin(angle) * 8.dp.toPx()).toFloat(),
+                size.height * ((1f + y - time) % 1f))
+            drawCircle(tint.copy(alpha = .15f + weight * .27f), weight * 1.7.dp.toPx(), center)
+        }
+    }
+}

@@ -8,10 +8,15 @@ import android.os.SystemClock
 import android.os.UserHandle
 import android.service.notification.StatusBarNotification
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
@@ -30,8 +36,13 @@ import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomNotification
 import ca.saboor.larpdot.service.IslandConfigurationBackup
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.ExpandedIslandPreview
+import ca.saboor.larpdot.ui.components.MusicPreviewElement
 import ca.saboor.larpdot.ui.components.RollingCounterText
+import ca.saboor.larpdot.ui.overlay.ExpandedActivityPanel
 import ca.saboor.larpdot.ui.overlay.ExpandedNotificationActivityContent
+import ca.saboor.larpdot.ui.overlay.MusicLyricLine
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.overlay.ExpandedPlaybackControlsRow
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandImageBitmap
 import org.junit.Assert.assertEquals
@@ -48,6 +59,70 @@ class OverlayComponentsInstrumentedTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun lyricLineTransitionsFinishAndRespectReducedMotion() {
+        var line by mutableStateOf("One")
+        var reduceMotion by mutableStateOf(false)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIslandReducedMotion provides reduceMotion) {
+                MusicLyricLine(line)
+            }
+        }
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnIdle { line = "Two" }
+        composeRule.mainClock.advanceTimeBy(48)
+        composeRule.onNodeWithText("One").assertExists()
+        composeRule.onNodeWithText("Two").assertExists()
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.onNodeWithText("One").assertDoesNotExist()
+        composeRule.onNodeWithText("Two").assertIsDisplayed()
+        composeRule.runOnIdle {
+            reduceMotion = true
+            line = "Three"
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText("Two").assertDoesNotExist()
+        composeRule.onNodeWithText("Three").assertIsDisplayed()
+    }
+
+    @Test
+    fun lyricsPreviewMovesIndependentlyAndOpensItsOwnEditor() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val visibility = OverlayPreferences.expandedElementVisibilityFlow.value
+        val original = OverlayPreferences.getExpandedLyricsPosition(context)
+        var tapped: MusicPreviewElement? = null
+        val line = composeRule.onNodeWithText("Synced lyrics appear here")
+        try {
+            OverlayPreferences.setExpandedElementVisibility(context, visibility.copy(trackInfo = false, syncedLyrics = true))
+            composeRule.setContent {
+                val metrics = context.resources.displayMetrics
+                MaterialTheme {
+                    ExpandedIslandPreview(
+                        cutoutInfo = CutoutInfo(metrics.widthPixels / 2f, 18f * metrics.density, 8f * metrics.density, true),
+                        onElementClick = { tapped = it },
+                    )
+                }
+            }
+            fun bounds(position: OverlayPreferences.ExpandedLyricsPosition): androidx.compose.ui.geometry.Rect {
+                composeRule.runOnIdle { OverlayPreferences.setExpandedLyricsPosition(context, position) }
+                return line.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            }
+            val left = bounds(OverlayPreferences.ExpandedLyricsPosition.TOP_LEFT)
+            val right = bounds(OverlayPreferences.ExpandedLyricsPosition.TOP_RIGHT)
+            assertTrue(left.right <= right.left)
+            val info = bounds(OverlayPreferences.ExpandedLyricsPosition.BESIDE_ARTIST)
+            val actions = bounds(OverlayPreferences.ExpandedLyricsPosition.BESIDE_APP_ACTIONS)
+            val detached = bounds(OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER)
+            assertTrue(info.top < actions.top)
+            assertTrue(actions.top < detached.top)
+            line.performClick()
+            composeRule.runOnIdle { assertEquals(MusicPreviewElement.LYRICS, tapped) }
+        } finally {
+            OverlayPreferences.setExpandedLyricsPosition(context, original)
+            OverlayPreferences.setExpandedElementVisibility(context, visibility)
+        }
+    }
 
     @Test
     fun notificationRepostsKeepTheRenderedIconUntilItsPixelsChange() {
@@ -168,16 +243,20 @@ class OverlayComponentsInstrumentedTest {
 
         composeRule.setContent {
             MaterialTheme {
+                var panel by remember { mutableStateOf(ExpandedActivityPanel.NONE) }
                 ExpandedNotificationActivityContent(
                     activity = activity,
                     cardWidth = 320.dp,
+                    panel = panel,
+                    onOpenMuteOptions = { panel = ExpandedActivityPanel.MUTE },
                 )
             }
         }
 
         composeRule.onNodeWithText("Recording screen").assertIsDisplayed()
         composeRule.onNodeWithText("RECORDING").assertIsDisplayed()
-        composeRule.onNodeWithText("Mute").assertIsDisplayed().performClick()
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.onNodeWithText("Snooze 1h").assertIsDisplayed()
         composeRule.onNodeWithText("Mute channel").assertIsDisplayed()
     }

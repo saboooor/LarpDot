@@ -54,6 +54,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ca.saboor.larpdot.service.HotspotUsage
+import ca.saboor.larpdot.service.IslandGlances
+import ca.saboor.larpdot.service.SystemEventManager
+import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import ca.saboor.larpdot.media.DominantColorExtractor
 import androidx.core.graphics.get
 import ca.saboor.larpdot.notification.NotificationActivityInfo
@@ -397,6 +401,7 @@ internal fun rememberCompactActivityExtraDp(
     val isNavigation = activity?.kind == NotificationActivityKind.NAVIGATION
     val hasGauge = activityRadialProgress(activity, progressOutline, MaterialTheme.colorScheme.primary) != null
     val extra = when {
+        activity?.key == IslandGlances.HUB -> 120.dp
         activity?.pairedEarbudBatteryLevels != null -> compactRadialGaugeExtraDp(cutoutDiameter)
         hasGauge -> maxOf(compactActivityIconWing * 2f, compactRadialGaugeExtraDp(cutoutDiameter))
         else -> {
@@ -527,7 +532,8 @@ internal fun CompactNotificationActivityContent(
     val announcementTextStyle = compactMusicWingTextStyle()
 
     val icon = @Composable {
-        ActivityIcon(
+        if (activity.key == IslandGlances.HUB) HubIcons(Modifier.morphingElement(iconAnchor))
+        else ActivityIcon(
             activity = activity,
             modifier = Modifier.size(compactActivityIconSize).morphingElement(iconAnchor),
         )
@@ -739,13 +745,12 @@ internal fun activityIcon(kind: NotificationActivityKind): ImageVector = when (k
     NotificationActivityKind.DND -> LarpIcons.DoNotDisturbOn
     NotificationActivityKind.BLUETOOTH -> LarpIcons.BluetoothConnected
     NotificationActivityKind.AUDIO_OUTPUT -> LarpIcons.Headphones
+    NotificationActivityKind.GLANCE -> LarpIcons.Notifications
     NotificationActivityKind.SYSTEM_STATUS -> LarpIcons.Security
 }
 
 internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = when (activity.kind) {
-    NotificationActivityKind.LIVE_UPDATE -> LarpIcons.NotificationsActive
     NotificationActivityKind.PROGRESS -> if (isCertainDownload(activity)) LarpIcons.Download else LarpIcons.Notifications
-    NotificationActivityKind.NAVIGATION -> LarpIcons.Navigation
     NotificationActivityKind.CALL -> if (activity.isVideoCall) LarpIcons.Videocam else LarpIcons.Call
     NotificationActivityKind.TIMER -> timerActivityIcon(activity)
     NotificationActivityKind.SCREEN_RECORDING -> {
@@ -756,9 +761,6 @@ internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = whe
             LarpIcons.Videocam
         }
     }
-    NotificationActivityKind.MESSAGE -> LarpIcons.ChatBubble
-    NotificationActivityKind.BATTERY_CHARGING -> LarpIcons.BatteryChargingFull
-    NotificationActivityKind.BATTERY_LOW -> LarpIcons.BatteryAlert
     NotificationActivityKind.SOUND_MODE -> when {
         activity.title.contains("Silent", ignoreCase = true) || activity.text?.contains("Silent", ignoreCase = true) == true -> LarpIcons.VolumeOff
         activity.title.contains("Vibrate", ignoreCase = true) || activity.text?.contains("Vibrate", ignoreCase = true) == true -> LarpIcons.Vibration
@@ -767,7 +769,16 @@ internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = whe
     NotificationActivityKind.DND -> dndActivityIcon(activity)
     NotificationActivityKind.BLUETOOTH -> bluetoothDeviceIcon(activity)
     NotificationActivityKind.AUDIO_OUTPUT -> audioOutputActivityIcon(activity)
+    NotificationActivityKind.GLANCE -> when (activity.key) {
+        "glance:pinned" -> if (activity.shortCriticalText.orEmpty().contains(':')) LarpIcons.Timer else LarpIcons.BatteryChargingFull
+        "glance:lock" -> LarpIcons.Lock
+        "glance:verification" -> LarpIcons.Keyboard
+        IslandGlances.ALARM -> LarpIcons.Timer
+        IslandGlances.SIGNAL -> LarpIcons.WifiTethering
+        else -> LarpIcons.Notifications
+    }
     NotificationActivityKind.SYSTEM_STATUS -> systemStatusActivityIcon(activity)
+    else -> activityIcon(activity.kind)
 }
 
 internal fun systemStatusActivityIcon(activity: NotificationActivityInfo): ImageVector = when {
@@ -904,6 +915,7 @@ internal fun activityIconTint(kind: NotificationActivityKind, fallback: Color): 
     NotificationActivityKind.NAVIGATION,
     NotificationActivityKind.BLUETOOTH,
     NotificationActivityKind.AUDIO_OUTPUT,
+    NotificationActivityKind.GLANCE,
     NotificationActivityKind.SYSTEM_STATUS,
     NotificationActivityKind.PROGRESS,
     -> fallback
@@ -912,15 +924,18 @@ internal fun activityIconTint(kind: NotificationActivityKind, fallback: Color): 
 @Composable
 private fun rememberChronometerText(activity: NotificationActivityInfo): String {
     var now by remember(activity.key) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(activity.key, activity.chronometerBaseElapsedRealtime) {
+    val still = LocalIslandStill.current
+    LaunchedEffect(activity.key, activity.chronometerBaseElapsedRealtime, still) {
         while (true) {
             now = SystemClock.elapsedRealtime()
-            delay(1_000L)
+            val delta = (now - (activity.chronometerBaseElapsedRealtime ?: now)).absoluteValue
+            delay(if (!still) 1000L else if (activity.chronometerCountsDown) delta % 60_000L + 1 else 60_000L - delta % 60_000L)
         }
     }
     val base = activity.chronometerBaseElapsedRealtime ?: now
     val millis = if (activity.chronometerCountsDown) base - now else now - base
     val seconds = millis.absoluteValue / 1_000L
+    if (still) return if (seconds < 60) "<1m" else "${(seconds + if (activity.chronometerCountsDown) 59 else 0) / 60}m"
     val hours = seconds / 3_600L
     val minutes = (seconds % 3_600L) / 60L
     val remainingSeconds = seconds % 60L
@@ -947,6 +962,10 @@ internal fun Modifier.verticalActivityLabel(): Modifier = this
 
 @Composable
 internal fun rememberCompactActivityStatus(activity: NotificationActivityInfo): String {
+    if (activity.key == SystemEventManager.SYSTEM_STATUS_HOTSPOT_KEY) {
+        val usage by HotspotUsage.summary.collectAsState()
+        usage?.let { return it }
+    }
     if (activity.concurrentStatuses.isNotEmpty()) return activity.concurrentStatuses.joinToString(" • ")
     val chronometer = activity.chronometerBaseElapsedRealtime?.let { rememberChronometerText(activity) }
     return remember(activity, chronometer) {
@@ -970,6 +989,7 @@ internal fun formatCompactActivityDisplayStatus(
 }
 
 internal fun compactStatusFallback(activity: NotificationActivityInfo): String {
+    if (activity.kind == NotificationActivityKind.GLANCE) return activity.shortCriticalText.orEmpty()
     if (activity.kind == NotificationActivityKind.SOUND_MODE || activity.kind == NotificationActivityKind.DND) return ""
     if (activity.kind == NotificationActivityKind.BLUETOOTH) {
         return batteryPercentOf(activity)?.let { "$it%" }.orEmpty()
@@ -1022,6 +1042,7 @@ internal fun compactStatusFallback(activity: NotificationActivityInfo): String {
         NotificationActivityKind.DND -> ""
         NotificationActivityKind.BLUETOOTH -> ""
         NotificationActivityKind.AUDIO_OUTPUT -> activity.title
+        NotificationActivityKind.GLANCE -> activity.shortCriticalText.orEmpty()
         NotificationActivityKind.SYSTEM_STATUS -> when {
             ca.saboor.larpdot.service.isSystemStatusInactiveTitle(activity.title) -> "Off"
             activity.key.contains("vpn", ignoreCase = true) -> "VPN"

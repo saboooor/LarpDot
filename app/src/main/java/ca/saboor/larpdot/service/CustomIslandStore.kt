@@ -70,7 +70,7 @@ internal enum class CustomIslandImage(val label: String) {
 }
 
 internal enum class CustomColorMode(val label: String) {
-    MATERIAL_YOU("Material You"),
+    MATERIAL_YOU(SYSTEM_COLOR_LABEL),
     DOMINANT("App Color"),
     CUSTOM("Custom"),
 }
@@ -140,6 +140,7 @@ internal data class CustomIslandComponent(
     val colorKey: WidgetColorKey? = null,
     val textStyle: CustomTextStyle? = CustomTextStyle(),
     val buttonStyle: OverlayPreferences.PlaybackControlsStyle = OverlayPreferences.PlaybackControlsStyle(),
+    val pageId: String = "",
 )
 
 internal data class CustomIsland(
@@ -164,9 +165,24 @@ internal data class CustomIsland(
     val alertMode: ca.saboor.larpdot.notification.AutoAlertMode? = null,
     val alwaysShowSecondaryInfo: Boolean = false,
     val collapseRightWing: Boolean = false,
+    val showCampfire: Boolean = false,
+    val updateAlertMode: ca.saboor.larpdot.notification.AutoAlertMode? = null,
+    val extraPages: List<String> = emptyList(),
 ) {
+    // An empty ID is the original page, including in configurations saved before pages existed.
+    val pageIds get() = listOf("") + extraPages
+    fun componentsOnPage(pageId: String) = if (extraPages.isEmpty()) components else components.filter { it.pageId == pageId }
+    fun withoutPage(pageId: String): CustomIsland {
+        val index = extraPages.indexOf(pageId)
+        if (index < 0) return this
+        val previous = extraPages.getOrNull(index - 1).orEmpty()
+        val (moved, kept) = components.partition { it.pageId == pageId }
+        return copy(extraPages = extraPages - pageId, components = kept + moved.map { it.copy(pageId = previous) })
+    }
+
     val expandedComponents get() = components
-    val hasExpandedContent get() = expandedComponents.isNotEmpty() || expandedLeft.hasContent || expandedRight.hasContent
+    val usesCampfire get() = isSwipeDownOnly && showCampfire
+    val hasExpandedContent get() = extraPages.isNotEmpty() || usesCampfire || expandedComponents.isNotEmpty() || expandedLeft.hasContent || expandedRight.hasContent
     val widgetIds get() = listOfNotNull(left.widgetId, right.widgetId) + expandedComponents.mapNotNull { it.widgetId }
     val widgetProviders get() =
         listOfNotNull(left.widgetProvider, right.widgetProvider) + expandedComponents.mapNotNull { it.widgetProvider }
@@ -180,6 +196,8 @@ internal data class CustomIsland(
         } else {
             ca.saboor.larpdot.notification.AutoAlertMode.OFF
         }
+
+    val effectiveUpdateAlertMode get() = updateAlertMode ?: effectiveAlertMode
 
     val isSwipeDownOnly get() = visibility == CustomIslandVisibility.SWIPE_DOWN
     val hasContent get() = if (isSwipeDownOnly) hasExpandedContent else left.hasContent || right.hasContent || hasExpandedContent
@@ -395,6 +413,7 @@ internal data class PendingIslandWidget(
     val islandId: String,
     val position: CustomIslandPosition,
     val widgetId: Int,
+    val pageId: String = "",
 )
 
 internal data class CustomIslandSettings(
@@ -547,8 +566,18 @@ internal object CustomIslandStore {
     }
 
     fun create(name: String = ""): String? {
-        val island = CustomIsland(UUID.randomUUID().toString(), name.trim().take(48))
+        val island = CustomIsland(
+            id = UUID.randomUUID().toString(), name = name.trim().take(48),
+            visibility = CustomIslandVisibility.CONDITIONAL, condition = CustomIslandCondition.NOTIFICATION,
+        )
         return island.id.takeIf { save(settings.value.copy(islands = settings.value.islands + island)) }
+    }
+
+    fun openSwipeDownEditor(): String? {
+        val previous = settings.value
+        previous.existingSwipeDownIsland?.let { return it.id }
+        val island = CustomIsland(id = UUID.randomUUID().toString(), visibility = CustomIslandVisibility.SWIPE_DOWN)
+        return island.id.takeIf { save(previous.copy(islands = previous.islands + island)) }
     }
 
     fun duplicate(id: String): String? {
@@ -565,8 +594,14 @@ internal object CustomIslandStore {
     fun addFromPreset(preset: CustomIslandPreset): String? {
         if (preset.island.widgetProviders.isNotEmpty()) return null
         val previous = settings.value
-        val island = preset.instantiateForStore(previous.islands)
-        return island.id.takeIf { save(previous.copy(islands = previous.islands + island)) }
+        val emptySwipeDown = previous.existingSwipeDownIsland?.takeIf {
+            preset.island.isSwipeDownOnly && it == CustomIsland(id = it.id, visibility = CustomIslandVisibility.SWIPE_DOWN) &&
+                previous.pending?.islandId != it.id
+        }
+        val islands = if (emptySwipeDown == null) previous.islands else previous.islands - emptySwipeDown
+        val imported = preset.instantiateForStore(islands)
+        val island = if (emptySwipeDown == null) imported else imported.copy(id = emptySwipeDown.id)
+        return island.id.takeIf { save(previous.copy(islands = islands + island)) }
     }
 
     fun replacePortableIslands(
@@ -606,26 +641,8 @@ internal object CustomIslandStore {
     fun setVisibility(id: String, visibility: CustomIslandVisibility) {
         val previous = settings.value
         val island = previous.islands.firstOrNull { it.id == id } ?: return
-        if (visibility == CustomIslandVisibility.SWIPE_DOWN && !previous.canUseSwipeDownVisibility(id)) return
-        val updated = island.copy(visibility = visibility)
-        val wasActive = id in previous.activeIds
-        val newActiveIds = when {
-            updated.isSwipeDownOnly -> previous.activeIds - id
-            !updated.isSwipeDownOnly && previous.swipeDownId == id && updated.hasContent -> previous.activeIds + id
-            wasActive && !updated.hasContent -> previous.activeIds - id
-            else -> previous.activeIds
-        }
-        val newSwipeDownId = when {
-            updated.isSwipeDownOnly && wasActive && previous.swipeDownId == null && updated.hasExpandedContent -> id
-            !updated.isSwipeDownOnly && previous.swipeDownId == id -> null
-            previous.swipeDownId == id && !updated.hasExpandedContent -> null
-            else -> previous.swipeDownId
-        }
-        save(previous.copy(
-            islands = previous.islands.map { if (it.id == id) updated else it },
-            activeIds = newActiveIds,
-            swipeDownId = newSwipeDownId,
-        ))
+        if (island.isSwipeDownOnly || visibility == CustomIslandVisibility.SWIPE_DOWN) return
+        updateIsland(id) { it.copy(visibility = visibility) }
     }
 
     fun setCondition(id: String, condition: CustomIslandCondition) {
@@ -633,8 +650,14 @@ internal object CustomIslandStore {
     }
 
     fun setAlertMode(id: String, mode: ca.saboor.larpdot.notification.AutoAlertMode) {
-        updateIsland(id) { it.copy(alertMode = mode) }
+        updateIsland(id) { it.copy(alertMode = mode, updateAlertMode = it.effectiveUpdateAlertMode) }
     }
+
+    fun setUpdateAlertMode(id: String, mode: ca.saboor.larpdot.notification.AutoAlertMode) {
+        updateIsland(id) { it.copy(updateAlertMode = mode) }
+    }
+
+    fun setCampfire(id: String, enabled: Boolean) = updateIsland(id) { it.copy(showCampfire = enabled) }
 
     fun setAlwaysShowSecondaryInfo(id: String, enabled: Boolean) {
         updateIsland(id) { it.copy(alwaysShowSecondaryInfo = enabled) }
@@ -688,6 +711,7 @@ internal object CustomIslandStore {
     fun remove(id: String) {
         val previous = settings.value
         val island = previous.islands.firstOrNull { it.id == id } ?: return
+        if (island.isSwipeDownOnly) return
         val pending = previous.pending?.takeIf { it.islandId == id }
         if (save(previous.copy(
                 islands = previous.islands.filterNot { it.id == id },
@@ -737,7 +761,7 @@ internal object CustomIslandStore {
     }
 
     fun setBackgroundColor(id: String, color: OverlayPreferences.IslandBackgroundColorSetting) {
-        updateIsland(id) { it.copy(backgroundColor = color) }
+        updateIsland(id) { it.copy(backgroundStyle = OverlayPreferences.ExpandedBackgroundStyle.NONE, backgroundColor = color) }
     }
 
     fun setBackground(
@@ -747,6 +771,14 @@ internal object CustomIslandStore {
     ) {
         updateIsland(id) { it.copy(backgroundStyle = style, backgroundImage = image ?: it.backgroundImage) }
     }
+
+    fun addPage(id: String): String? {
+        val pageId = UUID.randomUUID().toString()
+        val saved = updateIsland(id) { it.copy(extraPages = it.extraPages + pageId) }
+        return if (saved) pageId else null
+    }
+
+    fun removePage(id: String, pageId: String) = updateIsland(id) { it.withoutPage(pageId) }
 
     fun editComponents(id: String, edit: (List<CustomIslandComponent>) -> List<CustomIslandComponent>) {
         val island = settings.value.islands.firstOrNull { it.id == id } ?: return
@@ -781,7 +813,8 @@ internal object CustomIslandStore {
         if (previous.pending != pending) return false
         val island = previous.islands.firstOrNull { it.id == pending.islandId } ?: return false
         if (pending.position == CustomIslandPosition.MAIN) {
-            val component = CustomIslandComponent(kind = CustomComponentKind.WIDGET, widgetId = pending.widgetId, height = island.main.height)
+            val component = CustomIslandComponent(kind = CustomComponentKind.WIDGET, widgetId = pending.widgetId, height = island.main.height,
+                pageId = pending.pageId.takeIf { it in island.extraPages }.orEmpty())
             val updated = island.copy(main = island.main.copy(widgetId = null, colorKey = null),
                 components = island.expandedComponents + component)
             return save(previous.copy(islands = previous.islands.map { if (it.id == island.id) updated else it }, pending = null))

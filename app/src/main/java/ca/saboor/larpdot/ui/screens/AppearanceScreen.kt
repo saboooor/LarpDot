@@ -149,8 +149,8 @@ fun AppearanceScreen(
                     }
                 }
                 item(key = "animation_speed") {
-                    SectionHeader(title = "Animation Speed")
-                    AnimationSpeedAppearanceCard()
+                    SectionHeader(title = "Motion")
+                    IslandMotionCard(minimized = selectedTab == AppearanceTab.MINIMIZED)
                 }
             }
         }
@@ -550,10 +550,11 @@ private fun CameraCoverAppearanceCard() {
 }
 
 @Composable
-private fun AnimationSpeedAppearanceCard() {
+private fun IslandMotionCard(minimized: Boolean) {
     val context = LocalContext.current
     val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
     LarpCard {
+        Text("Animation speed", style = MaterialTheme.typography.titleMedium)
         LarpConnectedButtons(
             options = OverlayPreferences.AnimationSpeed.entries.map { option ->
                 LarpButtonOption(
@@ -563,5 +564,18 @@ private fun AnimationSpeedAppearanceCard() {
                 )
             },
         )
+        if (minimized) {
+            val settings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
+            LarpDivider()
+            LarpSwitchRow(
+                title = "Still when idle",
+                checked = settings.stillWhenIdle,
+                subtitle = "Pause compact island motion after five seconds. Touch the island to wake it.",
+                onCheckedChange = { enabled ->
+                    val current = OverlayPreferences.notificationActivitySettingsFlow.value
+                    OverlayPreferences.setNotificationActivitySettings(context, current.copy(stillWhenIdle = enabled))
+                },
+            )
+        }
     }
 }

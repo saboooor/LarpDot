@@ -178,7 +178,7 @@ internal object CustomIslandWidgets {
         return CustomIslandWidgetLabels(label = label, appName = appName)
     }
 
-    fun bind(activity: Activity, islandId: String, position: CustomIslandPosition, provider: AppWidgetProviderInfo) {
+    fun bind(activity: Activity, islandId: String, position: CustomIslandPosition, provider: AppWidgetProviderInfo, pageId: String = "") {
         if (presetBinding != null) return showSetupError(activity)
         val manager = manager ?: return showSetupError(activity)
         val settings = CustomIslandStore.settings.value
@@ -187,7 +187,7 @@ internal object CustomIslandWidgets {
         var newId: Int? = null
         try {
             val widgetId = host.allocateAppWidgetId().also { newId = it }
-            val pending = PendingIslandWidget(islandId, position, widgetId)
+            val pending = PendingIslandWidget(islandId, position, widgetId, pageId)
             if (!CustomIslandStore.setPending(pending)) {
                 delete(widgetId)
                 return showSetupError(activity)
