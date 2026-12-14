@@ -273,30 +273,37 @@ internal fun IslandSurfaceOverlay(
         }
         val speedMultiplier = OverlayPreferences.animationSpeedFlow.value.durationMultiplier
         val target = if (isExpanded) 1f else 0f
-        val currentClamped = morphProgress.value.coerceIn(0f, 1f)
-        val remaining = (if (isExpanded) 1f - currentClamped else currentClamped).coerceIn(0.32f, 1f)
-        val contentDuration = (ISLAND_MORPH_DURATION_MS * remaining).toInt().coerceAtLeast(180)
+        // Velocity-preserving cross-blur content springs (MenuBarCore presentFadeSpring / dismissFadeSpring)
+        val contentSpring = if (isExpanded) {
+            LarpMotion.islandContentPresentSpring<Float>(
+                speedMultiplier = speedMultiplier,
+                visibilityThreshold = 0.0005f,
+            )
+        } else {
+            LarpMotion.islandContentDismissSpring<Float>(
+                speedMultiplier = speedMultiplier,
+                visibilityThreshold = 0.0005f,
+            )
+        }
         val contentAnimation = launch {
             contentProgress.animateTo(
                 targetValue = target,
-                animationSpec = LarpMotion.islandVisibility(durationMillis = contentDuration),
+                animationSpec = contentSpring,
+                initialVelocity = releaseVelocity,
             )
         }
         if (!isExpanded && transparency.value > 0f) {
             transparency.animateTo(0f, LarpMotion.fade(BACKGROUND_CONCEAL_MS))
             withFrameNanos { }
         }
+        // Asymmetric shell springs: organic 0.816 overshoot on present, critically damped 1.0 on dismiss.
         val shellSpring = if (isExpanded) {
-            LarpMotion.islandSpring(
-                dampingRatio = 0.78f,
-                stiffness = 210f,
+            LarpMotion.islandPresentSpring<Float>(
                 speedMultiplier = speedMultiplier,
                 visibilityThreshold = 0.0005f,
             )
         } else {
-            LarpMotion.islandSpring(
-                dampingRatio = 0.88f,
-                stiffness = 240f,
+            LarpMotion.islandDismissSpring<Float>(
                 speedMultiplier = speedMultiplier,
                 visibilityThreshold = 0.0005f,
             )
@@ -607,7 +614,10 @@ internal fun IslandSurfaceOverlay(
         if (artwork != null && !reducedMotion) IslandArtworkMotion { expansion } else null
     }
     val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
-    val expandedResizeSpec = LarpMotion.islandResize<Dp>(animationSpeed.durationMultiplier)
+    val expandedResizeSpec = LarpMotion.islandResize<Dp>(
+        speedMultiplier = animationSpeed.durationMultiplier,
+        responseScale = LarpMotion.EXPANDED_REPLACEMENT_RESPONSE_SCALE,
+    )
     val expandedWidth by animateDpAsState(cardWidth, expandedResizeSpec, label = "expanded_width")
     val animatedMediaCenterShift by animateDpAsState(
         targetValue = if (expandedType == IslandType.MEDIA) sessionPeekLayout.mainCenterShiftDp.dp else 0.dp,
@@ -713,8 +723,9 @@ internal fun IslandSurfaceOverlay(
 
     val compactAlpha = 1f - motionFraction(contentExpansion, 0.04f, 0.54f)
     val expandedAlpha = motionFraction(contentExpansion, 0.23f, 0.85f)
-    val expandedContentScale = 0.96f + (0.04f * contentExpansion)
-    val expandedContentOffsetY = 10.dp * (1f - contentExpansion)
+    // Matches Apple MenuBarCore Accessories.hiddenScale = 0.98 so content materializes through cross-blur in place.
+    val expandedContentScale = 0.98f + (0.02f * contentExpansion)
+    val expandedContentOffsetY = 6.dp * (1f - contentExpansion)
     val contentBlur = rememberMotionBlur()
 
     val expandedColor = rememberExpandedIslandColor(expandedType, mediaInfo, notificationActivity, customIsland)
@@ -937,7 +948,10 @@ internal fun IslandSurfaceOverlay(
             targetState.activeSessionIndex < initialState.activeSessionIndex -> -1
             else -> 1
         }
-        val slideSpec = LarpMotion.islandResize<IntOffset>(animationSpeed.durationMultiplier)
+        val slideSpec = LarpMotion.islandResize<IntOffset>(
+            speedMultiplier = animationSpeed.durationMultiplier,
+            responseScale = LarpMotion.EXPANDED_REPLACEMENT_RESPONSE_SCALE,
+        )
         (slideInHorizontally(animationSpec = slideSpec) { fullWidth -> dir * fullWidth } +
             fadeIn(LarpMotion.fade(180)))
             .togetherWith(
@@ -1151,7 +1165,7 @@ internal fun IslandSurfaceOverlay(
                         if (!collapsed && progress != null) {
                             collapseDragReturn?.cancel()
                             collapseDragReturn = gestureScope.launch {
-                                Animatable(progress).animateTo(1f, LarpMotion.release, initialVelocity = collapseReleaseVelocity) {
+                                Animatable(progress).animateTo(1f, LarpMotion.islandSettleSpring(), initialVelocity = collapseReleaseVelocity) {
                                     collapseDragProgress = value
                                 }
                                 collapseDragProgress = null
@@ -1168,13 +1182,14 @@ internal fun IslandSurfaceOverlay(
                     val pressScale = 1f + (compactPressScale - 1f) * compactFeedback
                     val stretch = compactStretch * compactFeedback
                     val rawProgress = rawMorphProgress
-                    val overshoot = (rawProgress - rawProgress.coerceIn(0f, 1f)).coerceIn(-0.035f, 0.14f)
+                    val overshoot = (rawProgress - rawProgress.coerceIn(0f, 1f)).coerceIn(-0.035f, 0.16f)
                     val positiveOvershoot = overshoot.coerceAtLeast(0f)
-                    val shellScaleX = pressScale * (1f + easeMorphDistance(positiveOvershoot.coerceAtMost(0.035f), 0.01f) * 0.6f)
-                    val shellScaleY = pressScale * (1f + easeMorphDistance(positiveOvershoot, 0.02f) * 0.55f)
+                    val shellScaleX = pressScale * (1f + easeMorphDistance(positiveOvershoot.coerceAtMost(0.045f), 0.012f) * 0.65f)
+                    val shellScaleY = pressScale * (1f + easeMorphDistance(positiveOvershoot, 0.02f) * 0.62f)
                     val swipeScaleX = 1f + kotlin.math.abs(stretch) * if (fromTinyDot) 0.22f else 0.18f
+                    val swipeCrossY = incompressibleCrossAxisScale(swipeScaleX, coupling = 0.28f)
                     scaleX = shellScaleX * swipeScaleX
-                    scaleY = shellScaleY
+                    scaleY = shellScaleY * swipeCrossY
                     val shellLeft = (drawWindowWidthPx - size.width) / 2f + currentOffsetX.toPx()
                     val cameraPivotX = ((cutoutInfo.centerX - shellLeft) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     val edgeExtension = edgeGap.toPx() * attachment
@@ -1206,6 +1221,14 @@ internal fun IslandSurfaceOverlay(
                                 containerShape, currentCornerRadius, { outlineVisibilityState.value },
                                 enabled = true,
                                 color = outlineColor,
+                            )
+                            .islandLiquidGlassRim(
+                                cornerRadius = currentCornerRadius,
+                                rimStrengthProvider = { outlineVisibilityState.value * expansion },
+                                glassStrengthProvider = { if (hasTranslucentBackground) glassReveal else 0f },
+                                accentColor = outlineColor,
+                                bevelWidth = 9.dp,
+                                enabled = true,
                             )
                             .then(
                                 if (useBackdropBlur) Modifier
@@ -1405,7 +1428,12 @@ internal fun IslandSurfaceOverlay(
                         modifier = expandedPosition.then(expandedContentSize)
                             .graphicsLayer {
                                 alpha = if (elementMotions.any { it.isMoving }) expandedAlpha.coerceAtLeast(0.01f) else expandedAlpha
-                                renderEffect = contentBlur.motionBlur(1f - expandedAlpha)
+                                val dragBlur = dragStretchBlurFraction(
+                                    horizontalNormalized = 0f,
+                                    verticalPx = verticalPull.pixels,
+                                    maxVerticalPx = verticalPull.maxTravelPx,
+                                )
+                                renderEffect = contentBlur.motionBlur(maxOf(1f - expandedAlpha, dragBlur))
                                 scaleX = expandedContentScale
                                 scaleY = expandedContentScale
                                 if (anchorExpandedContent) {

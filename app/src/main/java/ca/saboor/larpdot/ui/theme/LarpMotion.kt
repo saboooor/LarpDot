@@ -62,9 +62,95 @@ internal object LarpMotion {
         )
     }
 
+    // Context response scaling modeled after Apple MenuBarCore TransitionPolicy
+    const val MOMENTARY_ARRIVAL_RESPONSE_SCALE = 1.1f
+    const val MOMENTARY_DEPARTURE_RESPONSE_SCALE = 0.8f
+    const val EXPANDED_REPLACEMENT_RESPONSE_SCALE = 0.75f
+
     fun <T> islandResize(
         speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
-    ) = islandSpring<T>(dampingRatio = 0.86f, stiffness = 240f, speedMultiplier = speedMultiplier)
+        responseScale: Float = 1f,
+    ) = islandSpring<T>(
+        dampingRatio = 0.86f,
+        stiffness = 240f,
+        speedMultiplier = speedMultiplier * responseScale,
+    )
+
+    /** Present/expand shell spring: organic ~0.816 damping overshoot (MenuBarCore Accessories.presentSpring). */
+    fun <T> islandPresentSpring(
+        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        responseScale: Float = 1f,
+        visibilityThreshold: T? = null,
+    ) = islandSpring(
+        dampingRatio = 0.816f,
+        stiffness = 235f,
+        speedMultiplier = speedMultiplier * responseScale,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    /** Dismiss/collapse shell spring: critically damped (1.0f) for crisp zero-bounce return (MenuBarCore Accessories.dismissSpring). */
+    fun <T> islandDismissSpring(
+        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        responseScale: Float = 1f,
+        visibilityThreshold: T? = null,
+    ) = islandSpring(
+        dampingRatio = 1.0f,
+        stiffness = 310f,
+        speedMultiplier = speedMultiplier * responseScale,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    /** Velocity-preserving content fade/cross-blur spring on present (MenuBarCore presentFadeSpring: damping=0.98). */
+    fun <T> islandContentPresentSpring(
+        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        visibilityThreshold: T? = null,
+    ) = islandSpring(
+        dampingRatio = 0.98f,
+        stiffness = 310f,
+        speedMultiplier = speedMultiplier,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    /** Velocity-preserving content fade/cross-blur spring on dismiss (MenuBarCore dismissFadeSpring: damping=1.0). */
+    fun <T> islandContentDismissSpring(
+        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        visibilityThreshold: T? = null,
+    ) = islandSpring(
+        dampingRatio = 1.0f,
+        stiffness = 480f,
+        speedMultiplier = speedMultiplier,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    /** Rubbery settle spring after drag/stretch release (MenuBarCore Pan.settleSpring: damping=0.60). */
+    fun <T> islandSettleSpring(
+        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        visibilityThreshold: T? = null,
+    ) = islandSpring(
+        dampingRatio = 0.62f,
+        stiffness = 280f,
+        speedMultiplier = speedMultiplier,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    /** Asymmetric secondary bubble reveal: lush arrival (0.816 damping, 1.1x scale) vs crisp zero-bounce departure (1.0 damping, 0.8x scale). */
+    fun <T> islandSecondaryRevealSpring(
+        entering: Boolean,
+        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        visibilityThreshold: T? = null,
+    ) = if (entering) {
+        islandPresentSpring(
+            speedMultiplier = speedMultiplier,
+            responseScale = MOMENTARY_ARRIVAL_RESPONSE_SCALE,
+            visibilityThreshold = visibilityThreshold,
+        )
+    } else {
+        islandDismissSpring(
+            speedMultiplier = speedMultiplier,
+            responseScale = MOMENTARY_DEPARTURE_RESPONSE_SCALE,
+            visibilityThreshold = visibilityThreshold,
+        )
+    }
 
     fun <T> quickSpring(dampingRatio: Float, stiffness: Float, visibilityThreshold: T? = null) =
         spring(dampingRatio, stiffness / (durationScale * durationScale), visibilityThreshold)
@@ -145,13 +231,13 @@ internal fun motionFraction(value: Float, start: Float, end: Float): Float {
     return fraction * fraction * (3f - 2f * fraction)
 }
 
-/** Small, reusable blur steps for transient content layers. The resting layer has no effect. */
+/** Reusable cross-blur steps up to 7dp (modeled after MenuBarCore hiddenBlurRadius=8pt). Resting layer has no effect. */
 @Composable
 internal fun rememberMotionBlur(): List<RenderEffect?> {
     val stepPx = with(LocalDensity.current) { 0.5.dp.toPx() }
     return remember(stepPx) {
         if (Build.VERSION.SDK_INT < 31) emptyList()
-        else List(9) { step ->
+        else List(15) { step ->
             val radius = step * stepPx
             if (step == 0) null else BlurEffect(radius, radius)
         }

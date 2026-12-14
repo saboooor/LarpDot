@@ -172,7 +172,7 @@ internal fun Modifier.islandDragGestures(
             verticalPull.release(velocity.y)
             val stretchVelocity = if (stretch.value != 0f && abs(x * 0.24f) < maxStretchPx) velocity.x * 0.24f else 0f
             scope.launch {
-                stretch.animateTo(0f, LarpMotion.release, initialVelocity = stretchVelocity)
+                stretch.animateTo(0f, LarpMotion.islandSettleSpring(), initialVelocity = stretchVelocity)
             }
         }
         try {
@@ -339,9 +339,14 @@ internal fun GraphicsLayerScope.applyCompactSwipeStretch(
     pinToEdge: Boolean = false,
     baseScale: Float = 1f,
     inverse: Boolean = false,
+    leanPivotX: Float = 0.5f,
+    leanPivotY: Float = 0.5f,
 ) {
-    val swipeScaleX = 1f + abs(horizontal) * horizontalStrength
-    val swipeScaleY = compactSwipeScaleY(vertical, size.height, edge)
+    val primarySwipeScaleX = 1f + abs(horizontal) * horizontalStrength
+    val primarySwipeScaleY = compactSwipeScaleY(vertical, size.height, edge)
+    // Incompressible fluid volume conservation: stretching one axis gently narrows the perpendicular axis.
+    val swipeScaleX = primarySwipeScaleX * incompressibleCrossAxisScale(primarySwipeScaleY, coupling = 0.28f)
+    val swipeScaleY = primarySwipeScaleY * incompressibleCrossAxisScale(primarySwipeScaleX, coupling = 0.34f)
     scaleX = if (inverse) 1f / swipeScaleX else baseScale * swipeScaleX
     scaleY = if (inverse) 1f / swipeScaleY else baseScale * swipeScaleY
     val extension = edgeExtension.toPx()
@@ -350,7 +355,7 @@ internal fun GraphicsLayerScope.applyCompactSwipeStretch(
         vertical != 0f -> TransformOrigin(
             0.5f, compactSwipePivotY(vertical, size.height, extension, edge.takeUnless { pinToEdge }),
         )
-        else -> TransformOrigin.Center
+        else -> TransformOrigin(leanPivotX, leanPivotY)
     }
     transformOrigin = if (pinToEdge) when (edge) {
         CutoutEdge.TOP -> TransformOrigin(pivot.pivotFractionX, -extension / size.height.coerceAtLeast(1f))
@@ -403,12 +408,16 @@ internal fun Modifier.expandedIslandVerticalGestures(
 }
 
 @Composable
-internal fun rememberIslandPull(identity: Any, maxTravel: Dp = 36.dp): IslandPull {
+internal fun rememberIslandPull(
+    identity: Any,
+    maxTravel: Dp = 36.dp,
+    compressNegative: Boolean = true,
+): IslandPull {
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalIslandReducedMotion.current
     val maxTravelPx = with(LocalDensity.current) { maxTravel.toPx() }
-    return remember(identity, scope, reducedMotion, maxTravelPx) {
-        IslandPull(scope, maxTravelPx, reducedMotion)
+    return remember(identity, scope, reducedMotion, maxTravelPx, compressNegative) {
+        IslandPull(scope, maxTravelPx, reducedMotion, compressNegative)
     }
 }
 
@@ -416,10 +425,12 @@ internal class IslandPull(
     private val scope: CoroutineScope,
     private val maxTravel: Float,
     private val reducedMotion: Boolean,
+    private val compressNegative: Boolean = true,
 ) {
     private var offset by mutableFloatStateOf(0f)
     private var settleJob: Job? = null
     val pixels: Float get() = offset
+    val maxTravelPx: Float get() = maxTravel
     var releaseVelocity by mutableFloatStateOf(0f)
         private set
     var distance by mutableFloatStateOf(0f)
@@ -430,14 +441,13 @@ internal class IslandPull(
         this.distance = distance
         releaseVelocity = 0f
         settleJob?.cancel()
-        // Increase resistance as the shell moves farther from its resting size.
-        offset = maxTravel * distance / (maxTravel + abs(distance))
+        // Apple Pan physics: compressing toward the bezel resists ~4x stiffer than stretching outward.
+        offset = asymmetricRubberbandOffset(distance, maxTravel, compressNegative)
     }
 
     fun resistedVelocity(velocity: Float): Float {
         // A resisted offset moves less than the pointer itself near the travel limit.
-        val ratio = maxTravel / (maxTravel + abs(distance))
-        return velocity * ratio * ratio
+        return velocity * asymmetricRubberbandVelocityRatio(distance, maxTravel, compressNegative)
     }
 
     fun release(velocity: Float = 0f) {
@@ -447,7 +457,7 @@ internal class IslandPull(
         if (offset == 0f) return
         settleJob?.cancel()
         settleJob = scope.launch {
-            Animatable(offset).animateTo(0f, LarpMotion.release, initialVelocity = initialVelocity) { offset = value }
+            Animatable(offset).animateTo(0f, LarpMotion.islandSettleSpring(), initialVelocity = initialVelocity) { offset = value }
         }
     }
 }

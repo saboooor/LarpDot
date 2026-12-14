@@ -8,6 +8,7 @@ import { desc } from 'drizzle-orm';
 import ArrowRight from 'lucide-icons-qwik/icons/ArrowRight';
 import BellRing from 'lucide-icons-qwik/icons/BellRing';
 import Flashlight from 'lucide-icons-qwik/icons/Flashlight';
+import Laptop from 'lucide-icons-qwik/icons/Laptop';
 import Layers from 'lucide-icons-qwik/icons/Layers';
 import Music from 'lucide-icons-qwik/icons/Music';
 import Scan from 'lucide-icons-qwik/icons/Scan';
@@ -211,6 +212,41 @@ export default component$(() => {
             </Link>
           </div>
         )}
+      </section>
+
+      {/* Also check out LarpNotch */}
+      <section class="pb-8 pt-4">
+        <a
+          href="https://github.com/saboooor/LarpNotch"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="lum-card group flex flex-col items-start justify-between gap-4 p-6 transition-colors sm:flex-row sm:items-center"
+        >
+          <div class="flex items-start gap-4">
+            <div class="text-lum-accent mt-0.5 shrink-0">
+              <Laptop size={22} />
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-lg font-bold tracking-tight">
+                  Also check out LarpNotch
+                </h2>
+                <span class="text-lum-text-secondary text-xs">macOS</span>
+              </div>
+              <p class="text-lum-text-secondary mt-1 text-sm leading-relaxed">
+                LarpNotch directly backports the dynamic island from the MacBook
+                Pro OLED to other macbooks with a notch.
+              </p>
+            </div>
+          </div>
+          <span class="lum-btn shrink-0 text-sm">
+            <span class="fill-current">
+              <SiGithub size={15} />
+            </span>
+            View on GitHub
+            <ArrowRight size={15} />
+          </span>
+        </a>
       </section>
     </div>
   );

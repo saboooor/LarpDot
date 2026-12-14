@@ -81,7 +81,9 @@ import ca.saboor.larpdot.service.runTapAction
 import ca.saboor.larpdot.service.isVisibleOnLockScreen
 import ca.saboor.larpdot.service.matchingNotification
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.motionBlur
 import ca.saboor.larpdot.ui.theme.motionFraction
+import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
@@ -100,12 +102,20 @@ private fun rememberIslandVisibility(visible: Boolean, label: String): Transitio
 private fun Transition<Boolean>.animateIslandReveal(enterDamping: Float, speed: Float, label: String) =
     animateFloat(
         transitionSpec = {
-            LarpMotion.islandSpring(
-                dampingRatio = if (targetState) enterDamping else 0.92f,
-                stiffness = if (targetState) 210f else 260f,
-                speedMultiplier = speed,
-                visibilityThreshold = 0.0005f,
-            )
+            if (targetState) {
+                LarpMotion.islandSpring(
+                    dampingRatio = enterDamping,
+                    stiffness = 235f,
+                    speedMultiplier = speed * LarpMotion.MOMENTARY_ARRIVAL_RESPONSE_SCALE,
+                    visibilityThreshold = 0.0005f,
+                )
+            } else {
+                LarpMotion.islandDismissSpring(
+                    speedMultiplier = speed,
+                    responseScale = LarpMotion.MOMENTARY_DEPARTURE_RESPONSE_SCALE,
+                    visibilityThreshold = 0.0005f,
+                )
+            }
         },
         label = label,
     ) { visible -> if (visible) 1f else 0f }
@@ -182,6 +192,7 @@ internal fun CompactIslandOverlay(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val compactMotionBlur = rememberMotionBlur()
     val mainPillFrame = remember { arrayOfNulls<CompactIslandFrame>(1) }
     val secondaryFrames = remember { mutableMapOf<IslandSlot, CompactIslandFrame>() }
     val hapticFeedback = LocalHapticFeedback.current
@@ -1074,6 +1085,8 @@ internal fun CompactIslandOverlay(
                 edgeExtension = edgeExtension,
                 baseScale = baseScale,
                 inverse = inverse,
+                leanPivotX = touchBiasPivot(primaryPress.touchNormXState.value),
+                leanPivotY = touchBiasPivot(primaryPress.touchNormYState.value),
             )
         }
         Box(
@@ -1105,7 +1118,9 @@ internal fun CompactIslandOverlay(
                     } else {
                         1f
                     }
-                    translationX = if (activeDisplayType == IslandType.NOTIFICATION_ACTIVITY) statusArrivalOffsetState.value else 0f
+                    val arrivalX = if (activeDisplayType == IslandType.NOTIFICATION_ACTIVITY) statusArrivalOffsetState.value else 0f
+                    translationX = arrivalX + primaryPress.leanXState.value.dp.toPx()
+                    translationY = primaryPress.leanYState.value.dp.toPx()
                     applySwipeStretch(baseScale = islandScale * pulseScale)
                 }
                 .then(
@@ -1117,6 +1132,13 @@ internal fun CompactIslandOverlay(
                                 mainShape, currentCornerRadius, { shellAlpha * outlineVisibilityState.value },
                                 enabled = !cutoutMode.attachesToEdge,
                                 color = outlineColor,
+                            )
+                            .islandLiquidGlassRim(
+                                cornerRadius = currentCornerRadius,
+                                rimStrengthProvider = { shellAlpha * outlineVisibilityState.value },
+                                accentColor = outlineColor,
+                                bevelWidth = 5.dp,
+                                enabled = !cutoutMode.attachesToEdge,
                             )
                             .shadow(4.dp * shellAlpha, mainShape, clip = false)
                             .clip(mainShape)
@@ -1134,6 +1156,12 @@ internal fun CompactIslandOverlay(
                             .fillMaxSize()
                             .graphicsLayer {
                                 alpha = contentAlpha
+                                val dragBlur = dragStretchBlurFraction(
+                                    horizontalNormalized = dragOffsetAnim.value / maxDragOffsetPx,
+                                    verticalPx = primaryVerticalPull.pixels,
+                                    maxVerticalPx = primaryVerticalPull.maxTravelPx,
+                                )
+                                renderEffect = compactMotionBlur.motionBlur(maxOf((1f - contentAlpha) * 0.7f, dragBlur))
                                 applySwipeStretch(inverse = true)
                             }
                             .then(
@@ -1433,6 +1461,8 @@ internal fun CompactIslandOverlay(
                 pinToEdge = attachedBubbleShape != null,
                 baseScale = baseScale,
                 inverse = inverse,
+                leanPivotX = touchBiasPivot(secondaryPress.touchNormXState.value),
+                leanPivotY = touchBiasPivot(secondaryPress.touchNormYState.value),
             )
         }
         Box(
@@ -1464,8 +1494,11 @@ internal fun CompactIslandOverlay(
                     }
                     val scale = secondaryPress.scaleState.value * bubbleScale * secondaryPulseScale
                     applySwipeStretch(baseScale = scale)
-                    translationX = statusArrivalOffsetState.value + if (isLandscape) 0f else slideOffsetPx
-                    translationY = if (isLandscape) slideOffsetPx else 0f
+                    translationX = statusArrivalOffsetState.value +
+                        (if (isLandscape) 0f else slideOffsetPx) +
+                        secondaryPress.leanXState.value.dp.toPx()
+                    translationY = (if (isLandscape) slideOffsetPx else 0f) +
+                        secondaryPress.leanYState.value.dp.toPx()
                     if (attachedBubbleShape != null) {
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
@@ -1483,6 +1516,13 @@ internal fun CompactIslandOverlay(
                                 enabled = !cutoutMode.attachesToEdge,
                                 color = bubbleOutlineColor,
                             )
+                            .islandLiquidGlassRim(
+                                cornerRadius = bubbleCornerRadius,
+                                rimStrengthProvider = { bubbleAlpha * outlineVisibilityState.value },
+                                accentColor = bubbleOutlineColor,
+                                bevelWidth = 4.dp,
+                                enabled = !cutoutMode.attachesToEdge,
+                            )
                             .shadow(4.dp * bubbleAlpha, bubbleShape, clip = false)
                             .clip(bubbleShape)
                             .background(CompactIslandBackgroundColor)
@@ -1491,7 +1531,15 @@ internal fun CompactIslandOverlay(
             contentAlignment = Alignment.Center,
         ) {
             Box(
-                Modifier.fillMaxSize().graphicsLayer { applySwipeStretch(inverse = true) },
+                Modifier.fillMaxSize().graphicsLayer {
+                    val dragBlur = dragStretchBlurFraction(
+                        horizontalNormalized = horizontalStretch(),
+                        verticalPx = verticalPull.pixels,
+                        maxVerticalPx = verticalPull.maxTravelPx,
+                    )
+                    renderEffect = compactMotionBlur.motionBlur(maxOf((1f - bubbleAlpha) * 0.7f, dragBlur))
+                    applySwipeStretch(inverse = true)
+                },
                 contentAlignment = Alignment.Center,
             ) {
                 CompositionLocalProvider(LocalCompactWingSwipeOffset provides wingSwipeOffset) {
@@ -1583,8 +1631,66 @@ internal fun CompactIslandOverlay(
             SecondarySlots(rightAnimatedSlots, leading = false)
         }
 
+        val mitosisActivity = if (!cutoutMode.attachesToEdge && !hideCompactPill && !isExpanded) {
+            computeMitosisActivity(leftAnimatedSlots.map { it.reveal } + rightAnimatedSlots.map { it.reveal })
+        } else 0f
+        val mitosisBleed = 16.dp
+
         if (isLandscape) {
             val colTopOffset = pillTopOffsetDp - leftTotalOffset
+            val colWidth = maxOf(currentWidth, secondaryDotSize)
+            val rightTotalOffset = rightAnimatedSlots.fold(0.dp) { acc, item -> acc + item.slotExtent + item.slotGap }
+            val colTotalHeight = leftTotalOffset + currentHeight + rightTotalOffset
+
+            if (mitosisActivity > 0.01f) {
+                val pills = with(density) {
+                    val cx = colWidth.toPx() / 2f
+                    val slideDist = 12.dp.toPx()
+                    val secW = secondaryDotSize.toPx()
+                    var y = 0f
+                    buildList {
+                        for (item in leftAnimatedSlots) {
+                            val slotH = item.slotExtent.toPx()
+                            val scale = (0.50f + 0.50f * item.reveal).coerceAtLeast(0.01f)
+                            val slide = (1f - item.reveal.coerceIn(0f, 1f)) * slideDist
+                            val w = secW * scale
+                            val h = item.fullExtent.toPx() * scale
+                            if (hiddenSecondarySlot != item.slot && item.alpha > 0.01f) {
+                                add(MitosisPillSpec(cx, y + slotH / 2f + slide, w, h, minOf(w, h) / 2f, item.alpha))
+                            }
+                            y += slotH + item.slotGap.toPx()
+                        }
+                        val mainW = currentWidth.toPx()
+                        val mainH = currentHeight.toPx()
+                        add(MitosisPillSpec(cx, y + mainH / 2f, mainW, mainH, currentCornerRadius.toPx(), shellAlpha))
+                        y += mainH
+                        for (item in rightAnimatedSlots) {
+                            y += item.slotGap.toPx()
+                            val slotH = item.slotExtent.toPx()
+                            val scale = (0.50f + 0.50f * item.reveal).coerceAtLeast(0.01f)
+                            val slide = -(1f - item.reveal.coerceIn(0f, 1f)) * slideDist
+                            val w = secW * scale
+                            val h = item.fullExtent.toPx() * scale
+                            if (hiddenSecondarySlot != item.slot && item.alpha > 0.01f) {
+                                add(MitosisPillSpec(cx, y + slotH / 2f + slide, w, h, minOf(w, h) / 2f, item.alpha))
+                            }
+                            y += slotH
+                        }
+                    }
+                }
+                IslandMitosisBackdrop(
+                    activity = mitosisActivity,
+                    pills = pills,
+                    bleedDp = mitosisBleed,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .absoluteOffset(
+                            x = cutoutCenterX - maxWidth / 2,
+                            y = colTopOffset - mitosisBleed,
+                        )
+                        .size(width = colWidth + mitosisBleed * 2, height = colTotalHeight + mitosisBleed * 2),
+                )
+            }
 
             Column(
                 modifier = Modifier
@@ -1600,6 +1706,56 @@ internal fun CompactIslandOverlay(
             }
         } else {
             val rowStartOffset = pillStartOffset - leftTotalOffset
+            val rowHeight = maxOf(currentHeight, secondaryDotSize)
+            val rightTotalOffset = rightAnimatedSlots.fold(0.dp) { acc, item -> acc + item.slotExtent + item.slotGap }
+            val rowTotalWidth = leftTotalOffset + currentWidth + rightTotalOffset
+
+            if (mitosisActivity > 0.01f) {
+                val pills = with(density) {
+                    val cy = rowHeight.toPx() / 2f
+                    val slideDist = 12.dp.toPx()
+                    val secH = secondaryDotSize.toPx()
+                    var x = 0f
+                    buildList {
+                        for (item in leftAnimatedSlots) {
+                            val slotW = item.slotExtent.toPx()
+                            val scale = (0.50f + 0.50f * item.reveal).coerceAtLeast(0.01f)
+                            val slide = (1f - item.reveal.coerceIn(0f, 1f)) * slideDist
+                            val w = item.fullExtent.toPx() * scale
+                            val h = secH * scale
+                            if (hiddenSecondarySlot != item.slot && item.alpha > 0.01f) {
+                                add(MitosisPillSpec(x + slotW / 2f + slide, cy, w, h, minOf(w, h) / 2f, item.alpha))
+                            }
+                            x += slotW + item.slotGap.toPx()
+                        }
+                        val mainW = currentWidth.toPx()
+                        val mainH = currentHeight.toPx()
+                        add(MitosisPillSpec(x + mainW / 2f, cy, mainW, mainH, currentCornerRadius.toPx(), shellAlpha))
+                        x += mainW
+                        for (item in rightAnimatedSlots) {
+                            x += item.slotGap.toPx()
+                            val slotW = item.slotExtent.toPx()
+                            val scale = (0.50f + 0.50f * item.reveal).coerceAtLeast(0.01f)
+                            val slide = -(1f - item.reveal.coerceIn(0f, 1f)) * slideDist
+                            val w = item.fullExtent.toPx() * scale
+                            val h = secH * scale
+                            if (hiddenSecondarySlot != item.slot && item.alpha > 0.01f) {
+                                add(MitosisPillSpec(x + slotW / 2f + slide, cy, w, h, minOf(w, h) / 2f, item.alpha))
+                            }
+                            x += slotW
+                        }
+                    }
+                }
+                IslandMitosisBackdrop(
+                    activity = mitosisActivity,
+                    pills = pills,
+                    bleedDp = mitosisBleed,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .absoluteOffset(x = rowStartOffset - mitosisBleed, y = pillTopOffsetDp - mitosisBleed)
+                        .size(width = rowTotalWidth + mitosisBleed * 2, height = rowHeight + mitosisBleed * 2),
+                )
+            }
 
             Row(
                 modifier = Modifier

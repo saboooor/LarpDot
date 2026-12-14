@@ -15,6 +15,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlinx.coroutines.launch
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
@@ -107,13 +110,26 @@ internal fun rememberIslandPressFeedback(
     enabled: Boolean = true,
     pressedScale: Float = 1.035f,
     pressDurationMs: Int? = null,
+    maxLeanX: Float = 2.2f,
+    maxLeanY: Float = 1.4f,
 ): IslandPressFeedback {
     val animatePress = enabled && !LocalIslandReducedMotion.current
     var pressed by remember(identity, animatePress) { mutableStateOf(false) }
+    var targetNormX by remember(identity, animatePress) { mutableFloatStateOf(0f) }
+    var targetNormY by remember(identity, animatePress) { mutableFloatStateOf(0f) }
     val scaleAnim = remember(identity) { Animatable(1f) }
+    val leanXAnim = remember(identity) { Animatable(0f) }
+    val leanYAnim = remember(identity) { Animatable(0f) }
+    val touchNormXAnim = remember(identity) { Animatable(0f) }
+    val touchNormYAnim = remember(identity) { Animatable(0f) }
+
     LaunchedEffect(pressed, pressDurationMs, pressedScale, animatePress) {
         if (!animatePress) {
             scaleAnim.snapTo(1f)
+            leanXAnim.snapTo(0f)
+            leanYAnim.snapTo(0f)
+            touchNormXAnim.snapTo(0f)
+            touchNormYAnim.snapTo(0f)
         } else if (pressed) {
             if (pressDurationMs != null) {
                 // Compensate for system animator scale so press growth matches the real hold timer 1:1.
@@ -127,17 +143,37 @@ internal fun rememberIslandPressFeedback(
                 scaleAnim.animateTo(targetValue = pressedScale, animationSpec = LarpMotion.press)
             }
         } else {
-            scaleAnim.animateTo(targetValue = 1f, animationSpec = LarpMotion.release)
+            scaleAnim.animateTo(targetValue = 1f, animationSpec = LarpMotion.islandSettleSpring())
         }
     }
+
+    LaunchedEffect(pressed, targetNormX, targetNormY, maxLeanX, maxLeanY, animatePress) {
+        if (!animatePress) return@LaunchedEffect
+        val goalX = if (pressed) targetNormX * maxLeanX else 0f
+        val goalY = if (pressed) targetNormY * maxLeanY else 0f
+        val goalNormX = if (pressed) targetNormX else 0f
+        val goalNormY = if (pressed) targetNormY else 0f
+        val spec = if (pressed) LarpMotion.press else LarpMotion.islandSettleSpring()
+        launch { leanXAnim.animateTo(goalX, spec) }
+        launch { leanYAnim.animateTo(goalY, spec) }
+        launch { touchNormXAnim.animateTo(goalNormX, spec) }
+        launch { touchNormYAnim.animateTo(goalNormY, spec) }
+    }
+
     val modifier = Modifier.pointerInput(identity, animatePress) {
         if (animatePress) awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val initialNorm = computeTouchLeanNormalized(down.position, size)
+            targetNormX = initialNorm.x
+            targetNormY = initialNorm.y
             pressed = true
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val movedNorm = computeTouchLeanNormalized(change.position, size)
+                    targetNormX = movedNorm.x
+                    targetNormY = movedNorm.y
                     if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
                 } while (event.changes.any { it.pressed })
             } finally {
@@ -146,10 +182,30 @@ internal fun rememberIslandPressFeedback(
         }
     }
     val scaleState = remember(scaleAnim) { scaleAnim.asState() }
-    return remember(scaleState, modifier) { IslandPressFeedback(scaleState, modifier) }
+    val leanXState = remember(leanXAnim) { leanXAnim.asState() }
+    val leanYState = remember(leanYAnim) { leanYAnim.asState() }
+    val touchNormXState = remember(touchNormXAnim) { touchNormXAnim.asState() }
+    val touchNormYState = remember(touchNormYAnim) { touchNormYAnim.asState() }
+    return remember(scaleState, leanXState, leanYState, touchNormXState, touchNormYState, modifier) {
+        IslandPressFeedback(
+            scaleState = scaleState,
+            modifier = modifier,
+            leanXState = leanXState,
+            leanYState = leanYState,
+            touchNormXState = touchNormXState,
+            touchNormYState = touchNormYState,
+        )
+    }
 }
 
-internal data class IslandPressFeedback(val scaleState: State<Float>, val modifier: Modifier) {
+internal data class IslandPressFeedback(
+    val scaleState: State<Float>,
+    val modifier: Modifier,
+    val leanXState: State<Float> = mutableFloatStateOf(0f),
+    val leanYState: State<Float> = mutableFloatStateOf(0f),
+    val touchNormXState: State<Float> = mutableFloatStateOf(0f),
+    val touchNormYState: State<Float> = mutableFloatStateOf(0f),
+) {
     val scale: Float get() = scaleState.value
 }
 
