@@ -49,7 +49,7 @@ In **Islands → Live Activities → Activities**, enable individual cards for u
 
 Use **Add page** in a custom island or the swipe-down island to organize its expanded components. Swipe horizontally or tap the page arrows to navigate. A further left swipe on the last page reveals Dismiss. Removing a page moves its contents to the preceding page.
 
-Start **Destination tracking** from Live Activities by entering a place name and its coordinates. The island shows straight-line distance and progress after a location fix. Pause or stop from the card, settings or the ongoing notification. Wi-Fi connection announcements are a separate opt-in in Live Activities.
+Enable Wi-Fi connection announcements in Live Activities to show when Wi-Fi connects or disconnects.
 
 Turn on **Campfire** under **Islands → Swipe-down island → Layout** to see ongoing and upcoming events, connected accessory batteries and approved provider cards above your widgets. Restore a hidden event from the agenda. Search personal and work apps by name and press Go to open the top result. In **Live Activities**, you can pin the clock and battery, enable the lock indicator, or show verification codes from allowed notifications. Long-press and drag the handle on a notification or calendar card to change its maximum height, or double-tap it to restore automatic sizing.
 

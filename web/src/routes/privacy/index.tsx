@@ -28,8 +28,8 @@ export default component$(() => {
             uses this information to show music, notifications, live activities
             and custom islands. When you use a notification action or playback
             control, LarpDot sends the command to the originating app through
-            Android. If you enable verification-code cards, LarpDot looks for codes
-            locally in allowed notifications while unlocked. Tapping Copy
+            Android. If you enable verification-code cards, LarpDot looks for
+            codes locally in allowed notifications while unlocked. Tapping Copy
             places the selected code on the Android clipboard as sensitive text.
             Notification content stays on your device.
           </p>
@@ -46,21 +46,18 @@ export default component$(() => {
           <p>
             <strong>Optional island cards.</strong> Calendar access lets LarpDot
             read event titles, times, locations, descriptions and calendar names
-            and colors from calendars you select.
-            The next-alarm and weak-signal cards read Android’s alarm time and
-            network signal level. Hotspot usage reads tethering totals with
-            Usage Access and a device count when Shizuku supplies it. These
-            cards use the information on your device. Apps you approve as island
-            providers can send cards, actions and lyrics for matching songs. When
-            you open a provider-drawn card, the provider receives its display
-            dimensions and taps inside that card. Campfire searches launchable
-            apps in the personal and work profiles Android makes available.
-            Optional Wi-Fi announcements show the connection name when Android
-            supplies it. Destination tracking uses location while a trip is
-            active to calculate straight-line distance on your phone. Pausing
-            stops location updates and stopping clears the trip. The optional
-            Starlink companion reads status from your dish on the local
-            network and shares it with LarpDot when you enable it.
+            and colors from calendars you select. The next-alarm and weak-signal
+            cards read Android’s alarm time and network signal level. Hotspot
+            usage reads tethering totals with Usage Access and a device count
+            when Shizuku supplies it. These cards use the information on your
+            device. Apps you approve as island providers can send cards, actions
+            and lyrics for matching songs. When you open a provider-drawn card,
+            the provider receives its display dimensions and taps inside that
+            card. Campfire searches launchable apps in the personal and work
+            profiles Android makes available. Optional Wi-Fi announcements show
+            the connection name when Android supplies it. The optional Starlink
+            companion reads status from your dish on the local network and
+            shares it with LarpDot when you enable it.
           </p>
           <p>
             <strong>Other optional features.</strong> The device-audio
@@ -98,15 +95,15 @@ export default component$(() => {
           <p>
             <strong>Public submissions.</strong> If you open the submission form
             from the app, your share code can appear in the page URL to prefill
-            the form. Publishing makes the configuration, name, description
-            and your GitHub username public. Anyone can view or copy the published
+            the form. Publishing makes the configuration, name, description and
+            your GitHub username public. Anyone can view or copy the published
             configuration. Review it for private information before submitting.
           </p>
           <p>
-            <strong>Catalog sign-in.</strong> The catalog uses your public GitHub
-            account ID to identify the owner of each submission. It stores your
-            username and a session record, and sets a sign-in cookie that expires
-            after 30 days. Signing out ends that browser session.
+            <strong>Catalog sign-in.</strong> The catalog uses your public
+            GitHub account ID to identify the owner of each submission. It
+            stores your username and a session record, and sets a sign-in cookie
+            that expires after 30 days. Signing out ends that browser session.
           </p>
         </section>
 

@@ -423,7 +423,6 @@ fun LiveActivitiesScreen(
                         }
                     }
                     item("muted") { MutedActivitiesCard() }
-                    item("destination") { DestinationSettings() }
                     item("schedule") { UpcomingEventSettings(settings, ::updateSettings) }
                     activitySection("Battery & charging", batteryItems)
                     item("pinned_status") {

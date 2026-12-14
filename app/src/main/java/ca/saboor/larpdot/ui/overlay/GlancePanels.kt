@@ -80,9 +80,6 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
         }
         item { Text(event.title, color = Color.White, style = MaterialTheme.typography.titleMedium) }
         event.text?.takeIf(String::isNotBlank)?.let { item { Text(it, color = Color.LightGray) } }
-        if (info.key == DestinationService.KEY) info.progressFraction?.let { fraction -> item {
-            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-        } }
         if (digits != null) item { Text(digits, color = Color.White, style = MaterialTheme.typography.headlineMedium) }
         if (info.key == IslandGlances.CALENDAR) {
             event.calendarName?.let { name -> item {

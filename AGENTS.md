@@ -84,5 +84,8 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 28. **Campfire header and duplicate status**
     - Draw the animated campfire, drifting ash and stars on the island background without a landscape image, terrain or a separate sky fill. Keep app search below the clock and its field borderless, including when focused or previewed. Omit the Campfire title, phone battery tile and active-island list. Use dots for custom island pagination.
 
+29. **Built-in destination tracking**
+    - Do not add destination entry, device location tracking, or a location foreground service to calculate trip distance or progress. Navigation Live Activities can display directions from another app’s notifications.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

@@ -71,14 +71,6 @@ class IslandGlanceTest {
         assertEquals(listOf("Maps", "Offline Map", "Dreamap"), matches)
     }
 
-    @Test fun destinationProgressHandlesMovingAwayAndStartingAtTheDestination() {
-        val trip = Destination("Harbour", 43.645, -79.380)
-        assertNull(trip.progress)
-        assertEquals(75, trip.copy(initial = 1000f, remaining = 250f).progress)
-        assertEquals(0, trip.copy(initial = 1000f, remaining = 1100f).progress)
-        assertEquals(100, trip.copy(initial = 0f, remaining = 0f).progress)
-    }
-
     @Test fun statusBarLimitsOnlyTheWingTouchingAnIcon() {
         val icons = listOf(androidx.compose.ui.unit.IntRect(0, 3, 60, 18),
             androidx.compose.ui.unit.IntRect(83, 120, 160, 140))
