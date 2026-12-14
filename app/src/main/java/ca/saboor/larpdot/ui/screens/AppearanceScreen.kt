@@ -5,7 +5,6 @@ package ca.saboor.larpdot.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -408,7 +407,7 @@ private fun ExpandedAppearancePreview(cutout: CutoutInfo) {
         val radius = chrome.expandedCornerRadiusDp(cutout, density, maxWidth, maxHeight)
         val shape = previewCardShape(radius, chrome.squircleEnabled, cutoutMode)
         ExpandedIslandPreviewSurface(
-            modifier = Modifier.fillMaxSize().border(0.75.dp, chrome.outline, shape),
+            modifier = Modifier.fillMaxSize(),
             shape = shape,
             color = backgroundColor,
             attachedToEdge = cutoutMode.attachesToEdge,

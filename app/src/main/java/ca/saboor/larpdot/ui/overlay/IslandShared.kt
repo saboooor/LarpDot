@@ -1,10 +1,15 @@
 package ca.saboor.larpdot.ui.overlay
 
 import android.graphics.RenderEffect
+import ca.saboor.larpdot.service.IslandBackdropLuminanceTracker
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.resolveIslandOutlineStrength
+import ca.saboor.larpdot.ui.theme.LarpMotion
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -106,6 +111,17 @@ internal fun HapticFeedback.performIslandHaptic(type: HapticFeedbackType) {
     if (OverlayPreferences.hapticsEnabledFlow.value) {
         performHapticFeedback(type)
     }
+}
+
+@Composable
+internal fun rememberCompactOutlineVisibility(): State<Float> {
+    val mode = OverlayPreferences.islandOutlineModeFlow.collectAsState()
+    val strength = IslandBackdropLuminanceTracker.outlineStrength.collectAsState()
+    return animateFloatAsState(
+        targetValue = resolveIslandOutlineStrength(mode.value, strength.value),
+        animationSpec = LarpMotion.fade(220),
+        label = "compact_outline_visibility",
+    )
 }
 
 internal fun islandOutlineColor(visibility: Float, enabled: Boolean = true, color: Color = Color.White): Color =

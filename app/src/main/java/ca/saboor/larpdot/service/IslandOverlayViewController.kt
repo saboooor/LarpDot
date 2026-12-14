@@ -97,6 +97,7 @@ import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
 import ca.saboor.larpdot.ui.overlay.IslandSlot
 import ca.saboor.larpdot.ui.overlay.builtInIslandSlots
 import ca.saboor.larpdot.ui.overlay.IslandStack
+import ca.saboor.larpdot.ui.overlay.rememberCompactOutlineVisibility
 import ca.saboor.larpdot.ui.overlay.resolveIslandSlotActivity
 import ca.saboor.larpdot.ui.overlay.shouldTriggerRightShadeSwipe
 import ca.saboor.larpdot.ui.theme.LarpDotTheme
@@ -984,7 +985,9 @@ class IslandOverlayViewController(
                     LocalIslandAccessibility provides islandAccessibility,
                     LocalIslandBackdropBlurHost provides backdropBlurHost,
                 ) {
+                    val compactOutlineVisibility = rememberCompactOutlineVisibility()
                     CompactIslandOverlay(
+                        compactOutlineVisibility = compactOutlineVisibility,
                         cutoutInfo = activeCutout,
                         mediaInfo = mediaTrack,
                         visibleStack = snapshot.stack,
@@ -1054,6 +1057,7 @@ class IslandOverlayViewController(
                             ) ?: retainedExpandedActivity?.takeUnless { it.kind == NotificationActivityKind.GLANCE }
                         }
                         IslandSurfaceOverlay(
+                            compactOutlineVisibility = compactOutlineVisibility,
                             cutoutInfo = activeCutout,
                             mediaInfo = mediaTrack,
                             notificationActivity = expandedNotificationActivity,
@@ -1146,6 +1150,7 @@ class IslandOverlayViewController(
         isIslandExpanded = false
         isOverlayMorphing = true
         swipeDownReleaseVelocity = 0f
+        IslandBackdropLuminanceTracker.updateIslandRegion(null)
         swipeDownPullProgress = initialProgress
 
         syncDrawWindowVisibility()
@@ -1607,8 +1612,13 @@ class IslandOverlayViewController(
 
     @android.annotation.SuppressLint("RtlHardcoded")
     private fun layoutTouchWindow(precomputedStack: IslandStack<IslandSlot>? = null) {
+        // Touch targets switch immediately, while the closing card can still cover the compact perimeter.
+        val canSampleOutline = !isHiding && canSampleIslandOutline(
+            isExpanded = isIslandExpanded,
+            isMorphing = isOverlayMorphing,
+        )
+        if (!canSampleOutline) IslandBackdropLuminanceTracker.updateIslandRegion(null)
         if (isHiding) {
-            IslandBackdropLuminanceTracker.updateIslandRegion(null)
             removeTouchWindow()
             return
         }
@@ -1661,14 +1671,12 @@ class IslandOverlayViewController(
             _compactIslandRightEdgePx.value = (listOfNotNull(compactBounds) + secondaryBounds)
                 .maxOfOrNull { it.right + winOffsetX } ?: 0f
         }
-        val samplePrimary = (if (isIslandExpanded) expandedCardBounds else compactBounds)
-            ?.translate(winOffsetX, winOffsetY)
-        val sampleExcluded = if (isIslandExpanded) {
-            emptyList()
-        } else {
-            secondaryBounds.map { it.translate(winOffsetX, winOffsetY) }
+        if (canSampleOutline) {
+            IslandBackdropLuminanceTracker.updateIslandRegion(
+                compactBounds?.translate(winOffsetX, winOffsetY),
+                secondaryBounds.map { it.translate(winOffsetX, winOffsetY) },
+            )
         }
-        IslandBackdropLuminanceTracker.updateIslandRegion(samplePrimary, sampleExcluded)
         val region = islandTouchRegion(
             bounds, ISLAND_TOUCH_PADDING_DP * density,
         )
@@ -2154,6 +2162,7 @@ class IslandOverlayViewController(
         val wasAdded = isOverlayAdded
         if (!wasAdded && compactView == null) return
         isOverlayAdded = false
+        IslandBackdropLuminanceTracker.updateIslandRegion(null)
         isHiding = false
         interacting = false
         compactExitFinished = false

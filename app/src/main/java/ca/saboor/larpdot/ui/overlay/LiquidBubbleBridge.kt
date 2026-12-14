@@ -8,13 +8,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 
 /** The gap already follows the slot's spring. Draw into it without changing either touch target. */
 internal fun Modifier.liquidBubbleBridge(vertical: Boolean, reveal: Float, alpha: Float,
     edgeOffsets: DrawScope.() -> Offset,
 ): Modifier {
     if (reveal <= 0f) return this
-    return drawBehind {
+    // The bridge overlaps both shells, including the sibling placed before this gap.
+    return zIndex(-1f).drawBehind {
         val gap = if (vertical) size.height else size.width
         val thickness = if (vertical) size.width else size.height
         val edges = if (vertical) Offset.Zero else edgeOffsets()

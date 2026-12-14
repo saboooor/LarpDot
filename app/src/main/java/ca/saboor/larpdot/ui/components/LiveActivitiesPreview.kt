@@ -53,7 +53,6 @@ import ca.saboor.larpdot.ui.overlay.rememberIslandPanelReveal
 import ca.saboor.larpdot.ui.overlay.ExpandedNotificationActivityContent
 import ca.saboor.larpdot.ui.overlay.expandedActivitySize
 import ca.saboor.larpdot.ui.overlay.expandedIslandVerticalGestures
-import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberCompactActivityExtraDp
 import ca.saboor.larpdot.ui.overlay.rememberActivityAccentColor
 import ca.saboor.larpdot.ui.overlay.rememberCompactActivityStatus
@@ -356,14 +355,7 @@ internal fun LiveActivitiesPreview(
                 modifier = Modifier
                     .width(cardWidth)
                     .absoluteOffset(x = -sideSlot * reveal)
-                    .semantics { contentDescription = "Expanded live activity preview" }
-                    .islandFluidProgressBorder(
-                        progressFraction = 0f,
-                        cornerRadius = expandedCornerRadiusDp,
-                        shape = containerShape,
-                        trackColor = chrome.outline,
-                        progressColor = Color.Transparent,
-                    ),
+                    .semantics { contentDescription = "Expanded live activity preview" },
                 shape = containerShape,
                 color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
                 attachedToEdge = cutoutMode.attachesToEdge,

@@ -194,9 +194,7 @@ internal fun CustomIslandPreview(
             }
 
             ExpandedIslandPreviewSurface(
-                modifier = Modifier.width(cardWidth).heightIn(max = 360.dp).then(
-                    if (outline.alpha > 0f) Modifier.border(0.75.dp, outline, cardShape) else Modifier
-                ),
+                modifier = Modifier.width(cardWidth).heightIn(max = 360.dp),
                 shape = cardShape,
                 color = backgroundColor.copy(alpha = chrome.backgroundOpacity),
                 attachedToEdge = cutoutMode.attachesToEdge,

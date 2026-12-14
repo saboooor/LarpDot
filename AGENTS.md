@@ -87,5 +87,14 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 29. **Built-in destination tracking**
     - Do not add destination entry, device location tracking, or a location foreground service to calculate trip distance or progress. Navigation Live Activities can display directions from another app’s notifications.
 
+30. **Island outline glaze**
+    - Keep glossy edge highlights off minimized islands, secondary bubbles, and expanded islands.
+
+31. **Horizontal swipe blur**
+    - Keep island content sharp during left and right swipes, including on secondary bubbles.
+
+32. **Expanded island outline**
+    - Fade the minimized outline with the expansion gesture or animation. Fully expanded islands and their companion cards have no decorative outline in any outline mode.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

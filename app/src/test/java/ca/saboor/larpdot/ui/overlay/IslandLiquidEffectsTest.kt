@@ -51,11 +51,11 @@ class IslandLiquidEffectsTest {
     }
 
     @Test
-    fun dragStretchBlurFraction_isZeroNearRestAndCapped() {
-        assertEquals(0f, dragStretchBlurFraction(0f, 0f, 24f), 1e-5f)
-        assertEquals(0f, dragStretchBlurFraction(0.10f, 0f, 24f), 1e-5f)
-        val mid = dragStretchBlurFraction(0.60f, 0f, 24f)
-        val max = dragStretchBlurFraction(1.0f, 24f, 24f)
+    fun verticalPullBlurFraction_isZeroNearRestAndCapped() {
+        assertEquals(0f, verticalPullBlurFraction(0f, 24f), 1e-5f)
+        assertEquals(0f, verticalPullBlurFraction(2.4f, 24f), 1e-5f)
+        val mid = verticalPullBlurFraction(14.4f, 24f)
+        val max = verticalPullBlurFraction(24f, 24f)
         assertTrue(mid in 0.1f..0.5f)
         assertEquals(0.72f, max, 1e-4f)
     }

@@ -47,6 +47,9 @@ internal fun resolveIslandOutlineStrength(
     OverlayPreferences.IslandOutlineMode.DYNAMIC -> dynamicStrength
 }
 
+internal fun canSampleIslandOutline(isExpanded: Boolean, isMorphing: Boolean): Boolean =
+    !isExpanded && !isMorphing
+
 /**
  * Generates screen pixel coordinates in a thin ring just outside [islandBounds], skipping any
  * coordinates that fall inside [islandBounds] or [excludeBounds] (such as secondary bubbles).
@@ -134,11 +137,9 @@ object IslandBackdropLuminanceTracker {
     private val _outlineStrength = MutableStateFlow(0f)
     val outlineStrength: StateFlow<Float> = _outlineStrength.asStateFlow()
 
-    @Volatile
-    private var primaryBounds: Rect? = null
+    private data class SampleRegion(val primary: Rect, val excluded: List<Rect>)
 
-    @Volatile
-    private var excludedBounds: List<Rect> = emptyList()
+    private var region: SampleRegion? = null
 
     private var lastSampleElapsedMs: Long = 0L
     private var sampleJob: Job? = null
@@ -147,9 +148,9 @@ object IslandBackdropLuminanceTracker {
     fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     fun updateIslandRegion(primary: Rect?, exclude: List<Rect> = emptyList()) {
-        val previous = primaryBounds
-        primaryBounds = primary
-        excludedBounds = exclude
+        val previous = region?.primary
+        if (primary == previous && (primary == null || region?.excluded == exclude)) return
+        region = primary?.let { SampleRegion(it, exclude) }
         if (primary == null) {
             sampleJob?.cancel()
             sampleJob = null
@@ -169,7 +170,7 @@ object IslandBackdropLuminanceTracker {
         if (OverlayPreferences.islandOutlineModeFlow.value != OverlayPreferences.IslandOutlineMode.DYNAMIC) return
         if (!ScreenStateTracker.isScreenOn.value) return
         if (!DotAccessibilityService.isServiceConnected.value) return
-        if (primaryBounds == null) return
+        if (region == null) return
 
         val now = SystemClock.elapsedRealtime()
         val earliestNext = if (lastSampleElapsedMs > 0L) {
@@ -188,9 +189,7 @@ object IslandBackdropLuminanceTracker {
     fun reset() {
         sampleJob?.cancel()
         sampleJob = null
-        primaryBounds = null
-        excludedBounds = emptyList()
-        captureInFlight = false
+        region = null
         _outlineStrength.value = 0f
     }
 
@@ -198,22 +197,21 @@ object IslandBackdropLuminanceTracker {
         if (captureInFlight) return
         if (OverlayPreferences.islandOutlineModeFlow.value != OverlayPreferences.IslandOutlineMode.DYNAMIC) return
         if (!ScreenStateTracker.isScreenOn.value || !DotAccessibilityService.isServiceConnected.value) return
-        val bounds = primaryBounds ?: return
-        val excludes = excludedBounds
+        val capturedRegion = region ?: return
 
         captureInFlight = true
         lastSampleElapsedMs = SystemClock.elapsedRealtime()
 
         DotAccessibilityService.takeScreenshotBitmap { bitmap ->
             if (bitmap == null) {
-                captureInFlight = false
+                finishSample(capturedRegion, null)
                 return@takeScreenshotBitmap
             }
             scope.launch(Dispatchers.Default) {
                 val strength = try {
                     val points = computePerimeterSamplePoints(
-                        islandBounds = bounds,
-                        excludeBounds = excludes,
+                        islandBounds = capturedRegion.primary,
+                        excludeBounds = capturedRegion.excluded,
                         screenWidth = bitmap.width,
                         screenHeight = bitmap.height,
                     )
@@ -232,14 +230,21 @@ object IslandBackdropLuminanceTracker {
                     if (!bitmap.isRecycled) bitmap.recycle()
                 }
                 scope.launch(Dispatchers.Main.immediate) {
-                    captureInFlight = false
-                    if (strength != null &&
-                        OverlayPreferences.islandOutlineModeFlow.value == OverlayPreferences.IslandOutlineMode.DYNAMIC
-                    ) {
-                        _outlineStrength.value = strength
-                    }
+                    finishSample(capturedRegion, strength)
                 }
             }
+        }
+    }
+
+    private fun finishSample(capturedRegion: SampleRegion, strength: Float?) {
+        captureInFlight = false
+        // Even identical bounds after a collapse belong to a new sampling period.
+        if (region !== capturedRegion) {
+            if (region != null && sampleJob == null) requestSample()
+        } else if (strength != null &&
+            OverlayPreferences.islandOutlineModeFlow.value == OverlayPreferences.IslandOutlineMode.DYNAMIC
+        ) {
+            _outlineStrength.value = strength
         }
     }
 }

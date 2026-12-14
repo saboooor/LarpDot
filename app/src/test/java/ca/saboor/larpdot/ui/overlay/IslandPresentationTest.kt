@@ -5,9 +5,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.ArtworkColors
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.canSampleIslandOutline
 import ca.saboor.larpdot.service.computePerimeterSamplePoints
 import ca.saboor.larpdot.service.dynamicIslandOutlineStrength
 import ca.saboor.larpdot.service.resolveIslandOutlineStrength
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -71,6 +73,14 @@ class IslandPresentationTest {
         assertEquals(0f, resolveIslandOutlineStrength(OverlayPreferences.IslandOutlineMode.OFF, 1f), 0f)
         assertEquals(1f, resolveIslandOutlineStrength(OverlayPreferences.IslandOutlineMode.ON, 0f), 0f)
         assertEquals(0.4f, resolveIslandOutlineStrength(OverlayPreferences.IslandOutlineMode.DYNAMIC, 0.4f), 0f)
+    }
+
+    @Test fun outlineSamplingOnlyRunsOnTheSettledCompactIsland() {
+        assertFalse(canSampleIslandOutline(isExpanded = true, isMorphing = true))
+        assertFalse(canSampleIslandOutline(isExpanded = true, isMorphing = false))
+        // The compact touch target becomes active before the expanded surface finishes collapsing.
+        assertFalse(canSampleIslandOutline(isExpanded = false, isMorphing = true))
+        assertTrue(canSampleIslandOutline(isExpanded = false, isMorphing = false))
     }
 
     @Test fun outlineSamplesStayOutsideTheIslandAndSecondaryBubbles() {

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -165,6 +166,7 @@ internal fun IslandSurfaceOverlay(
     compactPressScale: Float,
     compactStretch: Float,
     modifier: Modifier = Modifier,
+    compactOutlineVisibility: State<Float> = rememberCompactOutlineVisibility(),
     onExpandedBoundsChanged: (Rect) -> Unit = {},
     configuredCustomIsland: CustomIsland? = null,
     interactiveProgress: Float? = null,
@@ -336,13 +338,6 @@ internal fun IslandSurfaceOverlay(
     val cutoutDiameterDp = cameraGeometry.diameter.dp
     val compactPillThickness = cameraGeometry.thickness.dp
     val tintIslandOutline by OverlayPreferences.tintIslandOutlineFlow.collectAsState()
-    val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val dynamicOutlineStrength by ca.saboor.larpdot.service.IslandBackdropLuminanceTracker.outlineStrength.collectAsState()
-    val outlineVisibilityState = androidx.compose.animation.core.animateFloatAsState(
-        targetValue = ca.saboor.larpdot.service.resolveIslandOutlineStrength(islandOutlineMode, dynamicOutlineStrength),
-        animationSpec = LarpMotion.fade(220),
-        label = "expanded_outline_visibility",
-    )
     val smallerBubblesMode by OverlayPreferences.smallerBubblesModeFlow.collectAsState()
     val secondaryBubbleThickness = secondaryBubbleThicknessDp(
         compactPillThickness.value,
@@ -1012,13 +1007,7 @@ internal fun IslandSurfaceOverlay(
                     }
                     .then(
                         if (attachedEdge == null) {
-                            Modifier
-                                .islandOutline(
-                                    peekShape, peekCornerRadius, { outlineVisibilityState.value },
-                                    enabled = true,
-                                    color = outlineColor,
-                                )
-                                .shadow(currentElevation * peekAlpha, peekShape, clip = false)
+                            Modifier.shadow(currentElevation * peekAlpha, peekShape, clip = false)
                         } else Modifier,
                     ),
             )
@@ -1116,17 +1105,8 @@ internal fun IslandSurfaceOverlay(
                         scaleY = s
                     }
                     .then(
-                        if (attachedEdge == null) {
-                            Modifier
-                                .islandOutline(
-                                    upNextShape, upNextCornerRadius, { outlineVisibilityState.value },
-                                    enabled = true,
-                                    color = outlineColor,
-                                )
-                                .then(
-                                    if (useBackdropBlur) Modifier
-                                    else Modifier.shadow(currentElevation * upNextAlpha, upNextShape, clip = false),
-                                )
+                        if (attachedEdge == null && !useBackdropBlur) {
+                            Modifier.shadow(currentElevation * upNextAlpha, upNextShape, clip = false)
                         } else Modifier,
                     ),
             )
@@ -1229,17 +1209,9 @@ internal fun IslandSurfaceOverlay(
                     if (attachedEdge == null) {
                         Modifier
                             .islandOutline(
-                                containerShape, currentCornerRadius, { outlineVisibilityState.value },
-                                enabled = true,
+                                containerShape, currentCornerRadius, { compactOutlineVisibility.value * (1f - expansion) },
+                                enabled = expansion < 1f,
                                 color = outlineColor,
-                            )
-                            .islandLiquidGlassRim(
-                                cornerRadius = currentCornerRadius,
-                                rimStrengthProvider = { outlineVisibilityState.value * expansion },
-                                glassStrengthProvider = { if (hasTranslucentBackground) glassReveal else 0f },
-                                accentColor = outlineColor,
-                                bevelWidth = 9.dp,
-                                enabled = true,
                             )
                             .then(
                                 if (useBackdropBlur) Modifier
@@ -1439,8 +1411,7 @@ internal fun IslandSurfaceOverlay(
                         modifier = expandedPosition.then(expandedContentSize)
                             .graphicsLayer {
                                 alpha = if (elementMotions.any { it.isMoving }) expandedAlpha.coerceAtLeast(0.01f) else expandedAlpha
-                                val dragBlur = dragStretchBlurFraction(
-                                    horizontalNormalized = 0f,
+                                val dragBlur = verticalPullBlurFraction(
                                     verticalPx = verticalPull.pixels,
                                     maxVerticalPx = verticalPull.maxTravelPx,
                                 )

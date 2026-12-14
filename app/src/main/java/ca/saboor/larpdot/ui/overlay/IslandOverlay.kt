@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -171,6 +172,7 @@ internal fun CompactIslandOverlay(
     onExpand: (IslandSlot, Boolean, CompactIslandFrame) -> Unit,
     onExitStateChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    compactOutlineVisibility: State<Float> = rememberCompactOutlineVisibility(),
     visibleStack: IslandStack<IslandSlot>,
     eligibleActivities: List<NotificationActivityInfo>,
     notificationActivity: NotificationActivityInfo? = null,
@@ -201,13 +203,6 @@ internal fun CompactIslandOverlay(
     val secondaryFrames = remember { mutableMapOf<IslandSlot, CompactIslandFrame>() }
     val hapticFeedback = LocalHapticFeedback.current
     val tintIslandOutline by OverlayPreferences.tintIslandOutlineFlow.collectAsState()
-    val islandOutlineMode by OverlayPreferences.islandOutlineModeFlow.collectAsState()
-    val dynamicOutlineStrength by ca.saboor.larpdot.service.IslandBackdropLuminanceTracker.outlineStrength.collectAsState()
-    val outlineVisibilityState = androidx.compose.animation.core.animateFloatAsState(
-        targetValue = ca.saboor.larpdot.service.resolveIslandOutlineStrength(islandOutlineMode, dynamicOutlineStrength),
-        animationSpec = LarpMotion.fade(220),
-        label = "compact_outline_visibility",
-    )
 
     val primarySlot = visibleStack.primary?.content.takeUnless { isExiting }
     val secondaryTypes = if (isExiting) emptyList() else visibleStack.secondary.map { it.content }
@@ -1165,16 +1160,9 @@ internal fun CompactIslandOverlay(
                     } else {
                         Modifier
                             .islandOutline(
-                                mainShape, currentCornerRadius, { shellAlpha * outlineVisibilityState.value },
+                                mainShape, currentCornerRadius, { shellAlpha * compactOutlineVisibility.value },
                                 enabled = !cutoutMode.attachesToEdge,
                                 color = outlineColor,
-                            )
-                            .islandLiquidGlassRim(
-                                cornerRadius = currentCornerRadius,
-                                rimStrengthProvider = { shellAlpha * outlineVisibilityState.value },
-                                accentColor = outlineColor,
-                                bevelWidth = 5.dp,
-                                enabled = !cutoutMode.attachesToEdge,
                             )
                             .shadow(4.dp * shellAlpha, mainShape, clip = false)
                             .clip(mainShape)
@@ -1192,8 +1180,7 @@ internal fun CompactIslandOverlay(
                             .fillMaxSize()
                             .graphicsLayer {
                                 alpha = contentAlpha
-                                val dragBlur = dragStretchBlurFraction(
-                                    horizontalNormalized = dragOffsetAnim.value / maxDragOffsetPx,
+                                val dragBlur = verticalPullBlurFraction(
                                     verticalPx = primaryVerticalPull.pixels,
                                     maxVerticalPx = primaryVerticalPull.maxTravelPx,
                                 )
@@ -1555,16 +1542,9 @@ internal fun CompactIslandOverlay(
                     } else {
                         Modifier
                             .islandOutline(
-                                bubbleShape, bubbleCornerRadius, { bubbleAlpha * outlineVisibilityState.value },
+                                bubbleShape, bubbleCornerRadius, { bubbleAlpha * compactOutlineVisibility.value },
                                 enabled = !cutoutMode.attachesToEdge,
                                 color = bubbleOutlineColor,
-                            )
-                            .islandLiquidGlassRim(
-                                cornerRadius = bubbleCornerRadius,
-                                rimStrengthProvider = { bubbleAlpha * outlineVisibilityState.value },
-                                accentColor = bubbleOutlineColor,
-                                bevelWidth = 4.dp,
-                                enabled = !cutoutMode.attachesToEdge,
                             )
                             .shadow(4.dp * bubbleAlpha, bubbleShape, clip = false)
                             .clip(bubbleShape)
@@ -1575,8 +1555,7 @@ internal fun CompactIslandOverlay(
         ) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
-                    val dragBlur = dragStretchBlurFraction(
-                        horizontalNormalized = horizontalStretch(),
+                    val dragBlur = verticalPullBlurFraction(
                         verticalPx = verticalPull.pixels,
                         maxVerticalPx = verticalPull.maxTravelPx,
                     )
@@ -1691,7 +1670,7 @@ internal fun CompactIslandOverlay(
             SecondarySlots(rightAnimatedSlots, leading = false)
         }
 
-        val mitosisActivity = if (!cutoutMode.attachesToEdge && !hideCompactPill && !isExpanded) {
+        val mitosisActivity = if (animateBridges && !cutoutMode.attachesToEdge) {
             computeMitosisActivity(leftAnimatedSlots.map { it.reveal } + rightAnimatedSlots.map { it.reveal })
         } else 0f
         val mitosisBleed = 16.dp

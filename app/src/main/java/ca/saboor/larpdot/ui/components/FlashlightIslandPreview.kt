@@ -35,7 +35,7 @@ import ca.saboor.larpdot.ui.overlay.ExpandedFlashlightAmbientGlow
 import ca.saboor.larpdot.ui.overlay.ExpandedFlashlightContent
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.compactRadialGaugeExtraDp
-import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
+import androidx.compose.foundation.border
 import ca.saboor.larpdot.ui.overlay.rememberCompactFlashlightStatus
 import ca.saboor.larpdot.ui.overlay.rememberCompactStatusExtraDp
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
@@ -214,16 +214,10 @@ private fun FlashlightExpandedPreview(
                 .width(cardWidth)
                 .height(previewCardHeight)
                 .semantics { contentDescription = "Expanded flashlight preview" }
-                .islandFluidProgressBorder(
-                    progressFraction = 0f,
-                    cornerRadius = expandedCornerRadiusDp,
-                    shape = containerShape,
-                    strokeWidth = if (selectedElement == FlashlightPreviewElement.EXPANDED_BACKGROUND) 1.5.dp else 0.75.dp,
-                    trackColor = when {
-                        selectedElement == FlashlightPreviewElement.EXPANDED_BACKGROUND -> MaterialTheme.colorScheme.primary
-                        else -> chrome.outline
-                    },
-                    progressColor = Color.Transparent,
+                .then(
+                    if (selectedElement == FlashlightPreviewElement.EXPANDED_BACKGROUND)
+                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, containerShape)
+                    else Modifier,
                 ),
             shape = containerShape,
             color = backgroundColor.copy(alpha = chrome.backgroundOpacity),

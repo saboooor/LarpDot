@@ -78,7 +78,6 @@ import ca.saboor.larpdot.ui.overlay.configuredCompactMediaWings
 import ca.saboor.larpdot.ui.overlay.expandedMediaCardMaxHeight
 import ca.saboor.larpdot.ui.overlay.expandedMediaCardWidth
 import ca.saboor.larpdot.ui.overlay.fitCompactMediaWings
-import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.rememberLiveMediaPositionMs
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LocalIslandStill
@@ -293,15 +292,7 @@ fun ExpandedIslandPreview(
             hidden = !expandedElementVisibility.sessionSwitcher,
             modifier = Modifier
                 .width(SESSION_PEEK_WIDTH_DP)
-                .height(peekHeightDp)
-                .islandFluidProgressBorder(
-                    progressFraction = 0f,
-                    cornerRadius = peekCornerRadiusDp,
-                    shape = peekShape,
-                    strokeWidth = 0.75.dp,
-                    trackColor = chrome.outline,
-                    progressColor = Color.Transparent,
-                ),
+                .height(peekHeightDp),
         )
     }
 
@@ -443,17 +434,9 @@ fun ExpandedIslandPreview(
                             .width(previewCardWidth)
                             .onSizeChanged { size -> previewHeight = with(density) { size.height.toDp() } }
                             .then(
-                                Modifier.islandFluidProgressBorder(
-                                    progressFraction = 0f,
-                                    cornerRadius = expandedCornerRadiusDp,
-                                    shape = containerShape,
-                                    strokeWidth = if (selectedElement == MusicPreviewElement.EXPANDED_BACKGROUND) 1.5.dp else 0.75.dp,
-                                    trackColor = when {
-                                        selectedElement == MusicPreviewElement.EXPANDED_BACKGROUND -> MaterialTheme.colorScheme.primary
-                                        else -> chrome.outline
-                                    },
-                                    progressColor = Color.Transparent,
-                                )
+                                if (selectedElement == MusicPreviewElement.EXPANDED_BACKGROUND)
+                                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, containerShape)
+                                else Modifier,
                             )
                             .animateContentSize(LarpMotion.resize())
                             .heightIn(max = expandedMediaCardMaxHeight(screenHeightDp)),
@@ -545,15 +528,7 @@ fun ExpandedIslandPreview(
                         hidden = !expandedElementVisibility.upNext,
                         modifier = Modifier
                             .width(previewUpNextWidth)
-                            .absoluteOffset(x = previewPeekLayout.mainCenterShiftDp.dp)
-                            .islandFluidProgressBorder(
-                                progressFraction = 0f,
-                                cornerRadius = upNextCornerRadiusDp,
-                                shape = upNextShape,
-                                strokeWidth = 0.75.dp,
-                                trackColor = chrome.outline,
-                                progressColor = Color.Transparent,
-                            ),
+                            .absoluteOffset(x = previewPeekLayout.mainCenterShiftDp.dp),
                     )
                 }
             }

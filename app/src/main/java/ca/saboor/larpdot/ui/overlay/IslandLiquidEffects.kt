@@ -13,13 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -40,7 +37,6 @@ import kotlin.math.sin
  * - Smoothstep alpha-threshold metaball mitosis & recombination (AlphaThresholdStart=0.5, End=0.7)
  * - Asymmetric rubberbanding (YRubberbandingStretch=1.0 vs YRubberbandingCompress=0.25)
  * - Volume-preserving incompressible squash/stretch and drag-linked content blur
- * - Rounded-rect SDF directional specular rim & optical edge refraction (API 33+ AGSL)
  * - Touch-weighted directional press lean
  */
 
@@ -64,73 +60,6 @@ internal const val METABALL_ALPHA_SMOOTH_THRESHOLD_SHADER = """
         half4 sample = content.eval(coord);
         float a = smoothstep(uThresholdStart, uThresholdEnd, float(sample.a));
         return half4(0.0, 0.0, 0.0, half(a));
-    }
-"""
-
-/**
- * Rounded-rectangle Signed Distance Field (SDF) specular rim + subtle liquid-glass edge sheen.
- * Evaluates analytic SDF normal along the outer bevel to draw directional key (top-left) and
- * fill (bottom-right) highlights plus faint chromatic dispersion on translucent glass surfaces.
- */
-@Language("AGSL")
-internal const val SDF_LIQUID_GLASS_RIM_SHADER = """
-    uniform float2 uSize;
-    uniform float uCornerRadius;
-    uniform float uBevelWidth;
-    uniform float uRimStrength;
-    uniform float uGlassStrength;
-    uniform float3 uAccentColor;
-
-    float sdRoundedBox(float2 p, float2 b, float r) {
-        float2 q = abs(p) - b + float2(r);
-        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-    }
-
-    half4 main(float2 coord) {
-        float2 halfSize = uSize * 0.5;
-        float r = clamp(uCornerRadius, 1.0, min(halfSize.x, halfSize.y));
-        float2 p = coord - halfSize;
-        float d = sdRoundedBox(p, halfSize, r);
-
-        // Strictly inside the rounded pill/card, within the outer bevel band
-        if (d > 0.0 || d < -uBevelWidth) {
-            return half4(0.0);
-        }
-
-        // Analytic-style finite difference normal of the SDF
-        float eps = 0.75;
-        float nx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) - sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
-        float ny = sdRoundedBox(p + float2(0.0, eps), halfSize, r) - sdRoundedBox(p - float2(0.0, eps), halfSize, r);
-        float2 normal = normalize(float2(nx, ny) + float2(1e-5, 0.0));
-
-        // Edge proximity (1.0 at outer perimeter, tapering smoothly inward across bevelWidth)
-        float edgeT = clamp(1.0 + d / max(uBevelWidth, 1.0), 0.0, 1.0);
-        // Razor-sharp hairline specular at very edge + softer bevel Fresnel glow
-        float hairline = pow(edgeT, 4.5);
-        float bevelGlow = pow(edgeT, 2.2);
-
-        // Directional key light (top-left) & subtle counter fill light (bottom-right)
-        float2 keyDir = normalize(float2(-0.55, -0.83));
-        float2 fillDir = normalize(float2(0.50, 0.86));
-        float keyLight = pow(max(dot(normal, keyDir), 0.0), 1.6);
-        float fillLight = pow(max(dot(normal, fillDir), 0.0), 2.2);
-
-        // Outer anti-aliasing fade right at d = 0
-        float outerAA = smoothstep(0.0, -1.0, d);
-
-        // Base sculpted obsidian specular rim (visible whenever outline visibility > 0)
-        float rimIntensity = (0.14 + 0.52 * keyLight + 0.22 * fillLight) * hairline * uRimStrength;
-
-        // Translucent liquid-glass inner bevel refraction sheen (only when glassReveal > 0)
-        float glassSheen = (0.18 + 0.55 * keyLight + 0.28 * fillLight) * bevelGlow * uGlassStrength;
-
-        // Subtle cool-to-warm chromatic dispersion across key/fill normals on glass cards
-        float3 keyTint = mix(float3(0.88, 0.94, 1.0), uAccentColor, 0.28);
-        float3 fillTint = mix(float3(1.0, 0.96, 0.92), uAccentColor, 0.18);
-        float3 rimColor = mix(float3(1.0), mix(fillTint, keyTint, keyLight / max(keyLight + fillLight, 0.001)), 0.55 * uGlassStrength + 0.2);
-
-        float alpha = clamp((rimIntensity * 0.42 + glassSheen * 0.26) * outerAA, 0.0, 0.65);
-        return half4(half3(rimColor * alpha), half(alpha));
     }
 """
 
@@ -200,18 +129,9 @@ internal fun incompressibleCrossAxisScale(
     return safe.toDouble().pow(-coupling.toDouble()).toFloat().coerceIn(0.88f, 1.08f)
 }
 
-/**
- * Maps active horizontal/vertical over-drag into a transient content blur fraction in [0f, 0.72f],
- * inspired by Apple's Pan.maxContentBlur so stretched internals melt softly rather than look distorted.
- */
-internal fun dragStretchBlurFraction(
-    horizontalNormalized: Float,
-    verticalPx: Float,
-    maxVerticalPx: Float,
-): Float {
-    val h = abs(horizontalNormalized).coerceIn(0f, 1f)
-    val v = if (maxVerticalPx > 0f) (abs(verticalPx) / maxVerticalPx).coerceIn(0f, 1f) else 0f
-    val intensity = maxOf(h, v)
+/** Maps vertical over-drag into a content blur fraction in [0f, 0.72f]. */
+internal fun verticalPullBlurFraction(verticalPx: Float, maxVerticalPx: Float): Float {
+    val intensity = if (maxVerticalPx > 0f) (abs(verticalPx) / maxVerticalPx).coerceIn(0f, 1f) else 0f
     if (intensity <= 0.12f) return 0f
     val ramp = ((intensity - 0.12f) / 0.88f).coerceIn(0f, 1f)
     return (ramp * ramp * 0.72f).coerceIn(0f, 0.72f)
@@ -338,44 +258,6 @@ internal fun IslandMitosisBackdrop(
                     cornerRadius = CornerRadius(r, r),
                 )
             }
-        }
-    }
-}
-
-/**
- * Draws an Apple-style SDF specular glass rim + subtle optical edge refraction sheen on API 33+.
- * Runs strictly inside the draw phase with a cached RuntimeShader for zero recompositions.
- * Gracefully no-ops on API < 33 or when both rim and glass visibility are zero.
- */
-@Composable
-internal fun Modifier.islandLiquidGlassRim(
-    cornerRadius: Dp,
-    rimStrengthProvider: () -> Float,
-    glassStrengthProvider: () -> Float = { 0f },
-    accentColor: Color = Color.White,
-    bevelWidth: Dp = 8.dp,
-    enabled: Boolean = true,
-): Modifier {
-    if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
-    val shader = remember { RuntimeShader(SDF_LIQUID_GLASS_RIM_SHADER) }
-    val brush = remember(shader) { ShaderBrush(shader) }
-    return this.drawWithCache {
-        val cornerPx = cornerRadius.toPx()
-        val bevelPx = bevelWidth.toPx().coerceAtLeast(2f)
-        onDrawWithContent {
-            drawContent()
-            val rim = rimStrengthProvider().coerceIn(0f, 1f)
-            val glass = glassStrengthProvider().coerceIn(0f, 1f)
-            if ((rim <= 0.005f && glass <= 0.005f) || size.width <= 2f || size.height <= 2f) {
-                return@onDrawWithContent
-            }
-            shader.setFloatUniform("uSize", size.width, size.height)
-            shader.setFloatUniform("uCornerRadius", cornerPx)
-            shader.setFloatUniform("uBevelWidth", bevelPx)
-            shader.setFloatUniform("uRimStrength", rim)
-            shader.setFloatUniform("uGlassStrength", glass)
-            shader.setFloatUniform("uAccentColor", accentColor.red, accentColor.green, accentColor.blue)
-            drawRect(brush = brush)
         }
     }
 }
