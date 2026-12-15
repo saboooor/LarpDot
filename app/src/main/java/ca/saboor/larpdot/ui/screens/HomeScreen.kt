@@ -248,6 +248,7 @@ private fun IslandBehaviorCard() {
     val tapToExpand by OverlayPreferences.tapToExpandFlow.collectAsState()
     val hapticsEnabled by OverlayPreferences.hapticsEnabledFlow.collectAsState()
     val expandedAutoCollapseSeconds by OverlayPreferences.expandedAutoCollapseSecondsFlow.collectAsState()
+    val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
     val holdToExpandDurationMs by OverlayPreferences.holdToExpandDurationMsFlow.collectAsState()
     val hideWhenScreenOff by OverlayPreferences.hideWhenScreenOffFlow.collectAsState()
     val hideOnLockScreen by OverlayPreferences.hideOnLockScreenFlow.collectAsState()
@@ -292,6 +293,25 @@ private fun IslandBehaviorCard() {
                 OverlayPreferences.setHoldToExpandDurationMs(context, holdToExpandDurationMs + delta * 25)
             },
         )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Animation speed", style = MaterialTheme.typography.titleMedium)
+            LarpConnectedButtons(
+                options = OverlayPreferences.AnimationSpeed.entries.map { option ->
+                    LarpButtonOption(
+                        label = option.label,
+                        checked = animationSpeed == option,
+                        onCheckedChange = { OverlayPreferences.setAnimationSpeed(context, option) },
+                    )
+                },
+                scrollable = true,
+            )
+            Text(
+                text = animationSpeed.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         LarpDivider()
 

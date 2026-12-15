@@ -885,6 +885,7 @@ private fun ExpandedTrackProgress(p: ExpandedLayoutParams, modifier: Modifier = 
             MediaTimeLabel(
                 positionState = p.livePositionMs,
                 format = ::formatTime,
+                modifier = Modifier.morphingIslandText(SharedIslandText.ELAPSED_TIME),
                 style = timeTextStyle,
                 onClick = p.onProgressBarClick,
             )
@@ -899,6 +900,7 @@ private fun ExpandedTrackProgress(p: ExpandedLayoutParams, modifier: Modifier = 
                     else formatRemainingTime(position, p.mediaInfo.durationMs)
                 },
                 style = timeTextStyle,
+                modifier = Modifier.morphingIslandText(SharedIslandText.REMAINING_TIME.takeUnless { showTotalDuration }),
                 onClick = p.onProgressBarClick ?: {
                     p.hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                     showTotalDuration = !showTotalDuration
@@ -1982,7 +1984,11 @@ private fun ExpandedTrackInfoColumn(
                     style = titleTextStyle,
                     color = titleColor,
                     textAlign = textAlign ?: TextAlign.Start,
-                    modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(titleGradient),
+                    fillWidth = LocalIslandTextMotion.current == null,
+                    modifier = Modifier
+                        .morphingIslandText(SharedIslandText.TRACK_TITLE.takeIf { activeSwipe == null && !textHidden && info.title.isNotBlank() })
+                        .hiddenPreview(textHidden)
+                        .musicGradientMask(titleGradient),
                 )
             }
             if (showArtist) {
@@ -1992,7 +1998,11 @@ private fun ExpandedTrackInfoColumn(
                     style = artistTextStyle,
                     color = detailColor.copy(alpha = artistAlpha),
                     textAlign = textAlign ?: TextAlign.Start,
-                    modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(detailGradient),
+                    fillWidth = LocalIslandTextMotion.current == null || inlineAlbum,
+                    modifier = Modifier
+                        .morphingIslandText(SharedIslandText.TRACK_ARTIST.takeIf { !inlineAlbum && activeSwipe == null && !textHidden })
+                        .hiddenPreview(textHidden)
+                        .musicGradientMask(detailGradient),
                 )
             }
             if (showAlbum && !inlineAlbum) {
@@ -2090,7 +2100,7 @@ private fun ExpandedArtwork(
                 trackColor = Color.White.copy(alpha = 0.28f),
                 strokeWidth = progressStrokeWidth,
                 shape = shape,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().morphingElement(anchor?.progressRing),
             )
         }
         SwipeableTrackArtwork(

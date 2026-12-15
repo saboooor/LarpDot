@@ -1,6 +1,7 @@
 package ca.saboor.larpdot.ui.components
 
 import ca.saboor.larpdot.ui.theme.LocalIslandStill
+import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -22,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import ca.saboor.larpdot.service.OverlayPreferences
 import kotlin.math.roundToInt
 
 private val CLOCK_TIME_REGEX = Regex("""^(-?)(\d{1,2}):(\d{2})(?::(\d{2}))?$""")
@@ -120,8 +119,8 @@ private fun rememberRollDirection(text: String, forcedDirection: Int?): IntState
 
 @Composable
 private fun currentRollingDurationMs(baseMs: Int): Int {
-    val speed by OverlayPreferences.animationSpeedFlow.collectAsState()
-    return if (LocalIslandStill.current) 0 else rollingDurationMs(baseMs, speed.durationMultiplier)
+    val animationDurationMultiplier = islandAnimationDurationMultiplier()
+    return if (LocalIslandStill.current) 0 else rollingDurationMs(baseMs, animationDurationMultiplier)
 }
 
 private fun TextAlign?.counterArrangement(): Arrangement.Horizontal = when (this) {

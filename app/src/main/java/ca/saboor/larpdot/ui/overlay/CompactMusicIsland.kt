@@ -96,6 +96,7 @@ private fun AnnouncementTrackText(
     ) {
         MarqueeText(
             text = title.ifBlank { "Playing Track" },
+            modifier = Modifier.morphingIslandText(SharedIslandText.TRACK_TITLE.takeIf { title.isNotBlank() }),
             color = Color.White,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = wingWeight,
@@ -111,6 +112,7 @@ private fun AnnouncementTrackText(
         )
         MarqueeText(
             text = artist.ifBlank { "Media Player" },
+            modifier = Modifier.morphingIslandText(SharedIslandText.TRACK_ARTIST.takeIf { artist.isNotBlank() }),
             color = accentColor.copy(alpha = 0.95f),
             style = MaterialTheme.typography.labelMedium.copy(
                 fontSize = artistFontSize.sp,
@@ -460,6 +462,7 @@ internal fun SecondaryMusicDotContent(
                         progressProvider = musicProgressProvider,
                         accentColor = accentColor,
                         shape = CircleShape,
+                        artworkAnchor = artworkAnchor,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(1.dp),
@@ -529,6 +532,7 @@ internal fun SecondaryMusicDotContent(
                     progressProvider = musicProgressProvider,
                     accentColor = accentColor,
                     shape = leadingShape,
+                    artworkAnchor = artworkAnchor,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1023,6 +1027,7 @@ private fun CompactMusicArtworkWing(
                         CompactMusicProgressRing(
                             progressProvider = progressProvider,
                             accentColor = accentColor,
+                            artworkAnchor = artworkAnchor,
                             modifier = Modifier.fillMaxSize().padding(1.dp),
                         )
                     }
@@ -1070,6 +1075,7 @@ private fun CompactMusicArtworkWing(
                         CompactMusicProgressRing(
                             progressProvider = progressProvider,
                             accentColor = accentColor,
+                            artworkAnchor = artworkAnchor,
                             modifier = Modifier.fillMaxSize().padding(1.dp),
                         )
                     }
@@ -1208,7 +1214,8 @@ private fun CompactMusicSideInfoWing(
                             style = compactMusicWingTextStyle(),
                             modifier = Modifier
                                 .weight(1f)
-                                .graphicsLayer { alpha = announcementAlpha },
+                                .graphicsLayer { alpha = announcementAlpha }
+                                .morphingIslandText(SharedIslandText.TRACK_ARTIST.takeIf { mediaInfo.artist.isNotBlank() }),
                             textAlign = TextAlign.Start,
                             fadeWidth = 6.dp,
                             initialDelayMillis = 600,
@@ -1288,7 +1295,8 @@ private fun CompactMusicRightInfoContent(
             text = mediaInfo.title,
             color = Color.White,
             style = wingTextStyle,
-            modifier = labelModifier.fillMaxWidth(),
+            modifier = Modifier.morphingIslandText(SharedIslandText.TRACK_TITLE).then(labelModifier),
+            fillWidth = LocalIslandTextMotion.current == null,
             textAlign = textAlign,
             fadeWidth = 6.dp,
             minFontSize = 10.5.sp,
@@ -1301,7 +1309,10 @@ private fun CompactMusicRightInfoContent(
                 } else formatTime(time)
             },
             style = wingTextStyle,
-            modifier = labelModifier,
+            modifier = Modifier.morphingIslandText(
+                if (timestamp == OverlayPreferences.MinimizedMusicTimestamp.REMAINING) SharedIslandText.REMAINING_TIME
+                else SharedIslandText.ELAPSED_TIME,
+            ).then(labelModifier),
         )
         CompactMusicRightInfo.VISUALIZER -> FittedEqualizerWaveform(
             mediaInfo, maxHeightDp, bandCount, barWidth, barSpacing, visualizerAnchor,
@@ -1330,6 +1341,7 @@ private fun CompactMusicProgressRing(
     accentColor: Color,
     modifier: Modifier = Modifier,
     shape: Shape = androidx.compose.foundation.shape.CircleShape,
+    artworkAnchor: ArtworkAnchor? = null,
 ) {
     RadialProgressRing(
         progressProvider = progressProvider,
@@ -1337,7 +1349,7 @@ private fun CompactMusicProgressRing(
         trackColor = Color.White.copy(alpha = 0.28f),
         strokeWidth = 2.dp,
         shape = shape,
-        modifier = modifier,
+        modifier = modifier.morphingElement(artworkAnchor?.progressRing),
     )
 }
 
@@ -1371,6 +1383,7 @@ private fun CompactMusicNestedArtworkWithRing(
                 progressProvider = progressProvider,
                 accentColor = accentColor,
                 shape = shape,
+                artworkAnchor = artworkAnchor,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1419,7 +1432,8 @@ private fun CompactMusicAnnouncementTitle(
         text = title.ifBlank { "Playing Track" },
         color = Color.White,
         style = compactMusicWingTextStyle(),
-        modifier = modifier.graphicsLayer { this.alpha = alpha },
+        modifier = modifier.graphicsLayer { this.alpha = alpha }
+            .morphingIslandText(SharedIslandText.TRACK_TITLE.takeIf { title.isNotBlank() }),
         textAlign = TextAlign.End,
         fadeWidth = 6.dp,
         initialDelayMillis = 600,

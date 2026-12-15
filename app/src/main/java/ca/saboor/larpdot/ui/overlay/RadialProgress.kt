@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -46,8 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
-import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -367,14 +366,14 @@ internal fun RadialProgressGauge(
             strokeWidth = strokeWidth,
             modifier = Modifier.fillMaxSize(),
         )
-        val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
+        val animationDurationMultiplier = islandAnimationDurationMultiplier()
         var previousText by remember { mutableStateOf(text) }
         var rollDirection by remember { mutableIntStateOf(1) }
         if (text != previousText) {
             rollDirection = inferRollDirection(previousText, text)
         }
         SideEffect { previousText = text }
-        val rollDuration = rollingDurationMs(210, speedMultiplier.durationMultiplier)
+        val rollDuration = rollingDurationMs(210, animationDurationMultiplier)
 
         AnimatedContent(
             targetState = text,

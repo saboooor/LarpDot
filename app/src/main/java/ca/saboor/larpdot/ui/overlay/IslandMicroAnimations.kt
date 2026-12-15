@@ -20,7 +20,6 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +35,7 @@ import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
-import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -157,8 +156,8 @@ internal fun animateIslandColor(
     baseDurationMs: Int = 340,
     label: String = "island_color",
 ): State<Color> {
-    val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
-    val durationMs = (baseDurationMs * speedMultiplier.durationMultiplier.coerceIn(0.45f, 2.0f))
+    val animationDurationMultiplier = islandAnimationDurationMultiplier()
+    val durationMs = (baseDurationMs * animationDurationMultiplier.coerceIn(0.45f, 2.0f))
         .roundToInt()
         .coerceAtLeast(100)
     return animateColorAsState(

@@ -242,6 +242,10 @@ fun ActivityIcon(
     val resolvedAppColor = remember(activity.packageName, activity.notificationColor, appDominantColor) {
         resolveActivityAppColor(activity, appDominantColor)
     }
+    activity.weakSignalInfo?.let { signal ->
+        ReceptionBars(signal.bars, resolveActivityIconTint(activity, useAppColor, appDominantColor, primaryColor), modifier)
+        return
+    }
     val maneuver = activity.maneuverIcon
     val callerAvatar = activity.callerAvatar
     val notificationIcon = activity.notificationIcon
@@ -547,6 +551,7 @@ internal fun CompactNotificationActivityContent(
         if (activity.chronometerCountsDown) -1 else 1
     } else null
 
+    val sharedStatus = if (activity.chronometerBaseElapsedRealtime != null) SharedIslandText.CHRONOMETER else status
     val summary = @Composable {
         RollingAnnotatedMarqueeText(
             rawText = status,
@@ -558,6 +563,7 @@ internal fun CompactNotificationActivityContent(
             fillWidth = false,
             minFontSize = 10.5.sp,
             forcedDirection = statusRollDirection,
+            modifier = Modifier.morphingIslandText(sharedStatus),
         )
     }
 
@@ -622,7 +628,7 @@ internal fun CompactNotificationActivityContent(
                         fillWidth = false,
                         minFontSize = 10.sp,
                         forcedDirection = statusRollDirection,
-                        modifier = Modifier.verticalActivityLabel(),
+                        modifier = Modifier.morphingIslandText(sharedStatus).verticalActivityLabel(),
                     )
                 }
             }
@@ -936,11 +942,7 @@ private fun rememberChronometerText(activity: NotificationActivityInfo): String 
     val millis = if (activity.chronometerCountsDown) base - now else now - base
     val seconds = millis.absoluteValue / 1_000L
     if (still) return if (seconds < 60) "<1m" else "${(seconds + if (activity.chronometerCountsDown) 59 else 0) / 60}m"
-    val hours = seconds / 3_600L
-    val minutes = (seconds % 3_600L) / 60L
-    val remainingSeconds = seconds % 60L
-    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, remainingSeconds)
-    else "%d:%02d".format(minutes, remainingSeconds)
+    return formatChronometerDuration(millis.absoluteValue)
 }
 
 internal fun Modifier.verticalActivityLabel(): Modifier = this
@@ -967,7 +969,9 @@ internal fun rememberCompactActivityStatus(activity: NotificationActivityInfo): 
         usage?.let { return it }
     }
     if (activity.concurrentStatuses.isNotEmpty()) return activity.concurrentStatuses.joinToString(" • ")
-    val chronometer = activity.chronometerBaseElapsedRealtime?.let { rememberChronometerText(activity) }
+    val chronometer = activity.chronometerBaseElapsedRealtime?.let {
+        LocalIslandChronometer.current ?: rememberChronometerText(activity)
+    }
     return remember(activity, chronometer) {
         val raw = chronometer ?: compactStatusFallback(activity)
         formatCompactActivityDisplayStatus(activity.kind, raw)

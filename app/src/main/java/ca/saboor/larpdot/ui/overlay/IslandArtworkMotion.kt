@@ -5,12 +5,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp as lerpBounds
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -23,6 +25,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
@@ -30,13 +34,29 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import kotlin.math.roundToInt
 
-internal class IslandArtworkMotion(private val fraction: () -> Float) {
-    val compact: ArtworkAnchor = ArtworkAnchor { isMoving }
-    val expanded: ArtworkAnchor = ArtworkAnchor { isMoving }
+internal class IslandArtworkMotion(
+    compactRing: GraphicsLayer,
+    expandedRing: GraphicsLayer,
+    private val isCollapsing: () -> Boolean,
+    private val fraction: () -> Float,
+) {
+    val compact = ArtworkAnchor(compactRing) { isMoving }
+    val expanded = ArtworkAnchor(expandedRing) { isMoving }
 
     val progress get() = fraction().coerceIn(0f, 1f)
-    private val isMoving: Boolean get() = progress > 0f && progress < 1f &&
+    // The content can fade while the closing shell still sits at its expanded size.
+    val isMoving: Boolean get() = progress > 0f && (progress < 1f || isCollapsing()) &&
         compact.placement != null && expanded.placement != null
+}
+
+@Composable
+internal fun rememberIslandArtworkMotion(isCollapsing: Boolean, fraction: () -> Float): IslandArtworkMotion {
+    val compactRing = rememberGraphicsLayer()
+    val expandedRing = rememberGraphicsLayer()
+    val collapsing by rememberUpdatedState(isCollapsing)
+    return remember(compactRing, expandedRing) {
+        IslandArtworkMotion(compactRing, expandedRing, { collapsing }, fraction)
+    }
 }
 
 internal data class ArtworkStyle(
@@ -46,7 +66,8 @@ internal data class ArtworkStyle(
 
 internal data class ArtworkPlacement(val bounds: Rect, val style: ArtworkStyle)
 
-internal class ArtworkAnchor(val isMoving: () -> Boolean) {
+internal class ArtworkAnchor(progressRingLayer: GraphicsLayer, val isMoving: () -> Boolean) {
+    val progressRing = IslandElementAnchor(progressRingLayer, isMoving)
     private var firstSquare = false
     private var style = ArtworkStyle()
     var opacity: () -> Float = { 1f }
@@ -59,7 +80,10 @@ internal class ArtworkAnchor(val isMoving: () -> Boolean) {
         placement = ArtworkPlacement(artwork, style)
     }
 
-    fun placeContainer(coordinates: LayoutCoordinates) = position.placeContainer(coordinates)
+    fun placeContainer(coordinates: LayoutCoordinates, topAligned: Boolean) {
+        position.placeContainer(coordinates, topAligned)
+        progressRing.position.placeContainer(coordinates, topAligned)
+    }
 
     fun placeTile(
         coordinates: LayoutCoordinates,
@@ -74,8 +98,8 @@ internal class ArtworkAnchor(val isMoving: () -> Boolean) {
     }
 }
 
-internal fun Modifier.artworkContainer(anchor: ArtworkAnchor?): Modifier =
-    if (anchor == null) this else onGloballyPositioned(anchor::placeContainer)
+internal fun Modifier.artworkContainer(anchor: ArtworkAnchor?, topAligned: Boolean = false): Modifier =
+    if (anchor == null) this else onGloballyPositioned { anchor.placeContainer(it, topAligned) }
 
 internal fun Modifier.artworkTile(
     anchor: ArtworkAnchor?,
@@ -106,8 +130,8 @@ internal fun TravelingArtwork(
     val layerPaint = remember { Paint() }
     val reusablePath = remember { Path() }
     Canvas(modifier) {
+        if (!motion.isMoving) return@Canvas
         val progress = motion.progress
-        if (progress <= 0f || progress >= 1f) return@Canvas
         val start = motion.compact.placement ?: return@Canvas
         val end = motion.expanded.placement ?: return@Canvas
         val frame = path.frameInShell(start.bounds, end.bounds, center, progress)
@@ -128,7 +152,26 @@ internal fun TravelingArtwork(
                 }
             }
         }
+        // Keep the ring's offset from the art through the same camera-clearing path.
+        val startRing = motion.compact.progressRing.bounds?.translate(-start.bounds.topLeft)
+        val endRing = motion.expanded.progressRing.bounds?.translate(-end.bounds.topLeft)
+        val ringBounds = when {
+            startRing != null && endRing != null -> lerpBounds(startRing, endRing, styleMix)
+            startRing != null -> startRing.scaleWithArtwork(start.bounds.size, tileSize)
+            endRing != null -> endRing.scaleWithArtwork(end.bounds.size, tileSize)
+            else -> null
+        }?.translate(tile.topLeft)
+        if (ringBounds != null) {
+            if (startRing != null) drawTravelingElement(motion.compact.progressRing.layer, ringBounds, 1f - styleMix)
+            if (endRing != null) drawTravelingElement(motion.expanded.progressRing.layer, ringBounds, styleMix)
+        }
     }
+}
+
+private fun Rect.scaleWithArtwork(from: Size, to: Size): Rect {
+    val x = to.width / from.width
+    val y = to.height / from.height
+    return Rect(left * x, top * y, right * x, bottom * y)
 }
 
 private fun DrawScope.drawArtwork(

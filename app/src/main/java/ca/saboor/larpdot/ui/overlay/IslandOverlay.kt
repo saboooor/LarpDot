@@ -74,6 +74,7 @@ import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.IslandAnnouncementState
 import ca.saboor.larpdot.ui.components.AnnouncementMarquee
 import ca.saboor.larpdot.ui.components.LocalAnnouncementMarquee
+import ca.saboor.larpdot.ui.components.LocalIslandTextWidthAnimating
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.notification.NotificationActivityInfo
@@ -91,6 +92,7 @@ import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
+import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -208,10 +210,15 @@ internal fun CompactIslandOverlay(
     val secondaryTypes = if (isExiting) emptyList() else visibleStack.secondary.map { it.content }
     val isMusicActive = primarySlot?.type == IslandType.MEDIA || secondaryTypes.any { it.type == IslandType.MEDIA }
 
-    fun requestExpand(type: IslandType, slot: IslandSlot? = null) {
+    fun requestExpand(type: IslandType, slot: IslandSlot? = null, pressScale: Float? = null) {
         val owner = (slot ?: primarySlot)?.takeIf { it.type == type } ?: return
         val frame = if (slot == null) mainPillFrame[0] else secondaryFrames[slot]
-        frame?.let { onExpand(owner, slot == null, it) }
+        if (frame == null) return
+        if (pressScale != null) {
+            if (slot == null) onCompactScaleChanged(pressScale)
+            else onSecondaryScaleChanged(slot, pressScale)
+        }
+        onExpand(owner, slot == null, frame)
     }
     val visibleNotificationActivity = notificationActivity
     val visibleShortTermActivities = shortTermActivities
@@ -239,8 +246,8 @@ internal fun CompactIslandOverlay(
     val displayPrimaryActivity = resolvedPrimaryActivity ?: lastPrimaryActivity ?: visibleNotificationActivity
     val statusArrivalOffsetState = rememberStatusArrivalOffset(displayPrimaryActivity, !isExpanded)
 
-    val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
-    val bubbleSpeedMult = animationSpeed.durationMultiplier.coerceIn(0.5f, 2.0f)
+    val animationDurationMultiplier = islandAnimationDurationMultiplier()
+    val bubbleSpeedMult = animationDurationMultiplier.coerceIn(0.5f, 2.0f)
 
     val musicSecondaryBubbleSwipeControl by OverlayPreferences.musicSecondaryBubbleSwipeControlFlow.collectAsState()
     val musicAlwaysShowSecondaryInfo by OverlayPreferences.musicAlwaysShowSecondaryInfoFlow.collectAsState()
@@ -537,7 +544,7 @@ internal fun CompactIslandOverlay(
     val primaryRightContentWithRightBubble = if (isPillActive) {
         if (isLandscape) primaryRightContentWithoutRightBubble else if (effectiveHasRightWingContent) 1 else 0
     } else 0
-    val secondarySplit = splitSecondarySlots(
+    val preferredSecondarySplit = splitSecondarySlots(
         secondary = secondaryTypes,
         primaryLeftContent = primaryLeftContent,
         primaryRightContentWithRightBubble = primaryRightContentWithRightBubble,
@@ -548,19 +555,34 @@ internal fun CompactIslandOverlay(
             if (isSlotMiniPill(slot) && extent.value > secondaryDotSize.value + 0.5f) 2 else 1
         },
     )
+    var previousSecondarySplit by remember(wingPlacement, isLandscape) {
+        mutableStateOf(SecondarySideSplit<IslandSlot>(emptyList(), emptyList()))
+    }
+    val secondarySplit = if (oneSided) preferredSecondarySplit else keepSecondarySlotsOnTheirSide(
+        secondary = secondaryTypes,
+        previous = previousSecondarySplit,
+        preferred = preferredSecondarySplit,
+        leftRoom = leadingRoom,
+        rightRoom = trailingRoom,
+        dotStride = (secondaryDotSize + bubbleGap).value,
+        leftWingCount = primaryLeftContent,
+        rightWingCount = primaryRightContentWithRightBubble,
+        extent = { ((secondaryExtents[it] ?: secondaryDotSize) + bubbleGap).value },
+    )
+    SideEffect { previousSecondarySplit = secondarySplit }
+
     val announcingSlot = secondaryTypes.firstOrNull { it in secondaryAnnouncements }
     val announcingOnLeading = announcingSlot in secondarySplit.left
     val hideLeadingWing = !oneSided && announcingOnLeading
     val hideTrailingWing = !oneSided && announcingSlot in secondarySplit.right
-    val announcementSplit = if (oneSided) secondarySplit else secondarySplit.reserveSideFor(announcingSlot)
     // Keep the closest slots in their existing order when a status icon takes their space.
     fun fittingSlots(slots: List<IslandSlot>, room: Float, leading: Boolean): List<IslandSlot> {
         if (iconRoom == null) return slots
         val count = (room / (secondaryDotSize + bubbleGap).value).toInt().coerceAtLeast(0)
         return if (leading) slots.takeLast(count) else slots.take(count)
     }
-    val rawLeftSlots = fittingSlots(announcementSplit.left, if (oneSided) bubbleBudget else leadingRoom, leading = true)
-    val rawRightSlots = fittingSlots(announcementSplit.right, if (oneSided) bubbleBudget else trailingRoom, leading = false)
+    val rawLeftSlots = fittingSlots(secondarySplit.left, if (oneSided) bubbleBudget else leadingRoom, leading = true)
+    val rawRightSlots = fittingSlots(secondarySplit.right, if (oneSided) bubbleBudget else trailingRoom, leading = false)
 
     fun sideReserve(slots: List<IslandSlot>): Float = slots.sumOf { slot ->
         ((secondaryExtents[slot] ?: secondaryDotSize).value + bubbleGap.value).toDouble()
@@ -575,7 +597,9 @@ internal fun CompactIslandOverlay(
         val normalExtent = secondaryExtents[announcingSlot] ?: secondaryDotSize
         val wingExtent = secondaryExtent(announcingSlot, active = true, isMiniPill = true)
             .coerceAtLeast(normalExtent)
-        val sideRoom = if (oneSided) bubbleBudget else if (announcingOnLeading) leadingRoom else trailingRoom
+        val neighbors = (if (announcingOnLeading) rawLeftSlots else rawRightSlots).filterNot { it == announcingSlot }
+        val sideRoom = (if (oneSided) bubbleBudget else if (announcingOnLeading) leadingRoom else trailingRoom) -
+            sideReserve(neighbors)
         secondaryExtents[announcingSlot] = secondaryAnnouncementExtentDp(
             normalExtentDp = normalExtent.value,
             wingExtentDp = wingExtent.value,
@@ -585,15 +609,6 @@ internal fun CompactIslandOverlay(
             maxWidthPercent = minimizedMaxWidthPercent,
         ).dp
 
-        val oppositeSlots = if (announcingOnLeading) rawRightSlots.asReversed() else rawLeftSlots
-        val oppositeRoom = if (announcingOnLeading) trailingRoom else leadingRoom
-        var oppositeExtent = sideReserve(oppositeSlots)
-        for (slot in oppositeSlots) {
-            if (oppositeExtent <= oppositeRoom) break
-            val currentExtent = secondaryExtents.getValue(slot)
-            secondaryExtents[slot] = secondaryDotSize
-            oppositeExtent -= (currentExtent - secondaryDotSize).value
-        }
         wingExtent
     } else secondaryDotSize
 
@@ -791,11 +806,12 @@ internal fun CompactIslandOverlay(
 
     val pillVisibility = rememberIslandVisibility(isPillActive, "compact_pill")
     val pillProgress by pillVisibility.animateIslandReveal(0.80f, bubbleSpeedMult, "compact_pill_progress")
+    val targetWings = Offset(
+        if (hideLeadingWing) 0f else compactWings.leadingDp,
+        if (hideTrailingWing) 0f else compactWings.trailingDp,
+    )
     val animatedTargetWings by animateOffsetAsState(
-        targetValue = Offset(
-            if (hideLeadingWing) 0f else compactWings.leadingDp,
-            if (hideTrailingWing) 0f else compactWings.trailingDp,
-        ),
+        targetValue = targetWings,
         animationSpec = LarpMotion.islandResize(bubbleSpeedMult),
         label = "compact_target_wings",
     )
@@ -911,10 +927,11 @@ internal fun CompactIslandOverlay(
 
     val tapToExpand by OverlayPreferences.tapToExpandFlow.collectAsState()
     val holdToExpandDurationMs by OverlayPreferences.holdToExpandDurationMsFlow.collectAsState()
+    val primaryHoldScale = if (ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion.current) 1f else 1.18f
     val primaryPress = rememberIslandPressFeedback(
         identity = primarySlot ?: activeDisplayType,
         enabled = !preview && isPillActive && !isExpanded,
-        pressedScale = 1.10f,
+        pressedScale = primaryHoldScale,
         pressDurationMs = holdToExpandDurationMs,
     )
     LaunchedEffect(primaryPress.scaleState) {
@@ -1076,7 +1093,8 @@ internal fun CompactIslandOverlay(
             tapToExpand = tapToExpand && activeDisplayType != IslandType.CUSTOM,
             holdDurationMs = holdToExpandDurationMs,
             model = primaryModel,
-            onExpand = { requestExpand(activeDisplayType) },
+            onExpand = { requestExpand(activeDisplayType, pressScale = primaryPress.scale) },
+            onHoldExpand = { requestExpand(activeDisplayType, pressScale = primaryHoldScale) },
             onFeedback = { hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress) },
         )
 
@@ -1204,8 +1222,11 @@ internal fun CompactIslandOverlay(
                             activeActivityAnnouncement != null -> CompactAnnouncementText(activeActivityAnnouncement.title, activeActivityAnnouncement.subtitle)
                             else -> activeCustomAnnouncement
                         }
-                        CompositionLocalProvider(LocalCompactWingSwipeOffset provides wingSwipeOffset,
-                            LocalAnnouncementMarquee provides marquee(activeDisplayType, banner)) {
+                        CompositionLocalProvider(
+                            LocalCompactWingSwipeOffset provides wingSwipeOffset,
+                            LocalAnnouncementMarquee provides marquee(activeDisplayType, banner),
+                            LocalIslandTextWidthAnimating provides (animatedTargetWings != targetWings || pillProgress != 1f),
+                        ) {
                             Crossfade(
                                 targetState = activeDisplayType to when (activeDisplayType) {
                                     IslandType.NOTIFICATION_ACTIVITY -> displayPrimaryActivity?.key
@@ -1366,10 +1387,11 @@ internal fun CompactIslandOverlay(
         }
         val slotActivityStatus = slotActivity?.let { rememberCompactActivityStatus(it) }
         val statusArrivalOffsetState = rememberStatusArrivalOffset(slotActivity, !isExpanded)
+        val secondaryHoldScale = if (ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion.current) 1f else 1.22f
         val secondaryPress = rememberIslandPressFeedback(
             identity = type,
             enabled = !preview && isActive && !isExpanded,
-            pressedScale = 1.12f,
+            pressedScale = secondaryHoldScale,
             pressDurationMs = holdToExpandDurationMs,
         )
         val bubbleScale = (0.50f + 0.50f * reveal).coerceAtLeast(0.01f)
@@ -1469,7 +1491,8 @@ internal fun CompactIslandOverlay(
                     tapToExpand = tapToExpand && type.type != IslandType.CUSTOM,
                     holdDurationMs = holdToExpandDurationMs,
                     model = bubbleModel,
-                    onExpand = { requestExpand(type.type, type) },
+                    onExpand = { requestExpand(type.type, type, secondaryPress.scale * bubbleScale) },
+                    onHoldExpand = { requestExpand(type.type, type, secondaryHoldScale * bubbleScale) },
                     onFeedback = { hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress) },
                     onPress = { if (type.type == IslandType.MEDIA) MediaPlaybackState.dismissSongAnnouncement() },
                 )
@@ -1567,8 +1590,11 @@ internal fun CompactIslandOverlay(
                 val banner = secondaryAnnouncements[type].takeIf {
                     isActive && type == announcingSlot && extent >= announcementWingExtent + 12.dp
                 }
-                CompositionLocalProvider(LocalCompactWingSwipeOffset provides wingSwipeOffset,
-                    LocalAnnouncementMarquee provides marquee(type.type, banner)) {
+                CompositionLocalProvider(
+                    LocalCompactWingSwipeOffset provides wingSwipeOffset,
+                    LocalAnnouncementMarquee provides marquee(type.type, banner),
+                    LocalIslandTextWidthAnimating provides (!isActive || extent != secondaryExtents[type]),
+                ) {
                     SecondaryDotContent(
                         type = type.type,
                         bubbleWidth = fullWidth,

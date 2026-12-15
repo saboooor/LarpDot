@@ -308,6 +308,16 @@ internal fun sendNotificationQuickReply(
     }.onFailure(onFailure).isSuccess
 }
 
+data class WeakSignalInfo(
+    val isWifi: Boolean,
+    val bars: Int,
+    val dbm: Int?,
+    val linkSpeedMbps: Int?,
+    val internetStatus: String,
+) {
+    val transport: String get() = if (isWifi) "Wi-Fi" else "Cellular"
+}
+
 data class NotificationActivityInfo(
     val key: String,
     val packageName: String,
@@ -352,6 +362,7 @@ data class NotificationActivityInfo(
     val calendarEnd: Long = 0,
     val calendarName: String? = null,
     val calendarDescription: String? = null,
+    val weakSignalInfo: WeakSignalInfo? = null,
 ) {
     internal val isSystemActivity: Boolean
         get() = packageName == "android" && key.startsWith("system_")

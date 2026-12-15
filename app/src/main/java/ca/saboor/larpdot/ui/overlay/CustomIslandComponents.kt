@@ -89,6 +89,7 @@ import ca.saboor.larpdot.service.sendCurrentQuickReply
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.ui.components.WidgetProviderPreview
 import ca.saboor.larpdot.ui.components.resolveCustomIslandColor
+import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -552,8 +553,8 @@ internal fun CustomExpandedComponents(
                                 MaterialTheme.colorScheme.primary,
                                 dominantColor,
                             )
-                            val speedMultiplier by OverlayPreferences.animationSpeedFlow.collectAsState()
-                            val rollDuration = ca.saboor.larpdot.ui.components.rollingDurationMs(230, speedMultiplier.durationMultiplier)
+                            val animationDurationMultiplier = islandAnimationDurationMultiplier()
+                            val rollDuration = ca.saboor.larpdot.ui.components.rollingDurationMs(230, animationDurationMultiplier)
                             val resolvedTextStyle = expandedComponentTextStyle(MaterialTheme.typography.bodyMedium, style)
                             androidx.compose.animation.AnimatedContent(
                                 targetState = text,
@@ -573,7 +574,7 @@ internal fun CustomExpandedComponents(
                                     animatedText,
                                     style = resolvedTextStyle,
                                     color = textColor,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.morphingIslandText(animatedText.text.takeIf { it == text.text }).fillMaxWidth(),
                                 )
                             }
                         }

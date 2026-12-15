@@ -430,7 +430,7 @@ internal fun CustomWingText(
             minFontSize = 10.5.sp,
             autoOdometer = true,
             shrinkPercentSymbol = resolved.contains('%'),
-            modifier = modifier,
+            modifier = modifier.morphingIslandText(resolved),
         )
     } else {
         RollingText(
@@ -441,7 +441,7 @@ internal fun CustomWingText(
             style = resolvedStyle,
             color = textColor,
             textAlign = resolvedStyle.textAlign,
-            modifier = modifier,
+            modifier = modifier.morphingIslandText(resolved),
         )
     }
 }
@@ -673,7 +673,7 @@ internal fun CustomIslandWing(
             placeholderValues = placeholderValues,
             maxLines = 1,
             dominantColor = dominantColor,
-            modifier = Modifier.morphingElement(anchor),
+            modifier = Modifier.morphingElement(anchor.takeIf { LocalIslandTextMotion.current == null }),
         )
     } else if (slot.image != null && sources != null) {
         CustomIslandImageContent(
@@ -715,7 +715,8 @@ internal fun CustomExpandedWingIcon(
             maxLines = 2,
             dominantColor = dominantColor,
             compact = false,
-            modifier = modifier.padding(horizontal = 2.dp).morphingElement(anchor),
+            modifier = modifier.padding(horizontal = 2.dp)
+                .morphingElement(anchor.takeIf { LocalIslandTextMotion.current == null }),
         )
         slot.image != null && sources != null -> CustomIslandImageContent(
             source = slot.image,

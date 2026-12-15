@@ -709,7 +709,7 @@ internal fun ExpandedNotificationActivityContent(
 ) {
     val context = LocalContext.current
     if (activity.kind == NotificationActivityKind.GLANCE) {
-        GlancePanel(activity, topContentInset, modifier, providerLive)
+        GlancePanel(activity, topContentInset, modifier, providerLive, preview)
         return
     }
     val openApp = {
@@ -1039,6 +1039,7 @@ private fun ExpandedActivityHeaderRow(
         ) {
             RollingText(
                 text = activity.title,
+                modifier = Modifier.morphingIslandText(activity.title),
                 color = Color.White,
                 style = activityTextStyle(true),
                 maxLines = if (model.isNavigation) 3 else 2,
@@ -1047,6 +1048,7 @@ private fun ExpandedActivityHeaderRow(
             if (model.subtitle.isNotEmpty()) {
                 RollingText(
                     text = model.subtitle,
+                    modifier = Modifier.morphingIslandText(model.subtitle),
                     color = Color.White.copy(alpha = 0.7f),
                     style = activityTextStyle(false),
                     maxLines = 8,
@@ -1057,7 +1059,9 @@ private fun ExpandedActivityHeaderRow(
 
         val gaugeDiameter = expandedActivityGaugeDiameter(spanIconLeftOfCutout)
         val liveChronoText = if (model.isCallPanel || model.isTimerHero || model.isScreenRecordingPanel) {
-            rememberLiveChronometerText(activity.chronometerBaseElapsedRealtime, activity.chronometerCountsDown)
+            LocalIslandChronometer.current ?: rememberLiveChronometerText(
+                activity.chronometerBaseElapsedRealtime, activity.chronometerCountsDown,
+            )
         } else null
         if (earbudLevels != null) {
             ExpandedEarbudBatteryContent(
@@ -1131,7 +1135,7 @@ private fun ExpandedActivityHeaderRow(
                         scaleX = s
                         scaleY = s
                     }
-                    .morphingElement(progressAnchor),
+                    .morphingIslandText(SharedIslandText.CHRONOMETER),
             )
         } else if (model.hasNavRightContent) {
             ExpandedNavigationTrailingSlot(
@@ -1229,6 +1233,9 @@ private fun ExpandedNavigationTrailingSlot(
                 if (navigationEta != null) {
                     RollingText(
                         text = navigationEta,
+                        modifier = Modifier.morphingIslandText(
+                            formatCompactActivityDisplayStatus(NotificationActivityKind.NAVIGATION, navigationEta),
+                        ),
                         color = primaryColor,
                         style = activityTextStyle(false).copy(
                             fontSize = 14.sp,
@@ -1245,6 +1252,9 @@ private fun ExpandedNavigationTrailingSlot(
                 if (navigationSecondary != null) {
                     RollingText(
                         text = navigationSecondary,
+                        modifier = Modifier.morphingIslandText(
+                            formatCompactActivityDisplayStatus(NotificationActivityKind.NAVIGATION, navigationSecondary),
+                        ),
                         color = Color.White.copy(alpha = 0.7f),
                         style = activityTextStyle(false).copy(
                             fontSize = 11.sp,

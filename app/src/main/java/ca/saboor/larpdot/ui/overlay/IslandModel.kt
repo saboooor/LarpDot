@@ -1,9 +1,9 @@
 package ca.saboor.larpdot.ui.overlay
 
+import android.os.SystemClock
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlinx.coroutines.launch
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
@@ -28,8 +27,6 @@ import androidx.compose.ui.semantics.semantics
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
-import kotlin.coroutines.coroutineContext
-import kotlin.math.roundToInt
 
 /** Common interaction contract for every island, regardless of content or stack slot. */
 data class IslandModel(
@@ -108,13 +105,14 @@ internal fun isIslandRightWingCollapsible(
 internal fun rememberIslandPressFeedback(
     identity: Any,
     enabled: Boolean = true,
-    pressedScale: Float = 1.035f,
-    pressDurationMs: Int? = null,
+    pressedScale: Float,
+    pressDurationMs: Int,
     maxLeanX: Float = 2.2f,
     maxLeanY: Float = 1.4f,
 ): IslandPressFeedback {
     val animatePress = enabled && !LocalIslandReducedMotion.current
-    var pressed by remember(identity, animatePress) { mutableStateOf(false) }
+    var pressStart by remember(identity, animatePress) { mutableStateOf<Long?>(null) }
+    val pressed = pressStart != null
     var targetNormX by remember(identity, animatePress) { mutableFloatStateOf(0f) }
     var targetNormY by remember(identity, animatePress) { mutableFloatStateOf(0f) }
     val scaleAnim = remember(identity) { Animatable(1f) }
@@ -123,25 +121,25 @@ internal fun rememberIslandPressFeedback(
     val touchNormXAnim = remember(identity) { Animatable(0f) }
     val touchNormYAnim = remember(identity) { Animatable(0f) }
 
-    LaunchedEffect(pressed, pressDurationMs, pressedScale, animatePress) {
+    LaunchedEffect(pressStart, pressDurationMs, pressedScale, animatePress) {
+        val startedAt = pressStart
         if (!animatePress) {
             scaleAnim.snapTo(1f)
             leanXAnim.snapTo(0f)
             leanYAnim.snapTo(0f)
             touchNormXAnim.snapTo(0f)
             touchNormYAnim.snapTo(0f)
-        } else if (pressed) {
-            if (pressDurationMs != null) {
-                // Compensate for system animator scale so press growth matches the real hold timer 1:1.
-                val scaleFactor = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-                val adjustedMs = if (scaleFactor > 0f) (pressDurationMs / scaleFactor).roundToInt() else 0
-                scaleAnim.animateTo(
-                    targetValue = pressedScale,
-                    animationSpec = tween(durationMillis = adjustedMs.coerceAtLeast(1), easing = LinearEasing),
-                )
-            } else {
-                scaleAnim.animateTo(targetValue = pressedScale, animationSpec = LarpMotion.press)
-            }
+        } else if (startedAt != null) {
+            // The gesture timeout uses elapsed time. A late first frame should catch up.
+            val initialScale = scaleAnim.value
+            var progress: Float
+            do {
+                progress = withFrameNanos {
+                    ((SystemClock.uptimeMillis() - startedAt).toFloat() / pressDurationMs.coerceAtLeast(1))
+                        .coerceIn(0f, 1f)
+                }
+                scaleAnim.snapTo(androidx.compose.ui.util.lerp(initialScale, pressedScale, progress))
+            } while (progress < 1f)
         } else {
             scaleAnim.animateTo(targetValue = 1f, animationSpec = LarpMotion.islandSettleSpring())
         }
@@ -166,7 +164,7 @@ internal fun rememberIslandPressFeedback(
             val initialNorm = computeTouchLeanNormalized(down.position, size)
             targetNormX = initialNorm.x
             targetNormY = initialNorm.y
-            pressed = true
+            pressStart = SystemClock.uptimeMillis()
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -177,7 +175,7 @@ internal fun rememberIslandPressFeedback(
                     if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
                 } while (event.changes.any { it.pressed })
             } finally {
-                pressed = false
+                pressStart = null
             }
         }
     }
@@ -247,6 +245,7 @@ internal fun Modifier.islandTapGestures(
     model: IslandModel,
     onExpand: () -> Unit,
     onFeedback: () -> Unit,
+    onHoldExpand: () -> Unit = onExpand,
     onPress: () -> Unit = {},
     activateLabel: String = when (model.type) {
         IslandType.MEDIA -> "Open music player"
@@ -258,6 +257,7 @@ internal fun Modifier.islandTapGestures(
 ): Modifier {
     val currentModel by rememberUpdatedState(model)
     val currentExpand by rememberUpdatedState(onExpand)
+    val currentHoldExpand by rememberUpdatedState(onHoldExpand)
     val currentFeedback by rememberUpdatedState(onFeedback)
     val currentPress by rememberUpdatedState(onPress)
     val currentHoldDurationMs by rememberUpdatedState(holdDurationMs)
@@ -304,7 +304,7 @@ internal fun Modifier.islandTapGestures(
                 IslandPressOutcome.HOLD -> {
                     up?.consume()
                     if (!tapToExpand || currentModel.type != IslandType.FLASHLIGHT) currentFeedback()
-                    currentModel.hold(tapToExpand, currentExpand)
+                    currentModel.hold(tapToExpand, currentHoldExpand)
                     if (timedOut) {
                         waitForUpOrCancellation()?.consume()
                     }

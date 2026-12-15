@@ -6,25 +6,37 @@ import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
 import android.content.*
 import android.net.*
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.provider.Settings
 import android.telephony.PhoneStateListener
 import android.telephony.SignalStrength
 import android.telephony.TelephonyManager
 import android.text.format.Formatter
+import ca.saboor.larpdot.notification.WeakSignalInfo
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+
+internal fun weakSignalGlance(reading: WeakSignalInfo, open: PendingIntent? = null) =
+    if (reading.bars in 0..1) {
+        glance(IslandGlances.SIGNAL, "Network", "Weak ${if (reading.isWifi) "Wi-Fi" else "cellular"} signal",
+            "${reading.bars} of 4 bars", reading.transport, 0L, open).copy(
+            weakSignalInfo = reading,
+            notificationColor = 0xFFFFBD66.toInt(),
+        )
+    } else null
 
 internal suspend fun watchWeakSignal(context: Context) {
     val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
     val wifi = context.getSystemService(WifiManager::class.java)
     val cell = context.getSystemService(TelephonyManager::class.java)
     val changes = Channel<Unit>(Channel.CONFLATED)
-    var bars: Int? = null
+    var cellSignal: SignalStrength? = null
     val phone = object : PhoneStateListener() {
-        override fun onSignalStrengthsChanged(signal: SignalStrength?) { bars = signal?.level; changes.trySend(Unit) }
+        override fun onSignalStrengthsChanged(signal: SignalStrength?) { cellSignal = signal; changes.trySend(Unit) }
     }
     val network = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) { changes.trySend(Unit) }
@@ -41,17 +53,33 @@ internal suspend fun watchWeakSignal(context: Context) {
     try {
         for (change in changes) {
             val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-            val status = when {
-                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> {
-                    val rssi = runCatching { wifi?.connectionInfo?.rssi }.getOrNull()
-                    rssi?.takeIf { it in -126..-1 }?.let { "Wi-Fi" to WifiManager.calculateSignalLevel(it, 5) }
+            if (caps == null) {
+                publishGlance(IslandGlances.SIGNAL, null)
+                continue
+            }
+            val internetStatus = when {
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) -> "Sign-in required"
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "Internet available"
+                else -> "Internet unconfirmed"
+            }
+            val reading = when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> {
+                    val info = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) caps.transportInfo as? WifiInfo else null)
+                        ?: runCatching { wifi?.connectionInfo }.getOrNull()
+                    info?.takeIf { it.rssi in -126..-1 }?.let {
+                        WeakSignalInfo(true, WifiManager.calculateSignalLevel(it.rssi, 5), it.rssi,
+                            it.linkSpeed.takeIf { speed -> speed > 0 }, internetStatus)
+                    }
                 }
-                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> bars?.let { "Cellular" to it }
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> cellSignal?.let { signal ->
+                    // A phone can report several radios. Only label a dBm value when the source is unambiguous.
+                    val dbm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                        signal.cellSignalStrengths.singleOrNull()?.dbm?.takeIf { it in -160..-1 } else null
+                    WeakSignalInfo(false, signal.level, dbm, null, internetStatus)
+                }
                 else -> null
             }
-            publishGlance(IslandGlances.SIGNAL, status?.takeIf { it.second <= 1 }?.let { (type, level) ->
-                glance(IslandGlances.SIGNAL, "Network", "Weak ${type.lowercase()} signal", "$level of 4 bars", type, 0L, open)
-            })
+            publishGlance(IslandGlances.SIGNAL, reading?.let { weakSignalGlance(it, open) })
         }
     } finally {
         changes.close()

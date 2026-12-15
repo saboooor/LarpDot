@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,7 +29,15 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.service.OverlayPreferences
 import kotlin.math.roundToInt
+
+@Composable
+internal fun islandAnimationDurationMultiplier(): Float {
+    val speed by OverlayPreferences.animationSpeedFlow.collectAsState()
+    val holdDurationMs by OverlayPreferences.holdToExpandDurationMsFlow.collectAsState()
+    return speed.durationMultiplierFor(holdDurationMs)
+}
 
 internal object LarpMotion {
     private const val durationScale = 0.72f
@@ -42,7 +52,7 @@ internal object LarpMotion {
 
     fun scaleIslandDuration(
         baseMillis: Int,
-        multiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        multiplier: Float = OverlayPreferences.animationDurationMultiplier,
     ): Int = (baseMillis * multiplier.coerceIn(0.5f, 2.0f)).roundToInt().coerceAtLeast(60)
 
     fun <T> islandVisibility(durationMillis: Int = 430) =
@@ -51,7 +61,7 @@ internal object LarpMotion {
     fun <T> islandSpring(
         dampingRatio: Float,
         stiffness: Float,
-        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         visibilityThreshold: T? = null,
     ): SpringSpec<T> {
         val scale = speedMultiplier.coerceIn(0.5f, 2.0f)
@@ -68,7 +78,7 @@ internal object LarpMotion {
     const val EXPANDED_REPLACEMENT_RESPONSE_SCALE = 0.75f
 
     fun <T> islandResize(
-        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         responseScale: Float = 1f,
     ) = islandSpring<T>(
         dampingRatio = 0.86f,
@@ -78,7 +88,7 @@ internal object LarpMotion {
 
     /** Present/expand shell spring: organic ~0.816 damping overshoot (MenuBarCore Accessories.presentSpring). */
     fun <T> islandPresentSpring(
-        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         responseScale: Float = 1f,
         visibilityThreshold: T? = null,
     ) = islandSpring(
@@ -90,7 +100,7 @@ internal object LarpMotion {
 
     /** Dismiss/collapse shell spring: critically damped (1.0f) for crisp zero-bounce return (MenuBarCore Accessories.dismissSpring). */
     fun <T> islandDismissSpring(
-        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         responseScale: Float = 1f,
         visibilityThreshold: T? = null,
     ) = islandSpring(
@@ -102,7 +112,7 @@ internal object LarpMotion {
 
     /** Velocity-preserving content fade/cross-blur spring on present (MenuBarCore presentFadeSpring: damping=0.98). */
     fun <T> islandContentPresentSpring(
-        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         visibilityThreshold: T? = null,
     ) = islandSpring(
         dampingRatio = 0.98f,
@@ -113,7 +123,7 @@ internal object LarpMotion {
 
     /** Velocity-preserving content fade/cross-blur spring on dismiss (MenuBarCore dismissFadeSpring: damping=1.0). */
     fun <T> islandContentDismissSpring(
-        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         visibilityThreshold: T? = null,
     ) = islandSpring(
         dampingRatio = 1.0f,
@@ -124,7 +134,7 @@ internal object LarpMotion {
 
     /** Rubbery settle spring after drag/stretch release (MenuBarCore Pan.settleSpring: damping=0.60). */
     fun <T> islandSettleSpring(
-        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         visibilityThreshold: T? = null,
     ) = islandSpring(
         dampingRatio = 0.62f,
@@ -136,7 +146,7 @@ internal object LarpMotion {
     /** Asymmetric secondary bubble reveal: lush arrival (0.816 damping, 1.1x scale) vs crisp zero-bounce departure (1.0 damping, 0.8x scale). */
     fun <T> islandSecondaryRevealSpring(
         entering: Boolean,
-        speedMultiplier: Float = ca.saboor.larpdot.service.OverlayPreferences.animationSpeedFlow.value.durationMultiplier,
+        speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         visibilityThreshold: T? = null,
     ) = if (entering) {
         islandPresentSpring(

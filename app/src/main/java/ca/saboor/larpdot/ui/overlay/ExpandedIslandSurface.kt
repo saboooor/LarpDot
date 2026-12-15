@@ -98,6 +98,7 @@ import ca.saboor.larpdot.ui.theme.motionFraction
 import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.resolveExpandedIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.rememberMotionBlur
+import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 
@@ -199,6 +200,7 @@ internal fun IslandSurfaceOverlay(
     val contentProgress = remember { Animatable(0f) }
     val transparency = remember { Animatable(0f) }
     var collapseFrom by remember { mutableStateOf<Float?>(null) }
+    var activityCollapseStartAlpha by remember { mutableStateOf<Float?>(null) }
     val isInteractive = interactiveProgress != null
     var wasInteractive by remember { mutableStateOf(false) }
     val currentInteractiveProgressState = rememberUpdatedState(interactiveProgress)
@@ -260,6 +262,7 @@ internal fun IslandSurfaceOverlay(
         }
         if (isExpanded) {
             collapseFrom = null
+            activityCollapseStartAlpha = null
             // Lay out the shared elements before handing the compact surface to the morph.
             withFrameNanos { }
             onFirstFrameDrawn()
@@ -272,8 +275,11 @@ internal fun IslandSurfaceOverlay(
                 collapseDragProgress = null
             }
             collapseFrom = expansion
+            if (expandedType == IslandType.NOTIFICATION_ACTIVITY) {
+                activityCollapseStartAlpha = islandBackgroundAlpha(backgroundOpacity, transparency.value)
+            }
         }
-        val speedMultiplier = OverlayPreferences.animationSpeedFlow.value.durationMultiplier
+        val speedMultiplier = OverlayPreferences.animationDurationMultiplier
         val target = if (isExpanded) 1f else 0f
         // Velocity-preserving cross-blur content springs (MenuBarCore presentFadeSpring / dismissFadeSpring)
         val contentSpring = if (isExpanded) {
@@ -295,7 +301,7 @@ internal fun IslandSurfaceOverlay(
             )
         }
         if (!isExpanded && transparency.value > 0f) {
-            transparency.animateTo(0f, LarpMotion.fade(BACKGROUND_CONCEAL_MS))
+            transparency.animateTo(0f, LarpMotion.fade(LarpMotion.scaleIslandDuration(BACKGROUND_CONCEAL_MS, speedMultiplier)))
             withFrameNanos { }
         }
         // Asymmetric shell springs: organic 0.816 overshoot on present, critically damped 1.0 on dismiss.
@@ -429,7 +435,7 @@ internal fun IslandSurfaceOverlay(
         if (fullyCollapsed && pageState != null && pageState.currentPage != 0) pageState.scrollToPage(0)
     }
     var dismissPanelOpen by remember(sideActionsOwner) { mutableStateOf(false) }
-    val campfireSearch = if (isExpanded && expandedType == IslandType.CUSTOM && customIsland?.usesCampfire == true &&
+    val campfireSearch = if ((isExpanded || expansion > 0.5f) && expandedType == IslandType.CUSTOM && customIsland?.usesCampfire == true &&
         !dismissPanelOpen && (pageState?.settledPage ?: 0) == 0 &&
         !ca.saboor.larpdot.service.ScreenStateTracker.isDeviceLocked.collectAsState().value
     ) androidx.compose.runtime.key(customIsland.id) { rememberCampfireAppSearch(onCollapse) } else null
@@ -457,8 +463,12 @@ internal fun IslandSurfaceOverlay(
     val stationary = statusArrivalOffsetState.value == 0f &&
         dismissPullDistance == null && actionsProgress == settledActionsProgress && collapseDragProgress == null &&
         inlineActionsReveal == (if (activityActionsOpen) 1f else 0f)
+    val animationDurationMultiplier = islandAnimationDurationMultiplier()
     val earlyLiteFade = useBackdropBlur && blurMode == BackdropBlurMode.LITE && !reducedMotion
-    val backgroundRevealMs = if (earlyLiteFade) LITE_BACKGROUND_REVEAL_MS else BACKGROUND_REVEAL_MS
+    val backgroundRevealMs = LarpMotion.scaleIslandDuration(
+        if (earlyLiteFade) LITE_BACKGROUND_REVEAL_MS else BACKGROUND_REVEAL_MS,
+        animationDurationMultiplier,
+    )
     // The Lite window can settle under the shell while the last part of the expansion finishes.
     val contentReadyForTransparency = if (earlyLiteFade) {
         contentExpansion >= 0.88f
@@ -532,7 +542,9 @@ internal fun IslandSurfaceOverlay(
     } else null
     var measuredUpNextHeight by remember { mutableStateOf(UP_NEXT_ISLAND_DEFAULT_HEIGHT_DP) }
     val lyricsPosition by OverlayPreferences.expandedLyricsPositionFlow.collectAsState()
-    val lyrics = if (isExpanded && expandedType == IslandType.MEDIA) {
+    val lyrics = if (expandedType == IslandType.MEDIA &&
+        (isExpanded || lyricsPosition == OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER)
+    ) {
         musicLyricsContent(mediaInfo, lookupLyrics = expandedElementVisibility.syncedLyrics)
     } else null
     val detachedLyrics = lyrics != null && lyricsPosition == OverlayPreferences.ExpandedLyricsPosition.BELOW_PLAYER
@@ -601,6 +613,15 @@ internal fun IslandSurfaceOverlay(
     val elementMotions = remember(progressMotion, iconMotion, visualizerMotion) {
         listOfNotNull(progressMotion, iconMotion, visualizerMotion)
     }
+    val textMotion = if (!reducedMotion && expandedType != IslandType.FLASHLIGHT) {
+        rememberIslandTextMotion(!isExpanded && !isInteractive) { expansion }
+    } else null
+    val sharedChronometer = if (expandedType == IslandType.NOTIFICATION_ACTIVITY) {
+        rememberLiveChronometerText(
+            notificationActivity?.chronometerBaseElapsedRealtime,
+            notificationActivity?.chronometerCountsDown == true,
+        )
+    } else null
     val compactElementAnchors = remember(elementMotions) { elementMotions.map { it.compact } }
     val expandedElementAnchors = remember(elementMotions) { elementMotions.map { it.expanded } }
     val startWidth = with(density) { startBounds.width.toDp() }
@@ -610,12 +631,11 @@ internal fun IslandSurfaceOverlay(
     val startCorner = compactFrame.cornerRadiusDp?.dp ?: minOf(startWidth, startHeight) / 2f
 
     val artwork = mediaInfo.albumArt?.takeIf { expandedType == IslandType.MEDIA && showExpandedAlbumArt }
-    val artworkMotion = remember(fromTinyDot, artwork != null, reducedMotion) {
-        if (artwork != null && !reducedMotion) IslandArtworkMotion { expansion } else null
-    }
-    val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
+    val artworkMotion = if (artwork != null && !reducedMotion) {
+        rememberIslandArtworkMotion(isCollapsing = !isExpanded && !isInteractive) { expansion }
+    } else null
     val expandedResizeSpec = LarpMotion.islandResize<Dp>(
-        speedMultiplier = animationSpeed.durationMultiplier,
+        speedMultiplier = animationDurationMultiplier,
         responseScale = LarpMotion.EXPANDED_REPLACEMENT_RESPONSE_SCALE,
     )
     val expandedWidth by animateDpAsState(cardWidth, expandedResizeSpec, label = "expanded_width")
@@ -661,6 +681,9 @@ internal fun IslandSurfaceOverlay(
         expandedRadius.coerceAtMost(islandBodyCornerLimit(expandedSpan.value, expandedDepth.value, attachedEdge != null)).dp
     val expandedOffsetX = panelPlacement.offsetX.dp + animatedMediaCenterShift - dismissOffset
     val expandedOffsetY = panelPlacement.top.dp
+    // Keep the expanded music content's origin stable as the shell shrinks around it.
+    val anchorExpandedContent = expandedType == IslandType.MEDIA ||
+        (expandedType == IslandType.CUSTOM && attachedEdge == CutoutEdge.TOP)
     val elementPath = with(density) {
         IslandElementPath(
             compactShellCenter = startBounds.center,
@@ -673,14 +696,13 @@ internal fun IslandSurfaceOverlay(
             cameraClearance = cutoutDiameterDp.toPx() / 2f + 2.dp.toPx(),
             isLandscape = isLandscape,
             fromSecondaryBubble = fromTinyDot,
+            expandedContentOriginOffsetY = if (anchorExpandedContent) -expandedHeight.toPx() / 2f else 0f,
         )
     }
     val currentOffsetX = androidx.compose.ui.unit.lerp(startOffsetX, expandedOffsetX, expansion)
     val currentLeft = (drawWindowWidthDp - currentWidth) / 2f + currentOffsetX
     val currentOffsetY = androidx.compose.ui.unit.lerp(startOffsetY, expandedOffsetY, expansion)
     val topAttached = surfaceEdge == CutoutEdge.TOP
-    val cameraCoverInContent = expandedType == IslandType.MEDIA || expandedType == IslandType.CUSTOM
-    val anchorExpandedContent = attachedEdge == CutoutEdge.TOP && cameraCoverInContent
     val currentCornerRadius = androidx.compose.ui.unit.lerp(startCorner, expandedCornerRadiusDp, expansion)
     val blurRadius by OverlayPreferences.backdropBlurRadius.collectAsState()
     val edgeGap = when (attachedEdge) {
@@ -730,10 +752,15 @@ internal fun IslandSurfaceOverlay(
 
     val expandedColor = rememberExpandedIslandColor(expandedType, mediaInfo, notificationActivity, customIsland)
     val backgroundReveal = motionFraction(expansion, 0.08f, 0.94f)
-    val backgroundColor = lerp(CompactIslandBackgroundColor, expandedColor, backgroundReveal)
     val glassReveal = if (!stationary || isInteractive || (isExpanded && !readyForTransparency)) 0f else transparency.value
     val showBackdrop = useBackdropBlur && stationary && (glassReveal > 0f || (isExpanded && readyForTransparency))
     val backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, glassReveal)
+    // Restoring shell opacity for collapse must not brighten the live activity tint.
+    val collapseStartAlpha = activityCollapseStartAlpha
+    val tintReveal = if (!isExpanded && collapseStartAlpha != null && backgroundAlpha > 0f) {
+        minOf(backgroundReveal, expandedAlpha * collapseStartAlpha / backgroundAlpha)
+    } else backgroundReveal
+    val backgroundColor = lerp(CompactIslandBackgroundColor, expandedColor, tintReveal)
     val backdropRadiusPx = with(density) { blurRadius.dp.toPx() }
 
     val currentElevation = androidx.compose.ui.unit.lerp(4.dp, 12.dp, expansion)
@@ -892,13 +919,14 @@ internal fun IslandSurfaceOverlay(
     }
 
     val hapticFeedback = LocalHapticFeedback.current
+    val aboveCard = attachedEdge == CutoutEdge.BOTTOM
     var cachedLeftSession by remember { mutableStateOf<AdjacentMediaSession?>(null) }
     var cachedRightSession by remember { mutableStateOf<AdjacentMediaSession?>(null) }
     var cachedUpNext by remember { mutableStateOf<UpNextTrackInfo?>(null) }
     if (leftSideSession != null) cachedLeftSession = leftSideSession
     if (rightSideSession != null) cachedRightSession = rightSideSession
     if (detachedUpNext != null) cachedUpNext = detachedUpNext
-    val peekPresenceSpec = LarpMotion.islandResize<Float>(animationSpeed.durationMultiplier)
+    val peekPresenceSpec = LarpMotion.islandResize<Float>(animationDurationMultiplier)
     val leftPeekPresence by animateFloatAsState(
         targetValue = if (leftSideSession != null && sessionPeekLayout.hasLeftPeek) 1f else 0f,
         animationSpec = peekPresenceSpec,
@@ -914,10 +942,10 @@ internal fun IslandSurfaceOverlay(
         animationSpec = peekPresenceSpec,
         label = "up_next_presence",
     )
-    val morphPeekReveal = motionFraction(expansion, 0.35f, 0.96f)
-    val leftPeekAlpha = (leftPeekPresence * morphPeekReveal).coerceIn(0f, 1f)
-    val rightPeekAlpha = (rightPeekPresence * morphPeekReveal).coerceIn(0f, 1f)
-    val upNextAlpha = (upNextPresence * morphPeekReveal).coerceIn(0f, 1f)
+    val companionReveal = motionFraction(expansion, 0.5f, 1f)
+    val leftPeekAlpha = (leftPeekPresence * companionReveal).coerceIn(0f, 1f)
+    val rightPeekAlpha = (rightPeekPresence * companionReveal).coerceIn(0f, 1f)
+    val upNextAlpha = (upNextPresence * companionReveal).coerceIn(0f, 1f)
     val upNextReadyForTransparency = upNextAlpha >= 0.999f && (glassReveal > 0f || (isExpanded && readyForTransparency))
     val upNextGlassReveal by animateFloatAsState(
         targetValue = if (upNextReadyForTransparency) 1f else 0f,
@@ -928,6 +956,8 @@ internal fun IslandSurfaceOverlay(
     val upNextCornerRadius = minOf(currentCornerRadius, 22.dp)
     val peekHeight = computeSessionPeekHeightDp(currentHeight.value, currentCornerRadius.value).dp
     val peekOffsetY = currentOffsetY + (currentHeight - peekHeight) / 2f
+    val peekStartY = if (aboveCard) currentOffsetY else currentOffsetY + currentHeight - peekHeight
+    val peekEdgeY = peekStartY + peekHeight * (if (aboveCard) -0.85f else 0.85f)
     val peekShape = if (useRoundedCorners || attachedEdge != null) {
         RoundedCornerShape(peekCornerRadius)
     } else squircleShape(
@@ -949,7 +979,7 @@ internal fun IslandSurfaceOverlay(
             else -> 1
         }
         val slideSpec = LarpMotion.islandResize<IntOffset>(
-            speedMultiplier = animationSpeed.durationMultiplier,
+            speedMultiplier = animationDurationMultiplier,
             responseScale = LarpMotion.EXPANDED_REPLACEMENT_RESPONSE_SCALE,
         )
         (slideInHorizontally(animationSpec = slideSpec) { fullWidth -> dir * fullWidth } +
@@ -998,12 +1028,12 @@ internal fun IslandSurfaceOverlay(
                     .absoluteOffset(x = xOffset, y = peekOffsetY)
                     .size(width = SESSION_PEEK_WIDTH_DP, height = peekHeight)
                     .graphicsLayer {
-                        val slidePx = with(density) { SESSION_PEEK_SLOT_DP.toPx() } * (1f - peekAlpha)
-                        translationX = slideSign * slidePx
+                        // Emerge at the bottom edge, then move outward into the side slot.
+                        val dock = motionFraction(peekAlpha, 0.26f, 1f)
+                        val edgeY = lerp(peekStartY.toPx(), peekEdgeY.toPx(), motionFraction(peekAlpha, 0f, 0.46f))
+                        translationX = slideSign * (SESSION_PEEK_WIDTH_DP + SESSION_PEEK_GAP_DP).toPx() * (1f - dock)
+                        translationY = lerp(edgeY, peekOffsetY.toPx(), dock) - peekOffsetY.toPx()
                         alpha = peekAlpha
-                        val s = 0.92f + 0.08f * peekAlpha
-                        scaleX = s
-                        scaleY = s
                     }
                     .then(
                         if (attachedEdge == null) {
@@ -1038,16 +1068,29 @@ internal fun IslandSurfaceOverlay(
                 modifier = panelModifier,
             )
         }
-        val aboveCard = attachedEdge == CutoutEdge.BOTTOM
+        fun companionOffset(height: Dp, gap: Dp, reveal: Float): Dp {
+            // Start behind the shell with the card's edge flush to the shell's inward edge.
+            val slide = (height + gap) * (1f - reveal)
+            return if (aboveCard) slide else -slide
+        }
         val attachmentWidth = computeUpNextWidthDp(currentWidth.value, currentCornerRadius.value).dp
         val attachmentX = if (flushSide == null) currentOffsetX else currentLeft + (currentWidth - attachmentWidth) / 2f
+        val searchPresence by animateFloatAsState(
+            targetValue = if (showSearchResults) 1f else 0f,
+            animationSpec = if (reducedMotion) snap() else peekPresenceSpec,
+            label = "campfire_search_results_presence",
+        )
         if (detachedLyrics || showSearchResults) {
+            val reveal = if (showSearchResults) searchPresence.coerceIn(0f, 1f) * companionReveal else companionReveal
             val attachmentY = if (aboveCard) currentOffsetY - UP_NEXT_ISLAND_GAP_DP - attachmentHeight
                 else currentOffsetY + currentHeight + UP_NEXT_ISLAND_GAP_DP
             Column(
                 Modifier.absoluteOffset(x = attachmentX, y = attachmentY).width(attachmentWidth)
                     .onSizeChanged { attachmentHeight = with(density) { it.height.toDp() } }
-                    .graphicsLayer { alpha = morphPeekReveal }
+                    .graphicsLayer {
+                        translationY = companionOffset(attachmentHeight, UP_NEXT_ISLAND_GAP_DP, reveal).toPx()
+                        alpha = reveal
+                    }
                     .clip(upNextShape).background(backgroundColor),
             ) {
                 if (showSearchResults) {
@@ -1067,7 +1110,6 @@ internal fun IslandSurfaceOverlay(
             } else {
                 currentOffsetY + currentHeight + attachmentSpace + UP_NEXT_ISLAND_GAP_DP
             }
-            val slideSign = if (aboveCard) 1f else -1f
             ExpandedUpNextIsland(
                 upNext = renderedUpNext,
                 shape = upNextShape,
@@ -1097,12 +1139,10 @@ internal fun IslandSurfaceOverlay(
                         if (h > 0.dp && measuredUpNextHeight != h) measuredUpNextHeight = h
                     }
                     .graphicsLayer {
-                        val slidePx = with(density) { (UP_NEXT_ISLAND_GAP_DP + 18.dp).toPx() } * (1f - upNextAlpha)
-                        translationY = slideSign * slidePx
+                        translationY = companionOffset(
+                            measuredUpNextHeight, UP_NEXT_ISLAND_GAP_DP + attachmentSpace, upNextAlpha,
+                        ).toPx()
                         alpha = upNextAlpha
-                        val s = 0.94f + 0.06f * upNextAlpha
-                        scaleX = s
-                        scaleY = s
                     }
                     .then(
                         if (attachedEdge == null && !useBackdropBlur) {
@@ -1170,13 +1210,18 @@ internal fun IslandSurfaceOverlay(
                     val compactFeedback = if ((isExpanded || isInteractive) && collapseDragProgress == null) {
                         compactAlpha
                     } else 0f
-                    val pressScale = 1f + (compactPressScale - 1f) * compactFeedback
+                    // Blend the extra pressed size with the shell geometry, independently of the content fade.
+                    val pressGrowth = if ((isExpanded || isInteractive) && collapseDragProgress == null) {
+                        (compactPressScale - 1f) * (1f - expansion)
+                    } else 0f
+                    val pressScaleX = 1f + pressGrowth * startWidth.toPx() / size.width.coerceAtLeast(1f)
+                    val pressScaleY = 1f + pressGrowth * startHeight.toPx() / size.height.coerceAtLeast(1f)
                     val stretch = compactStretch * compactFeedback
                     val rawProgress = rawMorphProgress
                     val overshoot = (rawProgress - rawProgress.coerceIn(0f, 1f)).coerceIn(-0.035f, 0.16f)
                     val positiveOvershoot = overshoot.coerceAtLeast(0f)
-                    val shellScaleX = pressScale * (1f + easeMorphDistance(positiveOvershoot.coerceAtMost(0.045f), 0.012f) * 0.65f)
-                    val shellScaleY = pressScale * (1f + easeMorphDistance(positiveOvershoot, 0.02f) * 0.62f)
+                    val shellScaleX = pressScaleX * (1f + easeMorphDistance(positiveOvershoot.coerceAtMost(0.045f), 0.012f) * 0.65f)
+                    val shellScaleY = pressScaleY * (1f + easeMorphDistance(positiveOvershoot, 0.02f) * 0.62f)
                     val swipeScaleX = 1f + kotlin.math.abs(stretch) * if (fromTinyDot) 0.22f else 0.18f
                     val swipeCrossY = incompressibleCrossAxisScale(swipeScaleX, coupling = 0.28f)
                     scaleX = shellScaleX * swipeScaleX
@@ -1343,15 +1388,18 @@ internal fun IslandSurfaceOverlay(
                 ),
                 contentAlignment = Alignment.Center,
             ) {
-                val keepCompactElements = elementMotions.isNotEmpty() && (!isExpanded || expansion < 1f)
-                val keepExpandedElements = elementMotions.isNotEmpty() && (isExpanded || expansion > 0f)
-                if (compactAlpha > 0.01f || (artworkMotion != null && !isExpanded) || keepCompactElements) {
-                    Box(
+                val keepCompactElements = textMotion != null || (elementMotions.isNotEmpty() && (!isExpanded || expansion < 1f))
+                val keepExpandedElements = (elementMotions.isNotEmpty() || textMotion != null) && (isExpanded || expansion > 0f)
+                if (compactAlpha > 0.01f || artworkMotion != null || keepCompactElements) {
+                    IslandTextMotionBox(
+                        textMotion = textMotion?.compact,
+                        chronometer = sharedChronometer,
                         modifier = Modifier
                             .requiredSize(startWidth, startHeight)
                             .graphicsLayer {
                                 // Keep shared elements recordable even when their host has faded.
-                                alpha = if (elementMotions.any { it.isMoving }) compactAlpha.coerceAtLeast(0.01f) else compactAlpha
+                                alpha = if (artworkMotion?.isMoving == true || textMotion?.isInFlight == true ||
+                                    elementMotions.any { it.isMoving }) compactAlpha.coerceAtLeast(0.01f) else compactAlpha
                                 renderEffect = contentBlur.motionBlur(1f - compactAlpha)
                             }
                             .artworkContainer(artworkMotion?.compact)
@@ -1367,7 +1415,8 @@ internal fun IslandSurfaceOverlay(
                                 isLandscape = isLandscape,
                                 notificationActivity = notificationActivity,
                                 mediaInfo = mediaInfo,
-                                notificationActivityStatus = notificationActivityStatus,
+                                notificationActivityStatus = sharedChronometer.takeIf { notificationActivity?.concurrentStatuses.isNullOrEmpty() }
+                                    ?: notificationActivityStatus,
                                 flashlightStatus = flashlightStatus,
                                 artworkAnchor = artworkMotion?.compact,
                                 visualizerAnchor = visualizerMotion?.compact,
@@ -1396,21 +1445,24 @@ internal fun IslandSurfaceOverlay(
 
                 val hasContentDrivenHeight = expandedType == IslandType.MEDIA || expandedType == IslandType.CUSTOM
                 if (expandedAlpha > 0.01f || (hasContentDrivenHeight && isExpanded) ||
-                    (expandedType == IslandType.CUSTOM && isInteractive) || keepExpandedElements
+                    (expandedType == IslandType.CUSTOM && isInteractive) || keepExpandedElements || artworkMotion != null
                 ) {
                     val expandedContentSize = if (hasContentDrivenHeight) {
                         Modifier.requiredWidth(expandedWidth)
                             .wrapContentHeight(unbounded = true)
                             .heightIn(max = if (expandedType == IslandType.CUSTOM) maxCustomHeight else maxMediaHeight)
                     } else Modifier.requiredSize(expandedWidth, expandedHeight)
-                    val anchorMediaTop = expandedType == IslandType.MEDIA && isExpanded && expansion >= 0.999f
-                    val expandedPosition = if (anchorExpandedContent || anchorMediaTop) {
+                    val expandedPosition = if (anchorExpandedContent) {
                         Modifier.align(Alignment.TopCenter).wrapContentSize(Alignment.TopCenter, unbounded = true)
                     } else Modifier
-                    Box(
+                    IslandTextMotionBox(
+                        textMotion = textMotion?.expanded,
+                        topAligned = anchorExpandedContent,
+                        chronometer = sharedChronometer,
                         modifier = expandedPosition.then(expandedContentSize)
                             .graphicsLayer {
-                                alpha = if (elementMotions.any { it.isMoving }) expandedAlpha.coerceAtLeast(0.01f) else expandedAlpha
+                                alpha = if (artworkMotion?.isMoving == true || textMotion?.isInFlight == true ||
+                                    elementMotions.any { it.isMoving }) expandedAlpha.coerceAtLeast(0.01f) else expandedAlpha
                                 val dragBlur = verticalPullBlurFraction(
                                     verticalPx = verticalPull.pixels,
                                     maxVerticalPx = verticalPull.maxTravelPx,
@@ -1424,8 +1476,8 @@ internal fun IslandSurfaceOverlay(
                                     translationY = with(density) { expandedContentOffsetY.toPx() }
                                 }
                             }
-                            .artworkContainer(artworkMotion?.expanded)
-                            .elementMotionContainer(expandedElementAnchors),
+                            .artworkContainer(artworkMotion?.expanded, topAligned = anchorExpandedContent)
+                            .elementMotionContainer(expandedElementAnchors, topAligned = anchorExpandedContent),
                     ) {
                         when (expandedType) {
                             IslandType.CUSTOM -> customIsland?.let {
@@ -1558,7 +1610,7 @@ internal fun IslandSurfaceOverlay(
                                             cutoutCenterX = mediaCutoutCenterX,
                                             cutoutCenterY = mediaCutoutCenterY,
                                             topContentInset = expandedCutoutClearanceDp,
-                                            artworkAnchor = artworkMotion?.expanded,
+                                            artworkAnchor = artworkMotion?.expanded.takeIf { isCurrentTarget },
                                             visualizerAnchor = visualizerMotion?.expanded,
                                             timestampPlacement = timestampPlacement,
                                             onAlbumArtClick = openMusicFromExpanded,
@@ -1583,6 +1635,7 @@ internal fun IslandSurfaceOverlay(
                         modifier = Modifier.matchParentSize(),
                     )
                 }
+                if (textMotion != null) TravelingIslandText(textMotion, elementPath, Modifier.matchParentSize())
                 for (motion in elementMotions) {
                     TravelingIslandElement(motion, elementPath, Modifier.matchParentSize())
                 }

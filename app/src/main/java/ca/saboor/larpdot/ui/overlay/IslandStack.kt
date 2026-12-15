@@ -137,8 +137,7 @@ fun builtInIslandStack(
  * - When the total content is odd or cannot be divided evenly (e.g. indivisible multi-item
  *   mini-pills), prefers placing more content on the right than on the left.
  * - Breaks ties among equally balanced splits by matching priority-ordered greedy placement
- *   earliest, keeping existing equal-weight bubbles on their current side when bubbles appear or
- *   leave.
+ *   earliest.
  * - Left items are reversed so higher-priority left bubbles stay closest to the main island while
  *   additional left bubbles grow outward to the left.
  */
@@ -146,12 +145,6 @@ internal data class SecondarySideSplit<T>(
     val left: List<T>,
     val right: List<T>,
 )
-
-internal fun <T : Any> SecondarySideSplit<T>.reserveSideFor(announcing: T?): SecondarySideSplit<T> = when (announcing) {
-    in left -> SecondarySideSplit(listOfNotNull(announcing), right + left.asReversed().filterNot { it == announcing })
-    in right -> SecondarySideSplit(right.asReversed().filterNot { it == announcing } + left, listOfNotNull(announcing))
-    else -> this
-}
 
 internal fun <T> splitSecondarySlots(
     secondary: List<T>,
@@ -228,6 +221,62 @@ internal fun <T> splitSecondarySlots(
     }
 
     return SecondarySideSplit(left = left.asReversed(), right = right)
+}
+
+/** Keep visible bubbles where they are unless a side runs out of room for a full dot. */
+internal fun <T> keepSecondarySlotsOnTheirSide(
+    secondary: List<T>,
+    previous: SecondarySideSplit<T>,
+    preferred: SecondarySideSplit<T>,
+    leftRoom: Float,
+    rightRoom: Float,
+    dotStride: Float,
+    leftWingCount: Int,
+    rightWingCount: Int,
+    extent: (T) -> Float,
+): SecondarySideSplit<T> {
+    val previousLeft = previous.left.toSet()
+    val previousRight = previous.right.toSet()
+    val preferredRight = preferred.right.toSet()
+    val left = secondary.filterTo(mutableListOf()) { it in previousLeft }
+    val right = secondary.filterTo(mutableListOf()) { it in previousRight }
+    val leftCapacity = (leftRoom / dotStride).toInt().coerceAtLeast(0)
+    val rightCapacity = (rightRoom / dotStride).toInt().coerceAtLeast(0)
+
+    fun moveOverflow(from: MutableList<T>, to: MutableList<T>, capacity: Int, destinationCapacity: Int) {
+        while (from.size > capacity && to.size < destinationCapacity) {
+            to.add(from.removeAt(from.lastIndex))
+        }
+    }
+    moveOverflow(left, right, leftCapacity, rightCapacity)
+    moveOverflow(right, left, rightCapacity, leftCapacity)
+
+    val assigned = (left + right).toSet()
+    var leftSpace = leftRoom - leftWingCount * dotStride - left.sumOf { extent(it).toDouble() }.toFloat()
+    var rightSpace = rightRoom - rightWingCount * dotStride - right.sumOf { extent(it).toDouble() }.toFloat()
+    for (slot in secondary) {
+        if (slot in assigned) continue
+        val leftFits = left.size < leftCapacity
+        val rightFits = right.size < rightCapacity
+        val placeOnRight = when {
+            leftFits != rightFits -> rightFits
+            leftSpace == rightSpace -> slot in preferredRight
+            else -> rightSpace > leftSpace
+        }
+        if (placeOnRight) {
+            right.add(slot)
+            rightSpace -= extent(slot)
+        } else {
+            left.add(slot)
+            leftSpace -= extent(slot)
+        }
+    }
+    val leftItems = left.toSet()
+    val rightItems = right.toSet()
+    return SecondarySideSplit(
+        secondary.filter { it in leftItems }.asReversed(),
+        secondary.filter { it in rightItems },
+    )
 }
 
 /** Reserve room for dots while keeping the primary centered on the camera.

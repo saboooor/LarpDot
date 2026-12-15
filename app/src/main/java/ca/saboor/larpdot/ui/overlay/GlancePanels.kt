@@ -1,6 +1,7 @@
 package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -11,6 +12,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -33,7 +39,24 @@ internal fun HubIcons(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Modifier, providerLive: Boolean = false) {
+internal fun ReceptionBars(bars: Int, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.semantics { contentDescription = "$bars of 4 signal bars" }) {
+        val step = size.width / 4f
+        val width = step * 0.72f
+        repeat(4) { i ->
+            val height = size.height * (0.30f + 0.23f * i)
+            drawRoundRect(
+                color = if (i < bars) color else color.copy(alpha = 0.32f),
+                topLeft = Offset(i * step + (step - width) / 2f, size.height - height),
+                size = Size(width, height),
+                cornerRadius = CornerRadius(width / 4f),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Modifier, providerLive: Boolean = false, preview: Boolean = false) {
     val c = LocalContext.current
     val locked by ScreenStateTracker.isDeviceLocked.collectAsState()
     if (locked && info.key != IslandGlances.LOCK) return
@@ -78,8 +101,29 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
             FilterChip(selected = other.calendarInstance == event.calendarInstance,
                 onClick = { selected = other.calendarInstance }, label = { Text(other.title) })
         }
-        item { Text(event.title, color = Color.White, style = MaterialTheme.typography.titleMedium) }
-        event.text?.takeIf(String::isNotBlank)?.let { item { Text(it, color = Color.LightGray) } }
+        val signal = info.weakSignalInfo
+        if (signal != null) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ReceptionBars(signal.bars, rememberActivityAccentColor(info), Modifier.size(42.dp, 32.dp))
+                    Column {
+                        Text(info.title, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        val strength = listOfNotNull(info.text, signal.dbm?.let { "$it dBm" }).joinToString(" · ")
+                        Text(strength, color = Color.LightGray, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            item {
+                Text(signal.internetStatus, color = Color.White, modifier = Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            signal.linkSpeedMbps?.let { speed -> item {
+                Text("Wi-Fi link speed · $speed Mbps", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+            } }
+        } else {
+            item { Text(event.title, Modifier.morphingIslandText(event.title), color = Color.White, style = MaterialTheme.typography.titleMedium) }
+            event.text?.takeIf(String::isNotBlank)?.let { item { Text(it, Modifier.morphingIslandText(it), color = Color.LightGray) } }
+        }
         if (digits != null) item { Text(digits, color = Color.White, style = MaterialTheme.typography.headlineMedium) }
         if (info.key == IslandGlances.CALENDAR) {
             event.calendarName?.let { name -> item {
@@ -92,14 +136,14 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (event.contentIntent != null) TextButton(onClick = {
+                if (event.contentIntent != null) TextButton(enabled = !preview, onClick = {
                     NotificationActionUnlock.run(c) {
                         val current = if (event.key == IslandGlances.CALENDAR)
                             IslandGlances.agenda.value.firstOrNull { it.calendarInstance == event.calendarInstance }
                         else NotificationActivityState.eligibleActivities.value.firstOrNull { it.key == info.key }
                         current?.let { NotificationActivityState.open(c, it) }
                     }
-                }) { Text("Open") }
+                }) { Text(if (signal != null) "Network settings" else "Open") }
                 if (info.key == IslandGlances.CALENDAR) TextButton(onClick = { IslandGlances.hideEvent(c, event) }) { Text("Hide event") }
                 if (digits != null) TextButton(onClick = { VerificationCards.copy(c, digits) }) { Text("Copy code") }
                 val controls = LocalIslandControlFeedback.current

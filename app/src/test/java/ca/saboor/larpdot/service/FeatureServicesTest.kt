@@ -429,6 +429,19 @@ class FeatureServicesTest {
     }
 
     @Test
+    fun automaticAnimationSpeedFollowsHoldDurationWithinMotionLimits() {
+        val automatic = OverlayPreferences.AnimationSpeed.AUTOMATIC
+        assertEquals(automatic, OverlayPreferences.AnimationSpeed.fromKey(null))
+        assertEquals(automatic, requireNotNull(IslandConfigurationBackup.fromJson("""{"holdToExpandDurationMs":450}""")).animationSpeed)
+        assertEquals(0.5f, automatic.durationMultiplierFor(100), 0f)
+        assertEquals(1f, automatic.durationMultiplierFor(300), 0f)
+        assertEquals(1.5f, automatic.durationMultiplierFor(450), 0f)
+        assertEquals(2f, automatic.durationMultiplierFor(1000), 0f)
+        val balanced = OverlayPreferences.AnimationSpeed.fromKey("default")
+        assertEquals(1f, balanced.durationMultiplierFor(450), 0f)
+    }
+
+    @Test
     fun configurationBackupValidatesTheFullJsonDocument() {
         assertNull(IslandConfigurationBackup.fromJson("""{"waveformBarSpacing": 3 bad}"""))
         assertNull(IslandConfigurationBackup.fromJson("""{"waveformBarSpacing": 3} {}"""))

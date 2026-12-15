@@ -620,7 +620,9 @@ private fun SecondaryActivityDotContent(
                     fillWidth = false,
                     minFontSize = 10.5.sp,
                     forcedDirection = rollDir,
-                    modifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier,
+                    modifier = Modifier
+                        .morphingIslandText(if (rollDir != null && actStatus.isNotBlank()) SharedIslandText.CHRONOMETER else actStatus)
+                        .then(if (isLandscape) Modifier.verticalActivityLabel() else Modifier),
                 )
             }
         },

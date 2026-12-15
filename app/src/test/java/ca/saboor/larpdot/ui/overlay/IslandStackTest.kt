@@ -15,21 +15,33 @@ import org.junit.Test
 class IslandStackTest {
     private val customIsland = CustomIsland("test", "Test island")
 
-    @Test fun secondaryAnnouncementKeepsItsSideAndMovesNeighborsAcross() {
-        val original = SecondarySideSplit(
-            left = listOf("outerLeft", "innerLeft"),
-            right = listOf("innerRight", "outerRight"),
-        )
+    private fun stickySides(
+        slots: List<String>,
+        previous: SecondarySideSplit<String>,
+        leftRoom: Float = 100f,
+        rightRoom: Float = 100f,
+        extent: (String) -> Float = { 20f },
+    ) = keepSecondarySlotsOnTheirSide(
+        slots, previous, splitSecondarySlots(slots), leftRoom, rightRoom,
+        dotStride = 20f, leftWingCount = 1, rightWingCount = 1, extent = extent,
+    )
 
+    @Test fun secondarySlotsKeepTheirSideWhenAnotherBubbleDisappearsOrGrows() {
+        val original = SecondarySideSplit(listOf("left"), listOf("right", "outer"))
+        val afterRemoval = stickySides(listOf("right", "outer"), original) { if (it == "right") 60f else 20f }
+        assertEquals(SecondarySideSplit(emptyList(), listOf("right", "outer")), afterRemoval)
         assertEquals(
-            SecondarySideSplit(listOf("outerLeft"), listOf("innerRight", "outerRight", "innerLeft")),
-            original.reserveSideFor("outerLeft"),
+            SecondarySideSplit(listOf("new"), afterRemoval.right),
+            stickySides(listOf("new", "right", "outer"), afterRemoval),
         )
-        assertEquals(
-            SecondarySideSplit(listOf("outerRight", "outerLeft", "innerLeft"), listOf("innerRight")),
-            original.reserveSideFor("innerRight"),
-        )
-        assertEquals(original, original.reserveSideFor(null))
+    }
+
+    @Test fun secondarySlotsMoveOnlyTheOutermostOverflowAndStayThereWhenRoomReturns() {
+        val slots = listOf("inner", "outer", "right")
+        val original = SecondarySideSplit(listOf("outer", "inner"), listOf("right"))
+        val moved = stickySides(slots, original, leftRoom = 20f)
+        assertEquals(SecondarySideSplit(listOf("inner"), listOf("outer", "right")), moved)
+        assertEquals(moved, stickySides(slots, moved))
     }
 
     @Test fun customIslandTakesThePrimarySlotWhenBuiltInIslandsAreIdle() {

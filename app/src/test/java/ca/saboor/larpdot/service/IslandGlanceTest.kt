@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.notification.WeakSignalInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.ui.overlay.builtInIslandSlots
 import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
@@ -104,6 +105,20 @@ class IslandGlanceTest {
         assertFalse(attachment.matches(song.copy(artist = "Second Artist")))
         assertTrue(attachment.copy(artist = "").matches(song))
         assertFalse(attachment.matches(song.copy(title = "Next song")))
+    }
+
+    @Test fun weakSignalCardClearsOnRecoveryAndSupportsMissingCellMeasurements() {
+        val reading = WeakSignalInfo(isWifi = false, bars = 0, dbm = null, linkSpeedMbps = null,
+            internetStatus = "Internet unconfirmed")
+        for (bars in 0..1) {
+            val weak = reading.copy(bars = bars)
+            val card = requireNotNull(weakSignalGlance(weak))
+            assertEquals("Cellular", card.shortCriticalText)
+            assertEquals("$bars of 4 bars", card.text)
+            assertEquals(weak, card.weakSignalInfo)
+        }
+        assertNull(weakSignalGlance(reading.copy(bars = 2)))
+        assertNull(weakSignalGlance(reading.copy(bars = -1)))
     }
 
     @Test fun tetheringCountDistinguishesUnavailableFromEmpty() {

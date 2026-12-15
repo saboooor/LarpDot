@@ -38,10 +38,10 @@ import androidx.compose.ui.util.lerp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.service.OverlayLifecycleOwner
-import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.theme.LarpDotTheme
 import ca.saboor.larpdot.ui.theme.motionFraction
 import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
+import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -169,13 +169,13 @@ private fun IslandLaunchOverlayRoot(
 ) {
     val playback by playbackFlow.collectAsState()
     val edgeMaskFilters = rememberEdgeBlurMaskFilters()
-    val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
+    val animationDurationMultiplier = islandAnimationDurationMultiplier()
     val active = playback ?: return
 
     IslandLaunchMorphContent(
         playback = active,
         edgeMaskFilters = edgeMaskFilters,
-        speedMultiplier = animationSpeed.durationMultiplier,
+        speedMultiplier = animationDurationMultiplier,
         onFinished = { onFinished(active.id) },
     )
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.notification.WeakSignalInfo
+import ca.saboor.larpdot.service.weakSignalGlance
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import ca.saboor.larpdot.notification.NotificationActivityAction
 import ca.saboor.larpdot.notification.NotificationActivityInfo
@@ -73,6 +76,7 @@ internal enum class LiveActivityPreviewSample(val label: String) {
     TIMER("Timer"),
     CALL("Call"),
     DND("DND"),
+    SIGNAL("Signal"),
 }
 
 @Composable
@@ -95,6 +99,9 @@ internal fun LiveActivitiesPreview(
     val nowElapsed = remember(selectedSample) { SystemClock.elapsedRealtime() }
     val sampleActivity = remember(selectedSample, nowElapsed, noopPendingIntent) {
         when (selectedSample) {
+            LiveActivityPreviewSample.SIGNAL -> requireNotNull(weakSignalGlance(
+                WeakSignalInfo(true, 1, -84, 12, "Internet available"), noopPendingIntent,
+            ))
             LiveActivityPreviewSample.LIVE_UPDATE -> NotificationActivityInfo(
                 key = "preview_live_update",
                 packageName = "com.ubercab",
@@ -400,6 +407,7 @@ internal fun LiveActivitiesPreview(
                         activity = sampleActivity,
                         cardWidth = cardWidth,
                         topContentInset = topInset,
+                        modifier = if (sampleActivity.weakSignalInfo != null) Modifier.height(expandedSize.height) else Modifier,
                         spanIconLeftOfCutout = true,
                         backgroundShape = containerShape,
                         drawAmbientGlow = false,

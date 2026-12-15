@@ -116,7 +116,7 @@ data class IslandBackupConfig(
     val expandedAutoCollapseSeconds: Int = OverlayPreferences.DEFAULT_EXPANDED_AUTO_COLLAPSE_SECONDS,
     val holdToExpandDurationMs: Int = OverlayPreferences.DEFAULT_HOLD_TO_EXPAND_DURATION_MS,
     val swipeDownSensitivity: SwipeDownSensitivity = SwipeDownSensitivity.BALANCED,
-    val animationSpeed: OverlayPreferences.AnimationSpeed = OverlayPreferences.AnimationSpeed.DEFAULT,
+    val animationSpeed: OverlayPreferences.AnimationSpeed = OverlayPreferences.AnimationSpeed.AUTOMATIC,
     val hideWhenScreenOff: Boolean = true,
     val hideOnLockScreen: Boolean = false,
     val hideInFullscreen: Boolean = false,

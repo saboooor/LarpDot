@@ -1,8 +1,14 @@
 package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,11 +126,12 @@ internal data class IslandElementPath(
     val cameraClearance: Float,
     val isLandscape: Boolean,
     val fromSecondaryBubble: Boolean = false,
+    val expandedContentOriginOffsetY: Float = 0f,
 ) {
     fun frameInShell(start: Rect, end: Rect, canvasCenter: Offset, progress: Float): IslandElementFrame {
         // Use display coordinates while clearing the fixed camera, then draw in the moving shell.
         val startOnDisplay = start.translate(compactShellCenter)
-        val endOnDisplay = end.translate(expandedShellCenter)
+        val endOnDisplay = end.translate(expandedShellCenter + Offset(0f, expandedContentOriginOffsetY))
         val needsClearance = elementPathIntersectsCamera(startOnDisplay, endOnDisplay, cameraCenter, cameraRadius)
         val morphFraction = if (needsClearance) cameraClearanceMorphFraction(progress)
             else motionFraction(progress, 0f, 1f)
@@ -175,9 +182,11 @@ private fun elementPathIntersectsCamera(start: Rect, end: Rect, center: Offset, 
 internal class IslandElementPosition(private val onPlaced: (Rect) -> Unit) {
     private var container: LayoutCoordinates? = null
     private var tile: LayoutCoordinates? = null
+    private var topAligned = false
 
-    fun placeContainer(coordinates: LayoutCoordinates) {
+    fun placeContainer(coordinates: LayoutCoordinates, topAligned: Boolean = false) {
         container = coordinates
+        this.topAligned = topAligned
         updatePlacement()
     }
 
@@ -196,8 +205,8 @@ internal class IslandElementPosition(private val onPlaced: (Rect) -> Unit) {
         val bounds = container.localBoundingBoxOf(tile, clipBounds = false)
         if (bounds.width <= 0f || bounds.height <= 0f) return
         // Center-relative coordinates cancel the outer layers' scale, translation and clipping.
-        val center = Offset(container.size.width / 2f, container.size.height / 2f)
-        onPlaced(bounds.translate(-center))
+        val origin = Offset(container.size.width / 2f, if (topAligned) 0f else container.size.height / 2f)
+        onPlaced(bounds.translate(-origin))
     }
 }
 
@@ -236,9 +245,9 @@ internal fun rememberIslandElementMotion(fraction: () -> Float): IslandElementMo
     }
 }
 
-internal fun Modifier.elementMotionContainer(anchors: List<IslandElementAnchor>): Modifier =
+internal fun Modifier.elementMotionContainer(anchors: List<IslandElementAnchor>, topAligned: Boolean = false): Modifier =
     if (anchors.isEmpty()) this else onGloballyPositioned { coordinates ->
-        anchors.forEach { it.position.placeContainer(coordinates) }
+        anchors.forEach { it.position.placeContainer(coordinates, topAligned) }
     }
 
 @Composable
@@ -262,22 +271,128 @@ internal fun TravelingIslandElement(motion: IslandElementMotion, path: IslandEle
     Canvas(modifier) {
         val progress = motion.progress
         if (progress <= 0f || progress >= 1f) return@Canvas
-        val compactBounds = motion.compact.bounds ?: return@Canvas
-        val expandedBounds = motion.expanded.bounds ?: return@Canvas
-        val frame = path.frameInShell(compactBounds, expandedBounds, center, progress)
-        val compact = motion.compact.layer
-        val expanded = motion.expanded.layer
-        val expandedAlpha = when {
-            expanded.size.width == 0 -> 0f
-            compact.size.width == 0 -> 1f
-            else -> frame.morphFraction
-        }
-        drawTravelingElement(compact, frame.bounds, 1f - expandedAlpha)
-        drawTravelingElement(expanded, frame.bounds, expandedAlpha)
+        drawIslandElement(motion.compact, motion.expanded, path, progress)
     }
 }
 
-private fun DrawScope.drawTravelingElement(layer: GraphicsLayer, bounds: Rect, alpha: Float) {
+private fun DrawScope.drawIslandElement(
+    start: IslandElementAnchor,
+    end: IslandElementAnchor,
+    path: IslandElementPath,
+    progress: Float,
+) {
+    val compactBounds = start.bounds ?: return
+    val expandedBounds = end.bounds ?: return
+    val frame = path.frameInShell(compactBounds, expandedBounds, center, progress)
+    val compact = start.layer
+    val expanded = end.layer
+    val expandedAlpha = when {
+        expanded.size.width == 0 -> 0f
+        compact.size.width == 0 -> 1f
+        else -> frame.morphFraction
+    }
+    drawTravelingElement(compact, frame.bounds, 1f - expandedAlpha)
+    drawTravelingElement(expanded, frame.bounds, expandedAlpha)
+}
+
+internal enum class SharedIslandText { CHRONOMETER, TRACK_TITLE, TRACK_ARTIST, ELAPSED_TIME, REMAINING_TIME }
+
+internal val LocalIslandChronometer = compositionLocalOf<String?> { null }
+internal val LocalIslandTextMotion = compositionLocalOf<IslandTextMotionSide?> { null }
+
+internal class IslandTextMotionSide(
+    private val motion: IslandTextMotion,
+) {
+    private val anchors = mutableStateMapOf<Any, List<IslandElementAnchor>>()
+    private var container: LayoutCoordinates? = null
+    private var topAligned = false
+
+    fun placeContainer(coordinates: LayoutCoordinates, topAligned: Boolean) {
+        container = coordinates
+        this.topAligned = topAligned
+        anchors.values.forEach { group -> group.forEach { it.position.placeContainer(coordinates, topAligned) } }
+    }
+
+    fun register(key: Any, anchor: IslandElementAnchor) {
+        anchors[key] = anchors[key].orEmpty() + anchor
+        container?.takeIf { it.isAttached }?.let { anchor.position.placeContainer(it, topAligned) }
+    }
+
+    fun unregister(key: Any, anchor: IslandElementAnchor) {
+        val remaining = anchors[key].orEmpty() - anchor
+        if (remaining.isEmpty()) anchors.remove(key) else anchors[key] = remaining
+    }
+
+    fun placedAnchor(key: Any): IslandElementAnchor? = anchors[key]?.firstOrNull { it.bounds != null }
+    val keys: Set<Any> get() = anchors.keys
+
+    fun isMoving(key: Any, layer: GraphicsLayer): Boolean =
+        placedAnchor(key)?.layer === layer && motion.isMoving(key)
+}
+
+internal class IslandTextMotion(private val isCollapsing: () -> Boolean, private val fraction: () -> Float) {
+    val compact = IslandTextMotionSide(this)
+    val expanded = IslandTextMotionSide(this)
+    val progress: Float get() = fraction().coerceIn(0f, 1f)
+
+    val isInFlight: Boolean get() = progress > 0f && (progress < 1f || isCollapsing())
+
+    fun isMoving(key: Any): Boolean =
+        isInFlight && compact.placedAnchor(key) != null && expanded.placedAnchor(key) != null
+}
+
+@Composable
+internal fun rememberIslandTextMotion(isCollapsing: Boolean, fraction: () -> Float): IslandTextMotion {
+    val collapsing by rememberUpdatedState(isCollapsing)
+    return remember { IslandTextMotion({ collapsing }, fraction) }
+}
+
+@Composable
+internal fun IslandTextMotionBox(
+    textMotion: IslandTextMotionSide?,
+    chronometer: String?,
+    modifier: Modifier,
+    topAligned: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val container = if (textMotion == null) modifier else modifier.onGloballyPositioned { textMotion.placeContainer(it, topAligned) }
+    CompositionLocalProvider(
+        LocalIslandTextMotion provides textMotion,
+        LocalIslandChronometer provides chronometer,
+    ) {
+        Box(modifier = container, content = content)
+    }
+}
+
+@Composable
+internal fun Modifier.morphingIslandText(key: Any?): Modifier {
+    val side = LocalIslandTextMotion.current ?: return this
+    if (key == null || key is String && key.isBlank()) return this
+    val layer = rememberGraphicsLayer()
+    val anchor = remember(side, key, layer) {
+        IslandElementAnchor(layer) { side.isMoving(key, layer) }
+    }
+    DisposableEffect(side, key, anchor) {
+        side.register(key, anchor)
+        onDispose { side.unregister(key, anchor) }
+    }
+    return morphingElement(anchor)
+}
+
+@Composable
+internal fun TravelingIslandText(motion: IslandTextMotion, path: IslandElementPath, modifier: Modifier) {
+    Canvas(modifier) {
+        if (!motion.isInFlight) return@Canvas
+        val progress = motion.progress
+        for (key in motion.compact.keys) {
+            val compact = motion.compact.placedAnchor(key) ?: continue
+            val expanded = motion.expanded.placedAnchor(key) ?: continue
+            drawIslandElement(compact, expanded, path, progress)
+        }
+    }
+}
+
+internal fun DrawScope.drawTravelingElement(layer: GraphicsLayer, bounds: Rect, alpha: Float) {
     if (alpha <= 0f || layer.size.width == 0 || layer.size.height == 0) return
     layer.alpha = alpha
     withTransform({

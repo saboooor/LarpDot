@@ -11,13 +11,16 @@ import ca.saboor.larpdot.service.AnnouncementReading
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -26,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -52,6 +56,22 @@ import kotlin.math.roundToInt
 
 internal class AnnouncementMarquee(val reading: AnnouncementReading, val lines: Set<String>)
 internal val LocalAnnouncementMarquee = compositionLocalOf<AnnouncementMarquee?> { null }
+
+internal val LocalIslandTextWidthAnimating = compositionLocalOf<Boolean?> { null }
+
+@Composable
+internal fun rememberIslandTextWidthSettled(constraints: Constraints): Boolean {
+    LocalIslandTextWidthAnimating.current?.let { return !it }
+    if (!constraints.hasBoundedWidth || LocalIslandReducedMotion.current) return true
+    val width = constraints.maxWidth
+    var settledWidth by remember { mutableIntStateOf(-1) }
+    // Some text is measured inside animated parents without an explicit width target.
+    LaunchedEffect(width) {
+        delay(120)
+        settledWidth = width
+    }
+    return settledWidth == width
+}
 
 /**
  * Finds the largest font size in `0.5sp` steps within `[minFontSizeSp, baseFontSizeSp]` that fits
@@ -216,14 +236,21 @@ fun MarqueeText(
     }
 
     BoxWithConstraints(modifier, contentAlignment = textAlign.contentAlignment()) {
-        val fittedSizeSp = rememberFittedFontSizeSp(text, mergedStyle, constraints, minFontSize)
+        val widthSettled = if (minFontSize.isSpecified) rememberIslandTextWidthSettled(constraints)
+        else LocalIslandTextWidthAnimating.current != true
+        var previousFit by remember(text, mergedStyle, minFontSize) { mutableStateOf<Float?>(null) }
+        val fittedSizeSp = if (widthSettled) {
+            rememberFittedFontSizeSp(text, mergedStyle, constraints, minFontSize).also { fit ->
+                SideEffect { previousFit = fit }
+            }
+        } else previousFit
 
-        if (fittedSizeSp != null) {
+        if (fittedSizeSp != null || !widthSettled) {
             val baseSp = if (mergedStyle.fontSize.isSp) mergedStyle.fontSize.value else -1f
-            val scale = if (fittedSizeSp > 0f && baseSp > 0f) (fittedSizeSp / baseSp).coerceIn(0.1f, 1f) else 1f
+            val scale = if (fittedSizeSp != null && fittedSizeSp > 0f && baseSp > 0f) (fittedSizeSp / baseSp).coerceIn(0.1f, 1f) else 1f
             val resolvedStyle = if (scale < 0.999f) {
                 mergedStyle.copy(
-                    fontSize = fittedSizeSp.sp,
+                    fontSize = requireNotNull(fittedSizeSp).sp,
                     lineHeight = if (mergedStyle.lineHeight.isSp) {
                         (mergedStyle.lineHeight.value * scale).sp
                     } else mergedStyle.lineHeight,
@@ -232,12 +259,28 @@ fun MarqueeText(
             } else {
                 mergedStyle.copy(textAlign = textAlign)
             }
+            val textModifier = when {
+                !widthSettled -> Modifier.clipToBounds().layout { measurable, bounds ->
+                    val label = measurable.measure(bounds.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+                    val width = if (fillWidth && bounds.hasBoundedWidth) bounds.maxWidth
+                    else label.width.coerceIn(bounds.minWidth, bounds.maxWidth)
+                    val offset = when (textAlign) {
+                        TextAlign.Center -> (width - label.width) / 2
+                        TextAlign.End, TextAlign.Right -> width - label.width
+                        else -> 0
+                    }
+                    layout(width, label.height) { label.placeRelative(offset, 0) }
+                }
+                fillWidth -> Modifier.fillMaxWidth()
+                else -> Modifier
+            }
             Text(
                 text = if (scale < 0.999f) remember(text, scale) { text.scaleFontSizes(scale) } else text,
                 style = resolvedStyle,
+                overflow = TextOverflow.Clip,
                 maxLines = 1,
                 softWrap = false,
-                modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+                modifier = textModifier,
             )
         } else if (LocalIslandReducedMotion.current || ca.saboor.larpdot.ui.theme.LocalIslandStill.current) {
             Text(

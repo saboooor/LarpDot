@@ -188,13 +188,19 @@ object OverlayPreferences {
         val description: String,
         val durationMultiplier: Float,
     ) {
+        AUTOMATIC("automatic", "Automatic", "Matches animation timing to the hold duration", 1.0f),
         SNAPPY("snappy", "Snappy", "Faster expand, collapse, and pill transitions", 0.72f),
-        DEFAULT("default", "Default", "Balanced Dynamic Island motion timing", 1.0f),
+        DEFAULT("default", "Balanced", "Balanced Dynamic Island motion timing", 1.0f),
         SMOOTH("smooth", "Smooth", "Slower, silkier expand and morph transitions", 1.32f);
+
+        fun durationMultiplierFor(holdDurationMs: Int): Float =
+            if (this == AUTOMATIC) {
+                (holdDurationMs.toFloat() / DEFAULT_HOLD_TO_EXPAND_DURATION_MS).coerceIn(0.5f, 2f)
+            } else durationMultiplier
 
         companion object {
             fun fromKey(key: String?): AnimationSpeed =
-                entries.firstOrNull { it.key == key || it.name == key } ?: DEFAULT
+                entries.firstOrNull { it.key == key || it.name == key } ?: AUTOMATIC
         }
     }
 
@@ -558,7 +564,7 @@ object OverlayPreferences {
     )
     private val animationSpeedPref = EnumPref(
         KEY_ANIMATION_SPEED,
-        AnimationSpeed.DEFAULT,
+        AnimationSpeed.AUTOMATIC,
         parse = AnimationSpeed::fromKey,
         serialize = { it.key },
     )
@@ -742,6 +748,8 @@ object OverlayPreferences {
     val swipeDownSensitivityFlow: StateFlow<ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity> =
         swipeDownSensitivityPref.flow
     val animationSpeedFlow: StateFlow<AnimationSpeed> = animationSpeedPref.flow
+    val animationDurationMultiplier: Float
+        get() = animationSpeedFlow.value.durationMultiplierFor(holdToExpandDurationMsFlow.value)
     val tintIslandOutlineFlow: StateFlow<Boolean> = tintIslandOutlinePref.flow
     val islandOutlineModeFlow: StateFlow<IslandOutlineMode> = islandOutlineModePref.flow
     val smallerBubblesModeFlow: StateFlow<SmallerBubblesMode> = smallerBubblesModePref.flow

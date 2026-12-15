@@ -19,6 +19,8 @@ import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.IslandProviders
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.LiveActivitiesPreview
+import ca.saboor.larpdot.ui.components.LiveActivityPreviewSample
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
 import ca.saboor.larpdot.ui.screens.IslandsScreen
 import org.junit.Assert.assertEquals
@@ -30,6 +32,19 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LiveActivitiesSettingsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun weakSignalPreviewShowsReceptionAndConnectionDetails() {
+        compose.setContent {
+            MaterialTheme {
+                LiveActivitiesPreview(CutoutInfo(180f, 24f, 12f, true), LiveActivityPreviewSample.SIGNAL)
+            }
+        }
+        compose.onNodeWithText("Weak Wi-Fi signal").assertIsDisplayed()
+        compose.onNodeWithText("1 of 4 bars · -84 dBm").assertIsDisplayed()
+        compose.onNodeWithText("Internet available").assertIsDisplayed()
+        compose.onNodeWithText("Wi-Fi link speed · 12 Mbps").assertIsDisplayed()
+        compose.onNodeWithText("Network settings").assertIsDisplayed()
+    }
 
     @Test fun approveProviderOnMainIslandsList() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

@@ -442,8 +442,10 @@ fun LiveActivitiesScreen(
                             LarpSwitchRow("Wi-Fi connection changes", settings.wifiAnnouncements,
                                 { updateSettings { copy(wifiAnnouncements = it) } },
                                 subtitle = "Briefly show when Wi-Fi connects or disconnects.")
-                            LarpSwitchRow("Weak signal", settings.weakSignal, { updateSettings { copy(weakSignal = it) } },
-                                subtitle = "Show when the active Wi-Fi or cellular connection drops to one bar or less.")
+                            LarpSwitchRow("Weak signal", settings.weakSignal, { enabled ->
+                                updateSettings { copy(weakSignal = enabled) }
+                                if (enabled) previewSample = LiveActivityPreviewSample.SIGNAL
+                            }, subtitle = "Show reception at one bar or less. Expand for signal strength and internet status.")
                         }
                     }
                 }

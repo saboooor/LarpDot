@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.ui.components.MarqueeText
 import ca.saboor.larpdot.ui.components.contentAlignment
 import ca.saboor.larpdot.ui.components.rememberFittedFontSizeSp
+import ca.saboor.larpdot.ui.components.rememberIslandTextWidthSettled
 import ca.saboor.larpdot.ui.theme.motionBlur
 import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import kotlin.math.roundToInt
@@ -169,10 +170,13 @@ internal fun AnnouncementRevealText(
     val suffix = remember(text, validRange) { text.substring(validRange.last + 1) }
 
     BoxWithConstraints(modifier, contentAlignment = textAlign.contentAlignment()) {
-        val fittedSizeSp = rememberFittedFontSizeSp(annotatedText, mergedStyle, constraints, minFontSize)
+        val widthSettled = rememberIslandTextWidthSettled(constraints) && !isExiting
+        val fittedSizeSp = if (widthSettled) {
+            rememberFittedFontSizeSp(annotatedText, mergedStyle, constraints, minFontSize)
+        } else null
 
         val p = reveal.coerceIn(0f, 1f)
-        if (p >= 0.999f && !isExiting && fittedSizeSp == null) {
+        if (p >= 0.999f && widthSettled && fittedSizeSp == null) {
             MarqueeText(
                 text = text,
                 color = color,
@@ -205,7 +209,7 @@ internal fun AnnouncementRevealText(
         // Keep a steady font size while collapsing back into the regex instead of shrinking
         // text size frame-by-frame as the pill narrows.
         var stableStyle by remember(text, mergedStyle) { mutableStateOf(computedStyle) }
-        if (!isExiting) stableStyle = computedStyle
+        if (widthSettled) stableStyle = computedStyle
 
         val fadePx = with(density) { fadeWidth.toPx() }
         OutwardRegexRevealRow(

@@ -249,6 +249,26 @@ class IslandGeometryTest {
         assertEquals(end, cameraClearingElementBounds(start, end, camera, clearance, isLandscape = false, progress = 1f))
     }
 
+    @Test fun topAlignedArtworkStartsCollapseAtItsExpandedLayoutPosition() {
+        val path = IslandElementPath(
+            compactShellCenter = Offset(140f, 25f),
+            expandedShellCenter = Offset(160f, 130f),
+            cameraCenter = Offset(20f, 20f),
+            cameraRadius = 12f,
+            cameraClearance = 14f,
+            isLandscape = false,
+            expandedContentOriginOffsetY = -100f,
+        )
+        val artworkInExpandedContent = Rect(-60f, 16f, 0f, 76f)
+        val frame = path.frameInShell(
+            start = Rect(-20f, -10f, 0f, 10f),
+            end = artworkInExpandedContent,
+            canvasCenter = Offset(80f, 100f),
+            progress = 1f,
+        )
+        assertEquals(Rect(20f, 16f, 80f, 76f), frame.bounds)
+    }
+
     @Test fun cameraClearanceStaysFixedWhileTheShellMoves() {
         val compactCenter = Offset(234f, 28f)
         val expandedCenter = Offset(180f, 80f)
