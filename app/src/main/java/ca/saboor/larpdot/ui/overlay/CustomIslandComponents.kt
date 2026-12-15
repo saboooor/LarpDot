@@ -559,7 +559,7 @@ internal fun CustomExpandedComponents(
                             androidx.compose.animation.AnimatedContent(
                                 targetState = text,
                                 contentKey = { it.text },
-                                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                modifier = Modifier.fillMaxWidth().islandSpread().clipToBounds(),
                                 transitionSpec = {
                                     ca.saboor.larpdot.ui.components.rollingVerticalTransition(
                                         direction = 1,
@@ -580,7 +580,7 @@ internal fun CustomExpandedComponents(
                         }
                         CustomComponentKind.WIDGET -> component.widgetId?.let { id ->
                             val widgetModifier = Modifier.fillMaxWidth().height(component.height.dp)
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.fillMaxWidth().islandSpread(), contentAlignment = Alignment.Center) {
                                 if (preview) {
                                     val provider = remember(id) { CustomIslandWidgets.info(id) }
                                     if (provider != null) WidgetProviderPreview(provider, widgetModifier, component.colorKey)
@@ -595,7 +595,7 @@ internal fun CustomExpandedComponents(
                         CustomComponentKind.APP_ICON,
                         CustomComponentKind.NOTIFICATION_ICON -> {
                             val image = requireNotNull(component.kind.image)
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.fillMaxWidth().islandSpread(), contentAlignment = Alignment.Center) {
                                 val isNotificationIcon = component.kind == CustomComponentKind.NOTIFICATION_ICON
                                 val imageModifier = when (component.kind) {
                                     CustomComponentKind.NOTIFICATION_IMAGE -> Modifier.fillMaxWidth().height(component.height.dp)
@@ -628,7 +628,7 @@ internal fun CustomExpandedComponents(
                                 remoteViews = sources.notificationContentView,
                                 interactive = interactive && !preview,
                                 preview = preview,
-                                modifier = Modifier.fillMaxWidth().wrapContentHeight(),
+                                modifier = Modifier.fillMaxWidth().wrapContentHeight().islandSpread(),
                             )
                         }
                         CustomComponentKind.BUTTONS -> {
@@ -667,6 +667,7 @@ internal fun CustomExpandedComponents(
                                             quickReplies.forEach { replyText ->
                                                 val wasSent = sentReply == replyText
                                                 Surface(
+                                                    modifier = Modifier.islandSpread(),
                                                     enabled = interactive && sentReply == null,
                                                     shape = RoundedCornerShape(50),
                                                     color = if (wasSent) appColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
@@ -803,7 +804,7 @@ private fun CustomExpandedActionButtons(
                             shape = visuals.shapeFor(index - row.first, row.last - row.first + 1),
                             color = visuals.containerColor,
                             onClick = { onClick(index) },
-                            modifier = Modifier.width(buttonWidth),
+                            modifier = Modifier.width(buttonWidth).islandSpread(),
                         ) {
                             Text(
                                 text = labels[index],

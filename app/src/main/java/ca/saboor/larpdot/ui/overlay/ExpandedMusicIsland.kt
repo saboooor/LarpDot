@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -41,6 +43,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,8 +53,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
@@ -96,6 +98,7 @@ import ca.saboor.larpdot.media.ArtworkColors
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaSessionAction
 import ca.saboor.larpdot.media.MediaTrackInfo
+import ca.saboor.larpdot.media.UpNextTrackInfo
 import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.MusicColorMode
@@ -110,6 +113,8 @@ import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.visualizer.BpmChip
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.rememberBpmPulse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -490,7 +495,7 @@ private class ExpandedLayoutParams(
     val isPlaybackSpeedHidden get() = !elementVisibility.playbackSpeed
     val showsPlaybackSpeed get() = if (showHiddenElements) true else (mediaInfo.canSetPlaybackSpeed && elementVisibility.playbackSpeed)
     val isAppActionsHidden get() = !elementVisibility.appActions
-    private val realSessionActions get() = mediaInfo.sessionActions.filter { it.iconResourceId != 0 && it.iconPackageName != null }
+    private val realSessionActions get() = mediaInfo.visibleSessionActions()
     val sessionActions get() = if (elementVisibility.appActions || showHiddenElements) realSessionActions else emptyList()
     val showsPlaceholderAppActions get() = showHiddenElements && realSessionActions.isEmpty()
 }
@@ -575,7 +580,7 @@ private fun ExpandedVisualizerSlot(
         barWidth = barWidth,
         barSpacing = barSpacing,
         visualizerAnchor = visualizerAnchor,
-        modifier = modifier
+        modifier = modifier.islandSpread()
             .then(
                 if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape8)
                 else Modifier
@@ -598,7 +603,7 @@ private fun ExpandedSpeedChip(p: ExpandedLayoutParams) {
     val label = MediaPlaybackState.formatPlaybackSpeedLabel(speed)
     val highlightedSpeed = kotlin.math.abs(speed - 1.0f) > 0.01f
     Box(
-        modifier = Modifier
+        modifier = Modifier.islandSpread()
             .islandSpringPress(enabled = p.onPlaybackSpeedClick != null || (canSet && p.onPlaybackControlsClick == null))
             .clip(RoundedCornerShape(50))
             .background(
@@ -752,7 +757,7 @@ private fun ExpandedBpmChip(p: ExpandedLayoutParams) {
     BpmChip(
         bpm = bpm,
         showBackground = p.bpmChipBackground,
-        modifier = Modifier
+        modifier = Modifier.islandSpread()
             .islandSpringPress(enabled = p.onBpmChipClick != null)
             .then(
                 if (p.highlightBpmChip) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape8)
@@ -764,6 +769,29 @@ private fun ExpandedBpmChip(p: ExpandedLayoutParams) {
             )
             .hiddenPreview(p.isBpmHidden),
     )
+}
+
+private fun MediaTrackInfo.visibleSessionActions() = sessionActions.filter {
+    it.iconResourceId != 0 && it.iconPackageName != null
+}.take(3)
+
+internal val LocalSessionActionIcons = compositionLocalOf { emptyMap<Pair<String?, Int>, ImageBitmap?>() }
+
+// Keep only the current player's buttons warm while the compact island is on screen.
+@Composable
+internal fun rememberSessionActionIcons(track: MediaTrackInfo): Map<Pair<String?, Int>, ImageBitmap?> {
+    val visible by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
+    if (!visible.appActions) return emptyMap()
+    val context = LocalContext.current
+    val keys = remember(track.sessionActions) {
+        track.visibleSessionActions().map { it.iconPackageName to it.iconResourceId }
+    }
+    if (keys.isEmpty()) return emptyMap()
+    return produceState(emptyMap<Pair<String?, Int>, ImageBitmap?>(), keys, LocalConfiguration.current) {
+        value = withContext(Dispatchers.IO) {
+            keys.associateWith { (pkg, id) -> loadMediaSessionActionIcon(context, pkg, id)?.asImageBitmap() }
+        }
+    }.value
 }
 
 @Composable
@@ -780,9 +808,13 @@ private fun ExpandedSessionActionButton(
     highlight: Boolean = false,
     hidden: Boolean = false,
 ) {
-    val appIcon = remember(action.iconPackageName, action.iconResourceId) {
+    val icons = LocalSessionActionIcons.current
+    val iconKey = action.iconPackageName to action.iconResourceId
+    // Previews and a newly switched session may not have a prepared icon yet.
+    val appIcon = if (iconKey in icons) icons[iconKey] else remember(iconKey, LocalConfiguration.current) {
         loadMediaSessionActionIcon(context, action.iconPackageName, action.iconResourceId)?.asImageBitmap()
-    } ?: return
+    }
+    if (appIcon == null) return
     val animatedTint by animateIslandColor(
         targetColor = if (action.active) accentColor else Color.White.copy(alpha = inactiveAlpha),
         baseDurationMs = 220,
@@ -798,7 +830,7 @@ private fun ExpandedSessionActionButton(
                 MediaPlaybackState.performSessionAction(action)
             }
         },
-        modifier = modifier
+        modifier = modifier.islandSpread()
             .islandSpringPress(pressedScale = 0.90f)
             .size(buttonSize)
             .then(
@@ -831,7 +863,7 @@ private fun ExpandedPlaceholderActionButton(
     IconButton(
         shapes = IconButtonDefaults.shapes(),
         onClick = onClick,
-        modifier = modifier
+        modifier = modifier.islandSpread()
             .size(buttonSize)
             .then(
                 if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, ExpandedHighlightShape10)
@@ -865,7 +897,7 @@ private fun ExpandedTrackProgress(p: ExpandedLayoutParams, modifier: Modifier = 
             onProgressBarClick = p.onProgressBarClick,
             highlight = p.highlightProgressBar,
             hidden = p.isProgressHidden,
-            modifier = barModifier.layout { measurable, constraints ->
+            modifier = barModifier.islandSpread(contractWidth = true).layout { measurable, constraints ->
                 val bar = measurable.measure(constraints)
                 layout(bar.width, bar.height, mapOf(ScrubberCenter to bar.height / 2)) {
                     bar.placeRelative(0, 0)
@@ -881,7 +913,7 @@ private fun ExpandedTrackProgress(p: ExpandedLayoutParams, modifier: Modifier = 
     val timeTextStyle = MaterialTheme.typography.labelSmall
     var showTotalDuration by remember { mutableStateOf(false) }
     val elapsed: @Composable () -> Unit = {
-        Box(Modifier.hiddenPreview(p.isProgressHidden)) {
+        Box(Modifier.islandSpread().hiddenPreview(p.isProgressHidden)) {
             MediaTimeLabel(
                 positionState = p.livePositionMs,
                 format = ::formatTime,
@@ -892,7 +924,7 @@ private fun ExpandedTrackProgress(p: ExpandedLayoutParams, modifier: Modifier = 
         }
     }
     val trailingTime: @Composable () -> Unit = {
-        Box(Modifier.hiddenPreview(p.isProgressHidden)) {
+        Box(Modifier.islandSpread().hiddenPreview(p.isProgressHidden)) {
             MediaTimeLabel(
                 positionState = p.livePositionMs,
                 format = { position ->
@@ -1016,7 +1048,7 @@ private fun ExpandedAudioOutputControl(
     if (p.showsAudioOutputChip) {
         AudioOutputChip(
             onClick = onClick,
-            modifier = modifier,
+            modifier = modifier.islandSpread(),
             highlighted = p.highlightAudioOutput,
             showBackground = p.audioOutputBackground,
             maxWidth = maxChipWidth,
@@ -1025,7 +1057,7 @@ private fun ExpandedAudioOutputControl(
         AudioOutputButton(
             onClick = onClick,
             highlighted = p.highlightAudioOutput,
-            modifier = modifier,
+            modifier = modifier.islandSpread(),
             showBackground = p.audioOutputBackground,
             buttonSize = compactButtonSize,
         )
@@ -1100,7 +1132,7 @@ private fun ExpandedPlayerArtwork(
         progressStrokeWidth = if (large) 3.5.dp else 2.5.dp,
         progressGap = if (large) 3.dp else 2.dp,
         modifier = modifier
-            .size(artworkSize)
+            .size(artworkSize).islandSpread()
             .then(if (p.highlightAlbumArt) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             .then(
                 if (p.onAlbumArtClick != null || large) Modifier.clickable {
@@ -1515,7 +1547,7 @@ internal fun resolvePreviewUpNextTrack(
 
 @Composable
 internal fun ExpandedUpNextIsland(
-    upNext: ca.saboor.larpdot.media.UpNextTrackInfo,
+    upNext: UpNextTrackInfo,
     shape: Shape,
     backgroundColor: Color,
     backgroundAlpha: Float,
@@ -1524,9 +1556,8 @@ internal fun ExpandedUpNextIsland(
     highlighted: Boolean = false,
     hidden: Boolean = false,
     backdropBlur: (@Composable BoxScope.() -> Unit)? = null,
+    contentWidth: Dp = Dp.Unspecified,
 ) {
-    val artShape = RoundedCornerShape(10.dp)
-    val artwork = upNext.albumArt?.takeUnless(Bitmap::isRecycled)
     Box(
         modifier = modifier
             .islandSpringPress(pressedScale = 0.965f)
@@ -1547,96 +1578,117 @@ internal fun ExpandedUpNextIsland(
                 .matchParentSize()
                 .background(backgroundColor.copy(alpha = backgroundAlpha), shape),
         )
-        if (artwork != null && supportsRenderBlur()) {
-            Image(
-                bitmap = remember(artwork) { artwork.asImageBitmap() },
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        scaleX = 1.45f
-                        scaleY = 1.45f
-                        alpha = 0.30f
-                    }
-                    .blur(18.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
-            )
-        }
-        Row(
+        UpNextContent(upNext, contentWidth)
+    }
+}
+
+// The shell changes size and color every frame. Keep the track and its artwork independent.
+@Composable
+private fun BoxScope.UpNextContent(upNext: UpNextTrackInfo, contentWidth: Dp) {
+    val artShape = RoundedCornerShape(10.dp)
+    val artwork = upNext.albumArt?.takeUnless(Bitmap::isRecycled)
+    val sidePadding = 12.dp
+    val gap = 10.dp
+    val artSize = 40.dp
+    val skipSize = 18.dp
+    if (artwork != null && supportsRenderBlur()) {
+        Image(
+            bitmap = remember(artwork) { artwork.asImageBitmap() },
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            AnimatedContent(
-                targetState = artwork,
-                transitionSpec = { islandIconSwapTransition(220) },
-                label = "up_next_artwork",
-            ) { currentArtwork ->
-                if (currentArtwork != null) {
-                    Image(
-                        bitmap = remember(currentArtwork) { currentArtwork.asImageBitmap() },
-                        contentDescription = upNext.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(artShape),
+                .matchParentSize()
+                .then(if (contentWidth == Dp.Unspecified) Modifier else
+                    Modifier.wrapContentWidth(unbounded = true).requiredWidth(contentWidth))
+                .graphicsLayer {
+                    scaleX = 1.45f
+                    scaleY = 1.45f
+                    alpha = 0.30f
+                }
+                .blurredArtwork(18.dp),
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = sidePadding, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        AnimatedContent(
+            targetState = artwork,
+            transitionSpec = { islandIconSwapTransition(220) },
+            label = "up_next_artwork",
+        ) { currentArtwork ->
+            if (currentArtwork != null) {
+                Image(
+                    bitmap = remember(currentArtwork) { currentArtwork.asImageBitmap() },
+                    contentDescription = upNext.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(artSize)
+                        .clip(artShape),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(artSize)
+                        .clip(artShape)
+                        .background(Color.White.copy(alpha = 0.10f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = LarpIcons.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.80f),
+                        modifier = Modifier.size(18.dp),
                     )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(artShape)
-                            .background(Color.White.copy(alpha = 0.10f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = LarpIcons.MusicNote,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.80f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
                 }
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
-            ) {
-                Text(
-                    text = "UP NEXT",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        letterSpacing = 0.6.sp,
-                    ),
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 1,
-                )
+        }
+        // Move the art and skip icon with the edges while revealing the labels
+        // at their final width so they never reflow as the card opens.
+        val labels = if (contentWidth == Dp.Unspecified) Modifier else {
+            val width = contentWidth - (sidePadding + gap) * 2 - artSize - skipSize
+            Modifier.clipToBounds().wrapContentWidth(Alignment.Start, unbounded = true)
+                .requiredWidth(width.coerceAtLeast(1.dp))
+        }
+        Column(
+            modifier = Modifier.weight(1f).then(labels),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = "UP NEXT",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    letterSpacing = 0.6.sp,
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.65f),
+                maxLines = 1,
+            )
+            RollingMarqueeText(
+                text = upNext.title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+                textAlign = TextAlign.Start,
+            )
+            if (upNext.artist.isNotBlank()) {
                 RollingMarqueeText(
-                    text = upNext.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White,
+                    text = upNext.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.72f),
                     textAlign = TextAlign.Start,
                 )
-                if (upNext.artist.isNotBlank()) {
-                    RollingMarqueeText(
-                        text = upNext.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.72f),
-                        textAlign = TextAlign.Start,
-                    )
-                }
             }
-            Icon(
-                imageVector = LarpIcons.SkipNext,
-                contentDescription = "Play next track",
-                tint = Color.White.copy(alpha = 0.75f),
-                modifier = Modifier.size(18.dp),
-            )
         }
+        Icon(
+            imageVector = LarpIcons.SkipNext,
+            contentDescription = "Play next track",
+            tint = Color.White.copy(alpha = 0.75f),
+            modifier = Modifier.size(skipSize),
+        )
     }
 }
 
@@ -1666,7 +1718,7 @@ private fun ExpandedPlayerControls(
     val hasPlaybackRow = playInRow || skipPrevInRow || skipNextInRow
     val visualizerInPlaybackRow = visualizerBesidePlayback && hasPlaybackRow
     val effectiveVisualizerWithActions = visualizerWithActions || (visualizerBesidePlayback && !hasPlaybackRow)
-    val sessionActions = p.sessionActions.take(3)
+    val sessionActions = p.sessionActions
     val placeholderActions = if (p.showsPlaceholderAppActions) listOf(LarpIcons.StarBorder, LarpIcons.Shuffle) else emptyList()
     val actionCount = sessionActions.size + placeholderActions.size
     val showSpeedChip = p.showsPlaybackSpeed
@@ -1985,7 +2037,7 @@ private fun ExpandedTrackInfoColumn(
                     color = titleColor,
                     textAlign = textAlign ?: TextAlign.Start,
                     fillWidth = LocalIslandTextMotion.current == null,
-                    modifier = Modifier
+                    modifier = Modifier.islandSpread()
                         .morphingIslandText(SharedIslandText.TRACK_TITLE.takeIf { activeSwipe == null && !textHidden && info.title.isNotBlank() })
                         .hiddenPreview(textHidden)
                         .musicGradientMask(titleGradient),
@@ -1999,7 +2051,7 @@ private fun ExpandedTrackInfoColumn(
                     color = detailColor.copy(alpha = artistAlpha),
                     textAlign = textAlign ?: TextAlign.Start,
                     fillWidth = LocalIslandTextMotion.current == null || inlineAlbum,
-                    modifier = Modifier
+                    modifier = Modifier.islandSpread()
                         .morphingIslandText(SharedIslandText.TRACK_ARTIST.takeIf { !inlineAlbum && activeSwipe == null && !textHidden })
                         .hiddenPreview(textHidden)
                         .musicGradientMask(detailGradient),
@@ -2012,7 +2064,7 @@ private fun ExpandedTrackInfoColumn(
                     style = MaterialTheme.typography.bodySmall,
                     color = detailColor.copy(alpha = 0.58f),
                     textAlign = textAlign ?: TextAlign.Start,
-                    modifier = Modifier.hiddenPreview(textHidden).musicGradientMask(detailGradient),
+                    modifier = Modifier.islandSpread().hiddenPreview(textHidden).musicGradientMask(detailGradient),
                 )
             }
         }

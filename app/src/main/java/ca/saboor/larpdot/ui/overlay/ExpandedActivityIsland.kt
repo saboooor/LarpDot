@@ -848,7 +848,7 @@ internal fun ExpandedNotificationActivityContent(
                 SegmentedActivityProgressBar(
                     style = progressStyle,
                     fallbackAccent = accentColor,
-                    modifier = Modifier.fillMaxWidth().height(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(10.dp).islandSpread(),
                 )
             } ?: if (model.showProgressBar || model.showIndeterminateProgress) {
                 Spacer(Modifier.height(14.dp))
@@ -917,7 +917,7 @@ internal fun ExpandedNotificationActivityContent(
                     bitmap = remember(image.bitmap) { image.bitmap.asImageBitmap() },
                     contentDescription = "Notification image",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().islandSpread()
                         .height(image.height(cardWidth - startPadding - endPadding))
                         .clip(RoundedCornerShape(12.dp)),
                 )
@@ -929,7 +929,7 @@ internal fun ExpandedNotificationActivityContent(
                     interactive = true,
                     preview = false,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth().islandSpread()
                         .wrapContentHeight()
                         .clip(RoundedCornerShape(12.dp)),
                 )
@@ -1001,7 +1001,7 @@ private fun ExpandedActivityHeaderRow(
         if (spanIconLeftOfCutout) {
             Box(
                 modifier = Modifier
-                    .width(48.dp)
+                    .width(48.dp).islandSpread()
                     .then(headerPadding),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1027,7 +1027,7 @@ private fun ExpandedActivityHeaderRow(
         } else {
             ActivityIcon(
                 activity = activity,
-                modifier = Modifier.size(24.dp).morphingElement(appIconAnchor),
+                modifier = Modifier.size(24.dp).islandSpread().morphingElement(appIconAnchor),
                 iconShape = if (model.isCallPanel) CircleShape else RoundedCornerShape(6.dp),
             )
         }
@@ -1039,7 +1039,7 @@ private fun ExpandedActivityHeaderRow(
         ) {
             RollingText(
                 text = activity.title,
-                modifier = Modifier.morphingIslandText(activity.title),
+                modifier = Modifier.islandSpread().morphingIslandText(activity.title),
                 color = Color.White,
                 style = activityTextStyle(true),
                 maxLines = if (model.isNavigation) 3 else 2,
@@ -1048,7 +1048,7 @@ private fun ExpandedActivityHeaderRow(
             if (model.subtitle.isNotEmpty()) {
                 RollingText(
                     text = model.subtitle,
-                    modifier = Modifier.morphingIslandText(model.subtitle),
+                    modifier = Modifier.islandSpread().morphingIslandText(model.subtitle),
                     color = Color.White.copy(alpha = 0.7f),
                     style = activityTextStyle(false),
                     maxLines = 8,
@@ -1070,7 +1070,7 @@ private fun ExpandedActivityHeaderRow(
                 stacked = stackEarbudGauges,
                 leftAnchor = iconAnchor,
                 rightAnchor = progressAnchor,
-                modifier = Modifier.padding(start = 2.dp, end = if (spanIconLeftOfCutout) 2.dp else 0.dp),
+                modifier = Modifier.padding(start = 2.dp, end = if (spanIconLeftOfCutout) 2.dp else 0.dp).islandSpread(),
             )
         } else if (model.radialProgress != null) {
             val (percent, ringColor) = model.radialProgress
@@ -1085,7 +1085,7 @@ private fun ExpandedActivityHeaderRow(
                         percent = percent,
                         color = ringColor,
                         diameter = gaugeDiameter,
-                        modifier = Modifier.morphingElement(progressAnchor),
+                        modifier = Modifier.islandSpread().morphingElement(progressAnchor),
                     )
                 }
             } else {
@@ -1094,7 +1094,7 @@ private fun ExpandedActivityHeaderRow(
                     percent = percent,
                     color = ringColor,
                     diameter = gaugeDiameter,
-                    modifier = Modifier.morphingElement(progressAnchor),
+                    modifier = Modifier.islandSpread().morphingElement(progressAnchor),
                 )
             }
         } else if (liveChronoText != null) {
@@ -1129,7 +1129,7 @@ private fun ExpandedActivityHeaderRow(
                 ),
                 forcedDirection = if (activity.chronometerCountsDown) -1 else 1,
                 modifier = Modifier
-                    .padding(start = 4.dp)
+                    .padding(start = 4.dp).islandSpread()
                     .graphicsLayer {
                         val s = pulseScaleState?.value ?: 1f
                         scaleX = s
@@ -1221,7 +1221,7 @@ private fun ExpandedNavigationTrailingSlot(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier,
+        modifier = modifier.islandSpread(),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
@@ -1332,7 +1332,7 @@ private fun ExpandedSoundModeSection(
                 colors = if (selected) selectedColors else unselectedColors,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1f).islandSpread()
                     .islandSpringPress(pressedScale = 0.94f)
                     .heightIn(min = 40.dp),
             ) {
@@ -1396,6 +1396,7 @@ private fun ExpandedActivityActions(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 actions.forEach { action ->
                     FilledTonalButton(
+                        modifier = Modifier.islandSpread(),
                         shapes = ButtonDefaults.shapes(),
                         onClick = { onAction(action) },
                         enabled = enabled,
@@ -1421,7 +1422,7 @@ private fun ExpandedActivityActions(
                 )
             } else {
                 val context = LocalContext.current
-                FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = { NotificationActionUnlock.run(context) {} }) {
+                FilledTonalButton(modifier = Modifier.islandSpread(), shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = { NotificationActionUnlock.run(context) {} }) {
                     Text(stringResource(R.string.notification_unlock_to_reply))
                 }
             }

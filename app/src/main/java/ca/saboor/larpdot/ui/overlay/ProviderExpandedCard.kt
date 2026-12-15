@@ -93,17 +93,17 @@ internal fun ProviderExpandedCard(
         var ready by remember(live) { mutableStateOf(false) }
         var request by remember { mutableStateOf<SurfaceRequest?>(null) }
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (snapshot != null) Image(snapshot!!.asImageBitmap(), info.title, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            if (snapshot != null) Image(snapshot!!.asImageBitmap(), info.title, Modifier.fillMaxSize().islandSpread(), contentScale = ContentScale.FillBounds)
             else if (!ready) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(info.title, color = Color.White)
-                info.text?.let { Text(it, color = Color.LightGray) }
-                if (info.contentIntent != null) TextButton(onClick = {
+                Text(info.title, Modifier.islandSpread(), color = Color.White)
+                info.text?.let { Text(it, Modifier.islandSpread(), color = Color.LightGray) }
+                if (info.contentIntent != null) TextButton(modifier = Modifier.islandSpread(), onClick = {
                     NotificationActionUnlock.run(context) {
                         NotificationActivityState.eligibleActivities.value.firstOrNull { it.key == info.key }?.let { NotificationActivityState.open(context, it) }
                     }
                 }) { Text("Open") }
                 val controls = LocalIslandControlFeedback.current
-                info.actions.forEach { action -> TextButton(onClick = { controls.performNotificationAction(context, info.key, action) }) { Text(action.title) } }
+                info.actions.forEach { action -> TextButton(modifier = Modifier.islandSpread(), onClick = { controls.performNotificationAction(context, info.key, action) }) { Text(action.title) } }
             }
             if (live) {
                 AndroidView(

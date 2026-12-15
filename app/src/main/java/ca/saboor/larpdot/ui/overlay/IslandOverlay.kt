@@ -9,7 +9,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.absoluteOffset
@@ -38,6 +37,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -420,7 +420,7 @@ internal fun CompactIslandOverlay(
     } else emptyMap()
     val pulseEntireIsland by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
     val pulseAmount by OverlayPreferences.pulseAmountFlow.collectAsState()
-    val pulseActive = pulseEntireIsland && isMusicActive
+    val pulseActive = pulseEntireIsland && isMusicActive && !isExpanded
     val currentBpm by BpmDetector.currentBpm.collectAsState()
     val isBpmResolved by BpmDetector.isResolved.collectAsState()
     val liveMediaPositionMs = rememberLiveMediaPositionMs(mediaInfo, useLiveStream = pulseActive)
@@ -430,6 +430,11 @@ internal fun CompactIslandOverlay(
         isPlaying = mediaInfo.isPlaying,
         enabled = pulseActive,
     )
+
+    fun idlePulseScale(type: IslandType): Float =
+        if (pulseActive && mediaInfo.isPlaying && type == IslandType.MEDIA) {
+            1f + 0.035f * bpmPulseState.value * pulseAmount
+        } else 1f
 
     val notificationActivityStatus = displayPrimaryActivity?.let { rememberCompactActivityStatus(it) }
     val flashlightStatus = rememberCompactFlashlightStatus()
@@ -932,6 +937,7 @@ internal fun CompactIslandOverlay(
         identity = primarySlot ?: activeDisplayType,
         enabled = !preview && isPillActive && !isExpanded,
         pressedScale = primaryHoldScale,
+        idlePulseScale = { idlePulseScale(activeDisplayType) },
         pressDurationMs = holdToExpandDurationMs,
     )
     LaunchedEffect(primaryPress.scaleState) {
@@ -1093,7 +1099,7 @@ internal fun CompactIslandOverlay(
             tapToExpand = tapToExpand && activeDisplayType != IslandType.CUSTOM,
             holdDurationMs = holdToExpandDurationMs,
             model = primaryModel,
-            onExpand = { requestExpand(activeDisplayType, pressScale = primaryPress.scale) },
+            onExpand = { requestExpand(activeDisplayType, pressScale = primaryPress.renderedScale()) },
             onHoldExpand = { requestExpand(activeDisplayType, pressScale = primaryHoldScale) },
             onFeedback = { hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress) },
         )
@@ -1160,17 +1166,10 @@ internal fun CompactIslandOverlay(
                 }
                 .graphicsLayer {
                     alpha = if (hideCompactPill) 0f else 1f
-                    val islandScale = primaryPress.scaleState.value
-                    val pulse = bpmPulseState.value
-                    val pulseScale = if (pulseActive && mediaInfo.isPlaying && activeDisplayType == IslandType.MEDIA && pulse > 0f) {
-                        1f + (0.035f * pulse * pulseAmount)
-                    } else {
-                        1f
-                    }
                     val arrivalX = if (activeDisplayType == IslandType.NOTIFICATION_ACTIVITY) statusArrivalOffsetState.value else 0f
                     translationX = arrivalX + primaryPress.leanXState.value.dp.toPx()
                     translationY = primaryPress.leanYState.value.dp.toPx()
-                    applySwipeStretch(baseScale = islandScale * pulseScale)
+                    applySwipeStretch(baseScale = primaryPress.renderedScale())
                 }
                 .then(
                     if (notchShape != null) {
@@ -1300,11 +1299,13 @@ internal fun CompactIslandOverlay(
             if (liveExtent != null) {
                 lastExtent = liveExtent
             }
-            val fullExtent by animateDpAsState(
+            // The pull already includes its release spring. A second animation here
+            // delays every pointer sample and can replay the last sample on release.
+            val fullExtent = if (secondaryDetailsPull?.first == slot) liveExtent ?: lastExtent else animateDpAsState(
                 targetValue = liveExtent ?: lastExtent,
-                animationSpec = if (secondaryDetailsPull?.first == slot) snap() else LarpMotion.islandResize(bubbleSpeedMult),
+                animationSpec = LarpMotion.islandResize(bubbleSpeedMult),
                 label = "${sideLabel}_slot_extent",
-            )
+            ).value
             val visibility = rememberIslandVisibility(isSlotActive, "${sideLabel}_bubble")
             val reveal by visibility.animateIslandReveal(0.82f, bubbleSpeedMult, "${sideLabel}_reveal")
             val alpha = motionFraction(reveal, 0f, 0.55f)
@@ -1392,6 +1393,7 @@ internal fun CompactIslandOverlay(
             identity = type,
             enabled = !preview && isActive && !isExpanded,
             pressedScale = secondaryHoldScale,
+            idlePulseScale = { idlePulseScale(type.type) },
             pressDurationMs = holdToExpandDurationMs,
         )
         val bubbleScale = (0.50f + 0.50f * reveal).coerceAtLeast(0.01f)
@@ -1400,9 +1402,10 @@ internal fun CompactIslandOverlay(
         val stretchAnim = remember { Animatable(0f) }
         val verticalPull = rememberIslandPull(type, 24.dp)
         val maxDotDragPx = with(density) { 8.dp.toPx() }
-        LaunchedEffect(isActive, type, secondaryPress.scaleState, bubbleScale) {
+        val currentBubbleScale by rememberUpdatedState(bubbleScale)
+        LaunchedEffect(isActive, type, secondaryPress.scaleState) {
             if (!isActive) return@LaunchedEffect
-            snapshotFlow { secondaryPress.scaleState.value * bubbleScale }.collect {
+            snapshotFlow { secondaryPress.scaleState.value * currentBubbleScale }.collect {
                 onSecondaryScaleChanged(type, it)
             }
         }
@@ -1448,6 +1451,9 @@ internal fun CompactIslandOverlay(
         val extent = if (isLandscape) fullHeight else fullWidth
         val rendersMiniPill = isMiniPill || (type != announcingSlot && extent > secondaryDotSize + 0.5.dp)
 
+        val banner = secondaryAnnouncements[type].takeIf {
+            isActive && type == announcingSlot && extent >= announcementWingExtent + 12.dp
+        }
         val bubbleArtworkSwipe = rememberTrackArtworkSwipe(
             mediaInfo,
             !preview && isActive && !isExpanded &&
@@ -1491,7 +1497,7 @@ internal fun CompactIslandOverlay(
                     tapToExpand = tapToExpand && type.type != IslandType.CUSTOM,
                     holdDurationMs = holdToExpandDurationMs,
                     model = bubbleModel,
-                    onExpand = { requestExpand(type.type, type, secondaryPress.scale * bubbleScale) },
+                    onExpand = { requestExpand(type.type, type, secondaryPress.renderedScale() * bubbleScale) },
                     onHoldExpand = { requestExpand(type.type, type, secondaryHoldScale * bubbleScale) },
                     onFeedback = { hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress) },
                     onPress = { if (type.type == IslandType.MEDIA) MediaPlaybackState.dismissSongAnnouncement() },
@@ -1528,7 +1534,8 @@ internal fun CompactIslandOverlay(
                         attachedBounds = attachedBounds(bounds, attachedBubbleShape),
                         cornerRadiusDp = bubbleCornerRadius.value,
                         upperCornerRadiusDp = (bubbleCornerRadius.value * 0.65f).takeIf { secondaryBubblesAttached },
-                        isMiniPill = rendersMiniPill,
+                        // A song banner also holds the artwork at the leading edge.
+                        isMiniPill = rendersMiniPill || (type.type == IslandType.MEDIA && banner != null),
                         smallerSecondary = smallerBubbles,
                         isSecondary = true,
                     )
@@ -1539,14 +1546,7 @@ internal fun CompactIslandOverlay(
                 }
                 .then(gestures)
                 .graphicsLayer {
-                    val pulse = bpmPulseState.value
-                    val secondaryPulseScale = if (pulseActive && mediaInfo.isPlaying && type.type == IslandType.MEDIA && pulse > 0f) {
-                        1f + (0.035f * pulse * pulseAmount)
-                    } else {
-                        1f
-                    }
-                    val scale = secondaryPress.scaleState.value * bubbleScale * secondaryPulseScale
-                    applySwipeStretch(baseScale = scale)
+                    applySwipeStretch(baseScale = secondaryPress.renderedScale() * bubbleScale)
                     translationX = statusArrivalOffsetState.value +
                         (if (isLandscape) 0f else slideOffsetPx) +
                         secondaryPress.leanXState.value.dp.toPx()
@@ -1587,9 +1587,6 @@ internal fun CompactIslandOverlay(
                 },
                 contentAlignment = Alignment.Center,
             ) {
-                val banner = secondaryAnnouncements[type].takeIf {
-                    isActive && type == announcingSlot && extent >= announcementWingExtent + 12.dp
-                }
                 CompositionLocalProvider(
                     LocalCompactWingSwipeOffset provides wingSwipeOffset,
                     LocalAnnouncementMarquee provides marquee(type.type, banner),
@@ -1612,6 +1609,14 @@ internal fun CompactIslandOverlay(
                         artworkSwipe = bubbleArtworkSwipe,
                     )
                 }
+            }
+            if (type.type == IslandType.MEDIA) {
+                // Draw above full-bleed artwork as well as the nested artwork background.
+                SecondaryMusicGlow(
+                    mediaInfo, isLandscape,
+                    if (attachedBubbleShape == null) Modifier.matchParentSize()
+                    else Modifier.matchParentSize().clip(attachedBubbleShape),
+                )
             }
         }
     }

@@ -316,7 +316,7 @@ internal fun CompactFlashlightContent(
             Box(
                 modifier = Modifier
                     .weight((1f - trailingWingFraction).coerceAtLeast(0.001f))
-                    .fillMaxWidth()
+                    .fillMaxWidth().islandSpread()
                     .padding(top = leadingInset),
                 contentAlignment = if (wingsTogether) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
@@ -326,7 +326,7 @@ internal fun CompactFlashlightContent(
             Box(
                 modifier = Modifier
                     .weight(trailingWingFraction.coerceAtLeast(0.001f))
-                    .fillMaxWidth()
+                    .fillMaxWidth().islandSpread()
                     .padding(bottom = trailingInset),
                 contentAlignment = if (!wingsTogether && rightHasRadial && percentLabel.isNotEmpty()) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
@@ -597,7 +597,7 @@ internal fun ExpandedFlashlightContent(
                     iconAnchor = iconAnchor,
                     progressAnchor = progressAnchor,
                 )
-                StrengthControl(Modifier.weight(1f))
+                StrengthControl(Modifier.weight(1f).islandSpread())
             }
         } else {
             Column(
@@ -610,7 +610,7 @@ internal fun ExpandedFlashlightContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (isSlider) 8.dp else 0.dp),
             ) {
-                StrengthControl(Modifier.weight(1f))
+                StrengthControl(Modifier.weight(1f).islandSpread())
                 FlashlightTorchToggleButton(
                     isFlashlightOn = isFlashlightOn,
                     accentColor = accentColor,
@@ -679,7 +679,7 @@ private fun FlashlightTorchToggleButton(
     IconButton(
         shapes = IconButtonDefaults.shapes(),
         onClick = onClick,
-        modifier = modifier
+        modifier = modifier.islandSpread()
             .islandSpringPress(pressedScale = 0.90f)
             .size(buttonSize)
             .then(if (highlight) Modifier.border(1.5.dp, highlightColor, CircleShape) else Modifier),

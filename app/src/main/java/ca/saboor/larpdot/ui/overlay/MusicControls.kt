@@ -633,7 +633,7 @@ internal fun ExpandedPlaybackControlsRow(
             onClick = onPlayPause,
             enabled = enabled,
             modifier = Modifier
-                .size(width = playWidth, height = playHeight)
+                .size(width = playWidth, height = playHeight).islandSpread()
                 .islandSpringPress(enabled = enabled, pressedScale = 0.91f)
                 .hiddenPreview(!hidden && playPauseHidden)
                 .graphicsLayer {
@@ -684,7 +684,7 @@ internal fun ExpandedSkipButton(
     val (kickDpState, triggerKick) = rememberDirectionalIconKick(if (next) 1 else -1)
     Surface(
         modifier = modifier
-            .size(width, height)
+            .size(width, height).islandSpread()
             .islandSpringPress(enabled = enabled, pressedScale = 0.90f)
             .clip(shape)
             .combinedClickable(

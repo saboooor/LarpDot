@@ -96,5 +96,8 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 32. **Expanded island outline**
     - Fade the minimized outline with the expansion gesture or animation. Fully expanded islands and their companion cards have no decorative outline in any outline mode.
 
+33. **Whole-island pulse during a hold**
+    - Keep beat-driven scaling out of tap-and-hold feedback on both the main island and secondary music bubble. Preserve the current size at touch-down and hand off smoothly to expansion.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -167,7 +168,7 @@ internal fun Modifier.islandDragGestures(
         fun finish(velocity: Velocity = Velocity.Zero) {
             if (!dragging) return
             dragging = false
-            session.onSwipeRelease?.invoke(velocity.x)
+            if (axis == IslandSwipeAxis.HORIZONTAL) session.onSwipeRelease?.invoke(velocity.x)
             session.onFinish()
             verticalPull.release(velocity.y)
             val stretchVelocity = if (stretch.value != 0f && abs(x * 0.24f) < maxStretchPx) velocity.x * 0.24f else 0f
@@ -220,7 +221,7 @@ internal fun Modifier.islandDragGestures(
                             (x * 0.24f).coerceIn(-maxStretchPx, maxStretchPx)
                         } else 0f
                         scope.launch { stretch.snapTo(stretchPx) }
-                        session.onSwipePull?.invoke(if (horizontal) x else 0f)
+                        if (horizontal) session.onSwipePull?.invoke(x)
                         val vertical = axis == IslandSwipeAxis.VERTICAL
                         val supported = (y < 0f && session.onUp != null) || (y > 0f && session.onDown != null)
                         verticalPull.drag(if (vertical && supported) y else 0f)
@@ -258,20 +259,22 @@ internal fun rememberIslandPanelReveal(
     val pulled = pullDistance?.let { islandSwipeReveal(open, it, fullTravel) }
     val progress = remember { Animatable(target) }
     val reducedMotion = LocalIslandReducedMotion.current
-    var wasPulled by remember { mutableStateOf(false) }
-    LaunchedEffect(target, pulled, reducedMotion) {
-        if (pulled != null || reducedMotion) {
-            progress.snapTo(pulled ?: target)
-            wasPulled = pulled != null
-        } else {
-            val velocity = if (wasPulled) islandSwipeProgressVelocity(releaseVelocity, fullTravel) else 0f
-            wasPulled = false
-            if (progress.value != target) {
-                progress.animateTo(target, LarpMotion.islandResize(), initialVelocity = velocity)
-            }
+    // Follow the pointer directly. Keep the last displayed sample until the
+    // release spring has taken ownership, even if the gesture was interrupted.
+    var lastPull by remember { mutableStateOf<Float?>(null) }
+    if (pulled != null) SideEffect { lastPull = pulled }
+    LaunchedEffect(target, pulled != null, reducedMotion) {
+        if (pulled != null) return@LaunchedEffect
+        val start = lastPull
+        if (start != null) progress.snapTo(start)
+        lastPull = null
+        if (reducedMotion) progress.snapTo(target)
+        else if (progress.value != target) {
+            val velocity = if (start != null) islandSwipeProgressVelocity(releaseVelocity, fullTravel) else progress.velocity
+            progress.animateTo(target, LarpMotion.islandResize(), initialVelocity = velocity)
         }
     }
-    return (pulled ?: progress.value).coerceIn(0f, 1f)
+    return (pulled ?: lastPull ?: progress.value).coerceIn(0f, 1f)
 }
 
 internal fun compactSwipeScaleY(travel: Float, height: Float, attachedEdge: CutoutEdge?): Float {
@@ -314,7 +317,7 @@ internal fun Modifier.swipeAnchoredWing(
     placement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     trailing: Boolean,
 ): Modifier {
-    val offset = LocalCompactWingSwipeOffset.current ?: return this
+    val offset = LocalCompactWingSwipeOffset.current ?: return islandSpread()
     val usesEndEdge = when (placement) {
         CompactWingPlacement.SPLIT -> trailing
         CompactWingPlacement.LEADING -> false

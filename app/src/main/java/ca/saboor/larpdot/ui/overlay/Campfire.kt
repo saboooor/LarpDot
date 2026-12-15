@@ -120,10 +120,10 @@ internal fun Campfire(
             when {
                 locked && !preview -> CampfireRow("Unlock to search apps", "", LarpIcons.Lock, Ember)
                 card != null -> {
-                    TextButton(onClick = { selectedCard = null }) { Text("Back", color = Ember) }
-                    Text(card.title, color = Color.White, style = MaterialTheme.typography.titleLarge)
-                    if (card.summary.isNotEmpty()) Text(card.summary, color = Ember)
-                    if (card.detail.isNotEmpty()) Text(card.detail, color = Ash)
+                    TextButton(modifier = Modifier.islandSpread(), onClick = { selectedCard = null }) { Text("Back", color = Ember) }
+                    Text(card.title, Modifier.islandSpread(), color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    if (card.summary.isNotEmpty()) Text(card.summary, Modifier.islandSpread(), color = Ember)
+                    if (card.detail.isNotEmpty()) Text(card.detail, Modifier.islandSpread(), color = Ash)
                 }
                 else -> {
                     CampfireSearchField(search, interactive && !preview, keyboardFocus)
@@ -172,11 +172,11 @@ private fun CampfireClock(time: String, date: String, cameraX: Dp, cameraSpan: D
         val sceneAlignment = if (useRight) AbsoluteAlignment.BottomLeft else AbsoluteAlignment.BottomRight
         val clockWidth = if (stackScene) maxWidth else maxWidth - sceneWidth
         Box(Modifier.matchParentSize()) {
-            CampfireScene(Modifier.align(sceneAlignment).then(
+            CampfireScene(Modifier.align(sceneAlignment).islandSpread().then(
                 if (stackScene) Modifier.fillMaxWidth().height(72.dp) else Modifier.width(sceneWidth).fillMaxHeight()))
         }
         Column(Modifier.align(if (useRight && beside) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft)
-            .width(if (beside) minOf(available, clockWidth) else clockWidth)
+            .width(if (beside) minOf(available, clockWidth) else clockWidth).islandSpread()
             .padding(bottom = if (stackScene) 72.dp else 0.dp)
             .heightIn(min = maxOf(84.dp, cameraBottom))
             .padding(top = top), verticalArrangement = Arrangement.Center) {
@@ -222,7 +222,7 @@ private fun CampfireFeed(now: Long, interactive: Boolean, onLaunch: () -> Unit) 
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, Modifier.padding(start = 4.dp, top = 4.dp).semantics { heading() },
+    Text(text, Modifier.islandSpread().padding(start = 4.dp, top = 4.dp).semantics { heading() },
         color = Ash, style = MaterialTheme.typography.labelMedium)
 }
 
@@ -231,7 +231,7 @@ private fun CampfireRow(
     title: String, detail: String, icon: ImageVector, accent: Color,
     bitmap: Bitmap? = null, date: Date? = null, onClick: (() -> Unit)? = null,
 ) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface)
+    Row(Modifier.fillMaxWidth().islandSpread().clip(RoundedCornerShape(12.dp)).background(Surface)
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
         .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -272,26 +272,27 @@ internal fun rememberCampfireAppSearch(onLaunch: () -> Unit): CampfireAppSearch 
     val launcher = remember(c) { c.getSystemService(LauncherApps::class.java) }
     var query by remember { mutableStateOf("") }
     val searching = query.isNotBlank()
-    val apps by produceState<List<LauncherActivityInfo>?>(null, launcher, searching) {
+    val apps by produceState<List<Pair<LauncherActivityInfo, String>>?>(null, launcher, searching) {
         if (!searching) { value = null; return@produceState }
         value = withContext(Dispatchers.IO) {
             if (launcher == null) return@withContext emptyList()
             launcher.profiles.flatMap { user ->
                 runCatching { launcher.getActivityList(null, user) }.getOrDefault(emptyList())
-            }.sortedBy { it.label.toString().lowercase() }
+            }.map { it to it.label.toString() }.sortedBy { it.second.lowercase() }
         }
     }
-    val matches = remember(apps, query) { apps?.mapNotNull { app ->
-        campfireSearchRank(app.label.toString(), query.trim())?.let { rank -> rank to app }
+    val matches = remember(apps, query) { apps?.mapNotNull { (app, label) ->
+        campfireSearchRank(label, query.trim())?.let { rank -> rank to app }
     }?.sortedBy { it.first }?.map { it.second } }
+    val latestLaunch by rememberUpdatedState(onLaunch)
     fun launch(app: LauncherActivityInfo) {
         NotificationActionUnlock.run(c) {
             if (launcher != null && runCatching {
                 launcher.startMainActivity(app.componentName, app.user, null, null)
-            }.isSuccess) onLaunch()
+            }.isSuccess) latestLaunch()
         }
     }
-    return CampfireAppSearch(query, { query = it }, matches, ::launch)
+    return remember(query, matches, launcher) { CampfireAppSearch(query, { query = it }, matches, ::launch) }
 }
 
 @Composable
@@ -313,7 +314,7 @@ private fun CampfireSearchField(search: CampfireAppSearch?, interactive: Boolean
             keyboard?.show()
         }
     }
-    TextField(search?.query.orEmpty(), { search?.update(it) }, Modifier.fillMaxWidth().focusRequester(requester), singleLine = true, enabled = active,
+    TextField(search?.query.orEmpty(), { search?.update(it) }, Modifier.fillMaxWidth().islandSpread().focusRequester(requester), singleLine = true, enabled = active,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { search?.matches?.firstOrNull()?.let(search.launch) }),
         placeholder = { Text("Search apps") }, leadingIcon = { Icon(LarpIcons.Search, null) },
@@ -329,7 +330,7 @@ private fun CampfireSearchField(search: CampfireAppSearch?, interactive: Boolean
 }
 
 @Composable
-internal fun CampfireSearchResults(search: CampfireAppSearch, modifier: Modifier = Modifier) {
+internal fun CampfireSearchResults(search: CampfireAppSearch, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = LocalContext.current
     val matches = search.matches
     LazyColumn(modifier.semantics { paneTitle = "App search results" }.heightIn(max = 206.dp), contentPadding = PaddingValues(8.dp),
@@ -342,9 +343,12 @@ internal fun CampfireSearchResults(search: CampfireAppSearch, modifier: Modifier
             val icon by produceState<Bitmap?>(null, app) {
                 value = withContext(Dispatchers.IO) { runCatching { app.getBadgedIcon(0).toBitmap(96, 96) }.getOrNull() }
             }
-            val label = c.packageManager.getUserBadgedLabel(app.label, app.user).toString()
-            CampfireRow(label, if (app.user != Process.myUserHandle() && label == app.label.toString()) "Work profile" else "",
-                LarpIcons.Apps, Ember, bitmap = icon) { search.launch(app) }
+            val (label, detail) = remember(c, app) {
+                val name = app.label
+                val badged = c.packageManager.getUserBadgedLabel(name, app.user).toString()
+                badged to if (app.user != Process.myUserHandle() && badged == name.toString()) "Work profile" else ""
+            }
+            CampfireRow(label, detail, LarpIcons.Apps, Ember, bitmap = icon) { if (enabled) search.launch(app) }
         }
     }
 }

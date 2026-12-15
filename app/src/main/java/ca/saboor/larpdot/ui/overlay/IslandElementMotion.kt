@@ -5,14 +5,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -20,12 +23,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp as lerpBounds
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.util.lerp
 import ca.saboor.larpdot.ui.theme.motionFraction
 import kotlin.math.abs
@@ -140,10 +146,28 @@ internal data class IslandElementPath(
                 startOnDisplay, endOnDisplay, cameraCenter, cameraClearance, isLandscape, progress, fromSecondaryBubble,
             )
         } else {
-            lerpBounds(startOnDisplay, endOnDisplay, morphFraction)
+            // The shell already follows an eased spring. Easing the bounds again lets
+            // edge-aligned elements outrun the clip at both ends of the transition.
+            lerpBounds(startOnDisplay, endOnDisplay, progress)
         }
         val shellCenter = compactShellCenter + (expandedShellCenter - compactShellCenter) * progress
-        return IslandElementFrame(bounds.translate(canvasCenter - shellCenter), morphFraction)
+        val local = bounds.translate(canvasCenter - shellCenter)
+        if (!needsClearance || canvasCenter.x <= 0f || canvasCenter.y <= 0f) {
+            return IslandElementFrame(local, morphFraction)
+        }
+        // A camera detour can otherwise put the tile beyond the moving edge of
+        // a narrow secondary bubble. Ease the edge inset to zero at both endpoints.
+        val inset = cameraRadius * 2f * progress * (1f - progress)
+        fun correction(position: Float, extent: Float, halfShell: Float): Float {
+            val room = (halfShell - extent / 2f).coerceAtLeast(0f)
+            val limit = (room - inset).coerceAtLeast(0f)
+            return position.coerceIn(halfShell - limit, halfShell + limit) - position
+        }
+        val adjustment = Offset(
+            correction(local.center.x, local.width, canvasCenter.x),
+            correction(local.center.y, local.height, canvasCenter.y),
+        )
+        return IslandElementFrame(local.translate(adjustment), morphFraction)
     }
 }
 
@@ -232,8 +256,10 @@ internal class IslandElementMotion(
     val compact = IslandElementAnchor(compactLayer) { isMoving }
     val expanded = IslandElementAnchor(expandedLayer) { isMoving }
     val progress get() = fraction().coerceIn(0f, 1f)
-    val isMoving: Boolean get() = progress > 0f && progress < 1f &&
-        compact.bounds != null && expanded.bounds != null
+    val isMoving: Boolean by derivedStateOf {
+        progress > 0f && progress < 1f &&
+            compact.bounds != null && expanded.bounds != null
+    }
 }
 
 @Composable
@@ -257,11 +283,12 @@ internal fun Modifier.morphingElement(anchor: IslandElementAnchor?): Modifier {
         onDispose { anchor.clear() }
     }
     return onGloballyPositioned(anchor.position::placeTile).drawWithContent {
-        if (anchor.isMoving()) {
-            // Record the live element so the traveling layer can draw it in its interpolated bounds.
-            anchor.layer.record { this@drawWithContent.drawContent() }
-        } else {
-            drawContent()
+        // A child graphics layer can redraw after the traveling canvas. Keep its
+        // last visible frame ready so the first moving frame never uses the opposite icon.
+        anchor.layer.record { this@drawWithContent.drawContent() }
+        if (!anchor.isMoving()) {
+            anchor.layer.alpha = 1f
+            drawLayer(anchor.layer)
         }
     }
 }
@@ -335,7 +362,9 @@ internal class IslandTextMotion(private val isCollapsing: () -> Boolean, private
     val expanded = IslandTextMotionSide(this)
     val progress: Float get() = fraction().coerceIn(0f, 1f)
 
-    val isInFlight: Boolean get() = progress > 0f && (progress < 1f || isCollapsing())
+    val isInFlight by derivedStateOf {
+        progress > 0f && (progress < 1f || isCollapsing())
+    }
 
     fun isMoving(key: Any): Boolean =
         isInFlight && compact.placedAnchor(key) != null && expanded.placedAnchor(key) != null
@@ -347,20 +376,58 @@ internal fun rememberIslandTextMotion(isCollapsing: Boolean, fraction: () -> Flo
     return remember { IslandTextMotion({ collapsing }, fraction) }
 }
 
+private class IslandSpread(val gather: State<Float>, val centerShiftY: State<Float>) {
+    var container: LayoutCoordinates? = null
+}
+
+private val LocalIslandSpread = staticCompositionLocalOf<IslandSpread?> { null }
+
+/** Move the painted content only. Shared tiles still measure their real endpoints
+ * and travel independently on the canvas above this layer. */
+@Composable
+internal fun Modifier.islandSpread(contractWidth: Boolean = false): Modifier {
+    val spread = LocalIslandSpread.current ?: return this
+    return then(remember(spread, contractWidth) {
+        var item: LayoutCoordinates? = null
+        Modifier.onPlaced { item = it }.drawWithContent {
+            val gather = spread.gather.value
+            val parent = spread.container
+            val child = item
+            if (gather <= 0f || parent?.isAttached != true || child?.isAttached != true) {
+                drawContent()
+            } else {
+                val midpoint = Offset(parent.size.width / 2f, parent.size.height / 2f)
+                val delta = (midpoint - parent.localPositionOf(child, center)) * gather
+                translate(delta.x, delta.y + spread.centerShiftY.value) {
+                    // Shorten a scrubber as its neighboring buttons converge.
+                    if (contractWidth) scale(1f - gather, 1f) { this@drawWithContent.drawContent() }
+                    else this@drawWithContent.drawContent()
+                }
+            }
+        }
+    })
+}
+
 @Composable
 internal fun IslandTextMotionBox(
     textMotion: IslandTextMotionSide?,
     chronometer: String?,
     modifier: Modifier,
+    gather: Float,
+    centerShiftY: Float = 0f,
     topAligned: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val container = if (textMotion == null) modifier else modifier.onGloballyPositioned { textMotion.placeContainer(it, topAligned) }
+    val amount = rememberUpdatedState(gather)
+    val shift = rememberUpdatedState(centerShiftY)
+    val spread = remember { IslandSpread(amount, shift) }
     CompositionLocalProvider(
+        LocalIslandSpread provides spread,
         LocalIslandTextMotion provides textMotion,
         LocalIslandChronometer provides chronometer,
     ) {
-        Box(modifier = container, content = content)
+        Box(modifier = container.onPlaced { spread.container = it }, content = content)
     }
 }
 

@@ -84,6 +84,8 @@ import ca.saboor.larpdot.ui.overlay.LocalIslandBackdropBlurHost
 import ca.saboor.larpdot.ui.overlay.IslandControlActions
 import ca.saboor.larpdot.ui.overlay.IslandControlFeedbackChip
 import ca.saboor.larpdot.ui.overlay.LocalIslandControlFeedback
+import ca.saboor.larpdot.ui.overlay.LocalSessionActionIcons
+import ca.saboor.larpdot.ui.overlay.rememberSessionActionIcons
 import ca.saboor.larpdot.ui.overlay.performIslandHaptic
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActionUnlock
@@ -984,6 +986,9 @@ class IslandOverlayViewController(
                     LocalIslandControlFeedback provides controlActions,
                     LocalIslandAccessibility provides islandAccessibility,
                     LocalIslandBackdropBlurHost provides backdropBlurHost,
+                    LocalSessionActionIcons provides if (showMusicIsland && isMusicActiveNow) {
+                        rememberSessionActionIcons(mediaTrack)
+                    } else emptyMap(),
                 ) {
                     val compactOutlineVisibility = rememberCompactOutlineVisibility()
                     CompactIslandOverlay(
@@ -1067,9 +1072,7 @@ class IslandOverlayViewController(
                             sourceFrame = source,
                             returnFrame = liveFrame,
                             onCollapse = ::collapseOverlay,
-                            onFirstFrameDrawn = {
-                                if (isIslandExpanded || swipeDownPullProgress != null) isCompactSurfaceHidden = true
-                            },
+                            onCompactHiddenChanged = { hidden -> isCompactSurfaceHidden = hidden },
                             onExitFinished = ::finishCollapse,
                             onExpandedBoundsChanged = { bounds ->
                                 if (expandedCardBounds != bounds) {

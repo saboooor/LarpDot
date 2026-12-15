@@ -249,6 +249,36 @@ class IslandGeometryTest {
         assertEquals(end, cameraClearingElementBounds(start, end, camera, clearance, isLandscape = false, progress = 1f))
     }
 
+    @Test fun flashlightControlStaysInsideTheShellThroughoutTheMorph() {
+        val path = IslandElementPath(
+            Offset(200f, 24f), Offset(200f, 157f), Offset(200f, 24f), 8f, 10f, isLandscape = false,
+        )
+        for (step in 0..100) {
+            val t = step / 100f
+            val center = Offset(56f + 54f * t, 14f + 131f * t)
+            val bounds = path.frameInShell(Rect(22f, -9f, 40f, 9f), Rect(-20f, 90f, 20f, 130f), center, t).bounds
+            assertTrue("Clipped at $step%", bounds.top >= 0f && bounds.bottom <= center.y * 2f)
+        }
+    }
+
+    @Test fun crossingFromSecondaryBubbleKeepsArtworkInsideBothMovingEdges() {
+        for (side in listOf(-1f, 1f)) {
+            val path = IslandElementPath(
+                Offset(200f + side * 99f, 24f), Offset(200f, 104f), Offset(200f, 24f),
+                8f, 10f, isLandscape = false, fromSecondaryBubble = true,
+            )
+            val start = Rect(-10f, -10f, 10f, 10f)
+            val end = Rect(-35f, -55f, 35f, 15f).translate(Offset(-side * 120f, 0f))
+            for (step in 0..100) {
+                val t = step / 100f
+                val center = Offset(14f + 170f * t, 14f + 78f * t)
+                val bounds = path.frameInShell(start, end, center, t).bounds
+                assertTrue("Clipped at $step%", bounds.left >= 0f && bounds.right <= center.x * 2f)
+                assertTrue("Clipped at $step%", bounds.top >= 0f && bounds.bottom <= center.y * 2f)
+            }
+        }
+    }
+
     @Test fun topAlignedArtworkStartsCollapseAtItsExpandedLayoutPosition() {
         val path = IslandElementPath(
             compactShellCenter = Offset(140f, 25f),

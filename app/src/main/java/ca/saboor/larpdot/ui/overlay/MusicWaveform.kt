@@ -2,18 +2,15 @@ package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -35,6 +32,7 @@ import ca.saboor.larpdot.visualizer.LiveTrackVisualizer
 import ca.saboor.larpdot.visualizer.PreviewAudioPlayer
 import ca.saboor.larpdot.visualizer.TrackVisualizer
 import ca.saboor.larpdot.visualizer.WaveformCanvas
+import ca.saboor.larpdot.visualizer.rememberVsyncClock
 
 @Composable
 internal fun FittedEqualizerWaveform(
@@ -157,9 +155,9 @@ internal fun EqualizerWaveform(
         )
         return
     }
-    val infiniteTransition = if (effectiveIsPlaying) {
-        rememberInfiniteTransition(label = "eq_transition")
-    } else null
+    // Both ends of a morph use the same frame timestamp. When paused the
+    // clock holds its last sample while each bar settles to its resting height.
+    val clock = rememberVsyncClock(effectiveIsPlaying)
 
     // Soft opacity transition: vibrant full color during playback, gently subdued when paused.
     // Kept as State<Float> and read strictly inside WaveformCanvas draw phase to avoid per-frame recompositions.
@@ -171,21 +169,10 @@ internal fun EqualizerWaveform(
 
     val normalizedBarCount = barCount.coerceAtLeast(0)
     val restingFraction = (minHeight.value / maxHeightDp).coerceIn(0.10f, 0.35f)
-    val animatedFractionStates = (0 until normalizedBarCount).map { index ->
-        val initialFraction = (0.18f + (index * 0.037f % 0.18f)).coerceIn(0.18f, 0.35f)
-        val targetFraction = (0.56f + ((index * 0.173f) % 0.44f)).coerceIn(0.56f, 1f)
-        infiniteTransition?.animateFloat(
-            initialValue = initialFraction,
-            targetValue = targetFraction,
-            animationSpec = infiniteRepeatable(
-                animation = LarpMotion.timing(
-                    durationMillis = 540 + ((index * 137) % 460),
-                    easing = FastOutSlowInEasing,
-                ),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "eq_$index",
-        )
+    val periods = remember(normalizedBarCount) {
+        LongArray(normalizedBarCount) { index ->
+            LarpMotion.timing<Float>(540 + ((index * 137) % 460)).durationMillis * 1_000_000L
+        }
     }
     val playProgressStates = (0 until normalizedBarCount).map { index ->
         val normalizedIndex = index.toFloat() / normalizedBarCount.coerceAtLeast(2).toFloat()
@@ -213,8 +200,14 @@ internal fun EqualizerWaveform(
         val left = (size.width - widthPx) / 2f
         val playAlpha = playAlphaState.value
         val cornerRadiusPx = barCornerRadius.toPx()
+        val frame = clock.value
         for (index in 0 until normalizedBarCount) {
-            val animatedFraction = animatedFractionStates[index]?.value ?: restingFraction
+            val period = periods[index]
+            val phase = (frame % (2 * period)).toFloat() / period
+            val t = FastOutSlowInEasing.transform(if (phase > 1f) 2f - phase else phase)
+            val low = (0.18f + (index * 0.037f % 0.18f)).coerceIn(0.18f, 0.35f)
+            val high = (0.56f + ((index * 0.173f) % 0.44f)).coerceIn(0.56f, 1f)
+            val animatedFraction = low + (high - low) * t
             val playProgress = playProgressStates[index].value.coerceAtLeast(0f)
             val fraction = restingFraction + (animatedFraction - restingFraction) * playProgress
             val heightPx = (maxHeightDp * fraction).dp.coerceAtLeast(minHeight).toPx()

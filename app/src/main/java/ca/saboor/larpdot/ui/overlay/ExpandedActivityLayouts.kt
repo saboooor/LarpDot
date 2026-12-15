@@ -209,7 +209,7 @@ internal fun ActivityMetaPill(
     val animatedTint by animateIslandColor(tint, baseDurationMs = 220, label = "meta_pill_tint")
     val animatedContainer by animateIslandColor(containerColor, baseDurationMs = 220, label = "meta_pill_container")
     Row(
-        modifier = modifier
+        modifier = modifier.islandSpread()
             .islandSpringPress(enabled = onClick != null, pressedScale = 0.94f)
             .clip(RoundedCornerShape(50))
             .background(animatedContainer)
@@ -284,7 +284,7 @@ internal fun ExpandedNavigationStrip(
 ) {
     if (!metrics.hasAny) return
     Row(
-        modifier = modifier
+        modifier = modifier.islandSpread()
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(Color.White.copy(alpha = 0.08f))
@@ -418,7 +418,7 @@ internal fun ExpandedBatteryDashboard(
         Spacer(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(14.dp)
+                .height(14.dp).islandSpread()
                 .drawWithCache {
                     val barH = 10.dp.toPx()
                     val barTop = (size.height - barH) / 2f
@@ -650,7 +650,7 @@ private fun EarbudPodTile(
         )
     } else null
     Column(
-        modifier = modifier
+        modifier = modifier.islandSpread()
             .clip(RoundedCornerShape(14.dp))
             .background(Color.White.copy(alpha = 0.08f))
             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -888,7 +888,7 @@ internal fun ExpandedExpressiveProgressSection(
 ) {
     val reducedMotion = LocalIslandReducedMotion.current
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().islandSpread(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -957,7 +957,7 @@ internal fun ExpandedDndSection(
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             modifier = Modifier
-                .weight(1f)
+                .weight(1f).islandSpread()
                 .islandSpringPress(pressedScale = 0.94f)
                 .heightIn(min = 38.dp),
         ) {
@@ -983,7 +983,7 @@ internal fun ExpandedDndSection(
                 disabledContentColor = Color.White,
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            modifier = Modifier
+            modifier = Modifier.islandSpread()
                 .islandSpringPress(pressedScale = 0.94f)
                 .heightIn(min = 38.dp),
         ) {
@@ -1029,7 +1029,7 @@ internal fun ExpandedSystemStatusSection(
             Spacer(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
+                    .height(8.dp).islandSpread()
                     .drawWithCache {
                         val r = CornerRadius(size.height / 2f, size.height / 2f)
                         val trackColor = Color.White.copy(alpha = 0.14f)
@@ -1099,7 +1099,7 @@ internal fun ExpandedScreenRecordingSection(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier
+            modifier = Modifier.islandSpread()
                 .clip(RoundedCornerShape(50))
                 .background(liveRed.copy(alpha = 0.18f))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1167,7 +1167,7 @@ internal fun ExpandedQuickReplySection(
     ) {
         if (activity.recentMessages.size > 1) {
             Column(
-                modifier = Modifier
+                modifier = Modifier.islandSpread()
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.White.copy(alpha = 0.08f))
@@ -1207,7 +1207,7 @@ internal fun ExpandedQuickReplySection(
 
         if (isComposing) {
             Row(
-                modifier = Modifier
+                modifier = Modifier.islandSpread()
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
                     .background(Color.White.copy(alpha = 0.14f))

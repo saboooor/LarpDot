@@ -74,7 +74,7 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
         LazyColumn(modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = inset.coerceAtLeast(30.dp), bottom = 8.dp)) {
             groups.forEach { group ->
                 item(key = group.pkg) {
-                    Row(Modifier.fillMaxWidth().clickable { expanded = group.pkg.takeUnless { it == expanded } }.padding(vertical = 7.dp),
+                    Row(Modifier.fillMaxWidth().islandSpread().clickable { expanded = group.pkg.takeUnless { it == expanded } }.padding(vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         group.icon?.let { Image(it.asImageBitmap(), null, Modifier.size(22.dp)) }
                         Text(group.label, Modifier.weight(1f), color = Color.White)
@@ -82,7 +82,7 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
                     }
                 }
                 if (expanded == group.pkg) items(group.items, key = { "notification:" + it.key }) { n ->
-                    Column(Modifier.fillMaxWidth().clickable { NotificationHub.open(c, n.key) }.padding(vertical = 6.dp)) {
+                    Column(Modifier.fillMaxWidth().islandSpread().clickable { NotificationHub.open(c, n.key) }.padding(vertical = 6.dp)) {
                         Text(n.title.ifBlank { group.label }, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (n.text.isNotBlank()) Text(n.text, color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -98,15 +98,15 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
     LazyColumn(modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = inset.coerceAtLeast(30.dp), bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (simultaneous.size > 1) items(simultaneous, key = { it.calendarInstance }) { other ->
-            FilterChip(selected = other.calendarInstance == event.calendarInstance,
+            FilterChip(modifier = Modifier.islandSpread(), selected = other.calendarInstance == event.calendarInstance,
                 onClick = { selected = other.calendarInstance }, label = { Text(other.title) })
         }
         val signal = info.weakSignalInfo
         if (signal != null) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ReceptionBars(signal.bars, rememberActivityAccentColor(info), Modifier.size(42.dp, 32.dp))
-                    Column {
+                    ReceptionBars(signal.bars, rememberActivityAccentColor(info), Modifier.size(42.dp, 32.dp).islandSpread())
+                    Column(Modifier.islandSpread()) {
                         Text(info.title, color = Color.White, style = MaterialTheme.typography.titleMedium)
                         val strength = listOfNotNull(info.text, signal.dbm?.let { "$it dBm" }).joinToString(" · ")
                         Text(strength, color = Color.LightGray, style = MaterialTheme.typography.bodyMedium)
@@ -114,28 +114,28 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
                 }
             }
             item {
-                Text(signal.internetStatus, color = Color.White, modifier = Modifier.padding(top = 6.dp),
+                Text(signal.internetStatus, color = Color.White, modifier = Modifier.islandSpread().padding(top = 6.dp),
                     style = MaterialTheme.typography.bodyMedium)
             }
             signal.linkSpeedMbps?.let { speed -> item {
-                Text("Wi-Fi link speed · $speed Mbps", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                Text("Wi-Fi link speed · $speed Mbps", modifier = Modifier.islandSpread(), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
             } }
         } else {
-            item { Text(event.title, Modifier.morphingIslandText(event.title), color = Color.White, style = MaterialTheme.typography.titleMedium) }
-            event.text?.takeIf(String::isNotBlank)?.let { item { Text(it, Modifier.morphingIslandText(it), color = Color.LightGray) } }
+            item { Text(event.title, Modifier.islandSpread().morphingIslandText(event.title), color = Color.White, style = MaterialTheme.typography.titleMedium) }
+            event.text?.takeIf(String::isNotBlank)?.let { item { Text(it, Modifier.islandSpread().morphingIslandText(it), color = Color.LightGray) } }
         }
-        if (digits != null) item { Text(digits, color = Color.White, style = MaterialTheme.typography.headlineMedium) }
+        if (digits != null) item { Text(digits, Modifier.islandSpread(), color = Color.White, style = MaterialTheme.typography.headlineMedium) }
         if (info.key == IslandGlances.CALENDAR) {
             event.calendarName?.let { name -> item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.islandSpread(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(10.dp).background(event.notificationColor?.let { Color(it) } ?: Color.Gray, androidx.compose.foundation.shape.CircleShape))
                     Text(name, color = Color.White)
                 }
             } }
-            event.calendarDescription?.takeIf { it.isNotBlank() }?.let { item { Text(it, color = Color.LightGray) } }
+            event.calendarDescription?.takeIf { it.isNotBlank() }?.let { item { Text(it, Modifier.islandSpread(), color = Color.LightGray) } }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.islandSpread(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (event.contentIntent != null) TextButton(enabled = !preview, onClick = {
                     NotificationActionUnlock.run(c) {
                         val current = if (event.key == IslandGlances.CALENDAR)

@@ -22,17 +22,40 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.OverlayPreferences
 import kotlin.math.roundToInt
+
+// Only the blurred copy is downsampled. Keep the crop, blur radius and final bounds in
+// screen pixels while reducing the offscreen buffer and both blur passes to a quarter per axis.
+internal fun Modifier.blurredArtwork(radius: Dp): Modifier = layout { measurable, constraints ->
+    if (!constraints.hasFixedWidth || !constraints.hasFixedHeight) {
+        val image = measurable.measure(constraints)
+        return@layout layout(image.width, image.height) { image.place(0, 0) }
+    }
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    val image = measurable.measure(Constraints.fixed((width / 4).coerceAtLeast(1), (height / 4).coerceAtLeast(1)))
+    layout(width, height) {
+        image.placeWithLayer(0, 0) {
+            transformOrigin = TransformOrigin(0f, 0f)
+            scaleX = width.toFloat() / image.width
+            scaleY = height.toFloat() / image.height
+        }
+    }
+}.blur(radius / 4)
 
 @Composable
 internal fun ExpandedImageBackground(
@@ -71,7 +94,7 @@ internal fun ExpandedImageBackground(
                         }
                         .then(
                             if (supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND) {
-                                Modifier.blur(24.dp)
+                                Modifier.blurredArtwork(24.dp)
                             } else Modifier
                         ),
                     contentScale = ContentScale.Crop,

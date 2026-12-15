@@ -84,7 +84,7 @@ internal fun MusicLyricLine(text: String, modifier: Modifier = Modifier) {
         )
     }
     Box(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        modifier.fillMaxWidth().islandSpread().clip(RoundedCornerShape(12.dp))
             .background(Color.White.copy(alpha = .12f)).padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         if (LocalIslandReducedMotion.current || LocalIslandStill.current) {

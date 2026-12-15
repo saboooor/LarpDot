@@ -2,6 +2,7 @@ package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,8 +46,10 @@ internal class IslandArtworkMotion(
 
     val progress get() = fraction().coerceIn(0f, 1f)
     // The content can fade while the closing shell still sits at its expanded size.
-    val isMoving: Boolean get() = progress > 0f && (progress < 1f || isCollapsing()) &&
-        compact.placement != null && expanded.placement != null
+    val isMoving: Boolean by derivedStateOf {
+        progress > 0f && (progress < 1f || isCollapsing()) &&
+            compact.placement != null && expanded.placement != null
+    }
 }
 
 @Composable

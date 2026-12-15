@@ -35,7 +35,7 @@ fun TrackVisualizer(
     val vsyncClock = rememberVsyncClock(isPlaying)
 
     // [0] = lastReportedPos, [1] = lastReportedTime; updated strictly inside DrawScope.
-    val anchorPosAndTime = remember { longArrayOf(-1L, 0L) }
+    val anchorPosAndTime = remember(isPlaying, amplitudes) { longArrayOf(-1L, 0L) }
     val frameAmps = remember(barCount.coerceAtLeast(1)) { FloatArray(barCount.coerceAtLeast(1)) }
     val bandsInArray = remember(amplitudes, barCount) {
         if (barCount > 0 && amplitudes.isNotEmpty() && amplitudes.size % barCount == 0) {
@@ -125,9 +125,11 @@ fun LiveTrackVisualizer(
         val playProgress = playback.playProgress.value
         val playAlpha = playback.playAlpha.value
 
-        val live = latestAmplitudesProvider()
-        if (live == null || live.isEmpty() || !isPlaying) {
-            drawRestingBars(metrics, gradient, playAlpha)
+        val live = if (isPlaying) latestAmplitudesProvider() else null
+        if (live == null || live.isEmpty()) {
+            // A missing sample or pause should decay from the last drawn heights.
+            if (playProgress > 0f) drawAnimatedBars(metrics, gradient, playAlpha, playProgress) { _, _ -> 0f }
+            else drawRestingBars(metrics, gradient, playAlpha)
             return@WaveformCanvas
         }
 

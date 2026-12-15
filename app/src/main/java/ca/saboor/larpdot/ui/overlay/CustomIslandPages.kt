@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -63,7 +64,7 @@ internal fun CustomIslandPages(
                 content(id, pager.settledPage == index)
             }
         }
-        if (!searching) IslandPageNavigation(pager.currentPage, ids.size, interactive, overlay = true) { target ->
+        if (!searching) IslandPageNavigation(pager.currentPage, ids.size, interactive, overlay = true, pager = pager) { target ->
             scope.launch {
                 if (reducedMotion) pager.scrollToPage(target) else pager.animateScrollToPage(target)
             }
@@ -74,22 +75,30 @@ internal fun CustomIslandPages(
 @Composable
 internal fun IslandPageNavigation(
     index: Int, count: Int, enabled: Boolean = true, overlay: Boolean = false,
+    pager: PagerState? = null,
     onPage: (Int) -> Unit,
 ) {
+    val reduced = LocalIslandReducedMotion.current
     val tint = if (overlay) Color.White else LocalContentColor.current
     val scroll = rememberLazyListState()
     LaunchedEffect(index, count) {
         if (scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.scrollToItem(index)
     }
-    LazyRow(state = scroll, modifier = Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically,
+    LazyRow(state = scroll, modifier = Modifier.islandSpread().selectableGroup(), verticalAlignment = Alignment.CenterVertically,
         reverseLayout = LocalLayoutDirection.current == LayoutDirection.Rtl) {
         items(count) { page ->
             val selected = page == index
             Box(Modifier.size(width = 20.dp, height = 28.dp)
                 .selectable(selected, enabled = enabled, role = Role.Tab, onClick = { onPage(page) })
                 .semantics { contentDescription = "Page ${page + 1} of $count" }, contentAlignment = Alignment.Center) {
-                Spacer(Modifier.size(if (selected) 8.dp else 6.dp)
-                    .background(tint.copy(alpha = if (selected) 1f else .45f), CircleShape))
+                Spacer(Modifier.size(8.dp).graphicsLayer {
+                    val position = if (pager != null && !reduced) pager.currentPage + pager.currentPageOffsetFraction
+                        else index.toFloat()
+                    val weight = (1f - kotlin.math.abs(position - page)).coerceIn(0f, 1f)
+                    scaleX = lerp(.75f, 1f, weight)
+                    scaleY = scaleX
+                    alpha = lerp(.45f, 1f, weight)
+                }.background(tint, CircleShape))
             }
         }
     }

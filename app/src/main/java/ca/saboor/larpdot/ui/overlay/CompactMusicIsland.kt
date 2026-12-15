@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
@@ -564,13 +565,13 @@ internal fun SecondaryMusicDotContent(
             verticalArrangement = if (isPillShaped) Arrangement.SpaceBetween else Arrangement.Center,
         ) {
             Box(
-                modifier = Modifier.scale(iconScale),
+                modifier = Modifier.islandSpread().scale(iconScale),
                 contentAlignment = Alignment.Center,
             ) {
                 leadingContent()
             }
             if (isPillShaped) {
-                Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.islandSpread(), contentAlignment = Alignment.Center) {
                     trailingContent()
                 }
             }
@@ -640,11 +641,6 @@ internal fun CompactIslandContent(
     val materialYouPrimary = MaterialTheme.colorScheme.primary
     val accentColor = if (mediaInfo.albumArt == null) materialYouPrimary else mediaInfo.dominantColor
     val dotRadiusPx = with(density) { (cutoutDiameterDp / 2f).toPx() }
-    val glowAlphaState = animateFloatAsState(
-        targetValue = if (mediaInfo.isPlaying) 0.28f else 0.08f,
-        animationSpec = LarpMotion.fade(360),
-        label = "compact_glow_alpha",
-    )
     val announcementAlpha by animateFloatAsState(
         targetValue = if (isSongAnnouncement) 1f else 0f,
         animationSpec = LarpMotion.fade(if (isSongAnnouncement) 160 else 180),
@@ -652,31 +648,13 @@ internal fun CompactIslandContent(
     )
     val showAnnouncementText = isSongAnnouncement || announcementAlpha > 0.01f
 
-    val currentBpm by BpmDetector.currentBpm.collectAsState()
-    LaunchedEffect(mediaInfo.title, mediaInfo.artist) {
-        if (mediaInfo.title.isNotBlank()) {
-            BpmDetector.syncTrack(mediaInfo.title, mediaInfo.artist)
-        }
-    }
     val liveMediaPositionMs = rememberLiveMediaPositionMs(mediaInfo, useLiveStream = progressProvider == null)
     val musicProgressProvider: () -> Float = progressProvider ?: {
         if (mediaInfo.durationMs > 0L) (liveMediaPositionMs.value.toFloat() / mediaInfo.durationMs).coerceIn(0f, 1f) else 0f
     }
     val hasMusicProgressRing = showProgressRing && mediaInfo.hasMedia && mediaInfo.durationMs > 0L
     val compactRingDiameter = compactBatteryRingDiameter(cutoutDiameterDp)
-    val bpmPulseState = rememberBpmPulse(
-        bpm = currentBpm,
-        positionMsProvider = { liveMediaPositionMs.value },
-        isPlaying = mediaInfo.isPlaying,
-        enabled = bpmPulseEnabled,
-    )
-    val glowAlphaProvider: () -> Float = {
-        if (bpmPulseEnabled && mediaInfo.isPlaying) {
-            0.16f + (0.22f * bpmPulseState.value * pulseAmount)
-        } else {
-            glowAlphaState.value
-        }
-    }
+    val glowAlphaProvider = rememberCompactGlowAlpha(mediaInfo, liveMediaPositionMs, bpmPulseEnabled, pulseAmount)
 
     val leftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
     val rightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()
@@ -798,7 +776,7 @@ internal fun CompactIslandContent(
             RenderMusicWing(
                 sideContent = leftSide,
                 isTrailing = false,
-                wingModifier = Modifier.weight((1f - trailingWingFraction).coerceAtLeast(0.001f)).fillMaxWidth().then(leftWingInteraction),
+                wingModifier = Modifier.weight((1f - trailingWingFraction).coerceAtLeast(0.001f)).fillMaxWidth().islandSpread().then(leftWingInteraction),
                 wingArtworkAnchor = leftArtworkAnchor,
                 wingVisualizerAnchor = leftVisualizerAnchor,
             )
@@ -806,7 +784,7 @@ internal fun CompactIslandContent(
             RenderMusicWing(
                 sideContent = rightSide,
                 isTrailing = true,
-                wingModifier = Modifier.weight(trailingWingFraction.coerceAtLeast(0.001f)).fillMaxWidth().then(rightWingInteraction),
+                wingModifier = Modifier.weight(trailingWingFraction.coerceAtLeast(0.001f)).fillMaxWidth().islandSpread().then(rightWingInteraction),
                 wingArtworkAnchor = rightArtworkAnchor,
                 wingVisualizerAnchor = rightVisualizerAnchor,
             )
@@ -1319,6 +1297,65 @@ private fun CompactMusicRightInfoContent(
         )
         CompactMusicRightInfo.NONE -> Unit
     }
+}
+
+@Composable
+private fun rememberCompactGlowAlpha(
+    mediaInfo: MediaTrackInfo,
+    liveMediaPositionMs: State<Long>,
+    bpmPulseEnabled: Boolean,
+    pulseAmount: Float,
+): () -> Float {
+    val glowAlphaState = animateFloatAsState(
+        targetValue = if (mediaInfo.isPlaying) 0.28f else 0.08f,
+        animationSpec = LarpMotion.fade(360),
+        label = "compact_glow_alpha",
+    )
+    val currentBpm by BpmDetector.currentBpm.collectAsState()
+    LaunchedEffect(mediaInfo.title, mediaInfo.artist) {
+        if (mediaInfo.title.isNotBlank()) {
+            BpmDetector.syncTrack(mediaInfo.title, mediaInfo.artist)
+        }
+    }
+    val bpmPulseState = rememberBpmPulse(
+        bpm = currentBpm,
+        positionMsProvider = { liveMediaPositionMs.value },
+        isPlaying = mediaInfo.isPlaying,
+        enabled = bpmPulseEnabled,
+    )
+    return {
+        if (bpmPulseEnabled && mediaInfo.isPlaying) {
+            0.16f + (0.22f * bpmPulseState.value * pulseAmount)
+        } else {
+            glowAlphaState.value
+        }
+    }
+}
+
+// Keep this separate from the fixed-size, blurring compact contents. The gradient
+// follows the shell even when the artwork is travelling on its own layer.
+@Composable
+internal fun SecondaryMusicGlow(
+    mediaInfo: MediaTrackInfo,
+    isLandscape: Boolean,
+    modifier: Modifier,
+    visibility: Float = 1f,
+) {
+    val enabled by OverlayPreferences.showMinimizedDominantColorGlowFlow.collectAsState()
+    if (!enabled) return
+    val pulseEnabled by OverlayPreferences.minimizedBpmPulseEnabledFlow.collectAsState()
+    val pulseAmount by OverlayPreferences.pulseAmountFlow.collectAsState()
+    val position = rememberLiveMediaPositionMs(mediaInfo, useLiveStream = pulseEnabled)
+    val alpha = rememberCompactGlowAlpha(mediaInfo, position, pulseEnabled, pulseAmount)
+    val accent = if (mediaInfo.albumArt == null) MaterialTheme.colorScheme.primary else mediaInfo.dominantColor
+    Spacer(
+        modifier.compactDominantGlow(
+            enabled = true,
+            vertical = isLandscape,
+            accentColor = accent,
+            alphaProvider = { alpha() * visibility },
+        ),
+    )
 }
 
 private fun Modifier.compactDominantGlow(

@@ -34,6 +34,8 @@ import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.min
@@ -65,14 +67,31 @@ internal fun rememberTrackArtworkSwipe(
         } == true || artworkChanged
 
         val hasPreview = change.queued != null || change.queuedTrack != null
-        if (!hasPreview && !awaitIncomingMedia()) {
-            swipe.releaseUnchanged()
-            return@LaunchedEffect
+        var velocity = change.velocity
+        if (!hasPreview && !incomingReady()) {
+            // Keep coasting while the player resolves the previous/next track.
+            // Keep part of the current track visible until the replacement arrives.
+            val start = change.position.value
+            val coast = launch {
+                change.position.animateTo(
+                    start + (change.direction - start) * 0.25f,
+                    LarpMotion.islandDismissSpring(),
+                    initialVelocity = change.velocity,
+                )
+            }
+            val ready = awaitIncomingMedia()
+            velocity = change.position.velocity
+            coast.cancelAndJoin()
+            if (!ready) {
+                change.position.animateTo(0f, LarpMotion.release, initialVelocity = velocity)
+                swipe.finish(trackChanged = false)
+                return@LaunchedEffect
+            }
         }
         change.position.animateTo(
             change.direction.toFloat(),
             LarpMotion.islandSpring(dampingRatio = 0.9f, stiffness = 300f),
-            initialVelocity = change.velocity,
+            initialVelocity = velocity,
         )
         val confirmed = !hasPreview || awaitIncomingMedia()
         if (!confirmed) change.position.animateTo(0f, LarpMotion.release)
@@ -126,11 +145,6 @@ internal class TrackArtworkSwipe(
     fun finish(trackChanged: Boolean) {
         if (trackChanged) trackLabelRevision++
         pull.drag(0f)
-        change = null
-    }
-
-    fun releaseUnchanged() {
-        pull.release()
         change = null
     }
 }

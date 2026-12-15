@@ -168,7 +168,7 @@ internal fun SecondaryAnnouncementWings(
     if (isLandscape) {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             if (leadingExtent > 0.dp) {
-                Box(Modifier.height(leadingExtent).fillMaxWidth(), contentAlignment = Alignment.Center) { leading() }
+                Box(Modifier.height(leadingExtent).fillMaxWidth().islandSpread(), contentAlignment = Alignment.Center) { leading() }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 SecondaryAnnouncementLabel(
@@ -180,7 +180,7 @@ internal fun SecondaryAnnouncementWings(
                 )
             }
             if (trailingExtent > 0.dp) {
-                Box(Modifier.height(trailingExtent).fillMaxWidth(), contentAlignment = Alignment.Center) { trailing() }
+                Box(Modifier.height(trailingExtent).fillMaxWidth().islandSpread(), contentAlignment = Alignment.Center) { trailing() }
             }
         }
     } else {
@@ -339,10 +339,10 @@ internal fun SecondaryDotContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(Modifier.islandSpread(), contentAlignment = Alignment.Center) {
                         BubbleWing(customIsland.left, iconAnchor)
                     }
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(Modifier.islandSpread(), contentAlignment = Alignment.Center) {
                         BubbleWing(customIsland.right, progressAnchor)
                     }
                 }
@@ -675,7 +675,7 @@ private fun SecondaryStandardBubbleLayout(
         ) {
             Box(
                 modifier = Modifier
-                    .size(leadingSlotSize)
+                    .size(leadingSlotSize).islandSpread()
                     .scale(iconScale),
                 contentAlignment = Alignment.Center,
             ) {
@@ -683,7 +683,7 @@ private fun SecondaryStandardBubbleLayout(
             }
             if (isPillShaped) {
                 Box(
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f, fill = false).islandSpread(),
                     contentAlignment = Alignment.Center,
                 ) {
                     rightContent()

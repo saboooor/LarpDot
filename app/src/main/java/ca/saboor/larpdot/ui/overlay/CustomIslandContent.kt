@@ -826,7 +826,7 @@ internal fun ExpandedCustomIslandContent(
                             wing.text != null -> Modifier.widthIn(min = 24.dp, max = 140.dp)
                             else -> Modifier.width(48.dp)
                         }
-                        Box(wingModifier, contentAlignment = Alignment.Center) {
+                        Box(wingModifier.islandSpread(), contentAlignment = Alignment.Center) {
                             CustomExpandedWingIcon(
                                 slot = wing,
                                 sources = sources,

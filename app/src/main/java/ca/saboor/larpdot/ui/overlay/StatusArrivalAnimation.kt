@@ -22,7 +22,8 @@ internal fun rememberStatusArrivalOffset(activity: NotificationActivityInfo?, en
     val animate = enabled && !LocalIslandReducedMotion.current
     val arrival = remember { Animatable(1f) }
     val distance = with(LocalDensity.current) { 1.dp.toPx() }
-    LaunchedEffect(activity?.key, activity?.postedAtMillis, animate) {
+    // Hiding and revealing a compact copy is not a new sound-mode event.
+    LaunchedEffect(activity?.key, activity?.postedAtMillis) {
         if (animate && activity?.kind == NotificationActivityKind.SOUND_MODE &&
             activity.title.contains("Vibrate", ignoreCase = true)) {
             arrival.snapTo(0f)

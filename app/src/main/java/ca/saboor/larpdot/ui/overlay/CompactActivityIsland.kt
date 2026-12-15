@@ -583,7 +583,7 @@ internal fun CompactNotificationActivityContent(
             Box(
                 modifier = Modifier
                     .weight((1f - trailingWingFraction).coerceAtLeast(0.001f))
-                    .fillMaxWidth()
+                    .fillMaxWidth().islandSpread()
                     .padding(top = leadingInset),
                 contentAlignment = if (wingsTogether) Alignment.BottomCenter else Alignment.TopCenter,
             ) {
@@ -593,7 +593,7 @@ internal fun CompactNotificationActivityContent(
             Box(
                 modifier = Modifier
                     .weight(trailingWingFraction.coerceAtLeast(0.001f))
-                    .fillMaxWidth()
+                    .fillMaxWidth().islandSpread()
                     .padding(bottom = trailingInset),
                 contentAlignment = if (!wingsTogether && radialProgress != null) Alignment.BottomCenter else Alignment.TopCenter,
             ) {

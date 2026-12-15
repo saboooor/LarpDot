@@ -47,7 +47,7 @@ internal fun CampfireTestOverlay(island: CustomIsland, onLaunch: () -> Unit = {}
         mediaInfo = ca.saboor.larpdot.media.MediaTrackInfo(), notificationActivity = null,
         expandedType = ca.saboor.larpdot.ui.overlay.IslandType.CUSTOM, fromTinyDot = false, isExpanded = true,
         sourceFrame = ca.saboor.larpdot.ui.overlay.CompactIslandFrame(androidx.compose.ui.geometry.Rect(x - 16, 16f, x + 16, 48f)),
-        returnFrame = null, onCollapse = onLaunch, onFirstFrameDrawn = {}, onExitFinished = {},
+        returnFrame = null, onCollapse = onLaunch, onCompactHiddenChanged = {}, onExitFinished = {},
         compactPressScale = 1f, compactStretch = 1f, configuredCustomIsland = island,
         onRequestKeyboardFocus = onFocus, onExpandedBoundsChanged = onBounds,
     )

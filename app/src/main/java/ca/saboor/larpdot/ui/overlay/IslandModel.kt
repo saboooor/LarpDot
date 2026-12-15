@@ -107,12 +107,15 @@ internal fun rememberIslandPressFeedback(
     enabled: Boolean = true,
     pressedScale: Float,
     pressDurationMs: Int,
+    idlePulseScale: () -> Float = { 1f },
     maxLeanX: Float = 2.2f,
     maxLeanY: Float = 1.4f,
 ): IslandPressFeedback {
     val animatePress = enabled && !LocalIslandReducedMotion.current
     var pressStart by remember(identity, animatePress) { mutableStateOf<Long?>(null) }
     val pressed = pressStart != null
+    val livePulse by rememberUpdatedState(idlePulseScale)
+    var pulseAtDown by remember(identity, animatePress) { mutableFloatStateOf(1f) }
     var targetNormX by remember(identity, animatePress) { mutableFloatStateOf(0f) }
     var targetNormY by remember(identity, animatePress) { mutableFloatStateOf(0f) }
     val scaleAnim = remember(identity) { Animatable(1f) }
@@ -164,6 +167,7 @@ internal fun rememberIslandPressFeedback(
             val initialNorm = computeTouchLeanNormalized(down.position, size)
             targetNormX = initialNorm.x
             targetNormY = initialNorm.y
+            pulseAtDown = livePulse()
             pressStart = SystemClock.uptimeMillis()
             try {
                 do {
@@ -184,9 +188,19 @@ internal fun rememberIslandPressFeedback(
     val leanYState = remember(leanYAnim) { leanYAnim.asState() }
     val touchNormXState = remember(touchNormXAnim) { touchNormXAnim.asState() }
     val touchNormYState = remember(touchNormYAnim) { touchNormYAnim.asState() }
-    return remember(scaleState, leanXState, leanYState, touchNormXState, touchNormYState, modifier) {
+    return remember(scaleState, leanXState, leanYState, touchNormXState, touchNormYState, modifier, pressedScale) {
         IslandPressFeedback(
             scaleState = scaleState,
+            // Freeze the current beat on touch-down. Blend its contribution out as
+            // the hold grows, so the final scale exactly matches the expansion.
+            renderedScale = {
+                val scale = scaleState.value
+                val pulse = if (pressStart != null) pulseAtDown else livePulse()
+                val weight = if (pressedScale > 1f) {
+                    ((pressedScale - scale) / (pressedScale - 1f)).coerceIn(0f, 1f)
+                } else 0f
+                scale + (pulse - 1f) * weight
+            },
             modifier = modifier,
             leanXState = leanXState,
             leanYState = leanYState,
@@ -198,14 +212,13 @@ internal fun rememberIslandPressFeedback(
 
 internal data class IslandPressFeedback(
     val scaleState: State<Float>,
+    val renderedScale: () -> Float,
     val modifier: Modifier,
     val leanXState: State<Float> = mutableFloatStateOf(0f),
     val leanYState: State<Float> = mutableFloatStateOf(0f),
     val touchNormXState: State<Float> = mutableFloatStateOf(0f),
     val touchNormYState: State<Float> = mutableFloatStateOf(0f),
-) {
-    val scale: Float get() = scaleState.value
-}
+)
 
 internal enum class IslandPressOutcome {
     NONE,
