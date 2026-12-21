@@ -3,6 +3,8 @@ package ca.saboor.larpdot.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -144,10 +146,52 @@ class LiveActivitiesSettingsTest {
         }
     }
 
-    @Test fun swipeDownIslandHasItsOwnEditor() {
+    @Test fun campfireStartsOnAndCanBeTurnedOffAndBackOn() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val initial = CustomIslandStore.settings.value
+        val slot = requireNotNull(initial.swipeDownIsland)
+        assertTrue(slot.usesCampfire)
         compose.setContent { MaterialTheme { IslandsScreen(CutoutInfo(180f, 24f, 12f, true)) } }
         compose.onNode(hasScrollToIndexAction()).performScrollToKey("swipe_down_island")
-        compose.onNodeWithText("Swipe-down island").performClick()
+        val toggle = compose.onNodeWithContentDescription("Enable Campfire")
+        try {
+            toggle.assertIsOn().performClick()
+            compose.runOnIdle {
+                assertTrue(CustomIslandStore.initialize(context))
+                assertEquals(null, CustomIslandStore.settings.value.swipeDownIsland)
+                assertEquals(slot, CustomIslandStore.settings.value.existingSwipeDownIsland)
+                CustomIslandStore.setCampfire(slot.id, false)
+                CustomIslandStore.setCampfire(slot.id, true)
+                assertEquals(null, CustomIslandStore.settings.value.swipeDownIsland)
+            }
+            toggle.assertIsOff().performClick()
+            toggle.assertIsOn()
+            compose.runOnIdle {
+                assertTrue(CustomIslandStore.initialize(context))
+                assertEquals(slot, CustomIslandStore.settings.value.swipeDownIsland)
+                CustomIslandStore.setCampfire(slot.id, false)
+                assertTrue(CustomIslandStore.initialize(context))
+                assertEquals(false, CustomIslandStore.settings.value.existingSwipeDownIsland?.showCampfire)
+                assertEquals(null, CustomIslandStore.settings.value.swipeDownIsland)
+                CustomIslandStore.setCampfire(slot.id, true)
+                assertEquals(slot, CustomIslandStore.settings.value.swipeDownIsland)
+                CustomIslandStore.setCampfire(slot.id, false)
+            }
+            toggle.assertIsOff().performClick()
+            toggle.assertIsOn()
+            compose.runOnIdle { assertEquals(slot, CustomIslandStore.settings.value.swipeDownIsland) }
+        } finally {
+            compose.runOnIdle {
+                CustomIslandStore.setCampfire(slot.id, true)
+                CustomIslandStore.setSwipeDownEnabled(true)
+            }
+        }
+    }
+
+    @Test fun campfireHasItsOwnEditor() {
+        compose.setContent { MaterialTheme { IslandsScreen(CutoutInfo(180f, 24f, 12f, true)) } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("swipe_down_island")
+        compose.onNodeWithText("Campfire").performClick()
         compose.onNodeWithText("Hide preview").performClick()
         compose.onNodeWithText("Visibility").assertDoesNotExist()
         compose.onNodeWithText("Condition").assertDoesNotExist()

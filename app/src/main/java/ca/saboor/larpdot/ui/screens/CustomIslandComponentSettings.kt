@@ -97,7 +97,7 @@ import kotlin.math.roundToInt
 internal fun CustomIslandDimensionSettings(island: CustomIsland) {
     if (island.isSwipeDownOnly) LarpCard {
         LarpSwitchRow("Campfire", island.showCampfire, { CustomIslandStore.setCampfire(island.id, it) },
-            subtitle = "Show the clock, app search and your agenda above your widgets and components.")
+            subtitle = "Show app search, the campfire and your agenda above your widgets and components.")
     }
     val slot = island.main
     fun updateSlot(value: ca.saboor.larpdot.service.CustomIslandSlot) {
@@ -105,10 +105,10 @@ internal fun CustomIslandDimensionSettings(island: CustomIsland) {
     }
     LarpCard {
         LarpSwitchRow(
-            title = "Fit content",
+            title = if (island.isSwipeDownOnly) "Full width" else "Fit content",
             checked = slot.autoWidth,
             onCheckedChange = { updateSlot(slot.copy(autoWidth = it)) },
-            subtitle = "Size the expanded island to its contents",
+            subtitle = if (island.isSwipeDownOnly) "Use 100% of the available width" else "Size the expanded island to its contents",
         )
         if (!slot.autoWidth) {
             CustomDimensionSlider("Content width", slot.width, 80..440) { updateSlot(slot.copy(width = it)) }

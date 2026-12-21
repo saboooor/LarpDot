@@ -34,10 +34,11 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun CustomIslandPages(
     island: CustomIsland, interactive: Boolean, pagerState: PagerState?, searching: Boolean = false,
+    modifier: Modifier = Modifier,
     content: @Composable (String, Boolean) -> Unit,
 ) {
     if (island.extraPages.isEmpty()) {
-        content("", true)
+        if (modifier == Modifier) content("", true) else Box(modifier) { content("", true) }
         return
     }
     val ids = remember(island.extraPages) { island.pageIds }
@@ -45,7 +46,7 @@ internal fun CustomIslandPages(
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalIslandReducedMotion.current
     val heights = remember(island.id, ids) { mutableStateMapOf<String, Int>() }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
             .clipToBounds().layout { measurable, constraints ->
                 // Measure both visible pages against the full available height before clipping the viewport.

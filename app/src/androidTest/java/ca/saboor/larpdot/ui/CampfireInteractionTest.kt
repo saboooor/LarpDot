@@ -1,55 +1,64 @@
 package ca.saboor.larpdot.ui
 
-import androidx.compose.material3.MaterialTheme
+import android.os.Build
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.pager.rememberPagerState
-import ca.saboor.larpdot.ui.overlay.islandSideSwipe
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.testTag
-import ca.saboor.larpdot.ui.overlay.CustomIslandPages
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.CustomComponentKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandComponent
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.ui.components.CustomIslandPreview
-import ca.saboor.larpdot.ui.overlay.ExpandedCustomIslandContent
-import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import ca.saboor.larpdot.ui.overlay.Campfire
+import ca.saboor.larpdot.ui.overlay.CampfireAppSearch
+import ca.saboor.larpdot.ui.overlay.CampfireLayout
+import ca.saboor.larpdot.ui.overlay.CampfireMotion
 import ca.saboor.larpdot.ui.overlay.CampfireScene
+import ca.saboor.larpdot.ui.overlay.CustomIslandPages
+import ca.saboor.larpdot.ui.overlay.ExpandedCustomIslandContent
+import ca.saboor.larpdot.ui.overlay.islandSideSwipe
+import ca.saboor.larpdot.ui.overlay.rememberCustomExpandedWidths
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
+import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.abs
+import android.graphics.Color as Pixel
 
 @androidx.compose.runtime.Composable
 internal fun CampfireTestOverlay(island: CustomIsland, onLaunch: () -> Unit = {}, onFocus: (Boolean) -> Unit = {},
-    onBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {}) {
+    pull: Float? = null, onBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {}) {
     val x = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics.widthPixels / 2f
     ca.saboor.larpdot.ui.overlay.IslandSurfaceOverlay(
         cutoutInfo = CutoutInfo(x, 32f, 16f, true),
         mediaInfo = ca.saboor.larpdot.media.MediaTrackInfo(), notificationActivity = null,
-        expandedType = ca.saboor.larpdot.ui.overlay.IslandType.CUSTOM, fromTinyDot = false, isExpanded = true,
+        expandedType = ca.saboor.larpdot.ui.overlay.IslandType.CUSTOM, fromTinyDot = false,
+        isExpanded = pull == null, interactiveProgress = pull,
         sourceFrame = ca.saboor.larpdot.ui.overlay.CompactIslandFrame(androidx.compose.ui.geometry.Rect(x - 16, 16f, x + 16, 48f)),
         returnFrame = null, onCollapse = onLaunch, onCompactHiddenChanged = {}, onExitFinished = {},
-        compactPressScale = ScaleFactor(1f, 1f), compactStretch = 1f, configuredCustomIsland = island,
+        compactPressScale = ScaleFactor(1f, 1f), compactStretch = 0f, configuredCustomIsland = island,
         onRequestKeyboardFocus = onFocus, onExpandedBoundsChanged = onBounds,
     )
 }
@@ -188,32 +197,211 @@ class CampfireInteractionTest {
             compose.runOnIdle { preview.value = inPreview; padding.intValue = 0 }
             val search = compose.onNodeWithText("Search apps")
             val before = search.getUnclippedBoundsInRoot()
+            compose.runOnIdle { padding.intValue = 8 }
+            val standard = search.getUnclippedBoundsInRoot()
+            // The preview includes the lens. With no cutout, keep the normal top margin.
+            assertEquals(if (inPreview) 0f else 8f, (standard.top - before.top).value, 1f)
             compose.runOnIdle { padding.intValue = 18 }
             val after = search.getUnclippedBoundsInRoot()
             assertEquals(18f, (after.left - before.left).value, 1f)
-            assertEquals(18f, (after.top - before.top).value, 1f)
+            assertEquals(10f, (after.top - standard.top).value, 1f)
         }
     }
 
-    @Test fun previewPlacesClockBesideCameraAndLeavesSearchUnfocused() {
+    @Test fun searchIsTransparentAtTheTopAndTheFireIsCenteredBelowIt() {
         val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         var focusRequested = false
         compose.setContent {
             MaterialTheme {
-                Campfire(Modifier.width(320.dp), interactive = false, preview = true, keyboardFocus = { focusRequested = it },
-                    cameraX = 160.dp, cameraSpan = 32.dp, cameraBottom = 38.dp)
+                Box(Modifier.width(320.dp).background(Color.Magenta).testTag("overview")) {
+                    CampfireLayout(true, 32.dp, interactive = false, preview = true,
+                        keyboardFocus = { focusRequested = it }, slot = island.main) { }
+                }
             }
         }
-        val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date())
-        val clock = compose.onNodeWithText(time).getUnclippedBoundsInRoot()
-        assertTrue(clock.right <= 144.dp && clock.top < 38.dp)
-        val date = android.text.format.DateFormat.getLongDateFormat(context).format(java.util.Date())
-        val dateBounds = compose.onNodeWithText(date).getUnclippedBoundsInRoot()
-        assertEquals(clock.top.value, (84.dp - dateBounds.bottom).value, 1f)
-        val search = compose.onNodeWithText("Search apps")
-        assertTrue(search.getUnclippedBoundsInRoot().top >= clock.bottom)
+        val now = java.util.Date()
+        compose.onNodeWithText(android.text.format.DateFormat.getTimeFormat(context).format(now)).assertDoesNotExist()
+        compose.onNodeWithText(android.text.format.DateFormat.getLongDateFormat(context).format(now)).assertDoesNotExist()
+        val search = compose.onNodeWithText("Search apps", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals("Label should begin immediately below the lens", 32f, search.top.value, 1f)
+        val frame = compose.onNodeWithTag("overview").captureToImage().asAndroidBitmap()
+        val row = with(compose.density) { ((search.top + search.bottom) / 2).roundToPx() }
+        assertEquals(android.graphics.Color.MAGENTA, frame.getPixel(frame.width * 4 / 5, row))
+        val start = with(compose.density) { search.bottom.roundToPx() }
+        val bottom = with(compose.density) { 170.dp.roundToPx() }
+        val center = (start until minOf(bottom, frame.height)).count {
+            val pixel = frame.getPixel(frame.width / 2, it)
+            android.graphics.Color.red(pixel) > 200 && android.graphics.Color.green(pixel) > 60 &&
+                android.graphics.Color.blue(pixel) < 180
+        }
+        assertTrue("Expected a centered flame under the search field", center > 5)
         compose.onAllNodes(isFocused()).assertCountEquals(0)
         assertFalse(focusRequested)
+    }
+
+    @Test fun typingSoftensOnlyTheArtworkAndClearingRestoresIt() {
+        val query = mutableStateOf("")
+        val reduced = mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalIslandStill provides true, LocalIslandReducedMotion provides reduced.value) {
+                    Box(Modifier.width(320.dp).background(Color.Black).testTag("header")) {
+                        // Drive the query directly so the system keyboard's window
+                        // animation cannot interfere with these frame captures.
+                        CampfireLayout(true, 28.dp, interactive = false, slot = island.main,
+                            search = CampfireAppSearch(query.value, {}, emptyList(), {})) {}
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        val line = compose.onNodeWithText("Search apps", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val header = compose.onNodeWithTag("header")
+        // A fade alone scales the brightest pixel and the sharpest edge equally.
+        // Compare their ratio to check for actual defocus in the flame.
+        data class Scene(val height: Int, val peak: Int, val edge: Int)
+        fun scene(text: String, millis: Long = 500): Scene {
+            compose.runOnUiThread { query.value = text }
+            compose.mainClock.advanceTimeBy(millis)
+            val frame = header.captureToImage().asAndroidBitmap()
+            val radius = with(compose.density) { 32.dp.roundToPx() }
+            val row = IntArray(2 * radius)
+            var peak = 0
+            var edge = 0
+            for (y in line.bottom.toInt() until frame.height) {
+                frame.getPixels(row, 0, row.size, frame.width / 2 - radius, y, row.size, 1)
+                var previous = 0
+                for (pixel in row) {
+                    val warmth = Pixel.red(pixel) - Pixel.blue(pixel)
+                    peak = maxOf(peak, warmth)
+                    edge = maxOf(edge, abs(warmth - previous))
+                    previous = warmth
+                }
+            }
+            return Scene(frame.height, peak, edge)
+        }
+        val clear = scene("")
+        assertTrue("Missing flame for an empty query ($clear)", clear.peak > 100)
+        val mid = scene("M", 96)
+        assertTrue("Expected a gradual transition from $clear to $mid", mid.peak in 1 until clear.peak)
+        if (Build.VERSION.SDK_INT >= 31) {
+            assertTrue("Expected the edges to soften from $clear to $mid", mid.edge * clear.peak < clear.edge * mid.peak)
+        }
+        val hidden = scene("Ma")
+        assertEquals(0, hidden.peak)
+        assertTrue("Scene should release its space", hidden.height < clear.height)
+        assertTrue("Clearing should bring the fire back gradually", scene("", 96).peak in 1 until clear.peak)
+        assertEquals(hidden, scene("Maps"))
+        assertEquals(clear, scene(""))
+        compose.runOnUiThread { reduced.value = true }
+        assertEquals(hidden, scene("Maps", 48))
+        assertEquals(clear, scene(" ", 48))
+    }
+
+    @Test fun campfireUsesTheAvailableWidthAndRespectsManualSizes() {
+        var widths = emptyList<Float>()
+        compose.setContent {
+            val manual = island.copy(main = island.main.copy(autoWidth = false, width = 220, paddingX = 8))
+            widths = listOf(
+                rememberCustomExpandedWidths(island, 412.dp, 32.dp).card.value,
+                rememberCustomExpandedWidths(island, 276.dp, 32.dp, preview = true).card.value,
+                rememberCustomExpandedWidths(manual, 412.dp, 32.dp).card.value,
+                rememberCustomExpandedWidths(manual, 200.dp, 32.dp).card.value,
+            )
+        }
+        compose.runOnIdle { assertEquals(listOf(412f, 276f, 236f, 200f), widths) }
+    }
+
+    @Test fun searchFollowsThePullAndWaitsForCommitBeforeRequestingFocus() {
+        val pull = mutableStateOf<Float?>(.5f)
+        var requested = false
+        compose.setContent {
+            CompositionLocalProvider(LocalIslandReducedMotion provides false) {
+                MaterialTheme {
+                    CampfireTestOverlay(island, onFocus = { if (it) requested = true }, pull = pull.value)
+                }
+            }
+        }
+        val search = compose.onNodeWithText("Search apps")
+        val halfway = search.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { pull.value = .85f }
+        val almostOpen = search.fetchSemanticsNode().boundsInRoot
+        assertTrue(almostOpen.top > halfway.top)
+        assertTrue(almostOpen.width > halfway.width)
+        compose.runOnIdle { pull.value = 0f }
+        compose.runOnIdle { pull.value = .5f }
+        assertEquals(halfway, search.fetchSemanticsNode().boundsInRoot)
+        compose.onAllNodes(isFocused()).assertCountEquals(0)
+        compose.runOnIdle {
+            assertFalse(requested)
+            pull.value = null
+        }
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+        compose.runOnIdle { assertTrue(requested) }
+    }
+
+    @Test fun customContentGrowsWhenTheCampfireOverviewIsOff() {
+        val pull = mutableStateOf<Float?>(.5f)
+        var cardWidth = 0f
+        compose.setContent {
+            CompositionLocalProvider(LocalIslandReducedMotion provides false) {
+                MaterialTheme {
+                    CampfireTestOverlay(island.copy(showCampfire = false), pull = pull.value, onBounds = { cardWidth = it.width })
+                }
+            }
+        }
+        compose.onNodeWithText("Search apps").assertDoesNotExist()
+        val note = compose.onNodeWithText("Trail notes")
+        val midway = note.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width
+        compose.runOnIdle { pull.value = null }
+        val full = note.fetchSemanticsNode().boundsInRoot.width
+        assertTrue(cardWidth > 32f)
+        val midwayWidth = 32f + (cardWidth - 32f) * CampfireMotion.width(.5f)
+        assertEquals(full * midwayWidth / cardWidth, midway, 2f)
+    }
+
+    @Test fun reducedMotionWaitsForReleaseAndShowsTheWholeCard() {
+        val pull = mutableStateOf<Float?>(.75f)
+        compose.setContent {
+            CompositionLocalProvider(LocalIslandReducedMotion provides true) {
+                MaterialTheme {
+                    Box(Modifier.fillMaxSize().background(Color.White)) {
+                        CampfireTestOverlay(island, pull = pull.value)
+                    }
+                }
+            }
+        }
+        fun panelColor(): Int {
+            val frame = compose.onRoot().captureToImage().asAndroidBitmap()
+            val y = with(compose.density) { 52.dp.roundToPx() }
+            return android.graphics.Color.red(frame.getPixel(frame.width / 2, y))
+        }
+        assertEquals(255, panelColor())
+        compose.runOnIdle { pull.value = null }
+        compose.onNodeWithText("Search apps").assertIsDisplayed()
+        assertTrue(panelColor() < 80)
+    }
+
+    @Test fun swipingUpOnAShortFeedCollapsesInsteadOfScrollingInPlace() {
+        var collapses = 0
+        compose.setContent {
+            MaterialTheme {
+                CampfireTestOverlay(island.copy(extraPages = listOf("second")), onLaunch = { collapses++ })
+            }
+        }
+        val note = compose.onNodeWithText("Trail notes").assertIsDisplayed()
+        val field = compose.onNode(hasSetTextAction())
+        val openY = field.getUnclippedBoundsInRoot().top
+        note.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -22.dp.toPx()))
+            moveBy(Offset(0f, -30.dp.toPx()))
+        }
+        compose.runOnIdle { assertEquals(0, collapses) }
+        assertTrue("Search should follow the upward drag before release", field.getUnclippedBoundsInRoot().top < openY)
+        note.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(1, collapses) }
     }
 
     @Test fun searchIsReadyOnOpenAndClearingRestoresTheOverview() {
@@ -230,14 +418,20 @@ class CampfireInteractionTest {
         compose.onNodeWithText("Campfire").assertDoesNotExist()
         compose.onNodeWithText("Battery").assertDoesNotExist()
         compose.onNodeWithText("Active islands").assertDoesNotExist()
-        compose.onNode(hasSetTextAction()).assertIsFocused().performTextInput("nonexistent-app-854371")
+        val fieldBounds = field.assertIsFocused().fetchSemanticsNode().boundsInRoot
+        assertTrue("Small search target ($fieldBounds)", fieldBounds.height >= with(compose.density) { 48.dp.roundToPx() })
+        val input = field.captureToImage().asAndroidBitmap()
+        // Focus must not reintroduce the grey capsule behind the field.
+        assertEquals(android.graphics.Color.BLACK, input.getPixel(input.width * 4 / 5, input.height / 2))
+        field.performTextInput("nonexistent-app-854371")
         compose.waitUntil(8_000) { compose.onAllNodesWithText("No matching apps").fetchSemanticsNodes().isNotEmpty() }
-        field.assertIsFocused()
+        assertEquals(fieldBounds, field.assertIsFocused().fetchSemanticsNode().boundsInRoot)
         compose.onNodeWithText("Trail notes").assertDoesNotExist()
         compose.onNodeWithContentDescription("Page 1 of 2").assertDoesNotExist()
         val result = compose.onNodeWithText("No matching apps").assertIsDisplayed()
         val resultBounds = result.fetchSemanticsNode().boundsInRoot
-        assertTrue(resultBounds.top > field.fetchSemanticsNode().boundsInRoot.bottom)
+        val gap = resultBounds.top - field.fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue("Search results must move up under the field", gap > 0f && gap < with(compose.density) { 60.dp.toPx() })
         compose.runOnIdle {
             assertTrue(keyboard)
             assertTrue("Result must be inside the overlay touch bounds", bounds.contains(resultBounds.center))
@@ -245,12 +439,12 @@ class CampfireInteractionTest {
         field.performTextReplacement("LarpD")
         compose.waitUntil(8_000) { compose.onAllNodesWithText("LarpDot").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("LarpDot").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithContentDescription("Clear search").performTouchInput { click() }
         compose.onNodeWithText("Search apps").assertIsDisplayed()
         compose.onNodeWithText("No matching apps").assertDoesNotExist()
         compose.onNodeWithText("Trail notes").assertExists()
         compose.onNodeWithContentDescription("Page 1 of 2").assertExists()
-        field.assertIsFocused()
+        assertEquals(fieldBounds, field.assertIsFocused().fetchSemanticsNode().boundsInRoot)
     }
     @Test fun tappingDetachedResultLaunchesApp() = verifySearchLaunch(useKeyboard = false)
 

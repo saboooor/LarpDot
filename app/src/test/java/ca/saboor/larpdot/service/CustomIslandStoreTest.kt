@@ -8,6 +8,59 @@ import org.junit.Test
 
 class CustomIslandStoreTest {
 
+    private fun reload(settings: CustomIslandSettings): CustomIslandSettings =
+        CustomIslandJsonCodec.decodeSettings(CustomIslandJsonCodec.encodeSettings(settings)).withDefaultCampfire()
+
+    @Test fun campfireIsEnabledByDefaultWithoutAddingACompactIsland() {
+        val defaults = CustomIslandSettings().withDefaultCampfire()
+        val campfire = requireNotNull(defaults.swipeDownIsland)
+        assertTrue(campfire.usesCampfire)
+        assertEquals("Campfire", customIslandDisplayInfo(campfire) { null }.title)
+        assertTrue(defaults.activeIslands.isEmpty())
+        assertEquals(defaults, reload(defaults))
+        assertEquals(defaults, CustomIslandSettings().withDefaultCampfire())
+    }
+
+    @Test fun olderSettingsWithoutASwipeSlotGainOneWithoutChangingTheOtherIslands() {
+        val other = island("campfire", leftIcon = CustomIslandIcon.MUSIC)
+        val old = CustomIslandSettings(islands = listOf(other), activeIds = setOf(other.id))
+        val upgraded = old.withDefaultCampfire()
+        assertEquals(listOf(other), upgraded.activeIslands)
+        assertTrue(requireNotNull(upgraded.swipeDownIsland).usesCampfire)
+        assertEquals(2, upgraded.islands.map { it.id }.distinct().size)
+        assertEquals(upgraded, reload(upgraded))
+    }
+
+    @Test fun switchingOffSurvivesReloadAndReenablingUsesTheSameSlot() {
+        val defaults = CustomIslandSettings().withDefaultCampfire()
+        val off = reload(defaults.withSwipeDownEnabled(false))
+        assertEquals(null, off.swipeDownIsland)
+        assertEquals(defaults.existingSwipeDownIsland, off.existingSwipeDownIsland)
+        assertEquals(defaults, reload(off.withSwipeDownEnabled(true)))
+    }
+
+    @Test fun existingWidgetOnlyLayoutsKeepTheOverviewOff() {
+        val custom = CustomIsland(
+            "widgets", visibility = CustomIslandVisibility.SWIPE_DOWN,
+            components = listOf(CustomIslandComponent(kind = CustomComponentKind.WIDGET, widgetId = 42, textStyle = null)),
+        )
+        val configured = CustomIslandSettings(islands = listOf(custom), swipeDownId = custom.id)
+        assertFalse(requireNotNull(reload(configured).swipeDownIsland).usesCampfire)
+        val off = reload(configured.withSwipeDownEnabled(false))
+        assertEquals(null, off.swipeDownIsland)
+        assertEquals(custom, off.withSwipeDownEnabled(true).swipeDownIsland)
+    }
+
+    @Test fun anEmptyDisabledSlotStaysOffUntilTheUserEnablesIt() {
+        val empty = CustomIsland("empty", visibility = CustomIslandVisibility.SWIPE_DOWN)
+        val saved = reload(CustomIslandSettings(islands = listOf(empty)))
+        assertEquals(null, saved.swipeDownIsland)
+        assertEquals(empty, saved.existingSwipeDownIsland)
+        val enabled = saved.withSwipeDownEnabled(true)
+        assertEquals(empty.copy(showCampfire = true), enabled.swipeDownIsland)
+        assertEquals(1, enabled.islands.size)
+    }
+
     @Test
     fun legacyNotificationModeAppliesToBothEventsUntilEdited() {
         val island = CustomIsland("n", visibility = CustomIslandVisibility.CONDITIONAL,
@@ -195,7 +248,7 @@ class CustomIslandStoreTest {
         assertEquals("Weather Forecast", info.title)
         assertTrue(info.subtitle.contains("Swipe down"))
         assertTrue(info.subtitle.contains("Weather"))
-        assertTrue(info.subtitle.contains("Fit content"))
+        assertTrue(info.subtitle.contains("Full width"))
         assertTrue(info.subtitle.contains("Full island"))
 
         val iconIsland = island(

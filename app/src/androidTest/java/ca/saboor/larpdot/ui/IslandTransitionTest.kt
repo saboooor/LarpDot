@@ -135,6 +135,123 @@ class IslandTransitionTest {
         }
     }
 
+    @Test fun campfireGrowsFromTheCameraDot() = checkCampfireGrowth(live = false)
+
+    @Test fun campfireGrowsFromTheLiveIsland() = checkCampfireGrowth(live = true)
+
+    private fun checkCampfireGrowth(live: Boolean) {
+        val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+        val d = metrics.density
+        val x = metrics.widthPixels / 2f
+        // An asymmetric island catches a jump to the final screen center on the first pull.
+        val origin = if (live) Rect(x - 80 * d, 8 * d, x + 40 * d, 36 * d)
+            else Rect(x - 12 * d, 10 * d, x + 12 * d, 34 * d)
+        val source = CompactIslandFrame(origin)
+        val island = CustomIsland("campfire", visibility = CustomIslandVisibility.SWIPE_DOWN, showCampfire = true)
+        var pull by mutableFloatStateOf(.1f)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    IslandSurfaceOverlay(
+                        cutoutInfo = CutoutInfo(x, 22 * d, 12 * d, true),
+                        mediaInfo = MediaTrackInfo(), notificationActivity = null,
+                        expandedType = IslandType.CUSTOM, fromTinyDot = false, isExpanded = false,
+                        sourceFrame = source, returnFrame = source,
+                        onCollapse = {}, onCompactHiddenChanged = {}, onExitFinished = {},
+                        compactPressScale = ScaleFactor(1f, 1f), compactStretch = 0f,
+                        configuredCustomIsland = island, interactiveProgress = pull,
+                    )
+                }
+            }
+        }
+        data class Sample(val left: Int, val right: Int, val search: Rect) {
+            val width get() = (right - left).toFloat()
+        }
+        fun edges(progress: Float): Sample {
+            compose.runOnUiThread { pull = progress }
+            compose.mainClock.advanceTimeBy(64)
+            val frame = compose.onRoot().captureToImage().asAndroidBitmap()
+            // Scan across the rounded sides. Translucent material over white cannot pass.
+            val row = IntArray(frame.width)
+            var left = frame.width
+            var right = 0
+            for (y in 0 until minOf(frame.height, (150 * d).toInt()) step 3) {
+                frame.getPixels(row, 0, frame.width, 0, y, frame.width, 1)
+                val start = row.indexOfFirst { android.graphics.Color.red(it) < 40 }
+                if (start < 0) continue
+                left = minOf(left, start)
+                right = maxOf(right, row.indexOfLast { android.graphics.Color.red(it) < 40 } + 1)
+            }
+            assertTrue("Missing opaque shell at progress=$progress", right > left)
+            // Measure the text itself. The field's larger touch padding can extend
+            // above the scroll viewport when the two rows draw close together.
+            val label = compose.onNodeWithText("Search apps", useUnmergedTree = true)
+            return Sample(left, right, label.fetchSemanticsNode().boundsInRoot)
+        }
+        compose.mainClock.advanceTimeBy(160)
+        val samples = listOf(.1f, .28f, .5f, .82f, 1f, .5f, .28f, .1f).map { it to edges(it) }
+        val full = samples.first { it.first == 1f }.second
+        assertTrue(full.width > origin.width)
+        for ((progress, bounds) in samples) {
+            val growth = CampfireMotion.width(progress)
+            assertEquals("Left at $progress", origin.left + (full.left - origin.left) * growth, bounds.left.toFloat(), 2 * d)
+            assertEquals("Right at $progress", origin.right + (full.right - origin.right) * growth, bounds.right.toFloat(), 2 * d)
+            // The label's size and inset must follow the *rendered* panel, even
+            // when the same pull starts with a much wider, off-center island.
+            if (progress >= .28f) {
+                val scale = bounds.width / full.width
+                assertEquals("Search width at $progress", full.search.width * scale, bounds.search.width, 2f)
+                assertEquals("Search inset at $progress", (full.search.left - full.left) * scale,
+                    bounds.search.left - bounds.left, 2f)
+                assertEquals("Search height at $progress", full.search.height * scale, bounds.search.height, 2f)
+            }
+        }
+    }
+
+    @Test fun tallCampfireBottomEdgeTracksPixelsThroughAHoldAndReversal() {
+        val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+        val d = metrics.density
+        val x = metrics.widthPixels / 2f
+        val source = CompactIslandFrame(Rect(x - 50 * d, 8 * d, x + 50 * d, 34 * d))
+        val island = CustomIsland("swipe-down", visibility = CustomIslandVisibility.SWIPE_DOWN,
+            showCampfire = true, components = List(12) { CustomIslandComponent(kind = CustomComponentKind.TEXT, text = "Row $it") })
+        val pull = SwipeDownPull(initialDyPx = 130 * d, triggerRangePx = 120 * d)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    IslandSurfaceOverlay(
+                        cutoutInfo = CutoutInfo(x, 21 * d, 13 * d, true),
+                        mediaInfo = MediaTrackInfo(), notificationActivity = null,
+                        expandedType = IslandType.CUSTOM, fromTinyDot = false, isExpanded = false,
+                        sourceFrame = source, returnFrame = source,
+                        onCollapse = {}, onCompactHiddenChanged = {}, onExitFinished = {},
+                        compactPressScale = ScaleFactor(1f, 1f), compactStretch = 0f,
+                        configuredCustomIsland = island,
+                        interactiveProgress = pull.progress, onPullTravelMeasured = pull::measureTravel,
+                    )
+                }
+            }
+        }
+        fun assertBottom(dragDp: Float) {
+            val frame = compose.onRoot().captureToImage().asAndroidBitmap()
+            val edge = (frame.height - 1 downTo 0).first {
+                android.graphics.Color.red(frame.getPixel(frame.width / 2, it)) < 150
+            }
+            assertEquals("Bottom edge after dragging $dragDp dp", 34f + dragDp, (edge + 1) / d, 2f)
+        }
+        compose.mainClock.advanceTimeBy(160)
+        assertBottom(130f)
+        for (distance in listOf(190f, 225f, 160f)) {
+            compose.runOnUiThread { pull.dragTo(distance * d) }
+            compose.mainClock.advanceTimeBy(32)
+            assertBottom(distance)
+        }
+        compose.mainClock.advanceTimeBy(700)
+        assertBottom(160f)
+    }
+
     @Test fun swipeDownReversalRestoresCompactContentBeforeHandoff() {
         var pull by mutableStateOf<Float?>(.12f)
         var hidden = false

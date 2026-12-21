@@ -874,12 +874,68 @@ class IslandGeometryTest {
         assertFalse(shouldCommitSwipeDownPull(progress = 0.15f, velocityYPxPerSec = 0f, density = 3f))
         assertTrue(shouldCommitSwipeDownPull(progress = 0.08f, velocityYPxPerSec = 700f, density = 3f))
         assertFalse(shouldCommitSwipeDownPull(progress = 0.8f, velocityYPxPerSec = -1200f, density = 3f))
-        // If cancelled mid-pull, only commit once past threshold or with a downward flick
-        assertTrue(shouldCommitSwipeDownPull(progress = 0.25f, velocityYPxPerSec = 0f, density = 3f, cancelled = true))
-        assertTrue(shouldCommitSwipeDownPull(progress = 0.12f, velocityYPxPerSec = 700f, density = 3f, cancelled = true))
-        assertFalse(shouldCommitSwipeDownPull(progress = 0.12f, velocityYPxPerSec = 400f, density = 3f, cancelled = true))
-        assertFalse(shouldCommitSwipeDownPull(progress = 0.12f, velocityYPxPerSec = -100f, density = 3f, cancelled = true))
-        assertFalse(shouldCommitSwipeDownPull(progress = 0.01f, velocityYPxPerSec = 0f, density = 3f, cancelled = true))
+    }
+
+    @Test fun topEdgeCompetitionIncludesTheCutoutMarginAndLargerReportedInsets() {
+        assertEquals(48f, topPullGestureLimitPx(insetPx = 0f, cutoutHeightPx = 0, density = 2f), 0f)
+        assertEquals(98f, topPullGestureLimitPx(insetPx = 80f, cutoutHeightPx = 74, density = 2f), 0f)
+        assertEquals(112f, topPullGestureLimitPx(insetPx = 112f, cutoutHeightPx = 74, density = 2f), 0f)
+    }
+
+    @Test fun swipeDownUsesMeasuredTravelWithoutChangingTheReleaseDistanceOnTallCards() {
+        val pull = SwipeDownPull(initialDyPx = 36f, triggerRangePx = 120f)
+        pull.measureTravel(360f)
+        assertEquals(.1f, pull.progress, .0001f)
+        assertEquals(.3f, pull.commitProgress, .0001f)
+        pull.dragTo(180f)
+        assertEquals(.5f, pull.progress, .0001f)
+        pull.measureTravel(400f)
+        assertEquals(.45f, pull.progress, .0001f)
+        assertEquals(2f, pull.releaseVelocity(800f), .0001f)
+        pull.dragTo(24f)
+        pull.measureTravel(80f)
+        assertEquals(.3f, pull.progress, .0001f)
+        assertEquals(.2f, pull.commitProgress, .0001f)
+    }
+
+    @Test fun overshootingDoesNotLeaveADeadZoneWhenTheFingerReverses() {
+        val pull = SwipeDownPull(initialDyPx = 20f, triggerRangePx = 125f)
+        pull.measureTravel(200f)
+        pull.dragTo(350f)
+        val stretched = pull.progress
+        assertTrue(stretched in 1.04f..1.09f)
+        pull.dragTo(349f)
+        assertEquals(stretched - .005f, pull.progress, .0001f)
+        pull.dragTo(330f)
+        assertEquals(stretched - .1f, pull.progress, .0001f)
+        pull.dragTo(60f)
+        assertEquals(0f, pull.progress, 0f)
+        pull.dragTo(70f)
+        assertEquals(.05f, pull.progress, .0001f)
+    }
+
+    @Test fun overscrollSurvivesTheFirstLayoutAndStaysBounded() {
+        val pull = SwipeDownPull(initialDyPx = 380f, triggerRangePx = 140f)
+        pull.measureTravel(240f)
+        assertEquals(interactivePullProgress(380f, 240f), pull.progress, .0001f)
+        pull.dragTo(6000f)
+        assertTrue(pull.progress in 1.05f..1.09f)
+        val before = pull.progress
+        pull.dragTo(5996f)
+        assertEquals(before - 4f / 240f, pull.progress, .0001f)
+        pull.dragTo(5800f)
+        assertEquals(before - 200f / 240f, pull.progress, .0001f)
+    }
+
+    @Test fun resumingAtANewOriginKeepsTheHeldDistance() {
+        val pull = SwipeDownPull(initialDyPx = 50f, triggerRangePx = 100f)
+        pull.reanchor()
+        pull.dragTo(10f)
+        pull.measureTravel(200f)
+        assertEquals(.3f, pull.progress, .0001f)
+        pull.reanchor()
+        pull.dragTo(-25f)
+        assertEquals(.175f, pull.progress, .0001f)
     }
 
     @Test fun customIslandDisplayInfoDescribesWidgetsAndSlotsWithoutRequiringName() {

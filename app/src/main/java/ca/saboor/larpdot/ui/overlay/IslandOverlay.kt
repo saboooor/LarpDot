@@ -76,8 +76,6 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.zIndex
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.cutout.CutoutEdge
-import ca.saboor.larpdot.cutout.IslandCutoutMode
-import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.IslandAnnouncementState
 import ca.saboor.larpdot.ui.components.AnnouncementMarquee
 import ca.saboor.larpdot.ui.components.LocalAnnouncementMarquee
@@ -100,7 +98,6 @@ import ca.saboor.larpdot.ui.theme.motionFraction
 import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -208,6 +205,7 @@ internal fun CompactIslandOverlay(
     onExitStateChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     compactOutlineVisibility: State<Float> = rememberCompactOutlineVisibility(),
+    campfireProgress: State<Float>? = null,
     visibleStack: IslandStack<IslandSlot>,
     eligibleActivities: List<NotificationActivityInfo>,
     notificationActivity: NotificationActivityInfo? = null,
@@ -1122,7 +1120,7 @@ internal fun CompactIslandOverlay(
                 if (shadeAction != null) {
                     add(CustomAccessibilityAction("Open notifications") { shadeAction(); true })
                 } else if (!secondary && hasSwipeDownCustomIsland) {
-                    add(CustomAccessibilityAction("Open swipe-down island") {
+                    add(CustomAccessibilityAction("Open Campfire") {
                         onOpenSwipeDownCustomIsland()
                         true
                     })
@@ -1223,6 +1221,7 @@ internal fun CompactIslandOverlay(
                         upperCornerRadiusDp = currentUpperRadius.value.takeIf { cutoutMode.attachesToEdge },
                         wingPlacement = wingPlacement,
                         wingGapDp = wingGap.value,
+                        outlineColor = outlineColor,
                     )
                     mainPillFrame[0] = frame
                     if (isPillActive) onCompactFrameChanged(frame)
@@ -1235,7 +1234,10 @@ internal fun CompactIslandOverlay(
                     applySwipeStretch(baseScale = primaryPress.renderedScale())
                 }
                 .then(
-                    if (notchShape != null) {
+                    if (campfireProgress != null) {
+                        // Campfire supplies the single moving background and outline.
+                        Modifier.clip(notchShape ?: mainShape)
+                    } else if (notchShape != null) {
                         Modifier.drawAttachedIsland(notchShape, shellColor)
                     } else {
                         Modifier
@@ -1260,12 +1262,17 @@ internal fun CompactIslandOverlay(
                             .fillMaxSize()
                             .graphicsLayer {
                                 alpha = contentAlpha
+                                applySwipeStretch(inverse = true)
+                                if (campfireProgress != null) {
+                                    val scale = .84f + .16f * CampfireMotion.compactAlpha(campfireProgress.value)
+                                    scaleX *= scale
+                                    scaleY *= scale
+                                }
                                 val dragBlur = verticalPullBlurFraction(
                                     verticalPx = primaryVerticalPull.pixels,
                                     maxVerticalPx = primaryVerticalPull.maxTravelPx,
                                 )
                                 renderEffect = compactMotionBlur.motionBlur(maxOf((1f - contentAlpha) * 0.7f, dragBlur))
-                                applySwipeStretch(inverse = true)
                             }
                             .then(
                                 if (isLandscape && !oneSided && leadingSpan != trailingSpan) Modifier.layout { measurable, constraints ->
@@ -1687,7 +1694,7 @@ internal fun CompactIslandOverlay(
     }
 
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().then(if (campfireProgress == null) Modifier else Modifier.zIndex(1f)),
         contentAlignment = if (isLandscape) Alignment.Center else Alignment.TopCenter,
     ) {
         // Match the per-child rounding in Row/Column so the camera never moves a pixel.
@@ -1791,6 +1798,11 @@ internal fun CompactIslandOverlay(
             SecondarySlots(rightAnimatedSlots, leading = false)
         }
 
+        // Fade the live row as a unit, including any neighboring bubbles.
+        // Keep its measured bounds unchanged so an interrupted gesture lands in the same slot.
+        val rowMotion = if (campfireProgress == null) Modifier else Modifier.graphicsLayer {
+            alpha = CampfireMotion.compactAlpha(campfireProgress.value)
+        }
         if (isLandscape) {
             Column(
                 modifier = Modifier
@@ -1798,7 +1810,7 @@ internal fun CompactIslandOverlay(
                     .absoluteOffset {
                         IntOffset((cutoutCenterX - maxWidth / 2).roundToPx(), pillTopOffsetDp.roundToPx() - beforePillPx)
                     }
-                    .wrapContentHeight(Alignment.Top, unbounded = true),
+                    .wrapContentHeight(Alignment.Top, unbounded = true).then(rowMotion),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 IslandSlotsContent()
@@ -1812,7 +1824,7 @@ internal fun CompactIslandOverlay(
                         .absoluteOffset {
                             IntOffset(pillStartOffset.roundToPx() - beforePillPx, pillTopOffsetDp.roundToPx())
                         }
-                        .wrapContentWidth(Alignment.Start, unbounded = true),
+                        .wrapContentWidth(Alignment.Start, unbounded = true).then(rowMotion),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IslandSlotsContent()

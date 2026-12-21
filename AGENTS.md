@@ -79,10 +79,10 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
     - Keep per-app provider approvals directly on the main Islands list.
 
 27. **Custom island editor tabs and swipe-down visibility**
-    - Keep layout, expanded background, visibility, condition and behavior in the custom island element grid. The swipe-down island has a dedicated entry in Islands. Campfire appears above its configured components and widgets in both the overlay and editor preview.
+    - Keep layout, expanded background, visibility, condition and behavior in the custom island element grid. Campfire has a dedicated entry in Islands. Its swipe gesture and built-in overview start enabled and respect saved choices. The overview appears above configured components and widgets in both the overlay and editor preview.
 
 28. **Campfire header and duplicate status**
-    - Draw the animated campfire, drifting ash and stars on the island background without a landscape image, terrain or a separate sky fill. Keep app search below the clock and its field borderless, including when focused or previewed. Omit the Campfire title, phone battery tile and active-island list. Use dots for custom island pagination.
+    - Keep app search at the top, clear of the camera, with a transparent, borderless field even when focused or previewed. Center the animated fire, drifting ash and stars underneath, directly on the island background. Omit the header clock, date, Campfire title, landscape, terrain, separate sky fill, phone battery tile and active-island list. Use dots for custom island pagination.
 
 29. **Built-in destination tracking**
     - Do not add destination entry, device location tracking, or a location foreground service to calculate trip distance or progress. Navigation Live Activities can display directions from another app’s notifications.
@@ -137,6 +137,9 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 
 46. **Crowded compact icons and inconsistent music padding**
     - Give boxy icons and wordmarks clearance from the curved shell in main and secondary islands. Keep circular album artwork at its own size and use the same outer spacing for music details in either position.
+
+47. **Campfire fade-in or independent content zoom**
+    - Grow Campfire from the live island or camera dot, retaining the live foreground and outline color through the handoff. Size search, fire, widgets and page dots together from the island's current width, including during reversal and spring settling. Do not fade in the panel or its contents during opening. Keep the search text just below the camera and blur the artwork away while a query is present.
 
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

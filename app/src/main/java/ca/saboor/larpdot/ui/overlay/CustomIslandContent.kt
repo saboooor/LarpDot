@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -35,12 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -63,12 +62,10 @@ import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandSlot
 import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomIslandTapAction
-import ca.saboor.larpdot.service.CustomIslandWidgetView
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.CustomTextAlignment
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.WidgetColorKey
-import ca.saboor.larpdot.ui.components.MarqueeText
 import ca.saboor.larpdot.ui.components.RollingMarqueeText
 import ca.saboor.larpdot.ui.components.RollingText
 import ca.saboor.larpdot.ui.rememberWidgetCrop
@@ -820,7 +817,7 @@ internal fun ExpandedCustomIslandContent(
     onRequestKeyboardFocus: (Boolean) -> Unit = {},
     onCampfireLaunch: () -> Unit = {},
     campfireSearch: CampfireAppSearch? = null,
-    cutoutSpan: Dp = cutoutDiameterDp,
+    campfireViewport: State<CampfireViewport>? = null,
     pagerState: androidx.compose.foundation.pager.PagerState? = null,
     allowScrolling: Boolean = interactive,
     drawBackground: Boolean = true,
@@ -859,11 +856,12 @@ internal fun ExpandedCustomIslandContent(
                 modifier = Modifier.matchParentSize().clip(backgroundShape),
             )
         }
-        CustomIslandPages(island, allowScrolling, pagerState, searching = campfireSearch?.searching == true) { pageId, currentPage ->
+        CustomIslandPages(island, allowScrolling, pagerState, searching = campfireSearch?.searching == true,
+            modifier = campfirePageModifier(campfireViewport)) { pageId, currentPage ->
             val showCampfire = island.usesCampfire && pageId.isEmpty()
             val components = island.componentsOnPage(pageId)
             CampfireLayout(showCampfire, topInset, interactive && currentPage, keyboardFocus = onRequestKeyboardFocus,
-                onLaunch = onCampfireLaunch, search = campfireSearch.takeIf { showCampfire }, cameraX = cutoutCenterX, cameraSpan = cutoutSpan, slot = slot) { componentInset ->
+                viewport = campfireViewport, onLaunch = onCampfireLaunch, search = campfireSearch.takeIf { showCampfire }, slot = slot) { componentInset ->
                 if (showCampfire && !hasWingIcons && components.isEmpty()) return@CampfireLayout
                 if (!hasWingIcons) {
                     CustomExpandedComponents(

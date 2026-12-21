@@ -51,11 +51,15 @@ The setup screen links to the Android settings for notification, overlay, and ac
 
 In **Islands → Live Activities → Activities**, enable individual cards for upcoming alarms, calendar events and weak signal. Calendar access is requested when you choose a time window. Hotspot totals use optional Usage Access, and device counts use optional Shizuku access. Under **Islands → Island providers**, approve individual apps to supply cards and music attachments through the [island provider protocol](docs/island-providers.md). **Appearance → Minimized → Motion** controls whether compact islands pause their animations when idle.
 
-Use **Add page** in a custom island or the swipe-down island to organize its expanded components. Swipe horizontally or tap the page arrows to navigate. A further left swipe on the last page reveals Dismiss. Removing a page moves its contents to the preceding page.
+Use **Add page** in a custom island or Campfire to organize its expanded components. Swipe horizontally or tap a page dot to navigate. A further left swipe on the last page reveals Dismiss. Removing a page moves its contents to the preceding page.
 
 Enable Wi-Fi connection announcements in Live Activities to show when Wi-Fi connects or disconnects.
 
-Turn on **Campfire** under **Islands → Swipe-down island → Layout** to see ongoing and upcoming events, connected accessory batteries and approved provider cards above your widgets. Restore a hidden event from the agenda. Search personal and work apps by name and press Go to open the top result. In **Live Activities**, you can pin the clock and battery or enable the lock indicator. Long-press and drag the handle on a notification or calendar card to change its maximum height, or double-tap it to restore automatic sizing.
+**Campfire** is on by default. Swipe down from the island or camera cutout to open it. Use the search field just below the camera to find personal and work apps. As you type, the fire gives way to the results. Press **Go** to open the first match, or clear the search to bring back the fire, agenda, connected accessories, and approved provider cards. You can restore hidden events from the agenda.
+
+To disable the gesture, switch off **Islands → Campfire**. Under **Islands → Campfire → Layout**, turn off **Campfire** to keep just your widgets or turn off **Full width** to set a custom width.
+
+In **Live Activities**, you can pin the clock and battery or enable the lock indicator. Long-press and drag the handle on a notification or calendar card to change its maximum height, or double-tap it to restore automatic sizing.
 
 ## Development
 

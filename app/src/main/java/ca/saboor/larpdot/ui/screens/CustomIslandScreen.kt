@@ -2,8 +2,6 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import android.appwidget.AppWidgetProviderInfo
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -31,7 +29,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
@@ -50,9 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,25 +57,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.CustomComponentKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandComponent
-import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandDisplayInfo
 import ca.saboor.larpdot.service.CustomIslandIcon
-import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandPosition
 import ca.saboor.larpdot.service.CustomIslandCatalogClient
 import ca.saboor.larpdot.service.CustomIslandPreset
 import ca.saboor.larpdot.service.addSharedIsland
 import ca.saboor.larpdot.service.availableWidgetPresets
 import ca.saboor.larpdot.service.CustomIslandStore
-import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomIslandWidgets
-import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.customIslandDisplayInfo
 import ca.saboor.larpdot.service.groupByApp
 import ca.saboor.larpdot.ui.components.AppTourStep
@@ -92,23 +84,12 @@ import ca.saboor.larpdot.ui.components.IslandPreviewInspectorHeader
 import ca.saboor.larpdot.ui.components.IslandElementGrid
 import ca.saboor.larpdot.ui.components.IslandElementTile
 import androidx.compose.ui.graphics.vector.ImageVector
-import ca.saboor.larpdot.ui.components.LarpColorPickerButton
-import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpListItem
-import ca.saboor.larpdot.ui.components.LarpSliderRow
-import ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity
-import ca.saboor.larpdot.ui.overlay.CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS
-import ca.saboor.larpdot.ui.overlay.customIslandPlaceholders
 import ca.saboor.larpdot.ui.overlay.image
-import ca.saboor.larpdot.ui.overlay.rememberCustomIslandDominantColor
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
-import ca.saboor.larpdot.ui.components.WidgetProviderPreview
 import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 private val SORTED_CUSTOM_ISLAND_ICONS = CustomIslandIcon.entries.sortedBy { it.label }
@@ -196,7 +177,7 @@ internal fun CustomIslandScreen(
 
     fun setIslandActive(island: CustomIsland, enabled: Boolean) {
         if (island.isSwipeDownOnly) {
-            CustomIslandStore.setSwipeDownActive(if (enabled) island.id else null)
+            CustomIslandStore.setSwipeDownEnabled(enabled)
         } else {
             CustomIslandStore.setIslandActive(island.id, enabled)
         }
@@ -311,15 +292,16 @@ internal fun CustomIslandScreen(
                     val swipeDown = settings.existingSwipeDownIsland
                     val enabled = settings.swipeDownIsland != null
                     LarpListItem(
-                        title = "Swipe-down island",
-                        subtitle = swipeDown?.name?.takeIf(String::isNotBlank) ?: "Open by swiping down from the camera cutout",
+                        title = "Campfire",
+                        subtitle = swipeDown?.name?.takeIf(String::isNotBlank) ?: "Swipe down from the camera cutout to open",
                         icon = LarpIcons.KeyboardArrowDown,
                         highlighted = enabled,
                         onClick = { CustomIslandStore.openSwipeDownEditor()?.let { editingId = it } },
                         trailing = {
                             Switch(
-                                checked = enabled, enabled = swipeDown?.hasExpandedContent == true,
-                                onCheckedChange = { CustomIslandStore.setSwipeDownActive(if (it) swipeDown?.id else null) },
+                                checked = enabled,
+                                onCheckedChange = CustomIslandStore::setSwipeDownEnabled,
+                                modifier = Modifier.semantics { contentDescription = "Enable Campfire" },
                             )
                             Spacer(Modifier.width(6.dp))
                             Icon(LarpIcons.ArrowForwardIos, null, Modifier.padding(end = 4.dp).size(14.dp))
@@ -490,7 +472,7 @@ internal fun CustomIslandScreen(
                 BackHandler(onBack = navigateBack)
                 BindSubPageTopBar(
                     key = "custom_island:${pageIsland.id}",
-                    title = if (pageIsland.isSwipeDownOnly) "Swipe-down island" else info.title,
+                    title = if (pageIsland.isSwipeDownOnly) "Campfire" else info.title,
                     subtitle = info.subtitle,
                     onBack = navigateBack,
                     onTitleClick = if (pageIsland.isSwipeDownOnly) null else ({ renamingId = pageIsland.id }),
@@ -510,9 +492,11 @@ internal fun CustomIslandScreen(
                         }
                         Switch(
                             checked = active,
-                            enabled = pageIsland.hasContent || active,
+                            enabled = pageIsland.isSwipeDownOnly || pageIsland.hasContent || active,
                             onCheckedChange = { setIslandActive(pageIsland, it) },
-                            modifier = Modifier.padding(end = 8.dp),
+                            modifier = Modifier.padding(end = 8.dp).semantics {
+                                if (pageIsland.isSwipeDownOnly) contentDescription = "Enable Campfire"
+                            },
                         )
                     },
                 )

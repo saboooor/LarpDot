@@ -1,25 +1,27 @@
 package ca.saboor.larpdot.ui.overlay
 
-import android.content.pm.LauncherApps
 import android.content.pm.LauncherActivityInfo
-import android.os.Process
-import androidx.core.graphics.drawable.toBitmap
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import android.content.pm.LauncherApps
 import android.graphics.Bitmap
+import android.os.Process
 import android.text.format.DateFormat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,37 +29,68 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.AbsoluteAlignment
-import androidx.compose.ui.platform.LocalWindowInfo
-import kotlinx.coroutines.flow.first
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import ca.saboor.larpdot.notification.NotificationActionUnlock
 import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.*
 import ca.saboor.larpdot.ui.theme.LarpIcons
-import java.util.Date
+import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
+import ca.saboor.larpdot.ui.theme.motionBlur
+import ca.saboor.larpdot.ui.theme.motionFraction
+import ca.saboor.larpdot.ui.theme.rememberMotionBlur
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.util.Date
+import kotlin.math.roundToInt
 
 private val Ember = Color(0xFFFFBB8B)
 private val Ash = Color(0xFFE6D4CA)
 private val Surface = Color.White.copy(alpha = .08f)
 private val Sky = Color(0xFFB5CCFF)
+private val SearchTouchPadding = 24.dp
+
+// Apply one transform to all pages, including the navigation dots. Keep the
+// camera cover and custom background in the shell's own coordinate space.
+@Composable
+internal fun campfirePageModifier(viewport: State<CampfireViewport>?): Modifier {
+    if (viewport == null) return Modifier
+    val blur = rememberMotionBlur()
+    return Modifier.fillMaxWidth().graphicsLayer {
+        val frame = viewport.value
+        transformOrigin = TransformOrigin(.5f, 0f)
+        scaleX = frame.scale
+        scaleY = frame.scale
+        translationY = frame.offsetY
+        // Don't leak a blurred pixel into the compact row during measurement.
+        alpha = if (frame.availableHeight > 0f) 1f else 0f
+        renderEffect = blur.motionBlur(1f - motionFraction(frame.scale, .38f, .88f))
+    }
+}
 
 @Composable
 internal fun CampfireLayout(
@@ -67,10 +100,9 @@ internal fun CampfireLayout(
     preview: Boolean = false,
     keyboardFocus: (Boolean) -> Unit = {},
     onLaunch: () -> Unit = {},
-    cameraX: Dp,
-    cameraSpan: Dp,
     slot: CustomIslandSlot,
     search: CampfireAppSearch? = null,
+    viewport: State<CampfireViewport>? = null,
     components: @Composable (Dp) -> Unit,
 ) {
     if (!enabled) {
@@ -79,12 +111,18 @@ internal fun CampfireLayout(
     }
     val x = slot.paddingX.dp
     val y = slot.paddingY.dp
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), enabled = interactive || preview)
-        .padding(horizontal = x, vertical = y)) {
-        Campfire(search = search, interactive = interactive, preview = preview, keyboardFocus = keyboardFocus, onLaunch = onLaunch,
-            cameraX = cameraX - x, cameraSpan = cameraSpan,
-            cameraBottom = (topInset - y).coerceAtLeast(0.dp))
-        if (search?.searching != true) components(0.dp)
+    // Count the camera clearance toward the default top margin. Extra padding
+    // selected in the editor still moves the contents down.
+    val topPadding = (y - minOf(topInset, 8.dp)).coerceAtLeast(0.dp)
+    // An idle scroller still consumes vertical drags before the island can collapse.
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxWidth()
+        .padding(top = topInset)
+        .verticalScroll(scroll, enabled = preview || (interactive && scroll.maxValue > 0))
+        .padding(start = x, end = x, top = topPadding, bottom = y)) {
+        Campfire(search = search, interactive = interactive, preview = preview,
+            viewport = viewport, verticalPadding = topPadding + y,
+            keyboardFocus = keyboardFocus, onLaunch = onLaunch) { components(0.dp) }
     }
 }
 
@@ -95,10 +133,10 @@ internal fun Campfire(
     keyboardFocus: (Boolean) -> Unit = {},
     onLaunch: () -> Unit = {},
     preview: Boolean = false,
-    cameraX: Dp = 0.dp,
-    cameraSpan: Dp = 0.dp,
-    cameraBottom: Dp = 0.dp,
     search: CampfireAppSearch? = null,
+    viewport: State<CampfireViewport>? = null,
+    verticalPadding: Dp = 0.dp,
+    components: @Composable () -> Unit = {},
 ) {
     val locked by ScreenStateTracker.isDeviceLocked.collectAsState()
     val context = LocalContext.current
@@ -114,11 +152,14 @@ internal fun Campfire(
     val card = cards[selectedCard]
     LaunchedEffect(selectedCard, card == null) { if (card == null) selectedCard = null }
     Column(modifier.fillMaxWidth()) {
-        CampfireClock(DateFormat.getTimeFormat(context).format(date), DateFormat.getLongDateFormat(context).format(date),
-            cameraX, cameraSpan, cameraBottom)
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) feed@{
+        val showLock = locked && !preview
+        if (!showLock && card == null) {
+            CampfireHeader(search, interactive && !preview, keyboardFocus, viewport, verticalPadding)
+        } else CampfireScene(Modifier.fillMaxWidth().height(84.dp))
+        if (search?.searching == true && !showLock && card == null) return@Column
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when {
-                locked && !preview -> CampfireRow("Unlock to search apps", "", LarpIcons.Lock, Ember)
+                showLock -> CampfireRow("Unlock to search apps", "", LarpIcons.Lock, Ember)
                 card != null -> {
                     TextButton(modifier = Modifier.islandSpread(), onClick = { selectedCard = null }) { Text("Back", color = Ember) }
                     Text(card.title, Modifier.islandSpread(), color = Color.White, style = MaterialTheme.typography.titleLarge)
@@ -126,8 +167,6 @@ internal fun Campfire(
                     if (card.detail.isNotEmpty()) Text(card.detail, Modifier.islandSpread(), color = Ash)
                 }
                 else -> {
-                    CampfireSearchField(search, interactive && !preview, keyboardFocus)
-                    if (search?.searching == true) return@feed
                     if (preview) {
                         CampfireRow("Next alarm · 7:30 AM", "Tomorrow", LarpIcons.Timer, Ember)
                         CampfireRow("Team lunch", "12:30 PM", LarpIcons.Layers, Sky, date = date)
@@ -151,37 +190,63 @@ internal fun Campfire(
                 }
             }
         }
+        components()
     }
 }
 
 @Composable
-private fun CampfireClock(time: String, date: String, cameraX: Dp, cameraSpan: Dp, cameraBottom: Dp) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val hasCamera = cameraBottom > 0.dp && cameraSpan > 0.dp
-        val left = (cameraX - cameraSpan / 2 - 6.dp).coerceIn(0.dp, maxWidth)
-        val right = (maxWidth - cameraX - cameraSpan / 2 - 6.dp).coerceIn(0.dp, maxWidth)
-        val timeStyle = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold)
-        val measuredTime = rememberTextMeasurer().measure(time, style = timeStyle, softWrap = false).size
-        val textWidth = with(LocalDensity.current) { measuredTime.width.toDp() }
-        val useRight = hasCamera && left < textWidth && right >= textWidth
-        val available = if (!hasCamera) maxWidth else if (useRight) right else left
-        val beside = available >= textWidth
-        val top = if (hasCamera && !beside) cameraBottom else 0.dp
-        val sceneWidth = minOf(maxWidth * .46f, (maxWidth - textWidth).coerceAtLeast(0.dp))
-        val stackScene = sceneWidth < 44.dp
-        val sceneAlignment = if (useRight) AbsoluteAlignment.BottomLeft else AbsoluteAlignment.BottomRight
-        val clockWidth = if (stackScene) maxWidth else maxWidth - sceneWidth
-        Box(Modifier.matchParentSize()) {
-            CampfireScene(Modifier.align(sceneAlignment).islandSpread().then(
-                if (stackScene) Modifier.fillMaxWidth().height(72.dp) else Modifier.width(sceneWidth).fillMaxHeight()))
+private fun CampfireHeader(
+    search: CampfireAppSearch?,
+    interactive: Boolean,
+    keyboardFocus: (Boolean) -> Unit,
+    viewport: State<CampfireViewport>?,
+    verticalPadding: Dp,
+) {
+    val searching = search?.searching == true
+    val reduced = LocalIslandReducedMotion.current
+    val obscured = animateFloatAsState(
+        targetValue = if (searching) 1f else 0f,
+        animationSpec = if (reduced) snap() else LarpMotion.islandVisibility(190),
+        label = "Campfire defocus",
+    )
+    val blur = rememberMotionBlur()
+    val fireVisible by remember(obscured) { derivedStateOf { obscured.value < 1f } }
+    // Keep one text editor throughout the transition. Only the artwork blurs,
+    // then it leaves the layout so the results can move up under the field.
+    Layout(content = {
+        Box { CampfireSearchField(search, interactive, keyboardFocus) }
+        if (!searching || (!reduced && fireVisible)) {
+            CampfireScene(Modifier.fillMaxWidth().height(84.dp))
         }
-        Column(Modifier.align(if (useRight && beside) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft)
-            .width(if (beside) minOf(available, clockWidth) else clockWidth).islandSpread()
-            .padding(bottom = if (stackScene) 72.dp else 0.dp)
-            .heightIn(min = maxOf(84.dp, cameraBottom))
-            .padding(top = top), verticalArrangement = Arrangement.Center) {
-            Text(time, color = Color.White, style = timeStyle)
-            Text(date, color = Ash, style = MaterialTheme.typography.labelMedium)
+    }) { elements, constraints ->
+        val field = elements.first().measure(constraints)
+        val fire = elements.getOrNull(1)?.measure(constraints)
+        // Allow half a line above and below the scene. As the island opens,
+        // use that space and the empty sky above the flame before clipping it.
+        val lineHeight = field.height - SearchTouchPadding.roundToPx()
+        val gap = lineHeight / 2
+        val height = if (fire == null) field.height else lineHeight * 2 + fire.height
+        val paddedHeight = height + verticalPadding.roundToPx()
+        val maxTightening = gap + 24.dp.roundToPx()
+        layout(field.width, height) {
+            if (fire != null) {
+                val tighten = viewport?.value?.headerCompression(paddedHeight, maxTightening) ?: 0f
+                val offset = gap - tighten.roundToInt()
+                fire.placeWithLayer(0, lineHeight + offset) {
+                    // Crop the sky at the text baseline's lower margin. Stars and
+                    // drifting embers otherwise cross the letters mid-swipe.
+                    if (offset < 0) {
+                        clip = true
+                        shape = GenericShape { bounds, _ ->
+                            addRect(Rect(0f, -offset.toFloat(), bounds.width, bounds.height))
+                        }
+                    }
+                    val amount = obscured.value
+                    renderEffect = blur.motionBlur(amount)
+                    alpha = 1f - motionFraction(amount, 0.1f, 1f)
+                }
+            }
+            field.place(0, 0)
         }
     }
 }
@@ -296,7 +361,9 @@ internal fun rememberCampfireAppSearch(onLaunch: () -> Unit): CampfireAppSearch 
 }
 
 @Composable
-private fun CampfireSearchField(search: CampfireAppSearch?, interactive: Boolean, keyboardFocus: (Boolean) -> Unit) {
+private fun CampfireSearchField(
+    search: CampfireAppSearch?, interactive: Boolean, keyboardFocus: (Boolean) -> Unit,
+) {
     val active = interactive && search != null
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -314,19 +381,38 @@ private fun CampfireSearchField(search: CampfireAppSearch?, interactive: Boolean
             keyboard?.show()
         }
     }
-    TextField(search?.query.orEmpty(), { search?.update(it) }, Modifier.fillMaxWidth().islandSpread().focusRequester(requester), singleLine = true, enabled = active,
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val value = search?.query.orEmpty()
+    val style = MaterialTheme.typography.bodyLarge
+    BasicTextField(
+        value = value, onValueChange = { search?.update(it) },
+        modifier = Modifier.fillMaxWidth().focusRequester(requester),
+        singleLine = true, enabled = active, interactionSource = interaction,
+        textStyle = style.copy(color = Color.White), cursorBrush = SolidColor(Ember),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { search?.matches?.firstOrNull()?.let(search.launch) }),
-        placeholder = { Text("Search apps") }, leadingIcon = { Icon(LarpIcons.Search, null) },
-        trailingIcon = if (search?.query.isNullOrEmpty()) null else { { IconButton(onClick = { search.update("") }) {
-            Icon(LarpIcons.Close, "Clear search")
-        } } }, shape = RoundedCornerShape(28.dp),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = Color.White.copy(alpha = .12f), unfocusedContainerColor = Surface, disabledContainerColor = Surface,
-            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
-            focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = Ember,
-            focusedLeadingIconColor = Ember, unfocusedLeadingIconColor = Ash, disabledLeadingIconColor = Ash,
-            focusedPlaceholderColor = Ash, unfocusedPlaceholderColor = Ash, disabledPlaceholderColor = Ash))
+        decorationBox = { editor ->
+            // Reserve the hit target below the line instead of centering
+            // the text inside a padded Material field under the camera.
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = SearchTouchPadding),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(LarpIcons.Search, null, Modifier.size(24.dp), tint = if (focused) Ember else Ash)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text("Search apps", style = style, color = Ash, maxLines = 1)
+                    editor()
+                }
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { search?.update("") }, enabled = active, modifier = Modifier.size(24.dp)) {
+                        Icon(LarpIcons.Close, "Clear search", tint = Ash)
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable

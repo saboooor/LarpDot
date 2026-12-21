@@ -73,7 +73,6 @@ import ca.saboor.larpdot.service.CustomTextAlignment
 import ca.saboor.larpdot.service.CustomTextStyle
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
-import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomNotification
@@ -416,7 +415,11 @@ internal fun rememberCustomExpandedWidths(
     fillWidth: Boolean = false,
 ): CustomExpandedWidths {
     val slot = island.main
-    val fixedWidth = if (fillWidth) maxWidth else (slot.width.dp + slot.paddingX.dp * 2).takeUnless { slot.autoWidth }
+    val fixedWidth = when {
+        fillWidth || (island.isSwipeDownOnly && slot.autoWidth) -> maxWidth
+        !slot.autoWidth -> slot.width.dp + slot.paddingX.dp * 2
+        else -> null
+    }
     val hasButtons = island.expandedComponents.any { it.kind == CustomComponentKind.BUTTONS }
     if (fixedWidth != null && !hasButtons) {
         return CustomExpandedWidths(fixedWidth.coerceAtMost(maxWidth))
@@ -502,7 +505,6 @@ internal fun rememberCustomExpandedWidths(
         buttonsWidth = buttonsWidth,
         fixedWidth = fixedWidth,
         minCardWidth = when {
-            island.usesCampfire -> 336.dp
             island.extraPages.isNotEmpty() -> 180.dp
             else -> 64.dp
         },

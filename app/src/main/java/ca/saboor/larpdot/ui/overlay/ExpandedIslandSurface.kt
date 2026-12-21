@@ -38,9 +38,10 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -86,7 +87,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.cutout.CutoutInfo
-import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.media.AdjacentMediaSession
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.media.MediaPlaybackState
@@ -214,10 +214,12 @@ internal fun IslandSurfaceOverlay(
     compactStretch: Float,
     modifier: Modifier = Modifier,
     compactOutlineVisibility: State<Float> = rememberCompactOutlineVisibility(),
+    campfireProgress: MutableFloatState? = null,
     onExpandedBoundsChanged: (Rect) -> Unit = {},
     configuredCustomIsland: CustomIsland? = null,
     interactiveProgress: Float? = null,
     interactiveReleaseVelocity: Float = 0f,
+    onPullTravelMeasured: ((Float) -> Unit)? = null,
     onAppLaunch: (IslandLaunchRequest) -> Unit = {},
     onRequestKeyboardFocus: (Boolean) -> Unit = {},
     onDismissIsland: (() -> Unit)? = null,
@@ -234,6 +236,7 @@ internal fun IslandSurfaceOverlay(
     var sideActionsDrag by remember(sideActionsOwner) { mutableStateOf<Float?>(null) }
     var sideActionsReleaseVelocity by remember(sideActionsOwner) { mutableStateOf(0f) }
     val swipeDownOnly = expandedType == IslandType.CUSTOM && customIsland?.isSwipeDownOnly == true
+    var measuredCustomHeight by remember(customIsland?.id) { mutableStateOf<Dp?>(null) }
     val backgroundOpacity = rememberExpandedBackgroundOpacity()
     val hasTranslucentBackground = backgroundOpacity < 1f
     val blurMode = if (hasTranslucentBackground) rememberActiveBackdropBlurMode() else BackdropBlurMode.OFF
@@ -258,8 +261,11 @@ internal fun IslandSurfaceOverlay(
             }
         }
     }
-    val expansion by remember(reducedMotion) {
+    val expansion by remember(reducedMotion, swipeDownOnly, customIsland?.id) {
         derivedStateOf {
+            // Measure the full layout behind the compact island before moving
+            // either edge. A guessed height makes a wide, flat first frame.
+            if (swipeDownOnly && measuredCustomHeight == null) return@derivedStateOf 0f
             val progress = rawMorphProgress.coerceIn(0f, 1f)
             if (progress <= 0.5f) easeMorphDistance(progress, 0.08f)
             else 1f - easeMorphDistance(1f - progress, 0.08f)
@@ -273,15 +279,18 @@ internal fun IslandSurfaceOverlay(
             progress.coerceIn(0f, 1f)
         }
     }
-    // Swipe-down has no compact content of its own. Keep the actual compact
-    // island underneath until the incoming shell covers it, in both directions.
+    // The live row supplies the compact foreground in both directions. Only
+    // hide it once its transition is complete so a reversed pull can reveal it.
     if (swipeDownOnly) {
-        val coversCompact by remember(reducedMotion) { derivedStateOf { expansion >= 0.35f } }
+        val coversCompact by remember(reducedMotion, customIsland.id) { derivedStateOf { expansion >= .5f } }
         LaunchedEffect(coversCompact) { onCompactHiddenChanged(coversCompact) }
     }
 
     LaunchedEffect(isExpanded, isInteractive, reducedMotion) {
         if (isInteractive) {
+            collapseDragReturn?.cancel()
+            collapseDragStart = null
+            collapseDragProgress = null
             collapseFrom = null
             return@LaunchedEffect
         }
@@ -358,16 +367,16 @@ internal fun IslandSurfaceOverlay(
                 initialVelocity = releaseVelocity,
             )
         }
-        // Asymmetric shell springs: organic 0.816 overshoot on present, critically damped 1.0 on dismiss.
-        val shellSpring = if (isExpanded) {
-            LarpMotion.islandPresentSpring<Float>(
-                speedMultiplier = speedMultiplier,
-                visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
+        // Give Campfire a stronger bounce on release. All cards share the damped return.
+        val shellSpring = when {
+            swipeDownOnly && isExpanded -> LarpMotion.islandSettleSpring<Float>(
+                speedMultiplier, visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
             )
-        } else {
-            LarpMotion.islandDismissSpring<Float>(
-                speedMultiplier = speedMultiplier,
-                visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
+            isExpanded -> LarpMotion.islandPresentSpring<Float>(
+                speedMultiplier, visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
+            )
+            else -> LarpMotion.islandDismissSpring<Float>(
+                speedMultiplier, visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
             )
         }
         morphProgress.animateTo(
@@ -432,12 +441,17 @@ internal fun IslandSurfaceOverlay(
     val announcementActive = compactLayout.announcing
     // Source and return frames already carry the measured wings. Only the active slot's
     // accent is needed for its outline and for launching the associated app.
-    val tintedOutline = tintIslandOutline && attachedEdge == null
+    val tintedOutline = tintIslandOutline && attachedEdge == null && !swipeDownOnly
     val needsLaunchAccent = expandedType == IslandType.MEDIA || expandedType == IslandType.NOTIFICATION_ACTIVITY
     val slotAccent = rememberSlotOutlineColor(
         expandedType, tintedOutline || needsLaunchAccent, mediaInfo, notificationActivity, customIsland,
     )
-    val outlineColor = if (tintedOutline) slotAccent else Color.White
+    val outlineColor = when {
+        swipeDownOnly -> compactLayout.outlineColor
+        tintedOutline -> slotAccent
+        else -> Color.White
+    }
+    val ownsCompactShell = campfireProgress != null && outlineColor != Color.Unspecified
     val expandedPlayerWidthFraction by OverlayPreferences.expandedPlayerWidthFractionFlow.collectAsState()
     val showExpandedAlbumArt by OverlayPreferences.showExpandedAlbumArtFlow.collectAsState()
     val expandedElementVisibility by OverlayPreferences.expandedElementVisibilityFlow.collectAsState()
@@ -493,6 +507,7 @@ internal fun IslandSurfaceOverlay(
         !dismissPanelOpen && (pageState?.settledPage ?: 0) == 0 &&
         !ca.saboor.larpdot.service.ScreenStateTracker.isDeviceLocked.collectAsState().value
     ) androidx.compose.runtime.key(customIsland.id) { rememberCampfireAppSearch(onCollapse) } else null
+    val projectCampfire = swipeDownOnly && !reducedMotion
     val showSearchResults = campfireSearch?.searching == true
     val revealDismiss: (() -> Unit)? = if (
         isExpanded && !dismissPanelOpen && !showSearchResults && dismissIsland != null &&
@@ -640,7 +655,6 @@ internal fun IslandSurfaceOverlay(
         (portraitPanelTop - 14.dp).coerceAtLeast(0.dp)
     }
     val maxMediaHeight = expandedMediaCardMaxHeight(screenHeightDp - additionalTopSpace, isLandscape)
-    var measuredCustomHeight by remember(customIsland?.id) { mutableStateOf<Dp?>(null) }
     val maxCustomHeight = (minOf(screenHeightDp, with(density) { drawView.height.toDp() }
         .takeIf { it > 0.dp } ?: 460.dp) - 28.dp - additionalTopSpace).coerceAtLeast(1.dp)
     val cardHeight = when (expandedType) {
@@ -716,7 +730,7 @@ internal fun IslandSurfaceOverlay(
     val hasContentDrivenHeight = expandedType == IslandType.MEDIA || expandedType == IslandType.CUSTOM
     val awaitingHeightMeasurement = (expandedType == IslandType.MEDIA && measuredMediaHeight == null) ||
         (expandedType == IslandType.CUSTOM && measuredCustomHeight == null)
-    val trackingHeight = resizing || inlineActionsPull != null || inlineActionsReveal in 0.001f..0.999f ||
+    val trackingHeight = isInteractive || resizing || inlineActionsPull != null || inlineActionsReveal in 0.001f..0.999f ||
         pageState?.isScrollInProgress == true
     // The first text and artwork measurements can refine each other before either is
     // visible. Settle those corrections before starting a separate resize animation.
@@ -753,6 +767,19 @@ internal fun IslandSurfaceOverlay(
         expandedRadius.coerceAtMost(islandBodyCornerLimit(expandedSpan.value, expandedDepth.value, attachedEdge != null)).dp
     val expandedOffsetX = panelPlacement.offsetX.dp + animatedMediaCenterShift - dismissOffset
     val expandedOffsetY = panelPlacement.top.dp
+    // Both directions follow the same edge. Account for the top offset between
+    // the compact island and the expanded card on a portrait pull.
+    fun swipeTravelPx(height: Dp): Float = with(density) {
+        val travel = if (swipeDownOnly && !isLandscape && attachedEdge != CutoutEdge.BOTTOM) {
+            (expandedOffsetY + height).toPx() - sourceFrame.bounds.bottom
+        } else height.toPx() - sourceFrame.bounds.height
+        travel.coerceAtLeast(80.dp.toPx())
+    }
+    // A drag caught during a previous close already has a measured layout.
+    val heldHeight = measuredCustomHeight
+    if (isInteractive && onPullTravelMeasured != null && heldHeight != null) {
+        SideEffect { onPullTravelMeasured(swipeTravelPx(heldHeight)) }
+    }
     // Keep content-driven layouts anchored as search, pages or lyrics change height.
     val anchorExpandedContent = expandedType == IslandType.MEDIA ||
         (expandedType == IslandType.CUSTOM && attachedEdge != CutoutEdge.BOTTOM)
@@ -906,14 +933,24 @@ internal fun IslandSurfaceOverlay(
         val startOffsetY = with(density) { startBounds.top.toDp() }
         val startCorner = compactFrame.cornerRadiusDp?.dp ?: minOf(startWidth, startHeight) / 2f
 
-        val currentWidth = androidx.compose.ui.unit.lerp(startWidth, expandedWidth, expansion)
+        val widthProgress = if (projectCampfire) CampfireMotion.width(expansion) else expansion
+        val currentWidth = androidx.compose.ui.unit.lerp(startWidth, expandedWidth, widthProgress)
         val currentHeight = androidx.compose.ui.unit.lerp(startHeight, expandedHeight, expansion)
+        // Match the actual edges, including asymmetric sources and a different return
+        // island. Start at the bottom of the compact row and end clear of the lens.
+        val campfireViewport = if (projectCampfire) with(density) {
+            val top = androidx.compose.ui.unit.lerp(startHeight, expandedCutoutClearanceDp, expansion)
+            CampfireViewport.fit(
+                currentWidth.roundToPx(), currentHeight.roundToPx(), top.roundToPx(),
+                expandedWidth.roundToPx(), expandedHeight.roundToPx(), expandedCutoutClearanceDp.roundToPx(),
+            )
+        } else null
         val elementPath = if (startBounds.center == sourcePath.compactShellCenter) {
             sourcePath
         } else {
             sourcePath.copy(compactShellCenter = startBounds.center)
         }
-        val currentOffsetX = androidx.compose.ui.unit.lerp(startOffsetX, expandedOffsetX, expansion)
+        val currentOffsetX = androidx.compose.ui.unit.lerp(startOffsetX, expandedOffsetX, widthProgress)
         val currentLeft = (drawWindowWidthDp - currentWidth) / 2f + currentOffsetX
         val currentOffsetY = androidx.compose.ui.unit.lerp(startOffsetY, expandedOffsetY, expansion)
         val topAttached = surfaceEdge == CutoutEdge.TOP
@@ -952,10 +989,11 @@ internal fun IslandSurfaceOverlay(
         val expandedBackgroundShape = if (clipToMorphShape) RectangleShape else containerShape
 
         val compactAlpha = 1f - motionFraction(contentExpansion, 0.04f, 0.54f)
-        val expandedAlpha = motionFraction(contentExpansion, EXPANDED_CONTENT_START, 0.85f)
+        val expandedAlpha = if (swipeDownOnly) 1f
+            else motionFraction(contentExpansion, EXPANDED_CONTENT_START, 0.85f)
         // The two layouts pass through the shell's center as they trade visibility.
         val compactGather = if (reducedMotion) 0f else motionFraction(contentExpansion, 0f, 0.58f)
-        val expandedGather = if (reducedMotion) 0f else 1f - minOf(expansion, motionFraction(contentExpansion, 0f, 1f))
+        val expandedGather = if (reducedMotion || projectCampfire) 0f else 1f - minOf(expansion, motionFraction(contentExpansion, 0f, 1f))
         val backgroundReveal = motionFraction(expansion, 0.08f, 0.94f)
         val glassReveal = if (useBackdropBlur && (!stationary || isInteractive || (isExpanded && !readyForTransparency))) {
             0f
@@ -1246,13 +1284,12 @@ internal fun IslandSurfaceOverlay(
                     onSwipeDown = revealActivityActions,
                     onPull = { distance ->
                         if (!reducedMotion) {
-                            if (collapseDragProgress != null || (distance < 0f && expansion >= 0.999f)) {
-                                val start = collapseDragStart ?: (collapseDragProgress ?: 1f).coerceIn(0f, 1f).also {
+                            if (collapseDragProgress != null || (distance < 0f && (swipeDownOnly || expansion >= 0.999f))) {
+                                val start = collapseDragStart ?: rawMorphProgress.coerceIn(0f, 1f).also {
                                     collapseDragReturn?.cancel()
                                     collapseDragStart = it
                                 }
-                                val collapseRange = with(density) { (expandedHeight - startHeight).coerceAtLeast(80.dp).toPx() }
-                                collapseDragProgress = islandSwipeReveal(start, distance, collapseRange)
+                                collapseDragProgress = islandSwipeReveal(start, distance, swipeTravelPx(expandedHeight))
                             }
                             verticalPull.drag(distance.coerceAtLeast(0f))
                         }
@@ -1260,8 +1297,7 @@ internal fun IslandSurfaceOverlay(
                     onRelease = { collapsed, velocity ->
                         collapseDragStart = null
                         verticalPull.release(velocity)
-                        val range = with(density) { (expandedHeight - startHeight).coerceAtLeast(80.dp).toPx() }
-                        collapseReleaseVelocity = islandSwipeProgressVelocity(velocity, range)
+                        collapseReleaseVelocity = islandSwipeProgressVelocity(velocity, swipeTravelPx(expandedHeight))
                         val progress = collapseDragProgress
                         if (!collapsed && progress != null) {
                             collapseDragReturn?.cancel()
@@ -1313,7 +1349,9 @@ internal fun IslandSurfaceOverlay(
                         }
                     }
                     alpha = when {
-                        swipeDownOnly -> motionFraction(expansion, 0f, 0.35f)
+                        // During a pull the live row only draws its foreground.
+                        // Own its shell from the first frame, even before measurement.
+                        swipeDownOnly -> if (expansion > 0f || ownsCompactShell) 1f else 0f
                         isExpanded || returnFrame != null -> 1f
                         else -> expansion
                     }
@@ -1330,7 +1368,7 @@ internal fun IslandSurfaceOverlay(
                                     } else 1f - expansion
                                     compactOutlineVisibility.value * fade
                                 },
-                                enabled = expansion < 1f,
+                                enabled = expansion < 1f && outlineColor != Color.Unspecified,
                                 color = outlineColor,
                             )
                             .then(
@@ -1577,9 +1615,13 @@ internal fun IslandSurfaceOverlay(
                                     pagerState = pageState,
                                     onCampfireLaunch = onCollapse,
                                     campfireSearch = campfireSearch,
-                                    cutoutSpan = expandedCutoutSpan,
+                                    campfireViewport = campfireViewport?.let { viewport -> rememberUpdatedState(viewport) },
                                     modifier = Modifier.onSizeChanged { size ->
-                                        measuredCustomHeight = with(density) { size.height.toDp() }
+                                        val height = with(density) { size.height.toDp() }
+                                        measuredCustomHeight = height
+                                        // Publish both measurements together to avoid a frame
+                                        // using the new card height and the old pull distance.
+                                        if (isInteractive) onPullTravelMeasured?.invoke(swipeTravelPx(height))
                                     },
                                     cameraCoverStyle = cameraCoverStyle,
                                     cutoutCenterX = cutoutCenterXDp - ((drawWindowWidthDp - expandedWidth) / 2f + expandedOffsetX),
@@ -1730,7 +1772,9 @@ internal fun IslandSurfaceOverlay(
     // This separate composable lambda keeps per-frame updates out of the player
     // setup, activity measurements, gesture registration and touch bounds above.
     val movingLayers: @Composable BoxScope.() -> Unit = {
-        val frame = SurfaceFrame(expansion, contentExpansion)
+        val progress = expansion
+        if (campfireProgress != null) SideEffect { campfireProgress.floatValue = progress }
+        val frame = SurfaceFrame(progress, contentExpansion)
         if (expandedType == IslandType.MEDIA || campfireSearch != null || (dismissIsland != null && dismissOffset > 0.5.dp)) {
             frame.CompanionCards()
         }

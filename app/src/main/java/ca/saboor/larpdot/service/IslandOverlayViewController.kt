@@ -19,6 +19,7 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOut
@@ -80,11 +81,11 @@ import ca.saboor.larpdot.ui.overlay.compactIslandPressOffset
 import ca.saboor.larpdot.ui.overlay.compactIslandSwipeAxis
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
-import ca.saboor.larpdot.ui.overlay.interactivePullProgress
-import ca.saboor.larpdot.ui.overlay.islandSwipeProgressVelocity
+import ca.saboor.larpdot.ui.overlay.SwipeDownPull
 import ca.saboor.larpdot.ui.overlay.islandSwipeAxis
 import ca.saboor.larpdot.ui.overlay.IslandSwipeAxis
 import ca.saboor.larpdot.ui.overlay.isCameraDotSwipeDown
+import ca.saboor.larpdot.ui.overlay.topPullGestureLimitPx
 import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.islandTouchRegion
 import ca.saboor.larpdot.ui.overlay.shouldCommitSwipeDownPull
@@ -134,6 +135,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 // Allow cleanup if the draw window stops receiving frames.
 private const val OVERLAY_EXIT_TIMEOUT_MS = 4_000L
+
+// Only the start of a pull competes with the top-edge system gesture.
+private const val PULL_FOCUS_TIMEOUT_MS = 600L
 
 /**
  * Dynamic Island overlay controller:
@@ -239,9 +243,12 @@ class IslandOverlayViewController(
     private var retainedExpandedActivity by mutableStateOf<NotificationActivityInfo?>(null)
     private var expandedCustomIsland by mutableStateOf<CustomIsland?>(null)
     private var isSwipeDownCustomExpanded by mutableStateOf(false)
-    private var swipeDownPullProgress by mutableStateOf<Float?>(null)
+    private var swipeDownPull by mutableStateOf<SwipeDownPull?>(null)
     private var swipeDownReleaseVelocity = 0f
+    private var interruptedPullJob: Job? = null
     private var activeTouchGesture = false
+    private var previousBarsBehavior: Int? = null
+    private val restorePullWindow = Runnable { releasePullWindow() }
     private var pendingTouchLayoutAfterGesture = false
     private var liveTopSystemGestureInsetPx = 0f
     private var compactTopGestureBottomPx = 0f
@@ -650,16 +657,23 @@ class IslandOverlayViewController(
         var forwardingMinimizedGesture = false
         var touchedSecondary = false
         var startedInTopGestureArea = false
+        var topPullPending = false
         var compactPressOffset = Offset.Zero
-        var downRawX = 0f
-        var downRawY = 0f
-        var lastRawX = 0f
-        var lastRawY = 0f
-        var interactivePullActive = false
+        val pointer = IslandTouchPointer()
         var swipeAxis: IslandSwipeAxis? = null
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         var pullRangePx = 140f
         var velocityTracker: VelocityTracker? = null
+        fun prepareTopPull(view: View, event: MotionEvent): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || currentCutoutInfo?.edge != CutoutEdge.TOP) return false
+            val inset = compactTopGestureBottomPx + (compactWindowParams?.y ?: 0)
+            val cutoutHeight = compactView?.rootWindowInsets?.displayCutout?.boundingRectTop?.height() ?: 0
+            val limit = topPullGestureLimitPx(inset, cutoutHeight, view.resources.displayMetrics.density)
+            if (event.rawY !in 0f..limit) return false
+            // Get the first movement before the next frame's batched input.
+            view.requestUnbufferedDispatch(event)
+            return true
+        }
         fun resetVelocityTracker() {
             velocityTracker?.recycle()
             velocityTracker = null
@@ -680,7 +694,7 @@ class IslandOverlayViewController(
             val tParams = touchWindowParams ?: return false
             val copy = MotionEvent.obtain(event)
             // Keep the forwarded pointer on the compact row once horizontal intent is known.
-            val verticalOffset = if (lockHorizontal) downRawY - event.rawY else 0f
+            val verticalOffset = if (lockHorizontal) -pointer.delta.y else 0f
             copy.offsetLocation(
                 tParams.x - cParams.x + compactPressOffset.x,
                 tParams.y - cParams.y + compactPressOffset.y + verticalOffset,
@@ -700,6 +714,8 @@ class IslandOverlayViewController(
                 }
                 override fun onViewDetachedFromWindow(v: View) {
                     touchWindowId = null
+                    mainHandler.removeCallbacks(restorePullWindow)
+                    previousBarsBehavior = null
                     activeTouchGesture = false
                     interacting = false
                     pendingTouchLayoutAfterGesture = false
@@ -708,8 +724,20 @@ class IslandOverlayViewController(
             })
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { interacting = true; interactionCount++ }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { interacting = false; interactionCount++ }
+                    MotionEvent.ACTION_DOWN -> {
+                        releasePullWindow()
+                        topPullPending = false
+                        interacting = true
+                        interactionCount++
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        releasePullWindow()
+                        interacting = false
+                        interactionCount++
+                    }
+                }
+                if (event.actionMasked != MotionEvent.ACTION_DOWN && interruptedPullJob?.isActive == true) {
+                    return@setOnTouchListener false
                 }
                 if (event.action == MotionEvent.ACTION_OUTSIDE) {
                     if (isIslandExpanded) collapseOverlay()
@@ -721,18 +749,28 @@ class IslandOverlayViewController(
                 val density = context.resources.displayMetrics.density
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        interactivePullActive = false
                         swipeAxis = null
                         forwardedDownToCompact = false
                         forwardingMinimizedGesture = false
                         compactPressOffset = Offset.Zero
-                        downRawX = event.rawX
-                        downRawY = event.rawY
-                        lastRawX = downRawX
-                        lastRawY = downRawY
+                        val resume = interruptedPullJob?.isActive == true && swipeDownPull != null &&
+                            pointer.canResume(event, touchSlop) && !isHiding
+                        interruptedPullJob?.cancel()
+                        interruptedPullJob = null
+                        pointer.start(event)
                         resetVelocityTracker()
+                        if (resume) {
+                            swipeDownPull?.reanchor()
+                            if (prepareTopPull(view, event)) holdPullWindow()
+                            activeTouchGesture = true
+                            @Suppress("Recycle")
+                            velocityTracker = VelocityTracker.obtain()
+                            addScreenSpaceVelocitySample(event)
+                            return@setOnTouchListener true
+                        }
+                        // A fresh DOWN can also arrive without a previous UP or CANCEL.
+                        if (swipeDownPull != null) finishInteractiveSwipeDownCustomIsland(commit = false)
                         val canSwipeDown = !isIslandExpanded &&
-                            swipeDownPullProgress == null &&
                             (!isOverlayMorphing || isSwipeDownCustomExpanded)
                         val stack = currentStack()
                         val isIdle = stack.ordered.isEmpty() && canSwipeDown
@@ -766,6 +804,7 @@ class IslandOverlayViewController(
                                 )
                             )
                         if (trackingSwipeDown) {
+                            topPullPending = prepareTopPull(view, event)
                             trackingRightShadeSwipe = false
                             resetVelocityTracker()
                             // Recycled via resetVelocityTracker() on ACTION_UP/ACTION_CANCEL, next ACTION_DOWN, and detach.
@@ -802,16 +841,28 @@ class IslandOverlayViewController(
                         activeTouchGesture = consumed
                         return@setOnTouchListener consumed
                     }
+                    MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                        if (activeTouchGesture) {
+                            pointer.sample(event)
+                            addScreenSpaceVelocitySample(event)
+                            swipeDownPull?.dragTo(pointer.delta.y)
+                            if (event.actionMasked == MotionEvent.ACTION_POINTER_UP && pointer.handOff(event)) {
+                                // Do not use the incoming finger's pre-handoff velocity for a fling.
+                                velocityTracker?.clear()
+                            }
+                        }
+                        if (forwardedDownToCompact) forwardToCompact(event)
+                        return@setOnTouchListener activeTouchGesture
+                    }
                     MotionEvent.ACTION_MOVE -> {
-                        if (forwardingMinimizedGesture || trackingSwipeDown || trackingRightShadeSwipe || interactivePullActive) {
-                            lastRawX = event.rawX
-                            lastRawY = event.rawY
+                        if (forwardingMinimizedGesture || trackingSwipeDown || trackingRightShadeSwipe || swipeDownPull != null) {
+                            pointer.sample(event)
                             addScreenSpaceVelocitySample(event)
                         }
-                        val dx = lastRawX - downRawX
-                        val dy = lastRawY - downRawY
-                        if (interactivePullActive) {
-                            swipeDownPullProgress = interactivePullProgress(dy, pullRangePx)
+                        val dx = pointer.delta.x
+                        val dy = pointer.delta.y
+                        swipeDownPull?.let { pull ->
+                            pull.dragTo(dy)
                             return@setOnTouchListener true
                         }
                         val sensitivity = OverlayPreferences.swipeDownSensitivityFlow.value
@@ -824,6 +875,14 @@ class IslandOverlayViewController(
                                 islandSwipeAxis(dx, dy, axisSlop)
                             }
                         }
+                        if (trackingSwipeDown && topPullPending &&
+                            swipeAxis != IslandSwipeAxis.HORIZONTAL && dy > 0f &&
+                            islandSwipeAxis(dx, dy, minOf(touchSlop, sensitivity.triggerDyDp * density)) == IslandSwipeAxis.VERTICAL
+                        ) {
+                            topPullPending = false
+                            holdPullWindow()
+                        }
+                        if (swipeAxis == IslandSwipeAxis.HORIZONTAL) releasePullWindow()
                         if (trackingSwipeDown && swipeAxis == IslandSwipeAxis.VERTICAL &&
                             isCameraDotSwipeDown(dx = dx, dy = dy, density = density, sensitivity = sensitivity)
                         ) {
@@ -833,9 +892,7 @@ class IslandOverlayViewController(
                                 forwardToCompact(cancel)
                                 cancel.recycle()
                             }
-                            val initialProgress = interactivePullProgress(dy, pullRangePx)
-                            if (beginInteractiveSwipeDownCustomIsland(initialProgress)) {
-                                interactivePullActive = true
+                            if (beginInteractiveSwipeDownCustomIsland(SwipeDownPull(dy, pullRangePx))) {
                                 trackingSwipeDown = false
                                 view.performIslandHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                 return@setOnTouchListener true
@@ -848,32 +905,30 @@ class IslandOverlayViewController(
                         return@setOnTouchListener trackingSwipeDown
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        val wasPulling = interactivePullActive
+                        val pull = swipeDownPull
                         val wasTracking = trackingSwipeDown
                         val wasTrackingRightShade = trackingRightShadeSwipe
                         val wasForwarded = forwardedDownToCompact
                         val lockHorizontal = forwardingMinimizedGesture && swipeAxis == IslandSwipeAxis.HORIZONTAL
                         val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
-                        if (!cancelled && (wasPulling || wasTracking || wasTrackingRightShade)) {
-                            lastRawX = event.rawX
-                            lastRawY = event.rawY
+                        if (!cancelled && (pull != null || wasTracking || wasTrackingRightShade)) {
+                            pointer.sample(event)
                             addScreenSpaceVelocitySample(event)
                         }
-                        if (wasPulling || wasTracking || wasTrackingRightShade) {
+                        if (pull != null || wasTracking || wasTrackingRightShade) {
                             velocityTracker?.computeCurrentVelocity(1000)
                         }
-                        val finalVelocity = velocityTracker?.yVelocity ?: 0f
+                        val finalVelocity = velocityTracker?.getYVelocity(pointer.id) ?: 0f
                         resetVelocityTracker()
                         activeTouchGesture = false
-                        interactivePullActive = false
                         trackingSwipeDown = false
                         trackingRightShadeSwipe = false
                         forwardedDownToCompact = false
                         forwardingMinimizedGesture = false
                         val flushPendingTouchLayout = pendingTouchLayoutAfterGesture
                         pendingTouchLayoutAfterGesture = false
-                        val dx = lastRawX - downRawX
-                        val dy = lastRawY - downRawY
+                        val dx = pointer.delta.x
+                        val dy = pointer.delta.y
                         val sensitivity = OverlayPreferences.swipeDownSensitivityFlow.value
                         val verticalSwipe = (swipeAxis ?: islandSwipeAxis(dx, dy, 4f * density)) == IslandSwipeAxis.VERTICAL
                         if (wasTrackingRightShade && (!wasForwarded || verticalSwipe) && shouldTriggerRightShadeSwipe(
@@ -895,19 +950,20 @@ class IslandOverlayViewController(
                             if (flushPendingTouchLayout) scheduleTouchLayout()
                             return@setOnTouchListener true
                         }
-                        if (wasPulling) {
-                            val finalProgress = interactivePullProgress(dy, pullRangePx)
+                        if (pull != null) {
+                            if (cancelled) {
+                                interruptSwipeDown(pull)
+                                return@setOnTouchListener true
+                            }
+                            pull.dragTo(dy)
                             val commit = shouldCommitSwipeDownPull(
-                                progress = finalProgress,
+                                progress = pull.commitProgress,
                                 velocityYPxPerSec = finalVelocity,
                                 density = density,
-                                cancelled = cancelled,
                                 sensitivity = sensitivity,
                             )
                             if (commit) view.performIslandHaptic(HapticFeedbackConstants.LONG_PRESS)
-                            swipeDownReleaseVelocity = if (cancelled) 0f else {
-                                islandSwipeProgressVelocity(finalVelocity, pullRangePx)
-                            }
+                            swipeDownReleaseVelocity = pull.releaseVelocity(finalVelocity)
                             finishInteractiveSwipeDownCustomIsland(commit)
                             return@setOnTouchListener true
                         }
@@ -1147,7 +1203,7 @@ class IslandOverlayViewController(
 
             val glanceSettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
             var idle by remember { mutableStateOf(false) }
-            val morphing = isIslandExpanded || isOverlayMorphing || swipeDownPullProgress != null
+            val morphing = isIslandExpanded || isOverlayMorphing || swipeDownPull != null
             LaunchedEffect(glanceSettings.stillWhenIdle, morphing, interacting, interactionCount) {
                 idle = false
                 if (glanceSettings.stillWhenIdle && !morphing && !interacting) {
@@ -1184,8 +1240,13 @@ class IslandOverlayViewController(
                     } else emptyMap(),
                 ) {
                     val compactOutlineVisibility = rememberCompactOutlineVisibility()
+                    // Share just the gesture sample. The live compact row keeps drawing its own content.
+                    val campfireProgress = if (morphing && isSwipeDownCustomExpanded && !LocalIslandReducedMotion.current) {
+                        remember { mutableFloatStateOf(0f) }
+                    } else null
                     CompactIslandOverlay(
                         compactOutlineVisibility = compactOutlineVisibility,
+                        campfireProgress = campfireProgress,
                         cutoutInfo = activeCutout,
                         mediaInfo = mediaTrack,
                         visibleStack = compact.stack,
@@ -1244,9 +1305,11 @@ class IslandOverlayViewController(
                     )
                     // Draw the card over the stationary compact stack.
                     if (morphing) expansionSourceFrame?.let { source ->
+                        val pull = swipeDownPull
                         val slot = selectedSlot
                         val liveFrame = when {
-                            isSwipeDownCustomExpanded || expandedOwner == compactSlot -> compactSurfaceFrame
+                            isSwipeDownCustomExpanded -> compactSurfaceFrame ?: cutoutOriginFrame(activeCutout)
+                            expandedOwner == compactSlot -> compactSurfaceFrame
                             expandedOwner in secondaryTypes -> secondarySurfaceFrames[expandedOwner]
                             else -> null
                         }
@@ -1261,6 +1324,7 @@ class IslandOverlayViewController(
                         }
                         IslandSurfaceOverlay(
                             compactOutlineVisibility = compactOutlineVisibility,
+                            campfireProgress = campfireProgress,
                             cutoutInfo = activeCutout,
                             mediaInfo = mediaTrack,
                             notificationActivity = expandedNotificationActivity,
@@ -1281,7 +1345,8 @@ class IslandOverlayViewController(
                             compactPressScale = expansionSourceScale,
                             compactStretch = expansionSourceStretch,
                             configuredCustomIsland = expandedCustomIsland,
-                            interactiveProgress = swipeDownPullProgress,
+                            interactiveProgress = pull?.progress,
+                            onPullTravelMeasured = remember(pull) { pull?.let { it::measureTravel } },
                             interactiveReleaseVelocity = swipeDownReleaseVelocity,
                             onAppLaunch = ::handleAppLaunch,
                             onRequestKeyboardFocus = ::setKeyboardFocusRequested,
@@ -1325,7 +1390,7 @@ class IslandOverlayViewController(
         }
     }
 
-    private fun beginInteractiveSwipeDownCustomIsland(initialProgress: Float): Boolean {
+    private fun beginInteractiveSwipeDownCustomIsland(pull: SwipeDownPull): Boolean {
         if (!isOverlayAdded || isHiding || isIslandExpanded) return false
         if (isOverlayMorphing && !isSwipeDownCustomExpanded) return false
         val swipeDown = CustomIslandStore.settings.value.swipeDownIsland ?: return false
@@ -1352,15 +1417,31 @@ class IslandOverlayViewController(
         isOverlayMorphing = true
         swipeDownReleaseVelocity = 0f
         IslandBackdropLuminanceTracker.updateIslandRegion(null)
-        swipeDownPullProgress = initialProgress
+        swipeDownPull = pull
 
         syncDrawWindowVisibility()
         return true
     }
 
+    private fun interruptSwipeDown(pull: SwipeDownPull) {
+        // CANCEL is not a release. A new stream may start in the same touch
+        // window during a handoff. Only real input can move or commit the pull.
+        if (OverlayPreferences.isDebugModeFlow.value) {
+            android.util.Log.d("LarpDotSwipe", "Pull cancelled by Android before finger-up")
+        }
+        swipeDownReleaseVelocity = 0f
+        interruptedPullJob?.cancel()
+        interruptedPullJob = controllerScope.launch {
+            delay(ViewConfiguration.getTapTimeout().toLong())
+            if (swipeDownPull === pull) finishInteractiveSwipeDownCustomIsland(commit = false)
+        }
+    }
+
     private fun finishInteractiveSwipeDownCustomIsland(commit: Boolean) {
-        if (swipeDownPullProgress == null) return
-        swipeDownPullProgress = null
+        interruptedPullJob?.cancel()
+        interruptedPullJob = null
+        if (swipeDownPull == null) return
+        swipeDownPull = null
         if (!isOverlayAdded || isHiding) {
             finishCollapse()
             return
@@ -1480,7 +1561,7 @@ class IslandOverlayViewController(
     ) {
         if (!isOverlayAdded || isHiding) return
         val cutout = currentCutoutInfo ?: return
-        if (swipeDownPullProgress != null) return
+        if (swipeDownPull != null) return
         if (isIslandExpanded && autoExpandedActivityKey == null) return
 
         val needsOwnTimer = fromQueue || !info.isSystemActivity || isPermanentShortTermAlert(info, settings)
@@ -1543,7 +1624,7 @@ class IslandOverlayViewController(
         key: String,
         customOverride: CustomIsland? = null,
     ) {
-        if (!isOverlayAdded || isHiding || swipeDownPullProgress != null) return
+        if (!isOverlayAdded || isHiding || swipeDownPull != null) return
         if (!ScreenStateTracker.isScreenOn.value) return
         val cutout = currentCutoutInfo ?: return
         if (isIslandExpanded && autoExpandedActivityKey == null) return
@@ -1581,7 +1662,7 @@ class IslandOverlayViewController(
     }
 
     private fun scheduleNextQueuedAutoExpand() {
-        if (!isOverlayAdded || isHiding || isIslandExpanded || isOverlayMorphing || swipeDownPullProgress != null) return
+        if (!isOverlayAdded || isHiding || isIslandExpanded || isOverlayMorphing || swipeDownPull != null) return
         if (!pendingAutoExpandQueue.isNotEmpty() || !ScreenStateTracker.isScreenOn.value) return
         pendingAutoExpandDrainJob?.cancel()
         pendingAutoExpandDrainJob = controllerScope.launch {
@@ -1592,7 +1673,7 @@ class IslandOverlayViewController(
 
     private fun drainNextAutoExpandAlert() {
         pendingAutoExpandDrainJob = null
-        if (!isOverlayAdded || isHiding || isIslandExpanded || isOverlayMorphing || swipeDownPullProgress != null) return
+        if (!isOverlayAdded || isHiding || isIslandExpanded || isOverlayMorphing || swipeDownPull != null) return
         if (!ScreenStateTracker.isScreenOn.value) {
             pendingAutoExpandQueue.clear()
             return
@@ -1649,7 +1730,8 @@ class IslandOverlayViewController(
     }
 
     private fun finishCollapse() {
-        if (!isOverlayAdded || isIslandExpanded || !isOverlayMorphing) return
+        // The previous close can finish between a fresh pull and its first Compose frame.
+        if (!isOverlayAdded || isIslandExpanded || !isOverlayMorphing || swipeDownPull != null) return
         cancelExpandedAutoCollapse()
         if (isKeyboardFocusRequested) {
             isKeyboardFocusRequested = false
@@ -1662,7 +1744,7 @@ class IslandOverlayViewController(
         retainedExpandedActivity = null
         expandedCustomIsland = null
         isSwipeDownCustomExpanded = false
-        swipeDownPullProgress = null
+        swipeDownPull = null
         isOverlayMorphing = false
         expansionSourceFrame = null
         expandedCardBounds = null
@@ -1697,7 +1779,7 @@ class IslandOverlayViewController(
     private fun syncDrawWindowVisibility(precomputedStack: IslandStack<IslandSlot>? = null) {
         _isExpandedOrMorphing.value = isIslandExpanded ||
             isOverlayMorphing ||
-            swipeDownPullProgress != null ||
+            swipeDownPull != null ||
             launchOverlayController.isAnimatingFlow.value
         val view = compactView ?: return
         val active = isHiding || isIslandExpanded || isOverlayMorphing ||
@@ -1822,7 +1904,7 @@ class IslandOverlayViewController(
         }
         // Android keeps sending an active gesture beyond the window's bounds. Keep
         // the window stationary so those moves retain their original coordinates.
-        if ((activeTouchGesture || swipeDownPullProgress != null) && touchWindowParams != null) {
+        if ((activeTouchGesture || swipeDownPull != null) && touchWindowParams != null) {
             pendingTouchLayoutAfterGesture = true
             return
         }
@@ -1908,7 +1990,57 @@ class IslandOverlayViewController(
         }
     }
 
+    // Android may transfer a top swipe to the status bar based on the focused
+    // window's bar behavior. Give only the existing, stationary touch window
+    // transient-bar behavior for a downward drag. Never hide the bars or target the IME.
+    private fun holdPullWindow() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || previousBarsBehavior != null ||
+            isHiding || isIslandExpanded || ScreenStateTracker.isDeviceLocked.value) return
+        val view = touchView ?: return
+        val bars = view.windowInsetsController ?: return
+        val params = touchWindowParams ?: return
+        val wm = windowManager ?: return
+        val temporary = WindowManager.LayoutParams().apply {
+            copyFrom(params)
+            flags = (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()) or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        }
+        previousBarsBehavior = bars.systemBarsBehavior
+        try {
+            bars.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            wm.updateViewLayout(view, temporary)
+            // Return focus even if an app transition drops the terminal event.
+            mainHandler.postDelayed(restorePullWindow, PULL_FOCUS_TIMEOUT_MS)
+        } catch (e: RuntimeException) {
+            releasePullWindow()
+            android.util.Log.w("LarpDotSwipe", "Could not apply pull window behavior", e)
+        }
+    }
+
+    private fun releasePullWindow() {
+        val behavior = previousBarsBehavior ?: return
+        previousBarsBehavior = null
+        mainHandler.removeCallbacks(restorePullWindow)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val view = touchView ?: return
+        val params = touchWindowParams ?: return
+        if (!view.isAttachedToWindow) return
+        try {
+            windowManager?.updateViewLayout(view, params)
+            view.windowInsetsController?.systemBarsBehavior = behavior
+        } catch (e: RuntimeException) {
+            // Never leave a focusable forwarding window behind after a failed relayout.
+            view.visibility = View.GONE
+            touchWindowParams = null
+            scheduleTouchLayout()
+            android.util.Log.w("LarpDotSwipe", "Could not restore touch window", e)
+        }
+    }
+
     private fun hideTouchWindow() {
+        releasePullWindow()
         _compactIslandRightEdgePx.value = 0f
         if (touchWindowParams == null) return
         touchView?.visibility = View.GONE
@@ -2027,7 +2159,7 @@ class IslandOverlayViewController(
         }
 
         val stack = currentStack()
-        if ((isIslandExpanded || swipeDownPullProgress != null) && _expandedType.value == IslandType.CUSTOM) {
+        if ((isIslandExpanded || swipeDownPull != null) && _expandedType.value == IslandType.CUSTOM) {
             val sourceStillVisible = when {
                 isSwipeDownCustomExpanded -> CustomIslandStore.settings.value.swipeDownIsland != null
                 else -> {
@@ -2040,7 +2172,7 @@ class IslandOverlayViewController(
                 }
             }
             if (!sourceStillVisible) {
-                swipeDownPullProgress = null
+                swipeDownPull = null
                 collapseOverlay()
             }
         }
@@ -2296,9 +2428,12 @@ class IslandOverlayViewController(
         controllerScope.launch {
             ScreenStateTracker.isScreenOn.collectLatest { screenOn ->
                 if (!screenOn) {
+                    releasePullWindow()
+                    interruptedPullJob?.cancel()
+                    interruptedPullJob = null
                     clearPendingAutoExpansions()
-                    if (isIslandExpanded || swipeDownPullProgress != null) {
-                        swipeDownPullProgress = null
+                    if (isIslandExpanded || swipeDownPull != null) {
+                        swipeDownPull = null
                         collapseOverlay()
                     }
                 }
@@ -2390,8 +2525,8 @@ class IslandOverlayViewController(
             hideTouchWindow()
             idleHideJob?.cancel()
             idleHideJob = null
-            if (isOverlayMorphing || isIslandExpanded || swipeDownPullProgress != null) {
-                swipeDownPullProgress = null
+            if (isOverlayMorphing || isIslandExpanded || swipeDownPull != null) {
+                swipeDownPull = null
                 collapseOverlay()
                 // The screen can turn off before Compose gets another frame.
                 withTimeoutOrNull(OVERLAY_EXIT_TIMEOUT_MS) {
@@ -2408,6 +2543,7 @@ class IslandOverlayViewController(
     }
 
     private fun dismiss(preserveDismissals: Boolean = false) {
+        releasePullWindow()
         val wasAdded = isOverlayAdded
         if (!wasAdded && compactView == null) return
         detachedList = if (showingList && !ScreenStateTracker.isScreenOn.value) {
@@ -2461,7 +2597,9 @@ class IslandOverlayViewController(
         retainedExpandedActivity = null
         expandedCustomIsland = null
         isSwipeDownCustomExpanded = false
-        swipeDownPullProgress = null
+        swipeDownPull = null
+        interruptedPullJob?.cancel()
+        interruptedPullJob = null
         activeTouchGesture = false
         pendingTouchLayoutAfterGesture = false
         liveTopSystemGestureInsetPx = 0f

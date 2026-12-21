@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -217,7 +216,7 @@ internal fun CustomIslandPreview(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.weight(1f, fill = false).then(if (showCampfire) Modifier.clip(cardShape) else Modifier)) {
                             CampfireLayout(showCampfire, cameraTop + diameter, interactive = false, preview = true,
-                                cameraX = cardWidth / 2, cameraSpan = cutoutSpan, slot = island.main) { componentInset ->
+                                slot = island.main) { componentInset ->
                                 if (showCampfire && fitContent && components.isEmpty() &&
                                     !island.expandedLeft.hasContent && !island.expandedRight.hasContent) return@CampfireLayout
                                 CustomExpandedWingLayout(

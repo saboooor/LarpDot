@@ -345,6 +345,7 @@ internal fun customIslandDisplayInfo(
     val fallbackTitle = when {
         mainWidgetId != null -> mainWidget?.label ?: "Expanded widget"
         appName != null -> appName
+        island.isSwipeDownOnly -> "Campfire"
         island.hasExpandedContent -> when {
             leftLabel != null && rightLabel != null -> "$leftLabel • $rightLabel"
             leftLabel != null -> leftLabel
@@ -356,7 +357,6 @@ internal fun customIslandDisplayInfo(
         leftLabel != null -> leftLabel
         rightLabel != null -> rightLabel
         activityKindLabel != null -> activityKindLabel
-        island.isSwipeDownOnly -> "Empty swipe-down island"
         else -> "Empty island"
     }
     val title = explicitName ?: fallbackTitle
@@ -374,7 +374,11 @@ internal fun customIslandDisplayInfo(
         when {
             mainWidgetId != null -> {
                 mainWidget?.appName?.takeIf { it.isNotBlank() && it != mainWidget.label && it != title }?.let(::add)
-                add(if (island.main.autoWidth) "Fit content" else "${island.main.width}×${island.main.height} dp")
+                add(when {
+                    !island.main.autoWidth -> "${island.main.width}×${island.main.height} dp"
+                    island.isSwipeDownOnly -> "Full width"
+                    else -> "Fit content"
+                })
                 if (island.main.spanFullIsland) add("Full island")
                 wingSummary?.let(::add)
             }
@@ -434,6 +438,10 @@ internal data class PendingIslandWidget(
     val pageId: String = "",
 )
 
+private val defaultCampfire = CustomIsland(
+    id = "campfire", visibility = CustomIslandVisibility.SWIPE_DOWN, showCampfire = true,
+)
+
 internal data class CustomIslandSettings(
     val islands: List<CustomIsland> = emptyList(),
     val activeIds: Set<String> = emptySet(),
@@ -458,6 +466,26 @@ internal data class CustomIslandSettings(
     fun isActive(islandId: String): Boolean = activeIslands.any { it.id == islandId }
     fun canUseSwipeDownVisibility(islandId: String): Boolean =
         islands.none { it.id != islandId && it.isSwipeDownOnly }
+
+    // A saved island without a swipeDownId is an explicit opt-out. Seed only a
+    // missing slot, leaving existing widgets and the separate layout choice alone.
+    fun withDefaultCampfire(): CustomIslandSettings {
+        if (existingSwipeDownIsland != null) return this
+        val campfire = if (islands.none { it.id == defaultCampfire.id }) defaultCampfire
+            else defaultCampfire.copy(id = UUID.randomUUID().toString())
+        return copy(islands = islands + campfire, swipeDownId = campfire.id)
+    }
+
+    fun withSwipeDownEnabled(enabled: Boolean): CustomIslandSettings {
+        if (!enabled) return copy(swipeDownId = null)
+        val slot = existingSwipeDownIsland ?: return withDefaultCampfire()
+        if (slot.hasExpandedContent) return copy(swipeDownId = slot.id)
+        // Enabling a completely empty layout needs something to show.
+        return copy(
+            islands = islands.map { if (it.id == slot.id) it.copy(showCampfire = true) else it },
+            swipeDownId = slot.id,
+        )
+    }
 }
 
 internal fun enforceSingleSwipeDownIsland(
@@ -574,13 +602,14 @@ internal object CustomIslandStore {
         val savedFile = File(context.noBackupFilesDir, "custom-islands.json")
         file = AtomicFile(savedFile)
         return runCatching {
-            mutableSettings.value = CustomIslandJsonCodec.decodeSettings(file.readFully().toString(Charsets.UTF_8))
+            CustomIslandJsonCodec.decodeSettings(file.readFully().toString(Charsets.UTF_8))
         }.recoverCatching { error ->
             if (error !is FileNotFoundException || savedFile.exists() || File("${savedFile.path}.bak").exists()) {
                 throw error
             }
-            mutableSettings.value = CustomIslandSettings()
-        }.onFailure { Log.w("CustomIslands", "Could not read saved islands", it) }.isSuccess
+            CustomIslandSettings()
+        }.onSuccess { mutableSettings.value = it.withDefaultCampfire() }
+            .onFailure { Log.w("CustomIslands", "Could not read saved islands", it) }.isSuccess
     }
 
     fun create(name: String = ""): String? {
@@ -594,8 +623,8 @@ internal object CustomIslandStore {
     fun openSwipeDownEditor(): String? {
         val previous = settings.value
         previous.existingSwipeDownIsland?.let { return it.id }
-        val island = CustomIsland(id = UUID.randomUUID().toString(), visibility = CustomIslandVisibility.SWIPE_DOWN)
-        return island.id.takeIf { save(previous.copy(islands = previous.islands + island)) }
+        val updated = previous.withDefaultCampfire()
+        return updated.swipeDownId.takeIf { save(updated) }
     }
 
     fun duplicate(id: String): String? {
@@ -612,13 +641,16 @@ internal object CustomIslandStore {
     fun addFromPreset(preset: CustomIslandPreset): String? {
         if (preset.island.widgetProviders.isNotEmpty()) return null
         val previous = settings.value
-        val emptySwipeDown = previous.existingSwipeDownIsland?.takeIf {
-            preset.island.isSwipeDownOnly && it == CustomIsland(id = it.id, visibility = CustomIslandVisibility.SWIPE_DOWN) &&
+        // The starter layout must not block importing a swipe-down preset.
+        // Keep pre-existing Campfire setups, even if they only show the overview.
+        val replaceable = previous.existingSwipeDownIsland?.takeIf {
+            preset.island.isSwipeDownOnly &&
+                (it == defaultCampfire || it == CustomIsland(id = it.id, visibility = CustomIslandVisibility.SWIPE_DOWN)) &&
                 previous.pending?.islandId != it.id
         }
-        val islands = if (emptySwipeDown == null) previous.islands else previous.islands - emptySwipeDown
+        val islands = if (replaceable == null) previous.islands else previous.islands - replaceable
         val imported = preset.instantiateForStore(islands)
-        val island = if (emptySwipeDown == null) imported else imported.copy(id = emptySwipeDown.id)
+        val island = if (replaceable == null) imported else imported.copy(id = replaceable.id)
         return island.id.takeIf { save(previous.copy(islands = islands + island)) }
     }
 
@@ -634,7 +666,7 @@ internal object CustomIslandStore {
         )
         val validIds = normalized.map { it.id }.toSet()
         val resolvedSwipeDown = swipeDownId?.takeIf { id ->
-            normalized.any { it.id == id && it.isSwipeDownOnly && it.hasExpandedContent }
+            normalized.any { it.id == id && it.isSwipeDownOnly }
         }
         val resolvedActive = activeIds.filter { id ->
             id in validIds && normalized.any { it.id == id && !it.isSwipeDownOnly && it.hasContent }
@@ -644,7 +676,7 @@ internal object CustomIslandStore {
             activeIds = resolvedActive,
             swipeDownId = resolvedSwipeDown,
             pending = null,
-        )
+        ).withDefaultCampfire()
         if (!save(updated)) return false
         previous.islands.flatMap { it.widgetIds }.forEach(CustomIslandWidgets::delete)
         CustomIslandWidgets.delete(previous.pending?.widgetId)
@@ -708,10 +740,8 @@ internal object CustomIslandStore {
         }
     }
 
-    fun setSwipeDownActive(id: String?) {
-        if (id == null || settings.value.islands.any { it.id == id && it.isSwipeDownOnly && it.hasExpandedContent }) {
-            save(settings.value.copy(swipeDownId = id))
-        }
+    fun setSwipeDownEnabled(enabled: Boolean) {
+        save(settings.value.withSwipeDownEnabled(enabled))
     }
 
     fun move(id: String, delta: Int) {
@@ -859,7 +889,9 @@ internal object CustomIslandStore {
         return save(previous.copy(
             islands = previous.islands.map { if (it.id == id) updated else it },
             activeIds = if (updated.isSwipeDownOnly || !updated.hasContent) previous.activeIds - id else previous.activeIds,
-            swipeDownId = previous.swipeDownId.takeUnless { it == id && (!updated.isSwipeDownOnly || !updated.hasExpandedContent) },
+            // An empty layout cannot open (see swipeDownIsland), but temporarily
+            // hiding the overview must not lose the user's gesture preference.
+            swipeDownId = previous.swipeDownId.takeUnless { it == id && !updated.isSwipeDownOnly },
         ))
     }
 

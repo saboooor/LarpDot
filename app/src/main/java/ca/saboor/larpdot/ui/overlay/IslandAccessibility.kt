@@ -62,7 +62,7 @@ internal class IslandAccessibility(private val host: View) : View.AccessibilityD
         val description = when {
             visible.size == 1 -> visible.first().description
             visible.isNotEmpty() -> "LarpDot islands"
-            swipeDownFallback != null -> "Open swipe-down island"
+            swipeDownFallback != null -> "Open Campfire"
             else -> null
         }
         host.contentDescription = description

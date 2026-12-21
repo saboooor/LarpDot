@@ -2,6 +2,7 @@ package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.util.lerp
 import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.CutoutEdge
@@ -27,6 +28,7 @@ internal data class CompactIslandFrame(
     val wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     val attachedBounds: Rect? = null,
     val wingGapDp: Float = 0f,
+    val outlineColor: Color = Color.Unspecified,
 ) {
     fun toward(target: CompactIslandFrame, fraction: Float): CompactIslandFrame {
         if (fraction <= 0f) return this
@@ -470,6 +472,12 @@ internal fun collapseEmptyTrailingWing(
     wings
 }
 
+// SystemGesturesPointerEventListener also watches a strip just past a physical
+// cutout. Use the AOSP defaults as a floor for the reported system insets.
+// This classifies an existing DOWN only. It never increases the touch region.
+internal fun topPullGestureLimitPx(insetPx: Float, cutoutHeightPx: Int, density: Float): Float =
+    maxOf(insetPx, 24f * density, cutoutHeightPx + 12f * density)
+
 /** Shared downward swipe threshold from the camera dot (responsive for quick and angled thumb swipes). */
 internal fun isCameraDotSwipeDown(
     dx: Float,
@@ -478,34 +486,32 @@ internal fun isCameraDotSwipeDown(
     sensitivity: SwipeDownSensitivity = SwipeDownSensitivity.BALANCED,
 ): Boolean = dy > sensitivity.triggerDyDp * density && dy > kotlin.math.abs(dx) * sensitivity.angleRatio
 
-/**
- * Maps vertical finger drag distance to interactive expansion progress (0..1 linear tracking,
- * with smooth asymptotic rubber-band overscroll past 1f up to 1.14f).
- */
+private const val PULL_RESISTANCE = .14f
+private const val PULL_FALLOFF = 1.6f
+
+/** Follow the finger up to full height, then gradually resist over-pulling. */
 internal fun interactivePullProgress(dragYPx: Float, pullRangePx: Float): Float {
     if (dragYPx <= 0f || pullRangePx <= 0f) return 0f
     val linear = dragYPx / pullRangePx
     if (linear <= 1f) return linear
     val excess = linear - 1f
-    return 1f + (excess / (1f + excess * 1.6f)) * 0.14f
+    return 1f + (excess / (1f + excess * PULL_FALLOFF)) * PULL_RESISTANCE
 }
 
-/** Commits an interactive pull-down on release when dragged past the threshold or flicked downward. */
+/** Invert the rubber band so reversing spends only the visible stretch. */
+internal fun interactivePullDistance(progress: Float, range: Float): Float {
+    if (progress <= 1f) return progress.coerceAtLeast(0f) * range
+    val stretch = progress - 1f
+    return range * (1f + stretch / (PULL_RESISTANCE - stretch * PULL_FALLOFF).coerceAtLeast(.0001f))
+}
+
+/** Only a real finger-up can commit a pull. Interruptions are handled by the touch window. */
 internal fun shouldCommitSwipeDownPull(
     progress: Float,
     velocityYPxPerSec: Float,
     density: Float,
-    cancelled: Boolean = false,
     sensitivity: SwipeDownSensitivity = SwipeDownSensitivity.BALANCED,
 ): Boolean {
-    if (cancelled) {
-        // Never auto-expand on an OS cancel unless already dragged past the commit threshold
-        // (or actively flicked downward past a meaningful pull).
-        return velocityYPxPerSec >= 0f && (
-            progress >= sensitivity.commitProgress ||
-                (progress >= 0.08f && velocityYPxPerSec > sensitivity.commitVelocityDpPerSec * density)
-            )
-    }
     if (velocityYPxPerSec > sensitivity.commitVelocityDpPerSec * density) return true
     if (velocityYPxPerSec < -300f * density) return false
     return progress >= sensitivity.commitProgress
