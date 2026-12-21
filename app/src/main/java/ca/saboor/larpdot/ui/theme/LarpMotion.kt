@@ -77,6 +77,20 @@ internal object LarpMotion {
     const val MOMENTARY_DEPARTURE_RESPONSE_SCALE = 0.8f
     const val EXPANDED_REPLACEMENT_RESPONSE_SCALE = 0.75f
 
+    // Only autonomous card transitions use these timings. Gestures already
+    // carry the user's velocity and secondary bubbles have their own response.
+    fun expandedShellSpring(
+        opening: Boolean,
+        fromGesture: Boolean,
+        campfire: Boolean,
+        speedMultiplier: Float,
+        visibilityThreshold: Float,
+    ) = when {
+        opening && campfire -> islandSettleSpring(speedMultiplier, visibilityThreshold)
+        opening -> islandPresentSpring(speedMultiplier, if (fromGesture) 1f else .94f, visibilityThreshold)
+        else -> islandDismissSpring(speedMultiplier, if (fromGesture) 1f else .85f, visibilityThreshold)
+    }
+
     fun <T> islandResize(
         speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         responseScale: Float = 1f,

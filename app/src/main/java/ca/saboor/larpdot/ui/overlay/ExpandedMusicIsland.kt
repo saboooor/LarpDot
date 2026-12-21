@@ -920,7 +920,6 @@ private fun ExpandedTrackProgress(p: ExpandedLayoutParams, modifier: Modifier = 
         Box(Modifier.islandSpread().hiddenPreview(p.isProgressHidden)) {
             MediaTimeLabel(
                 positionState = p.livePositionMs,
-                format = ::formatTime,
                 modifier = Modifier.morphingIslandText(SharedIslandText.ELAPSED_TIME),
                 style = timeTextStyle,
                 onClick = p.onProgressBarClick,
@@ -931,10 +930,8 @@ private fun ExpandedTrackProgress(p: ExpandedLayoutParams, modifier: Modifier = 
         Box(Modifier.islandSpread().hiddenPreview(p.isProgressHidden)) {
             MediaTimeLabel(
                 positionState = p.livePositionMs,
-                format = { position ->
-                    if (showTotalDuration) formatTotalDuration(p.mediaInfo.durationMs)
-                    else formatRemainingTime(position, p.mediaInfo.durationMs)
-                },
+                display = if (showTotalDuration) MediaTimeDisplay.TOTAL else MediaTimeDisplay.REMAINING,
+                durationMs = p.mediaInfo.durationMs,
                 style = timeTextStyle,
                 modifier = Modifier.morphingIslandText(SharedIslandText.REMAINING_TIME.takeUnless { showTotalDuration }),
                 onClick = p.onProgressBarClick ?: {
@@ -1230,7 +1227,7 @@ private fun ExpandedPlayerLayout(
     val titleStyle = if (largeText) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge
     val artistStyle = if (largeText) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
     val titleArtistSpacing = if (largeText) 4.dp else 3.dp
-    val startPadding = if (p.cardWidth < 280.dp) 16.dp else 22.dp
+    val startPadding = musicPlayerInsetDp(p.cardWidth.value).dp
     val hasTrackInfo = p.showsTrackText || audioInTrackInfo || inlineBpm || visualizerInTrackInfo
     val hasRightColumn = visualizerInHeader || visualizerBesideHeaderPlay || playInHeader
     val hasHeader = artworkBeside || hasTrackInfo || hasRightColumn
@@ -1271,7 +1268,7 @@ private fun ExpandedPlayerLayout(
         (if (p.highlightPlaybackControls) 70.dp else 64.dp) + (if (visualizerBesideHeaderPlay) 48.dp else 0.dp)
     } else 0.dp
     val rightMinWidth = maxOf(utilityWidth, headerPlayWidth)
-    val artInfoGap = if (artworkBeside && hasTrackInfo) 14.dp else 0.dp
+    val artInfoGap = if (artworkBeside && hasTrackInfo) musicArtworkGapDp(p.cardWidth.value).dp else 0.dp
     val infoRightGap = if (hasTrackInfo && hasRightColumn) 12.dp else 0.dp
     val topRightReserved = (if (bpmTopRight) with(density) { 76.sp.toDp() } else 0.dp) +
         (if (audioTopRight) if (p.showsAudioOutputChip) 96.dp else 34.dp else 0.dp) +
@@ -1288,7 +1285,8 @@ private fun ExpandedPlayerLayout(
         infoHeightDp = infoHeight.value,
         maxWidthForArtworkDp = maxWidthForArtwork.value,
         minInfoTopOverrideDp = if (infoBelowTopRow) (topRowHeight + 6.dp).value else 0f,
-        topPaddingDp = if (hasTopRow && !overlaysTopRow) 0f else startPadding.value,
+        topPaddingDp = if (hasTopRow && !overlaysTopRow) 0f
+            else musicArtworkTopPaddingDp(startPadding.value, p.topContentInset.value),
     )
     val artworkTop = headerLayout.artworkTopDp.dp
     val artworkSize = headerLayout.artworkSizeDp.dp
@@ -1414,7 +1412,7 @@ private fun ExpandedPlayerLayout(
         ) { visualizerMaxWidth ->
             if (artworkBeside) {
                 ExpandedPlayerArtwork(p, artworkSize, Modifier.align(Alignment.Top).padding(top = artworkTop))
-                if (hasTrackInfo) Spacer(Modifier.width(14.dp))
+                if (hasTrackInfo) Spacer(Modifier.width(artInfoGap))
             }
             if (hasTrackInfo) ExpandedTrackInfoColumn(
                 mediaInfo = p.mediaInfo,

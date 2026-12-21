@@ -243,6 +243,7 @@ class IslandOverlayViewController(
     private var retainedExpandedActivity by mutableStateOf<NotificationActivityInfo?>(null)
     private var expandedCustomIsland by mutableStateOf<CustomIsland?>(null)
     private var isSwipeDownCustomExpanded by mutableStateOf(false)
+    private val lastCampfireProgress = mutableFloatStateOf(0f)
     private var swipeDownPull by mutableStateOf<SwipeDownPull?>(null)
     private var swipeDownReleaseVelocity = 0f
     private var interruptedPullJob: Job? = null
@@ -892,7 +893,8 @@ class IslandOverlayViewController(
                                 forwardToCompact(cancel)
                                 cancel.recycle()
                             }
-                            if (beginInteractiveSwipeDownCustomIsland(SwipeDownPull(dy, pullRangePx))) {
+                            val caught = if (isOverlayMorphing && isSwipeDownCustomExpanded) lastCampfireProgress.floatValue else 0f
+                            if (beginInteractiveSwipeDownCustomIsland(SwipeDownPull(dy, pullRangePx, caught))) {
                                 trackingSwipeDown = false
                                 view.performIslandHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                 return@setOnTouchListener true
@@ -1242,7 +1244,7 @@ class IslandOverlayViewController(
                     val compactOutlineVisibility = rememberCompactOutlineVisibility()
                     // Share just the gesture sample. The live compact row keeps drawing its own content.
                     val campfireProgress = if (morphing && isSwipeDownCustomExpanded && !LocalIslandReducedMotion.current) {
-                        remember { mutableFloatStateOf(0f) }
+                        lastCampfireProgress
                     } else null
                     CompactIslandOverlay(
                         compactOutlineVisibility = compactOutlineVisibility,
@@ -1396,6 +1398,13 @@ class IslandOverlayViewController(
         val swipeDown = CustomIslandStore.settings.value.swipeDownIsland ?: return false
         val cutout = currentCutoutInfo ?: return false
         if (!swipeDown.hasExpandedContent) return false
+
+        if (isOverlayMorphing && isSwipeDownCustomExpanded) {
+            // Keep the in-flight source bounds, editor and measured page.
+            swipeDownReleaseVelocity = 0f
+            swipeDownPull = pull
+            return true
+        }
 
         MediaPlaybackState.dismissSongAnnouncement()
         IslandAnnouncementState.dismissAll()
@@ -1744,6 +1753,7 @@ class IslandOverlayViewController(
         retainedExpandedActivity = null
         expandedCustomIsland = null
         isSwipeDownCustomExpanded = false
+        lastCampfireProgress.floatValue = 0f
         swipeDownPull = null
         isOverlayMorphing = false
         expansionSourceFrame = null
@@ -2597,6 +2607,7 @@ class IslandOverlayViewController(
         retainedExpandedActivity = null
         expandedCustomIsland = null
         isSwipeDownCustomExpanded = false
+        lastCampfireProgress.floatValue = 0f
         swipeDownPull = null
         interruptedPullJob?.cancel()
         interruptedPullJob = null

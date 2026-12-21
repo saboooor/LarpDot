@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun CustomIslandPages(
-    island: CustomIsland, interactive: Boolean, pagerState: PagerState?, searching: Boolean = false,
+    island: CustomIsland, interactive: Boolean, pagerState: PagerState?, search: CampfireAppSearch? = null,
     modifier: Modifier = Modifier,
     content: @Composable (String, Boolean) -> Unit,
 ) {
@@ -45,6 +45,9 @@ internal fun CustomIslandPages(
     val pager = pagerState ?: key(island.id) { rememberPagerState { ids.size } }
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalIslandReducedMotion.current
+    val searching = search?.searching == true
+    val progress = search?.progress
+    val hideDots by remember(progress) { derivedStateOf { progress?.value == 1f } }
     val heights = remember(island.id, ids) { mutableStateMapOf<String, Int>() }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
@@ -65,9 +68,20 @@ internal fun CustomIslandPages(
                 content(id, pager.settledPage == index)
             }
         }
-        if (!searching) IslandPageNavigation(pager.currentPage, ids.size, interactive, overlay = true, pager = pager) { target ->
-            scope.launch {
-                if (reducedMotion) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+        if (!hideDots) {
+            val dots = if (progress == null) Modifier else Modifier.clipToBounds().layout { measurable, constraints ->
+                val row = measurable.measure(constraints)
+                val visible = 1f - progress.value
+                layout(row.width, lerp(0, row.height, visible)) {
+                    row.placeWithLayer(0, 0) { alpha = visible }
+                }
+            }
+            Box(dots) {
+                IslandPageNavigation(pager.currentPage, ids.size, interactive && !searching, overlay = true, pager = pager) { target ->
+                    scope.launch {
+                        if (reducedMotion) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+                    }
+                }
             }
         }
     }

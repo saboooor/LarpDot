@@ -1,13 +1,59 @@
 package ca.saboor.larpdot.ui.overlay
 
+import androidx.compose.animation.core.FloatSpringSpec
+import androidx.compose.animation.core.SpringSpec
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.ui.theme.LarpMotion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IslandMicroAnimationsTest {
+
+    @Test fun timingChangesPreserveFingerReleaseAndTheExistingSpeedPreference() {
+        fun SpringSpec<Float>.settleTime() =
+            FloatSpringSpec(dampingRatio, stiffness, requireNotNull(visibilityThreshold))
+                .getDurationNanos(1f, 0f, 0f)
+
+        for (speed in listOf(.72f, 1f, 1.32f)) {
+            fun spring(opening: Boolean, gesture: Boolean = false, campfire: Boolean = false) =
+                LarpMotion.expandedShellSpring(opening, gesture, campfire, speed, .0015f)
+            val release = spring(false, gesture = true)
+            val close = spring(false)
+            assertEquals(1f, close.dampingRatio, 0f)
+            // The window closes only when both animations have finished.
+            val content = LarpMotion.islandContentDismissSpring(speed, .0015f)
+            val settled = maxOf(close.settleTime(), content.settleTime())
+            assertEquals(.85f, settled.toFloat() / release.settleTime(), .005f)
+            assertEquals(LarpMotion.islandDismissSpring<Float>(speed).stiffness, release.stiffness, .001f)
+            assertEquals(LarpMotion.islandSettleSpring<Float>(speed).stiffness,
+                spring(true, gesture = true, campfire = true).stiffness, .001f)
+            assertTrue(spring(true).stiffness > spring(true, gesture = true).stiffness)
+            assertEquals(spring(true, gesture = true).dampingRatio, spring(true).dampingRatio, 0f)
+        }
+    }
+
+    @Test fun sharedCoverLeadsOtherContentAndTheSameCurveReverses() {
+        val p = (0..100).map { it / 100f }
+        val reveal = p.map { expandedContentAlpha(it, true) }
+        assertEquals(0f, reveal.first(), 0f)
+        assertEquals(1f, reveal.last(), 0f)
+        assertTrue(reveal.zipWithNext().all { (a, b) -> a <= b })
+        assertTrue(reveal[50] < expandedContentAlpha(.5f, false))
+        assertEquals(reveal.reversed(), p.reversed().map { expandedContentAlpha(it, true) })
+    }
+
+    @Test fun grabbingPartwayThroughExpansionKeepsTheCurrentContentAndBothEndpoints() {
+        for ((shell, content) in listOf(.45f to .34f, .8f to .91f, 1f to 1f, 0f to 0f)) {
+            assertEquals(content, caughtContentProgress(shell, content, shell), 0f)
+            val samples = (0..100).map { caughtContentProgress(shell, content, it / 100f) }
+            assertEquals(0f, samples.first(), 0f)
+            assertEquals(1f, samples.last(), 0f)
+            assertTrue(samples.zipWithNext().all { (a, b) -> a <= b })
+        }
+    }
 
     @Test
     fun yarisMatchesTheWholeTrackTitleWithCommonPunctuation() {

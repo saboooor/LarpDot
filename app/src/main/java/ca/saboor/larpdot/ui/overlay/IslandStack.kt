@@ -260,7 +260,10 @@ internal fun <T> keepSecondarySlotsOnTheirSide(
         val rightFits = right.size < rightCapacity
         val placeOnRight = when {
             leftFits != rightFits -> rightFits
-            leftSpace == rightSpace -> slot in preferredRight
+            // Configuration reports whole dp before the window has a measured
+            // pixel width. Rounding must not swap a centered camera's first dot
+            // to the other side when an equal-size activity replaces it.
+            kotlin.math.abs(leftSpace - rightSpace) < 1f -> slot in preferredRight
             else -> rightSpace > leftSpace
         }
         if (placeOnRight) {

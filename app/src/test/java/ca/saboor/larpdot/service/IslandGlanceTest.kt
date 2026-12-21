@@ -52,9 +52,7 @@ class IslandGlanceTest {
 
     @Test fun searchRanksStartsThenWordsThenSubstrings() {
         val labels = listOf("Dreamap", "Offline Map", "Maps", "Weather")
-        val matches = labels.mapNotNull { label ->
-            ca.saboor.larpdot.ui.overlay.campfireSearchRank(label, "map")?.let { it to label }
-        }.sortedBy { it.first }.map { it.second }
+        val matches = ca.saboor.larpdot.ui.overlay.CampfireSearchIndex(labels) { it }.matches("map")
         assertEquals(listOf("Maps", "Offline Map", "Dreamap"), matches)
     }
 

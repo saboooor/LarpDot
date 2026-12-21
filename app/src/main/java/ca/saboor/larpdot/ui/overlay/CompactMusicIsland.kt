@@ -1304,11 +1304,10 @@ private fun CompactMusicRightInfoContent(
         )
         CompactMusicRightInfo.TIMESTAMP -> MediaTimeLabel(
             positionState = position,
-            format = { time ->
-                if (timestamp == OverlayPreferences.MinimizedMusicTimestamp.REMAINING) {
-                    formatRemainingTime(time, mediaInfo.durationMs)
-                } else formatTime(time)
-            },
+            durationMs = mediaInfo.durationMs,
+            display = if (timestamp == OverlayPreferences.MinimizedMusicTimestamp.REMAINING) {
+                MediaTimeDisplay.REMAINING
+            } else MediaTimeDisplay.ELAPSED,
             style = wingTextStyle,
             modifier = Modifier.morphingIslandText(
                 if (timestamp == OverlayPreferences.MinimizedMusicTimestamp.REMAINING) SharedIslandText.REMAINING_TIME

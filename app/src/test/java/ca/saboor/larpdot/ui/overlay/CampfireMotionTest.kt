@@ -5,6 +5,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CampfireMotionTest {
+    @Test fun indexKeepsProfileCopiesAndReusesAlphabeticalOrderWithinRanks() {
+        val apps = listOf("Road-Maps", "Maps", "Dreamap", "Pro_map", "Mapping", "Maps", "Weather")
+        var reads = 0
+        val index = CampfireSearchIndex(apps.indices.toList()) {
+            reads++
+            apps[it]
+        }
+        assertEquals(listOf(4, 1, 5, 3, 0, 2), index.matches("  MaP "))
+        assertEquals(listOf(1, 5, 0), index.matches("MAPS"))
+        assertTrue(index.matches("  ").isEmpty())
+        assertTrue(index.matches("missing").isEmpty())
+        assertEquals(apps.size, reads)
+    }
+
+    @Test fun indexedNamesKeepCaseInsensitivePrefixesWordsAndSubstrings() {
+        val apps = listOf("My İstanbul", "İstanbul", "ΟΔΟΣ", "Οδός", "𐐀𐐁𐐂", "Daily-İzmir")
+        val index = CampfireSearchIndex(apps) { it }
+        assertEquals(listOf("İstanbul", "My İstanbul"), index.matches("is"))
+        assertEquals(listOf("Daily-İzmir"), index.matches("ız"))
+        assertEquals(listOf("ΟΔΟΣ"), index.matches("οσ"))
+        assertEquals(listOf("𐐀𐐁𐐂"), index.matches("𐐨𐐩"))
+    }
+
+    @Test fun newPullCatchesTheClosingFrameThenTracksOnlyFreshPixels() {
+        val pull = SwipeDownPull(initialDyPx = 14f, triggerRangePx = 125f, caughtProgress = .42f)
+        assertEquals(.42f, pull.progress, .0001f)
+        pull.dragTo(24f)
+        pull.measureTravel(250f)
+        assertEquals(.46f, pull.progress, .0001f)
+        pull.dragTo(14f)
+        assertEquals(.42f, pull.progress, .0001f)
+        pull.measureTravel(350f)
+        assertEquals(.3f, pull.progress, .0001f)
+        pull.dragTo(-91f)
+        assertEquals(0f, pull.progress, .0001f)
+        assertEquals(0f, pull.commitProgress, .0001f)
+
+        val earlyReverse = SwipeDownPull(initialDyPx = 14f, triggerRangePx = 100f, caughtProgress = .20f)
+        earlyReverse.dragTo(-16f)
+        earlyReverse.measureTravel(300f)
+        assertEquals(.10f, earlyReverse.progress, .0001f)
+    }
+
     @Test fun liveContentYieldsGraduallyAsTheNewLayoutGrows() {
         assertEquals(1f, CampfireMotion.compactAlpha(0f), 0f)
         assertTrue(CampfireMotion.compactAlpha(.10f) > .8f)

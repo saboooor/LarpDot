@@ -7,7 +7,6 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -47,7 +46,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -109,24 +107,10 @@ import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.resolveExpandedIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Job
 
 private const val ISLAND_MORPH_DURATION_MS = 430
 private const val BACKGROUND_REVEAL_MS = 180
 private const val LITE_BACKGROUND_REVEAL_MS = 340
-private const val BACKGROUND_CONCEAL_MS = 90
-private const val EXPANDED_CONTENT_START = 0.23f
-
-// Easing makes the last 0.15% of travel subpixel on a phone. Finish the handoff
-// here so the compact island can respond to the next gesture.
-private const val MORPH_VISIBILITY_THRESHOLD = 0.0015f
-
-// Reach zero with zero velocity while matching the original slope outside the eased range.
-private fun easeMorphDistance(distance: Float, range: Float): Float {
-    val fraction = (distance / range).coerceAtMost(1f)
-    return distance * fraction * (2f - fraction)
-}
 
 internal fun Density.expandedCardShape(radius: Dp, rounded: Boolean, expansion: Float = 1f): Shape =
     if (rounded) RoundedCornerShape(radius) else squircleShape(
@@ -227,11 +211,6 @@ internal fun IslandSurfaceOverlay(
     val customIsland = rememberVisibleCustomWings(configuredCustomIsland)
     val reducedMotion = LocalIslandReducedMotion.current
     val verticalPull = rememberIslandPull(expandedType)
-    val gestureScope = rememberCoroutineScope()
-    var collapseDragStart by remember(expandedType) { mutableStateOf<Float?>(null) }
-    var collapseDragProgress by remember(expandedType) { mutableStateOf<Float?>(null) }
-    var collapseDragReturn by remember(expandedType) { mutableStateOf<Job?>(null) }
-    var collapseReleaseVelocity by remember(expandedType) { mutableStateOf(0f) }
     val sideActionsOwner = customIsland?.id ?: notificationActivity?.key
     var sideActionsDrag by remember(sideActionsOwner) { mutableStateOf<Float?>(null) }
     var sideActionsReleaseVelocity by remember(sideActionsOwner) { mutableStateOf(0f) }
@@ -245,152 +224,21 @@ internal fun IslandSurfaceOverlay(
     val attachedEdge = cutoutInfo.edge.takeIf { cutoutMode.attachesToEdge }
     val notchUpperCornerRadius by OverlayPreferences.notchUpperCornerRadiusFlow.collectAsState()
     val notchLowerCornerRadius by OverlayPreferences.notchLowerCornerRadiusFlow.collectAsState()
-    val morphProgress = remember { Animatable(0f) }
-    val contentProgress = remember { Animatable(0f) }
-    val transparency = remember { Animatable(0f) }
-    var collapseFrom by remember { mutableStateOf<Float?>(null) }
-    var activityCollapseStartAlpha by remember { mutableStateOf<Float?>(null) }
     val isInteractive = interactiveProgress != null
-    var lastInteractiveProgress by remember { mutableStateOf<Float?>(null) }
-    if (interactiveProgress != null) SideEffect { lastInteractiveProgress = interactiveProgress }
-    val currentInteractiveProgressState = rememberUpdatedState(interactiveProgress ?: lastInteractiveProgress)
-    val rawMorphProgress by remember(reducedMotion) {
-        derivedStateOf {
-            if (reducedMotion) morphProgress.value else {
-                collapseDragProgress ?: currentInteractiveProgressState.value ?: morphProgress.value
-            }
-        }
-    }
-    val expansion by remember(reducedMotion, swipeDownOnly, customIsland?.id) {
-        derivedStateOf {
-            // Measure the full layout behind the compact island before moving
-            // either edge. A guessed height makes a wide, flat first frame.
-            if (swipeDownOnly && measuredCustomHeight == null) return@derivedStateOf 0f
-            val progress = rawMorphProgress.coerceIn(0f, 1f)
-            if (progress <= 0.5f) easeMorphDistance(progress, 0.08f)
-            else 1f - easeMorphDistance(1f - progress, 0.08f)
-        }
-    }
-    val contentExpansion by remember(reducedMotion) {
-        derivedStateOf {
-            val progress = if (reducedMotion) contentProgress.value else {
-                collapseDragProgress ?: currentInteractiveProgressState.value ?: contentProgress.value
-            }
-            progress.coerceIn(0f, 1f)
-        }
-    }
-    // The live row supplies the compact foreground in both directions. Only
-    // hide it once its transition is complete so a reversed pull can reveal it.
-    if (swipeDownOnly) {
-        val coversCompact by remember(reducedMotion, customIsland.id) { derivedStateOf { expansion >= .5f } }
-        LaunchedEffect(coversCompact) { onCompactHiddenChanged(coversCompact) }
-    }
-
-    LaunchedEffect(isExpanded, isInteractive, reducedMotion) {
-        if (isInteractive) {
-            collapseDragReturn?.cancel()
-            collapseDragStart = null
-            collapseDragProgress = null
-            collapseFrom = null
-            return@LaunchedEffect
-        }
-        val releaseVelocity = when {
-            collapseDragProgress != null -> collapseReleaseVelocity
-            lastInteractiveProgress != null -> interactiveReleaseVelocity
-            else -> 0f
-        }
-        lastInteractiveProgress?.let { progress ->
-            // Transfer the exact last displayed sample to both springs once on release.
-            morphProgress.snapTo(progress)
-            contentProgress.snapTo(progress.coerceIn(0f, 1f))
-            lastInteractiveProgress = null
-        }
-        if (reducedMotion) {
-            val target = if (isExpanded) 1f else 0f
-            if (!isExpanded) transparency.snapTo(0f)
-            morphProgress.snapTo(target)
-            contentProgress.snapTo(target)
-            if (!isExpanded) onExitFinished() else if (!swipeDownOnly) onCompactHiddenChanged(true)
-            return@LaunchedEffect
-        }
-        if (isExpanded) {
-            collapseFrom = null
-            activityCollapseStartAlpha = null
-            // Keep the compact surface until the shared elements are laid out.
-            // The springs can take their initial sample on that same frame.
-            if (!swipeDownOnly) {
-                launch {
-                    withFrameNanos { }
-                    onCompactHiddenChanged(true)
-                }
-            }
-        } else {
-            collapseDragReturn?.cancel()
-            val returningFromDrag = collapseDragProgress != null
-            collapseDragProgress?.let { progress ->
-                // Start the closing spring at the shape the user was holding.
-                morphProgress.snapTo(progress)
-                contentProgress.snapTo(progress)
-                collapseDragProgress = null
-            }
-            // A collapse gesture always starts on the fully expanded card.
-            // Continue along the path already taken by the finger.
-            collapseFrom = if (returningFromDrag) 1f else expansion
-            if (expandedType == IslandType.NOTIFICATION_ACTIVITY) {
-                activityCollapseStartAlpha = islandBackgroundAlpha(backgroundOpacity, transparency.value)
-            }
-        }
-        val speedMultiplier = OverlayPreferences.animationDurationMultiplier
-        val target = if (isExpanded) 1f else 0f
-        // Velocity-preserving cross-blur content springs (MenuBarCore presentFadeSpring / dismissFadeSpring)
-        val contentSpring = if (isExpanded) {
-            LarpMotion.islandContentPresentSpring<Float>(
-                speedMultiplier = speedMultiplier,
-                visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
-            )
-        } else {
-            LarpMotion.islandContentDismissSpring<Float>(
-                speedMultiplier = speedMultiplier,
-                visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
-            )
-        }
-        // Retire the stationary blur windows on collapse. Fade the moving shell back
-        // to opaque alongside the springs so the first gesture frame isn't held up.
-        if (!isExpanded && transparency.value > 0f) {
-            val concealMs = LarpMotion.scaleIslandDuration(BACKGROUND_CONCEAL_MS, speedMultiplier)
-            launch { transparency.animateTo(0f, LarpMotion.fade(concealMs)) }
-        }
-        val contentAnimation = launch {
-            contentProgress.animateTo(
-                targetValue = target,
-                animationSpec = contentSpring,
-                initialVelocity = releaseVelocity,
-            )
-        }
-        // Give Campfire a stronger bounce on release. All cards share the damped return.
-        val shellSpring = when {
-            swipeDownOnly && isExpanded -> LarpMotion.islandSettleSpring<Float>(
-                speedMultiplier, visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
-            )
-            isExpanded -> LarpMotion.islandPresentSpring<Float>(
-                speedMultiplier, visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
-            )
-            else -> LarpMotion.islandDismissSpring<Float>(
-                speedMultiplier, visibilityThreshold = MORPH_VISIBILITY_THRESHOLD,
-            )
-        }
-        morphProgress.animateTo(
-            targetValue = target,
-            animationSpec = shellSpring,
-            initialVelocity = releaseVelocity,
-        )
-        contentAnimation.join()
-        if (!isExpanded) onExitFinished()
-    }
+    val motion = rememberIslandExpansionMotion(
+        expanded = isExpanded, swipeDown = swipeDownOnly, reduced = reducedMotion,
+        measured = measuredCustomHeight != null,
+        interactiveProgress = interactiveProgress, pullVelocity = interactiveReleaseVelocity,
+        activity = expandedType == IslandType.NOTIFICATION_ACTIVITY, backgroundOpacity = backgroundOpacity,
+        onCompactHidden = onCompactHiddenChanged, onExitFinished = onExitFinished,
+    )
+    val expansion by motion.expansion
+    val contentExpansion by motion.contentExpansion
+    val transparency = motion.transparency
 
     // Resolve the return layout before the compact contents become visible. The
     // original bubble may have become primary (or vice versa) while expanded.
-    val destination = returnFrame.takeIf { collapseFrom != null || collapseDragProgress != null }
+    val destination = returnFrame.takeIf { motion.collapseFrom != null || motion.dragging }
     val movingDestination = destination?.takeUnless { it == sourceFrame }
     val compactLayout = destination ?: sourceFrame
     val compactIsSecondary = destination?.isSecondary ?: fromTinyDot
@@ -509,6 +357,8 @@ internal fun IslandSurfaceOverlay(
     ) androidx.compose.runtime.key(customIsland.id) { rememberCampfireAppSearch(onCollapse) } else null
     val projectCampfire = swipeDownOnly && !reducedMotion
     val showSearchResults = campfireSearch?.searching == true
+    val searchProgress = campfireSearch?.progress
+    val searchResizing by remember(searchProgress) { derivedStateOf { (searchProgress?.value ?: 0f) > 0f } }
     val revealDismiss: (() -> Unit)? = if (
         isExpanded && !dismissPanelOpen && !showSearchResults && dismissIsland != null &&
         (pageState == null || pageState.settledPage == pageState.pageCount - 1)
@@ -529,7 +379,7 @@ internal fun IslandSurfaceOverlay(
         dismissPanelOpen, dismissPullDistance, fullActionSlotPx, -sideActionsReleaseVelocity,
     )
     val dismissOffset = fullActionSlot * actionsProgress.coerceIn(0f, 1f)
-    val stationary = dismissPullDistance == null && actionsProgress == settledActionsProgress && collapseDragProgress == null &&
+    val stationary = dismissPullDistance == null && actionsProgress == settledActionsProgress && !motion.dragging &&
         inlineActionsReveal == (if (activityActionsOpen) 1f else 0f)
     val animationDurationMultiplier = islandAnimationDurationMultiplier()
     val earlyLiteFade = useBackdropBlur && blurMode == BackdropBlurMode.LITE && !reducedMotion
@@ -543,7 +393,7 @@ internal fun IslandSurfaceOverlay(
             when {
                 !hasTranslucentBackground || isInteractive || !stationary || expansion < 0.999f -> false
                 earlyLiteFade -> expansion >= 1f && contentExpansion >= 0.88f
-                else -> !morphProgress.isRunning && !contentProgress.isRunning && contentExpansion >= 0.999f
+                else -> !motion.shellRunning && !motion.contentRunning && contentExpansion >= 0.999f
             }
         }
     }
@@ -737,7 +587,10 @@ internal fun IslandSurfaceOverlay(
     val measuringOpening by remember(hasContentDrivenHeight, isExpanded, reducedMotion) {
         derivedStateOf { isExpanded && hasContentDrivenHeight && contentExpansion < EXPANDED_CONTENT_START }
     }
-    val expandedHeight = if (awaitingHeightMeasurement || trackingHeight || measuringOpening) {
+    // Campfire's viewport already animates its measured height. A second resize
+    // spring would trail the field on entry and chase it after a reversal.
+    val expandedHeight = if (awaitingHeightMeasurement || trackingHeight || measuringOpening ||
+        showSearchResults || searchResizing || reducedMotion) {
         cardHeight
     } else {
         animateDpAsState(cardHeight, expandedResizeSpec, label = "expanded_height").value
@@ -802,7 +655,7 @@ internal fun IslandSurfaceOverlay(
     val backdropRadiusPx = with(density) { blurRadius.dp.toPx() }
     // Hand off touch first, then hide the backdrop windows as the spring starts.
     val showBackdrop = useBackdropBlur && readyForTransparency &&
-        (isExpanded || (!morphProgress.isRunning && transparency.value > 0f))
+        (isExpanded || (!motion.shellRunning && transparency.value > 0f))
     // A player that bounces on the beat still needs its blur to follow the shell.
     val useStationaryBlur = showBackdrop && blurMode == BackdropBlurMode.LITE &&
         !(expandedType == IslandType.MEDIA && isYarisTrack(mediaInfo.title))
@@ -917,8 +770,8 @@ internal fun IslandSurfaceOverlay(
         // The shell already weights the compact frame by (1 - expansion).
         // Divide that out so the new slot's final weight is exactly the
         // fraction of the return completed, even for an interrupted opening.
-        val handoff = when (val start = collapseFrom) {
-            null -> if (collapseDragProgress != null) 1f else 0f
+        val handoff = when (val start = motion.collapseFrom) {
+            null -> if (motion.dragging) 1f else 0f
             0f, 1f -> 1f
             else -> if (expansion >= start) 0f else (start - expansion) / (start * (1f - expansion))
         }
@@ -989,8 +842,10 @@ internal fun IslandSurfaceOverlay(
         val expandedBackgroundShape = if (clipToMorphShape) RectangleShape else containerShape
 
         val compactAlpha = 1f - motionFraction(contentExpansion, 0.04f, 0.54f)
+        // The single shared cover draws above this layer. Let it read first,
+        // then resolve the new labels and transport controls as it lands.
         val expandedAlpha = if (swipeDownOnly) 1f
-            else motionFraction(contentExpansion, EXPANDED_CONTENT_START, 0.85f)
+            else expandedContentAlpha(contentExpansion, artworkMotion?.isMoving == true)
         // The two layouts pass through the shell's center as they trade visibility.
         val compactGather = if (reducedMotion) 0f else motionFraction(contentExpansion, 0f, 0.58f)
         val expandedGather = if (reducedMotion || projectCampfire) 0f else 1f - minOf(expansion, motionFraction(contentExpansion, 0f, 1f))
@@ -1000,7 +855,7 @@ internal fun IslandSurfaceOverlay(
         } else transparency.value * backgroundReveal
         val backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, glassReveal)
         // Restoring shell opacity for collapse must not brighten the live activity tint.
-        val collapseStartAlpha = activityCollapseStartAlpha
+        val collapseStartAlpha = motion.activityCollapseStartAlpha
         val tintReveal = if (!isExpanded && collapseStartAlpha != null && backgroundAlpha > 0f) {
             minOf(backgroundReveal, expandedAlpha * collapseStartAlpha / backgroundAlpha)
         } else backgroundReveal
@@ -1139,11 +994,11 @@ internal fun IslandSurfaceOverlay(
         val attachmentWidth = computeUpNextWidthDp(currentWidth.value, currentCornerRadius.value).dp
         val attachmentContentWidth = computeUpNextWidthDp(expandedWidth.value, expandedCornerRadiusDp.value).dp
         val attachmentX = if (flushSide == null) currentOffsetX else currentLeft + (currentWidth - attachmentWidth) / 2f
-        val attachmentPresence by animateFloatAsState(
-            targetValue = if (showSearchResults || detachedLyrics) 1f else 0f,
+        val attachmentPresence = searchProgress?.value ?: animateFloatAsState(
+            targetValue = if (detachedLyrics) 1f else 0f,
             animationSpec = if (reducedMotion) snap() else peekPresenceSpec,
             label = "attachment_presence",
-        )
+        ).value
         // Retain results only for the exit animation. Locking the phone or
         // leaving the search page disposes the cache immediately.
         var lastResults by remember(campfireSearch != null) { mutableStateOf<CampfireAppSearch?>(null) }
@@ -1158,20 +1013,24 @@ internal fun IslandSurfaceOverlay(
                 Modifier.absoluteOffset(x = attachmentX, y = attachmentY).width(attachmentWidth)
                     .onSizeChanged { attachmentHeight = with(density) { it.height.toDp() } }
                     .graphicsLayer {
-                        translationY = companionOffset(attachmentHeight, UP_NEXT_ISLAND_GAP_DP, reveal).toPx()
+                        // Follow the moving header directly. Sliding by the entire list
+                        // height can reverse the first row when matches or the IME change.
+                        translationY = if (results != null) 0f else companionOffset(
+                            attachmentHeight, UP_NEXT_ISLAND_GAP_DP, reveal,
+                        ).toPx()
                         alpha = reveal
                     }
                     .clip(upNextShape).background(backgroundColor)
                     .wrapContentWidth(unbounded = true).requiredWidth(attachmentContentWidth),
             ) {
                 if (results != null) {
-                    val available = if (aboveCard) currentOffsetY else with(density) {
-                        (drawView.height - WindowInsets.ime.getBottom(density)).toDp() - currentOffsetY - currentHeight
-                    }
+                    val keyboard = WindowInsets.ime
                     CampfireSearchResults(
                         results,
                         Modifier.fillMaxWidth()
-                            .heightIn(max = (available - UP_NEXT_ISLAND_GAP_DP).coerceAtLeast(0.dp))
+                            .campfireResultSpace(aboveCard, currentOffsetY, currentHeight) {
+                                drawView.height - keyboard.getBottom(this)
+                            }
                             .then(if (reducedMotion) Modifier else Modifier.animateContentSize(LarpMotion.islandResize())),
                         enabled = isExpanded && showSearchResults,
                     )
@@ -1284,30 +1143,13 @@ internal fun IslandSurfaceOverlay(
                     onSwipeDown = revealActivityActions,
                     onPull = { distance ->
                         if (!reducedMotion) {
-                            if (collapseDragProgress != null || (distance < 0f && (swipeDownOnly || expansion >= 0.999f))) {
-                                val start = collapseDragStart ?: rawMorphProgress.coerceIn(0f, 1f).also {
-                                    collapseDragReturn?.cancel()
-                                    collapseDragStart = it
-                                }
-                                collapseDragProgress = islandSwipeReveal(start, distance, swipeTravelPx(expandedHeight))
-                            }
+                            motion.pullUp(distance, swipeTravelPx(expandedHeight))
                             verticalPull.drag(distance.coerceAtLeast(0f))
                         }
                     },
                     onRelease = { collapsed, velocity ->
-                        collapseDragStart = null
                         verticalPull.release(velocity)
-                        collapseReleaseVelocity = islandSwipeProgressVelocity(velocity, swipeTravelPx(expandedHeight))
-                        val progress = collapseDragProgress
-                        if (!collapsed && progress != null) {
-                            collapseDragReturn?.cancel()
-                            collapseDragReturn = gestureScope.launch {
-                                Animatable(progress).animateTo(1f, LarpMotion.islandSettleSpring(), initialVelocity = collapseReleaseVelocity) {
-                                    collapseDragProgress = value
-                                }
-                                collapseDragProgress = null
-                            }
-                        }
+                        motion.release(collapsed, velocity, swipeTravelPx(expandedHeight))
                     },
                 )
                 .graphicsLayer {
@@ -1318,7 +1160,7 @@ internal fun IslandSurfaceOverlay(
                     val pressScaleX = 1f + (compactPressScale.scaleX - 1f) * pressWeight * startWidth.toPx() / size.width.coerceAtLeast(1f)
                     val pressScaleY = 1f + (compactPressScale.scaleY - 1f) * pressWeight * startHeight.toPx() / size.height.coerceAtLeast(1f)
                     val stretch = compactStretch * compactFeedback
-                    val rawProgress = rawMorphProgress
+                    val rawProgress = motion.raw
                     val overshoot = (rawProgress - rawProgress.coerceIn(0f, 1f)).coerceIn(-0.035f, 0.16f)
                     val positiveOvershoot = overshoot.coerceAtLeast(0f)
                     val shellScaleX = pressScaleX * (1f + easeMorphDistance(positiveOvershoot.coerceAtMost(0.045f), 0.012f) * 0.65f)
@@ -1773,7 +1615,11 @@ internal fun IslandSurfaceOverlay(
     // setup, activity measurements, gesture registration and touch bounds above.
     val movingLayers: @Composable BoxScope.() -> Unit = {
         val progress = expansion
-        if (campfireProgress != null) SideEffect { campfireProgress.floatValue = progress }
+        if (campfireProgress != null) {
+            // Publish the pre-easing sample. A new pull will apply the same easing once.
+            val sample = if (progress > 0f) motion.raw.coerceIn(0f, 1f) else 0f
+            SideEffect { campfireProgress.floatValue = sample }
+        }
         val frame = SurfaceFrame(progress, contentExpansion)
         if (expandedType == IslandType.MEDIA || campfireSearch != null || (dismissIsland != null && dismissOffset > 0.5.dp)) {
             frame.CompanionCards()

@@ -856,7 +856,7 @@ internal fun ExpandedCustomIslandContent(
                 modifier = Modifier.matchParentSize().clip(backgroundShape),
             )
         }
-        CustomIslandPages(island, allowScrolling, pagerState, searching = campfireSearch?.searching == true,
+        CustomIslandPages(island, allowScrolling, pagerState, search = campfireSearch,
             modifier = campfirePageModifier(campfireViewport)) { pageId, currentPage ->
             val showCampfire = island.usesCampfire && pageId.isEmpty()
             val components = island.componentsOnPage(pageId)

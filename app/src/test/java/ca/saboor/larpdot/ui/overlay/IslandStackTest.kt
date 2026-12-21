@@ -27,6 +27,18 @@ class IslandStackTest {
         dotStride = 20f, leftWingCount = 1, rightWingCount = 1, extent = extent,
     )
 
+    @Test fun firstBubbleAndReplacementAgreeAcrossRoundedAndMeasuredWindowWidths() {
+        val empty = SecondarySideSplit<String>(emptyList(), emptyList())
+        val camera = 540f / 2.625f
+        val initial = stickySides(listOf("second"), empty, camera - 14f, 411f - camera - 14f)
+        val measured = stickySides(listOf("first"), initial, camera - 14f, camera - 14f)
+        assertEquals(listOf("second"), initial.right)
+        assertEquals(listOf("first"), measured.right)
+        assertEquals(listOf("third"), stickySides(listOf("third"), empty, 115f, 100f).left)
+        // A real capacity boundary still wins, even for a sub-dp difference.
+        assertEquals(listOf("only"), stickySides(listOf("only"), empty, 20.2f, 19.9f).left)
+    }
+
     @Test fun secondarySlotsKeepTheirSideWhenAnotherBubbleDisappearsOrGrows() {
         val original = SecondarySideSplit(listOf("left"), listOf("right", "outer"))
         val afterRemoval = stickySides(listOf("right", "outer"), original) { if (it == "right") 60f else 20f }

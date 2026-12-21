@@ -36,7 +36,9 @@ import ca.saboor.larpdot.ui.overlay.CampfireMotion
 import ca.saboor.larpdot.ui.overlay.CampfireScene
 import ca.saboor.larpdot.ui.overlay.CustomIslandPages
 import ca.saboor.larpdot.ui.overlay.ExpandedCustomIslandContent
+import ca.saboor.larpdot.ui.overlay.campfireResultSpace
 import ca.saboor.larpdot.ui.overlay.islandSideSwipe
+import ca.saboor.larpdot.ui.overlay.rememberCampfireSearchProgress
 import ca.saboor.larpdot.ui.overlay.rememberCustomExpandedWidths
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.theme.LocalIslandStill
@@ -250,7 +252,8 @@ class CampfireInteractionTest {
                         // Drive the query directly so the system keyboard's window
                         // animation cannot interfere with these frame captures.
                         CampfireLayout(true, 28.dp, interactive = false, slot = island.main,
-                            search = CampfireAppSearch(query.value, {}, emptyList(), {})) {}
+                            search = CampfireAppSearch(query.value, {}, emptyList(), {},
+                                rememberCampfireSearchProgress(query.value.isNotBlank()))) {}
                     }
                 }
             }
@@ -291,7 +294,12 @@ class CampfireInteractionTest {
         val hidden = scene("Ma")
         assertEquals(0, hidden.peak)
         assertTrue("Scene should release its space", hidden.height < clear.height)
-        assertTrue("Clearing should bring the fire back gradually", scene("", 96).peak in 1 until clear.peak)
+        assertTrue("Height must follow the blur without waiting for it", mid.height in (hidden.height + 1) until clear.height)
+        val restoring = scene("", 96)
+        assertTrue("Clearing should bring the fire back gradually", restoring.peak in 1 until clear.peak)
+        assertTrue("Clearing should restore space gradually", restoring.height in (hidden.height + 1) until clear.height)
+        val caught = scene("M", 16)
+        assertTrue("Reversing must catch the visible frame", caught.height in (hidden.height + 1) until clear.height)
         assertEquals(hidden, scene("Maps"))
         assertEquals(clear, scene(""))
         compose.runOnUiThread { reduced.value = true }
@@ -447,6 +455,62 @@ class CampfireInteractionTest {
         assertEquals(fieldBounds, field.assertIsFocused().fetchSemanticsNode().boundsInRoot)
     }
     @Test fun tappingDetachedResultLaunchesApp() = verifySearchLaunch(useKeyboard = false)
+
+    @Test fun movingKeyboardCapsTheResultsWithoutMovingTheirTop() {
+        val keyboardTop = mutableIntStateOf(400)
+        val above = mutableStateOf(false)
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                Spacer(Modifier.testTag("results")
+                    .campfireResultSpace(above.value, 70.dp, 50.dp) { keyboardTop.intValue.dp.roundToPx() }
+                    .size(width = 120.dp, height = 206.dp))
+            }
+        }
+        val results = compose.onNodeWithTag("results")
+        val top = results.getUnclippedBoundsInRoot().top
+        fun assertSpace(keyboardY: Int, expectedHeight: Float) {
+            compose.runOnIdle { keyboardTop.intValue = keyboardY }
+            val bounds = results.getUnclippedBoundsInRoot()
+            assertEquals(top, bounds.top)
+            assertEquals(expectedHeight, (bounds.bottom - top).value, 1f)
+        }
+        assertSpace(400, 206f)
+        assertSpace(220, 92f)
+        assertSpace(142, 14f)
+        assertSpace(115, 0f)
+        assertSpace(220, 92f)
+        compose.runOnIdle { above.value = true }
+        assertSpace(400, 62f)
+    }
+
+    @Test fun firstResultTracksTheHeaderOnAClearAndImmediateRetype() {
+        compose.setContent {
+            MaterialTheme { CampfireTestOverlay(island.copy(extraPages = listOf("second"))) }
+        }
+        val field = compose.onNode(hasSetTextAction()).assertIsFocused()
+        val fixed = field.getUnclippedBoundsInRoot()
+        val text = "nonexistent-app-854371"
+        field.performTextInput(text)
+        compose.waitUntil(8_000) { compose.onAllNodesWithText("No matching apps").fetchSemanticsNodes().isNotEmpty() }
+        val result = compose.onNodeWithText("No matching apps").assertIsDisplayed()
+        val resting = result.getUnclippedBoundsInRoot().top.value
+        compose.mainClock.autoAdvance = false
+        fun sample(ms: Long): Float {
+            compose.mainClock.advanceTimeBy(ms)
+            assertEquals(fixed, field.assertIsFocused().getUnclippedBoundsInRoot())
+            return result.getUnclippedBoundsInRoot().top.value
+        }
+        field.performTextClearance()
+        val early = sample(64)
+        val reversing = sample(48)
+        assertTrue("Results must follow the returning fire", early > resting && reversing > early)
+        field.performTextInput(text)
+        val caught = sample(16)
+        assertTrue("Retyping must keep the moving result", caught >= reversing - 1f)
+        val returning = sample(112)
+        assertTrue("Result should return once without jumping", returning in resting..caught)
+        assertEquals(resting, sample(650), 1f)
+    }
 
     @Test fun keyboardGoLaunchesFirstDetachedResult() = verifySearchLaunch(useKeyboard = true)
 

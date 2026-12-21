@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -218,16 +219,41 @@ internal fun openPlayerApp(context: Context, track: MediaTrackInfo): Boolean {
     }.getOrDefault(false)
 }
 
+internal enum class MediaTimeDisplay { ELAPSED, REMAINING, TOTAL }
+
+@Composable
+internal fun rememberMediaTimestamp(
+    positionState: androidx.compose.runtime.State<Long>,
+    display: MediaTimeDisplay,
+    durationMs: Long,
+): String {
+    if (display == MediaTimeDisplay.TOTAL) return remember(durationMs) { formatTotalDuration(durationMs) }
+    // Keep subsecond updates on the scrubber. Subtract before rounding so a
+    // fractional duration rolls over at the correct point, including after a seek.
+    val seconds by remember(positionState, display, durationMs) {
+        derivedStateOf {
+            val ms = if (display == MediaTimeDisplay.REMAINING) remainingMillis(positionState.value, durationMs)
+                else positionState.value.coerceAtLeast(0L)
+            ms / 1000L
+        }
+    }
+    return remember(seconds, display, durationMs) {
+        if (display == MediaTimeDisplay.REMAINING) formatRemainingSeconds(seconds, durationMs)
+        else formatSeconds(seconds)
+    }
+}
+
 @Composable
 internal fun MediaTimeLabel(
     positionState: androidx.compose.runtime.State<Long>,
-    format: (Long) -> String,
     style: androidx.compose.ui.text.TextStyle,
     modifier: Modifier = Modifier,
+    display: MediaTimeDisplay = MediaTimeDisplay.ELAPSED,
+    durationMs: Long = 0L,
     onClick: (() -> Unit)? = null,
 ) {
     RollingCounterText(
-        text = format(positionState.value),
+        text = rememberMediaTimestamp(positionState, display, durationMs),
         style = style,
         color = Color.White.copy(alpha = 0.55f),
         modifier = modifier.then(if (onClick != null) {
@@ -238,8 +264,9 @@ internal fun MediaTimeLabel(
     )
 }
 
-internal fun formatTime(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+internal fun formatTime(ms: Long) = formatSeconds((ms / 1000L).coerceAtLeast(0L))
+
+private fun formatSeconds(totalSec: Long): String {
     val hours = totalSec / 3600L
     val min = (totalSec % 3600L) / 60L
     val sec = totalSec % 60L
@@ -250,11 +277,14 @@ internal fun formatTime(ms: Long): String {
     }
 }
 
-internal fun formatRemainingTime(positionMs: Long, durationMs: Long): String {
-    if (durationMs <= 0L) return "--:--"
-    val remaining = (durationMs - positionMs).coerceAtLeast(0L)
-    return "-${formatTime(remaining)}"
-}
+private fun remainingMillis(positionMs: Long, durationMs: Long) =
+    (durationMs.coerceAtLeast(0L) - positionMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+
+private fun formatRemainingSeconds(seconds: Long, durationMs: Long) =
+    if (durationMs <= 0L) "--:--" else "-${formatSeconds(seconds)}"
+
+internal fun formatRemainingTime(positionMs: Long, durationMs: Long) =
+    formatRemainingSeconds(remainingMillis(positionMs, durationMs) / 1000L, durationMs)
 
 internal fun formatTotalDuration(durationMs: Long): String {
     if (durationMs <= 0L) return "--:--"

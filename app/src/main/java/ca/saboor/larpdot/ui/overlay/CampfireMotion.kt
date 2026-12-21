@@ -12,7 +12,7 @@ internal object CampfireMotion {
     }
 
     // Retain the live wings through the first part of the pull, in both directions.
-    fun compactAlpha(progress: Float) = 1f - motionFraction(progress, .035f, .40f)
+    fun compactAlpha(progress: Float) = 1f - motionFraction(islandMorphFraction(progress), .035f, .40f)
 }
 
 /** Maps the single, fully measured Campfire page into the island's current bounds. */

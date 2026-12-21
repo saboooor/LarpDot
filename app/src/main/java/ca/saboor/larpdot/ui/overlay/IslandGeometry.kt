@@ -235,6 +235,16 @@ internal fun cameraDotSwipeBounds(
 /** Content-independent camera geometry, in dp. */
 data class IslandCameraGeometry(val diameter: Float, val thickness: Float, val cornerRadius: Float)
 
+/** Keep the track and the scrubber on the same inset as the card changes width. */
+internal fun musicPlayerInsetDp(widthDp: Float) = (widthDp * .045f).coerceIn(16f, 18f)
+
+internal fun musicArtworkGapDp(widthDp: Float) = (widthDp * .03f).coerceIn(10f, 12f)
+
+// The header centers taller artwork around text pushed down by the cutout.
+// Preserve its previous top clearance so a tighter side inset frees room for text.
+internal fun musicArtworkTopPaddingDp(sideInset: Float, clearance: Float) =
+    maxOf(sideInset, minOf(clearance, 22f))
+
 /** Vertical placement and square size for album art beside track info in horizontal music layouts. */
 internal data class ExpandedHeaderArtworkLayout(
     val artworkTopDp: Float,

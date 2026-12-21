@@ -377,6 +377,37 @@ class IslandTransitionTest {
         }
     }
 
+    @Test fun dismissDuringSnapBackInheritsTheMovingEdgeVelocity() {
+        var expanded by mutableStateOf(true)
+        lateinit var motion: IslandExpansionMotion
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            motion = rememberIslandExpansionMotion(
+                expanded = expanded, swipeDown = false, reduced = false, measured = true,
+                interactiveProgress = null, pullVelocity = 0f, activity = false, backgroundOpacity = 1f,
+                onCompactHidden = {}, onExitFinished = {},
+            )
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.runOnUiThread {
+            motion.pullUp(distance = -75f, travel = 100f)
+            motion.release(collapsed = false, velocity = 0f, travel = 100f)
+        }
+        compose.mainClock.advanceTimeBy(48)
+        compose.runOnUiThread { expanded = false }
+        compose.mainClock.advanceTimeByFrame()
+        val caught = compose.runOnUiThread { motion.raw }
+        assertTrue("The edge should be returning when dismissed, got $caught", caught in 0.26f..0.95f)
+        // The collapse spring should brake the incoming motion before reversing.
+        val next = List(2) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnUiThread { motion.raw }
+        }
+        assertTrue("Expected momentum after $caught, got $next", next.max() > caught)
+        compose.mainClock.advanceTimeBy(1500)
+        assertEquals(0f, compose.runOnUiThread { motion.raw }, .0001f)
+    }
+
     @Test fun catchingAnExpandedCardDuringSnapBackPreservesItsCurrentSize() {
         val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
         val d = metrics.density

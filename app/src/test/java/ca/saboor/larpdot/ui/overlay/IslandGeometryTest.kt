@@ -19,6 +19,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IslandGeometryTest {
+    @Test fun playerTextSpaceNeverShrinksAsTheCardWidens() {
+        assertEquals(16.2f, musicPlayerInsetDp(360f), .01f)
+        assertEquals(10.8f, musicArtworkGapDp(360f), .01f)
+        var previous = 0f
+        for (width in 200..520) {
+            val inset = musicPlayerInsetDp(width.toFloat())
+            val gap = musicArtworkGapDp(width.toFloat())
+            val track = width - 2 * inset - gap - 56f
+            assertTrue(inset in 16f..18f && gap in 10f..12f)
+            assertTrue("Track space shrank at $width dp", track > previous)
+            previous = track
+        }
+    }
+
+    @Test fun reducingHorizontalInsetsDoesNotEnlargeArtworkUnderTheCamera() {
+        val inset = musicPlayerInsetDp(360f)
+        val gap = musicArtworkGapDp(360f)
+        for (clearance in listOf(0f, 18f, 22f, 32f, 44f)) {
+            fun layout(side: Float, top: Float) = expandedHeaderArtworkLayout(
+                startPaddingDp = side, topContentInsetDp = clearance, cutoutStartDp = 160f,
+                baseArtworkSizeDp = 56f, infoHeightDp = 52f, maxWidthForArtworkDp = 138f,
+                topPaddingDp = top,
+            )
+            val original = layout(22f, 22f)
+            val compact = layout(inset, musicArtworkTopPaddingDp(inset, clearance))
+            assertEquals(original.artworkSizeDp, compact.artworkSizeDp, .01f)
+            assertTrue(compact.infoTopDp >= clearance)
+            assertTrue(inset * 2 + gap + compact.artworkSizeDp < 22f * 2 + 14f + original.artworkSizeDp)
+        }
+    }
+
     @Test fun compactPressPaddingRoutesToTheClosestIslandBody() {
         val primary = Rect(20f, 10f, 100f, 42f)
         val secondary = Rect(110f, 14f, 134f, 38f)
