@@ -1,4 +1,5 @@
 import { PreviewMorph } from './PreviewMorph';
+import { bindPreviewGestures } from '~/util/previewGestures';
 import {
   component$,
   useSignal,
@@ -52,7 +53,10 @@ function textStyle(
 ) {
   const size = format?.size ?? (kind === 'body' ? 14 : 12);
   return {
-    fontSize: (kind === 'compact' ? Math.max(size + 2, 14) : size) + 'px',
+    fontSize:
+      'calc(' +
+      (kind === 'compact' ? Math.max(size + 2, 14) : size) +
+      'px * var(--preview-text-scale, 1))',
     lineHeight: kind === 'body' ? '1.4' : '1.2',
     fontWeight:
       kind === 'compact'
@@ -400,30 +404,18 @@ export const ExpandedPreset = component$<{
       <div class="preview-cover" aria-hidden="true" />
       <ExpandedBody island={visibleIsland} onAction$={onAction$} />
       {extraPages.length > 0 && (
-        <div class="preset-pages">
-          <button
-            type="button"
-            aria-label="Previous page"
-            disabled={index === 0}
-            onClick$={() => {
-              page.value = index - 1;
-            }}
-          >
-            ‹
-          </button>
-          <span aria-live="polite">
-            Page {index + 1} of {extraPages.length + 1}
-          </span>
-          <button
-            type="button"
-            aria-label="Next page"
-            disabled={index === extraPages.length}
-            onClick$={() => {
-              page.value = index + 1;
-            }}
-          >
-            ›
-          </button>
+        <div class="preset-pages" role="group" aria-label="Island pages">
+          {Array.from({ length: extraPages.length + 1 }, (_, i) => (
+            <button
+              key={i}
+              type="button"
+              aria-label={'Page ' + (i + 1) + ' of ' + (extraPages.length + 1)}
+              aria-current={i === index ? 'page' : undefined}
+              onClick$={() => {
+                page.value = i;
+              }}
+            />
+          ))}
         </div>
       )}
       <span class="preview-camera" aria-hidden="true" />
@@ -444,10 +436,32 @@ export const IslandPreview = component$<{
     mode === 'expanded' ||
     (mode === 'interactive' && expanded.value && hasExpanded);
   const interactive = mode === 'interactive' && hasExpanded && !swipeOnly;
+  const surface = useSignal<HTMLElement>();
+  // oxlint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ track, cleanup }) => {
+    if (!track(() => interactive)) return;
+    cleanup(
+      bindPreviewGestures(surface.value!, {
+        setOpen(open) {
+          expanded.value = open;
+        },
+      })
+    );
+  });
   return (
-    <div class="preview-group">
+    <div class="preview-group" ref={surface} data-mode="preset">
       {interactive ? (
         <PreviewMorph open={showExpanded}>
+          <button
+            type="button"
+            q:slot="hit"
+            class="shell-toggle"
+            aria-label={showExpanded ? 'Minimize island' : 'Expand island'}
+            aria-expanded={showExpanded}
+            onClick$={(event) => {
+              if (event.detail === 0) expanded.value = !expanded.value;
+            }}
+          />
           <CompactPreset q:slot="compact" island={island} />
           <ExpandedPreset
             q:slot="expanded"

@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -107,7 +108,7 @@ internal fun rememberIslandPressFeedback(
     enabled: Boolean = true,
     pressedScale: Float,
     pressDurationMs: Int,
-    idlePulseScale: () -> Float = { 1f },
+    idlePulseScale: () -> ScaleFactor = { ScaleFactor(1f, 1f) },
     maxLeanX: Float = 2.2f,
     maxLeanY: Float = 1.4f,
 ): IslandPressFeedback {
@@ -115,7 +116,7 @@ internal fun rememberIslandPressFeedback(
     var pressStart by remember(identity, animatePress) { mutableStateOf<Long?>(null) }
     val pressed = pressStart != null
     val livePulse by rememberUpdatedState(idlePulseScale)
-    var pulseAtDown by remember(identity, animatePress) { mutableFloatStateOf(1f) }
+    var pulseAtDown by remember(identity, animatePress) { mutableStateOf(ScaleFactor(1f, 1f)) }
     var targetNormX by remember(identity, animatePress) { mutableFloatStateOf(0f) }
     var targetNormY by remember(identity, animatePress) { mutableFloatStateOf(0f) }
     val scaleAnim = remember(identity) { Animatable(1f) }
@@ -199,7 +200,10 @@ internal fun rememberIslandPressFeedback(
                 val weight = if (pressedScale > 1f) {
                     ((pressedScale - scale) / (pressedScale - 1f)).coerceIn(0f, 1f)
                 } else 0f
-                scale + (pulse - 1f) * weight
+                ScaleFactor(
+                    scale + (pulse.scaleX - 1f) * weight,
+                    scale + (pulse.scaleY - 1f) * weight,
+                )
             },
             modifier = modifier,
             leanXState = leanXState,
@@ -212,7 +216,7 @@ internal fun rememberIslandPressFeedback(
 
 internal data class IslandPressFeedback(
     val scaleState: State<Float>,
-    val renderedScale: () -> Float,
+    val renderedScale: () -> ScaleFactor,
     val modifier: Modifier,
     val leanXState: State<Float> = mutableFloatStateOf(0f),
     val leanYState: State<Float> = mutableFloatStateOf(0f),

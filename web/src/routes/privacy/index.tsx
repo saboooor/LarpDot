@@ -10,7 +10,7 @@ export default component$(() => {
           LarpDot Privacy Policy
         </h1>
         <p class="text-lum-text-secondary mt-3 text-sm">
-          Last updated <time dateTime="2026-12-13">December 13, 2026</time>
+          Last updated <time dateTime="2026-12-17">December 17, 2026</time>
         </p>
         <p class="text-lum-text-secondary mt-5 text-lg leading-relaxed">
           This policy covers the LarpDot Android app, website, and community
@@ -28,20 +28,20 @@ export default component$(() => {
             uses this information to show music, notifications, live activities
             and custom islands. When you use a notification action or playback
             control, LarpDot sends the command to the originating app through
-            Android. If you enable verification-code cards, LarpDot looks for
-            codes locally in allowed notifications while unlocked. Tapping Copy
-            places the selected code on the Android clipboard as sensitive text.
-            Notification content stays on your device.
+            Android. Notification content stays on your device.
           </p>
           <p>
             <strong>Accessibility and Usage Access.</strong> If enabled, the
             Accessibility service uses app and window information to position
             the overlay, detect the notification shade and fullscreen apps, and
-            provide a shortcut to a previous app. It can sample temporary
-            screenshots to adjust outline contrast or pick a screen color. The
-            screenshots stay on the device and are discarded after sampling.
-            Configured gestures can operate the shade or pass taps through the
-            overlay. Optional Usage Access can also identify the foreground app.
+            provide a shortcut to a previous app. When the lock screen list is
+            enabled, LarpDot checks whether Android is showing the unlock panel
+            so it can hide the cards. This check uses only panel visibility.
+            LarpDot can sample temporary screenshots to adjust outline contrast
+            or pick a screen color. The screenshots stay on the device and are
+            discarded after sampling. Configured gestures can operate the shade
+            or pass taps through the overlay. Optional Usage Access can also
+            identify the foreground app.
           </p>
           <p>
             <strong>Optional island cards.</strong> Calendar access lets LarpDot
@@ -89,21 +89,24 @@ export default component$(() => {
             search and filter choices. Copying a catalog entry can send its
             identifier to update a public copy count. Cloudflare hosts the
             website and catalog and processes connection information such as IP
-            addresses and request details. Some pages load fonts from Google
-            Fonts, which receives the browser’s font requests.
+            addresses and request details.
           </p>
           <p>
             <strong>Public submissions.</strong> If you open the submission form
             from the app, your share code can appear in the page URL to prefill
             the form. Publishing makes the configuration, name, description and
-            your GitHub username public. Anyone can view or copy the published
-            configuration. Review it for private information before submitting.
+            your Google display name public. Anyone can view or copy the
+            published configuration. Review it for private information before
+            submitting.
           </p>
           <p>
-            <strong>Catalog sign-in.</strong> The catalog uses your public
-            GitHub account ID to identify the owner of each submission. It
-            stores your username and a session record, and sets a sign-in cookie
-            that expires after 30 days. Signing out ends that browser session.
+            <strong>Catalog sign-in.</strong> Google verifies your identity
+            through Auth.js. We store your Google account identifier, display
+            name, email, profile picture URL and a session record. We use an
+            internal account ID to restrict editing to the author. The catalog
+            keeps your email and account identifiers private. A session cookie
+            keeps you signed in for up to 30 days since your last visit. Signing
+            out ends that browser session.
           </p>
         </section>
 

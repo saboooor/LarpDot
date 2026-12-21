@@ -1,6 +1,8 @@
 package ca.saboor.larpdot.service
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
@@ -8,6 +10,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -17,11 +20,14 @@ import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,10 +51,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import ca.saboor.larpdot.ui.theme.LocalIslandStill
-import ca.saboor.larpdot.R
+import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.cutout.CutoutDetector
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.cutout.CutoutInfo
@@ -58,6 +67,10 @@ import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.ui.overlay.COMPACT_SIDE_SWIPE_THRESHOLD_DP
 import ca.saboor.larpdot.ui.overlay.CompactIslandFrame
 import ca.saboor.larpdot.ui.overlay.CompactIslandOverlay
+import ca.saboor.larpdot.ui.overlay.ExpandedIslandList
+import ca.saboor.larpdot.ui.overlay.ExpandedListMorph
+import ca.saboor.larpdot.ui.overlay.expandedListMorph
+import ca.saboor.larpdot.ui.overlay.expandedListWindowParams
 import ca.saboor.larpdot.ui.overlay.ISLAND_TOUCH_PADDING_DP
 import ca.saboor.larpdot.ui.overlay.IslandDismissalTracker
 import ca.saboor.larpdot.ui.overlay.IslandLifecycle
@@ -103,6 +116,7 @@ import ca.saboor.larpdot.ui.overlay.rememberCompactOutlineVisibility
 import ca.saboor.larpdot.ui.overlay.resolveIslandSlotActivity
 import ca.saboor.larpdot.ui.overlay.shouldTriggerRightShadeSwipe
 import ca.saboor.larpdot.ui.theme.LarpDotTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -168,39 +182,55 @@ class IslandOverlayViewController(
     private var compactView: ComposeView? = null
     private var compactLifecycleOwner: OverlayLifecycleOwner? = null
     private var compactWindowParams: WindowManager.LayoutParams? = null
+    private var legacyListDialog: Dialog? = null
     private var backdropBlurHost: IslandBackdropBlurHost? = null
 
     // Compact Island Touch Interception Window
     private var islandAccessibility: IslandAccessibility? = null
     private var touchView: View? = null
+    internal var touchWindowId: Int? = null
+        private set
     private var touchWindowParams: WindowManager.LayoutParams? = null
-    private var touchAdded = false
+
+    private var presentation by mutableStateOf(OverlayPresentation.NORMAL)
+    private val showingList get() = presentation.isList
+    internal val hasAttachedList get() = isOverlayAdded && showingList
+    private var listMorph by mutableStateOf<ExpandedListMorph?>(null)
+    private var lastCardExiting = false
+    // Some displays briefly detach the window between SCREEN_OFF and DOZE.
+    // Keep only geometry, never the cards or their input targets.
+    private data class DetachedList(val timeMs: Long, val move: ExpandedListMorph?, val height: Int?)
+    private var detachedList: DetachedList? = null
 
     var isOverlayAdded = false
         private set
 
     private val _compactIslandRightEdgePx = MutableStateFlow(0f)
     val compactIslandRightEdgePxFlow: StateFlow<Float> = _compactIslandRightEdgePx.asStateFlow()
-    private val _compactIslandBoundsPx = MutableStateFlow<List<Rect>>(emptyList())
-    val compactIslandBoundsPxFlow: StateFlow<List<Rect>> = _compactIslandBoundsPx.asStateFlow()
 
     private var currentCutoutInfo by mutableStateOf<CutoutInfo?>(null)
     private var isIslandExpanded by mutableStateOf(false)
     private var isKeyboardFocusRequested = false
     private var isOverlayMorphing by mutableStateOf(false)
     private var isCompactSurfaceHidden by mutableStateOf(false)
-    private var isHiding by mutableStateOf(false)
+    private var collapsingToHide by mutableStateOf(false)
+    private class OverlayExit(val durationMs: Int, val offsetDp: Int) {
+        val finished = CompletableDeferred<Unit>()
+    }
+    private var overlayExit by mutableStateOf<OverlayExit?>(null)
+    private val fadingOut get() = overlayExit != null
+    private val isHiding get() = collapsingToHide || fadingOut
     private var compactExitFinished by mutableStateOf(false)
-    private var compactPressScale by mutableFloatStateOf(1f)
+    private var compactPressScale by mutableStateOf(ScaleFactor(1f, 1f))
     private var compactStretch by mutableFloatStateOf(0f)
     private var selectedSlot by mutableStateOf<IslandSlot?>(null)
     private var compactSurfaceFrame by mutableStateOf<CompactIslandFrame?>(null)
     private val secondarySurfaceFrames = mutableStateMapOf<IslandSlot, CompactIslandFrame>()
-    private val secondarySurfaceScales = mutableStateMapOf<IslandSlot, Float>()
+    private val secondarySurfaceScales = mutableStateMapOf<IslandSlot, ScaleFactor>()
     private val secondarySurfaceStretches = mutableStateMapOf<IslandSlot, Float>()
     private var expansionSourceFrame by mutableStateOf<CompactIslandFrame?>(null)
     private var expandedCardBounds by mutableStateOf<Rect?>(null)
-    private var expansionSourceScale by mutableFloatStateOf(1f)
+    private var expansionSourceScale by mutableStateOf(ScaleFactor(1f, 1f))
     private var expansionSourceStretch by mutableFloatStateOf(0f)
     private var autoExpandedActivityKey by mutableStateOf<String?>(null)
     private var autoExpandedHasOwnTimer = false
@@ -218,7 +248,6 @@ class IslandOverlayViewController(
     private var interacting by mutableStateOf(false)
     private var interactionCount by mutableIntStateOf(0)
     private val seenActivitySignatures = mutableMapOf<String, String>()
-    private val seenCustomNotifSignatures = mutableMapOf<String, String>()
     private var autoCollapseJob: Job? = null
     private var expandedInactivityJob: Job? = null
     private val dismissalTracker = IslandDismissalTracker()
@@ -234,7 +263,12 @@ class IslandOverlayViewController(
     private fun mediaDismissToken(track: MediaTrackInfo): String? =
         if (!track.hasMedia) null else "${track.playerPackageName.orEmpty()}|${track.title}|${track.artist}"
 
-    private fun dismissIsland(type: IslandType, slot: IslandSlot?, onDismissed: () -> Unit = {}) {
+    private fun dismissIsland(
+        type: IslandType,
+        slot: IslandSlot?,
+        displayedSources: CustomIslandSources? = null,
+        onDismissed: () -> Unit = {},
+    ) {
         fun commit(notificationKey: String? = null, dismiss: () -> Unit) {
             val finish = {
                 onDismissed()
@@ -242,16 +276,13 @@ class IslandOverlayViewController(
                 dismissalRevision++
                 updateOverlayLayout()
             }
-            if (notificationKey == null) {
+            // Dismissing a standalone custom card can disable it in settings. Guard that change too.
+            if (notificationKey == null && displayedSources == null) {
                 finish()
             } else {
                 NotificationActionUnlock.run(context) {
                     finish()
-                    controllerScope.launch {
-                        if (!NotificationAccessService.dismissNotification(notificationKey)) {
-                            Toast.makeText(context, R.string.notification_dismiss_unavailable, Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    if (notificationKey != null) NotificationActivityState.dismissNotification(context, notificationKey)
                 }
             }
         }
@@ -262,14 +293,14 @@ class IslandOverlayViewController(
                 val targetId = target?.customIslandId
                 val island = CustomIslandStore.settings.value.activeIslands.firstOrNull { it.id == targetId }
                     ?: return
-                val sources = island.currentSources(ScreenStateTracker.isDeviceLocked.value)
+                val sources = displayedSources ?: island.currentSources(ScreenStateTracker.isDeviceLocked.value)
                 val notificationKey = sources.notification?.key
                 val activityKey = sources.activity?.takeUnless { it.isSystemActivity }?.key
                 when {
                     notificationKey != null -> commit(notificationKey) {
                         dismissalTracker.dismissCustomNotification(island.id, notificationKey)
                     }
-                    activityKey != null -> commit(activityKey.takeIf { sources.activity?.hasBackingNotification == true }) {
+                    activityKey != null -> commit(activityKey.takeIf { sources.activity.hasBackingNotification }) {
                         dismissalTracker.dismissActivity(activityKey)
                     }
                     island.visibility == CustomIslandVisibility.CONDITIONAL &&
@@ -329,6 +360,7 @@ class IslandOverlayViewController(
         foregroundPackage: String? = ForegroundAppTracker.foregroundPackage.value,
         hideInRelatedApp: Boolean = OverlayPreferences.hideInRelatedAppFlow.value,
         pruneDismissals: Boolean = true,
+        expandedList: Boolean = false,
     ): VisibleOverlaySnapshot {
         if (pruneDismissals) {
             pruneDismissedActivities(primaryActivity, shortTerms, eligibleActivities)
@@ -336,19 +368,26 @@ class IslandOverlayViewController(
         val isMusicAllowed = !dismissalTracker.isMediaDismissed(mediaDismissToken(track))
         val isFlashlightVisible = flashlightOn && showFlashlight &&
             !dismissalTracker.isFlashlightDismissed(flashlightOn, FlashlightController.lastFlashlightOnTime)
-        val unlockedEligible = if (deviceLocked) eligibleActivities.filterNot { it.kind == NotificationActivityKind.GLANCE && it.key != IslandGlances.LOCK } else eligibleActivities
+        val unlockedEligible = when {
+            expandedList -> eligibleActivities.filter {
+                it.visibleInExpandedList(customNotifications, lockScreenPolicy) && !dismissalTracker.isActivityDismissed(it.key)
+            }
+            deviceLocked -> eligibleActivities.filterNot { it.kind == NotificationActivityKind.GLANCE && it.key != IslandGlances.LOCK }
+            else -> eligibleActivities
+        }
         val filteredEligible = filterActivitiesForForeground(unlockedEligible, hideInRelatedApp, foregroundPackage)
-        val filteredPrimary = selectBestVisibleActivity(
+        val filteredPrimary = if (expandedList) NotificationActivityState.selectBestActivity(filteredEligible) else selectBestVisibleActivity(
             primaryActivity = primaryActivity?.takeUnless { deviceLocked && it.kind == NotificationActivityKind.GLANCE && it.key != IslandGlances.LOCK },
             eligibleActivities = filteredEligible,
             hideInRelatedApp = hideInRelatedApp,
             foregroundPackage = foregroundPackage,
         )
-        val filteredShortTerms = filterActivitiesForForeground(shortTerms, hideInRelatedApp, foregroundPackage)
+        val filteredShortTerms = if (expandedList) filteredEligible.filter { it.isSystemActivity }
+            else filterActivitiesForForeground(shortTerms, hideInRelatedApp, foregroundPackage)
         val currentActivity = filteredPrimary?.takeUnless { dismissalTracker.isActivityDismissed(it.key) }
         val visibleShortTerms = filteredShortTerms.filterNot { dismissalTracker.isActivityDismissed(it.key) }
         val visibleCustomIslands = filterCustomIslandsForForeground(
-            customIslands = customIslands,
+            customIslands = if (expandedList) customIslands.filter { it.hasExpandedContent } else customIslands,
             hideInRelatedApp = hideInRelatedApp,
             foregroundPackage = foregroundPackage,
             activeMediaPackage = track.playerPackageName,
@@ -375,6 +414,7 @@ class IslandOverlayViewController(
             activeNotifications = customNotifications,
             deviceLocked = deviceLocked,
             lockScreenPolicy = lockScreenPolicy,
+            includeAllActivities = expandedList,
         )
         return VisibleOverlaySnapshot(
             currentActivity = currentActivity,
@@ -423,16 +463,60 @@ class IslandOverlayViewController(
         islandLifecycle.update(key, active, exitDelayMs) { updateOverlayLayout() }
     }
 
+    fun show() = show(OverlayPresentation.NORMAL)
+
+    private fun needsListBlur(mode: OverlayPresentation) =
+        (mode == OverlayPresentation.LOCK_LIST || OverlayPreferences.expandedIslandListFlow.value.lockScreen) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            OverlayPreferences.expandedBackgroundOpacity.value < 1f &&
+            OverlayPreferences.backdropBlurMode.value != OverlayPreferences.BackdropBlurMode.OFF
+
     @SuppressLint("ClickableViewAccessibility")
-    fun show() {
+    internal fun show(mode: OverlayPresentation) {
+        if (fadingOut) {
+            overlayExit = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) backdropBlurHost?.setExiting(false)
+            if (presentation == mode) {
+                setOverlayAccessible(mode != OverlayPresentation.AMBIENT_LIST)
+                updateOverlayLayoutImmediate()
+            }
+        }
+        // If the display stayed off long enough to detach, resume from the last known geometry.
+        val resume = detachedList?.takeIf { !isOverlayAdded && SystemClock.elapsedRealtime() - it.timeMs < 1_500L }
+        val switchingLists = showingList && mode.isList && (resume != null || (isOverlayAdded && presentation != mode))
+        val move = listMorph ?: resume?.move
+        val start = move?.progress?.value
+            ?: if (presentation == OverlayPresentation.AMBIENT_LIST) 1f else 0f
+        val target = if (mode == OverlayPresentation.AMBIENT_LIST) 1f else 0f
+        val transition = if (switchingLists && start != target) {
+            // Reverse the current move in place. The union window no longer
+            // has the height of either the lock screen or the ambient list.
+            move ?: expandedListMorph(context, start, resume?.height ?: compactView?.height?.takeIf { it > 0 })
+        } else null
+        if (isOverlayAdded && presentation != mode) {
+            if (showingList && mode.isList) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mode == OverlayPresentation.AMBIENT_LIST) {
+                    backdropBlurHost?.hideAll()
+                }
+                listMorph = transition
+                presentation = mode
+                setOverlayAccessible(mode != OverlayPresentation.AMBIENT_LIST)
+                updateOverlayLayoutImmediate()
+                return
+            }
+            dismiss(preserveDismissals = true)
+        }
+        presentation = mode
         if (isOverlayAdded) {
-            if (isHiding) {
-                isHiding = false
+            if (collapsingToHide) {
+                collapsingToHide = false
                 updateOverlayLayout()
             }
             return
         }
 
+        listMorph = transition
+        detachedList = null
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
 
@@ -468,6 +552,9 @@ class IslandOverlayViewController(
         compactLifecycleOwner = compOwner
 
         val compView = ComposeView(context).apply {
+            if (mode == OverlayPresentation.AMBIENT_LIST) {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
 
@@ -492,12 +579,69 @@ class IslandOverlayViewController(
             }
 
             setContent {
-                OverlayRootContent(initialCutout = cutout)
+                val exit = overlayExit
+                val opacity = remember { Animatable(1f) }
+                var offsetDp by remember { mutableIntStateOf(0) }
+                LaunchedEffect(exit) {
+                    if (exit == null && opacity.value == 1f) return@LaunchedEffect
+                    if (exit != null) offsetDp = exit.offsetDp
+                    opacity.animateTo(
+                        if (exit == null) 1f else 0f,
+                        tween(exit?.durationMs ?: 120, easing = EaseInOut),
+                    ) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) backdropBlurHost?.setOverlayAlpha(value)
+                    }
+                    exit?.finished?.complete(Unit)
+                }
+                Box(Modifier.graphicsLayer {
+                    alpha = opacity.value
+                    translationY = (1f - alpha) * offsetDp.dp.toPx()
+                }, propagateMinConstraints = true) {
+                    OverlayRootContent(initialCutout = cutout, mode = presentation)
+                }
             }
         }
         compOwner.attach(compView)
         compOwner.onCreate()
         compactView = compView
+
+        if (showingList) {
+            // The bounded list owns its own scroll gestures and has no camera touch window.
+            try {
+                val ambient = mode == OverlayPresentation.AMBIENT_LIST
+                val params = expandedListWindowParams(context, windowType, ambient, listMorph)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && needsListBlur(mode)) {
+                    // Blur windows must sit behind the same content window when waking from AOD.
+                    val maxCards = OverlayPreferences.getExpandedListLayout(context, ambient = false).maxCards
+                    val capacity = if (maxCards == 0) 8 else maxCards.coerceAtMost(8)
+                    backdropBlurHost = IslandBackdropBlurHost.attach(context, windowType, compView, capacity)
+                }
+                if (Build.VERSION.SDK_INT >= 34) {
+                    wm.addView(compView, params)
+                } else {
+                    // Before setCanPlayMoveAnimation, only a non-floating framework window
+                    // opts out of the system move animation as it installs its decor.
+                    val dialog = Dialog(context, android.R.style.Theme_Material_NoActionBar)
+                    val window = checkNotNull(dialog.window)
+                    window.attributes = params
+                    window.setBackgroundDrawableResource(android.R.color.transparent)
+                    dialog.setContentView(compView)
+                    window.decorView.importantForAccessibility = compView.importantForAccessibility
+                    window.attributes = window.attributes.apply {
+                        flags = params.flags
+                        windowAnimations = 0
+                    }
+                    legacyListDialog = dialog
+                    dialog.show()
+                }
+                compactWindowParams = params
+                isOverlayAdded = true
+            } catch (e: Exception) {
+                dismiss()
+                e.printStackTrace()
+            }
+            return
+        }
 
         // Setup touch forwarding view
         var trackingSwipeDown = false
@@ -548,8 +692,14 @@ class IslandOverlayViewController(
         val tView = View(context).apply {
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: View) = Unit
+                @Suppress("DEPRECATION")
+                override fun onViewAttachedToWindow(v: View) {
+                    val node = v.createAccessibilityNodeInfo()
+                    touchWindowId = node.windowId.takeIf { it >= 0 }
+                    node.recycle()
+                }
                 override fun onViewDetachedFromWindow(v: View) {
+                    touchWindowId = null
                     activeTouchGesture = false
                     interacting = false
                     pendingTouchLayoutAfterGesture = false
@@ -632,7 +782,6 @@ class IslandOverlayViewController(
                                 OverlayPreferences.rightSwipeFullShadeEnabledFlow.value &&
                                 !ScreenStateTracker.isDeviceLocked.value &&
                                 !FullscreenStateTracker.isFullscreenOrGame.value &&
-                                !DotAccessibilityService.isNotificationShadeOpenFlow.value &&
                                 event.rawX >= screenW * 0.58f
                             trackingRightShadeSwipe = canRightShade
                             if (trackingRightShadeSwipe) {
@@ -804,6 +953,14 @@ class IslandOverlayViewController(
             }
             wm.addView(compView, compParams)
             isOverlayAdded = true
+            // Attach below the breadcrumb once. Re-adding this window for a new island
+            // would intercept taps on the still-visible back link when they overlap.
+            tView.visibility = View.GONE
+            wm.addView(tView, WindowManager.LayoutParams(
+                1, 1, windowType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT,
+            ))
             launchOverlayController.attach()
             // A 90-to-270 degree flip preserves the configuration's landscape orientation.
             // Observe the display itself so the camera anchor still follows that rotation.
@@ -819,10 +976,6 @@ class IslandOverlayViewController(
             seenActivitySignatures.clear()
             NotificationActivityState.eligibleActivities.value.forEach {
                 seenActivitySignatures[it.key] = autoExpandActivitySignature(it)
-            }
-            seenCustomNotifSignatures.clear()
-            CustomIslandNotifications.active.value.values.forEach {
-                seenCustomNotifSignatures[it.key] = customNotificationAnnouncementSignature(it)
             }
             observeMediaState()
             observeFlashlightState()
@@ -863,7 +1016,8 @@ class IslandOverlayViewController(
     }
 
     @androidx.compose.runtime.Composable
-    private fun OverlayRootContent(initialCutout: CutoutInfo) {
+    private fun OverlayRootContent(initialCutout: CutoutInfo, mode: OverlayPresentation) {
+        val expandedList = mode != OverlayPresentation.NORMAL
         LarpDotTheme(darkTheme = true) {
             val mediaTrack by MediaPlaybackState.currentTrack.collectAsState()
             val isMusicActiveNow by MediaPlaybackState.isMusicActive.collectAsState()
@@ -913,7 +1067,7 @@ class IslandOverlayViewController(
                     track = mediaTrack,
                     musicEnabled = isMusicActiveNow,
                     showMusic = showMusicIsland,
-                    hideMedia = hideMedia,
+                    hideMedia = !expandedList && hideMedia,
                     flashlightOn = isFlashlightOn,
                     showFlashlight = showFlashlightIsland,
                     primaryActivity = primaryActivity,
@@ -922,34 +1076,73 @@ class IslandOverlayViewController(
                     customIslands = customIslands,
                     eligibleActivities = eligibleActivities,
                     customNotifications = customNotifications,
-                    deviceLocked = deviceLocked,
+                    deviceLocked = expandedList || deviceLocked,
                     lockScreenPolicy = lockScreenPolicy,
                     foregroundPackage = foregroundPackage,
-                    hideInRelatedApp = hideInRelatedApp,
+                    hideInRelatedApp = !expandedList && hideInRelatedApp,
                     pruneDismissals = false,
+                    expandedList = expandedList,
                 )
             }
-            val compactSlot = snapshot.stack.primary?.content
-            val secondaryTypes = remember(snapshot.stack) { snapshot.stack.secondary.map { it.content } }
+            if (expandedList) {
+                CompositionLocalProvider(LocalIslandBackdropBlurHost provides backdropBlurHost) {
+                    val ambient = mode == OverlayPresentation.AMBIENT_LIST
+                    val layout by key(mode) { OverlayPreferences.expandedListLayoutFlow(ambient).collectAsState() }
+                    val morph = listMorph
+                    val reduced = LocalIslandReducedMotion.current
+                    LaunchedEffect(ambient, layout, morph, reduced) {
+                        if (morph != null && !reduced) {
+                            val target = if (ambient) 1f else 0f
+                            val spec = tween<Float>(morph.durationMillis(target), easing = EaseInOut)
+                            // AOD can suspend frame callbacks. Never wait for another frame to settle.
+                            withTimeoutOrNull(spec.durationMillis + 200L) { morph.progress.animateTo(target, spec) }
+                        }
+                        if (morph != null && listMorph === morph && presentation == mode) {
+                            listMorph = null
+                            updateOverlayLayoutImmediate()
+                        } else if (morph == null) updateOverlayLayout()
+                    }
+                    ExpandedIslandList(
+                        stack = snapshot.stack,
+                        media = mediaTrack,
+                        activities = snapshot.visibleEligibleActivities,
+                        currentActivity = snapshot.currentActivity,
+                        customIslands = snapshot.visibleCustomIslands,
+                        notifications = customNotifications,
+                        policy = lockScreenPolicy,
+                        ambient = ambient,
+                        cornerRadiusPx = activeCutout.displayCornerRadiusPx,
+                        layout = layout,
+                        morph = morph,
+                        onLastCardExit = {
+                            lastCardExiting = it
+                            if (isOverlayAdded) updateOverlayLayout()
+                        },
+                        onDismiss = { slot, sources -> dismissIsland(slot.type, slot, sources) },
+                    )
+                }
+                return@LarpDotTheme
+            }
             val expandedOwner = IslandSlot(
                 type = activeExpandedType,
                 activityKey = retainedExpandedActivity?.key.takeIf { activeExpandedType == IslandType.NOTIFICATION_ACTIVITY },
                 customIslandId = expandedCustomIsland?.id.takeIf { activeExpandedType == IslandType.CUSTOM },
             )
+            // Once a card starts closing, finish landing in the slot it was
+            // heading for. Apply a new priority order with the compact shell
+            // transitions at handoff. Never hold a dismissed owner or cross a
+            // change of screen geometry or lock screen privacy.
+            val compact = if (isOverlayMorphing && !isIslandExpanded && !isSwipeDownCustomExpanded &&
+                snapshot.stack.ordered.any { it.content == expandedOwner }
+            ) {
+                remember(expandedOwner, activeCutout, deviceLocked, lockScreenPolicy) { snapshot }
+            } else snapshot
+            val compactSlot = compact.stack.primary?.content
+            val secondaryTypes = remember(compact.stack) { compact.stack.secondary.map { it.content } }
 
             LaunchedEffect(compactSlot) {
                 if (compactSlot == null) compactSurfaceFrame = null
                 scheduleTouchLayout()
-            }
-            LaunchedEffect(secondaryTypes) {
-                secondarySurfaceFrames.keys.toList().forEach { slot ->
-                    if (slot !in secondaryTypes) {
-                        secondarySurfaceFrames.remove(slot)
-                        secondarySurfaceScales.remove(slot)
-                        secondarySurfaceStretches.remove(slot)
-                        scheduleTouchLayout()
-                    }
-                }
             }
 
             val glanceSettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
@@ -995,15 +1188,15 @@ class IslandOverlayViewController(
                         compactOutlineVisibility = compactOutlineVisibility,
                         cutoutInfo = activeCutout,
                         mediaInfo = mediaTrack,
-                        visibleStack = snapshot.stack,
-                        eligibleActivities = snapshot.visibleEligibleActivities,
-                        notificationActivity = snapshot.currentActivity,
-                        shortTermActivities = snapshot.visibleShortTerms,
-                        customIslands = snapshot.visibleCustomIslands,
+                        visibleStack = compact.stack,
+                        eligibleActivities = compact.visibleEligibleActivities,
+                        notificationActivity = compact.currentActivity,
+                        shortTermActivities = compact.visibleShortTerms,
+                        customIslands = compact.visibleCustomIslands,
                         hasSwipeDownCustomIsland = customIslandSettings.swipeDownIsland != null,
                         onOpenSwipeDownCustomIsland = ::expandSwipeDownCustomIsland,
                         isExpanded = morphing,
-                        isExiting = isHiding && !morphing,
+                        isExiting = collapsingToHide && !morphing,
                         hideCompactPill = isCompactSurfaceHidden && (isSwipeDownCustomExpanded || expandedOwner == compactSlot),
                         hiddenSecondarySlot = expandedOwner.takeIf { isCompactSurfaceHidden && !isSwipeDownCustomExpanded },
                         onExpand = ::expandOverlay,
@@ -1029,6 +1222,11 @@ class IslandOverlayViewController(
                                 secondarySurfaceFrames[slot] = frame
                                 if (boundsChanged) scheduleTouchLayout()
                             }
+                        },
+                        onSecondaryFrameRemoved = { slot ->
+                            secondarySurfaceScales.remove(slot)
+                            secondarySurfaceStretches.remove(slot)
+                            if (secondarySurfaceFrames.remove(slot) != null) scheduleTouchLayout()
                         },
                         onSecondaryScaleChanged = { type, scale ->
                             if (type in secondaryTypes && secondarySurfaceScales[type] != scale) {
@@ -1090,7 +1288,7 @@ class IslandOverlayViewController(
                             onDismissIsland = {
                                 if (isIslandExpanded) {
                                     if (isSwipeDownCustomExpanded) collapseOverlay()
-                                    else dismissIsland(activeExpandedType, expandedOwner, ::collapseOverlay)
+                                    else dismissIsland(activeExpandedType, expandedOwner, onDismissed = ::collapseOverlay)
                                 }
                             },
                         )
@@ -1244,7 +1442,7 @@ class IslandOverlayViewController(
         retainedExpandedActivity = initialActivity
         expansionSourceFrame = source
         expandedCardBounds = null
-        expansionSourceScale = if (slot == null) compactPressScale else secondarySurfaceScales[slot] ?: 1f
+        expansionSourceScale = if (slot == null) compactPressScale else secondarySurfaceScales[slot] ?: ScaleFactor(1f, 1f)
         expansionSourceStretch = if (slot == null) compactStretch else secondarySurfaceStretches[slot] ?: 0f
         isIslandExpanded = true
         isOverlayMorphing = true
@@ -1468,13 +1666,13 @@ class IslandOverlayViewController(
         isOverlayMorphing = false
         expansionSourceFrame = null
         expandedCardBounds = null
-        expansionSourceScale = 1f
+        expansionSourceScale = ScaleFactor(1f, 1f)
         expansionSourceStretch = 0f
         val stack = currentStack()
         if (stack.ordered.isNotEmpty() || CustomIslandStore.settings.value.swipeDownIsland != null) {
             layoutTouchWindow(precomputedStack = stack)
         } else {
-            removeTouchWindow()
+            hideTouchWindow()
         }
         syncDrawWindowVisibility(precomputedStack = stack)
         scheduleNextQueuedAutoExpand()
@@ -1502,11 +1700,8 @@ class IslandOverlayViewController(
             swipeDownPullProgress != null ||
             launchOverlayController.isAnimatingFlow.value
         val view = compactView ?: return
-        val stack = precomputedStack ?: currentStack()
-        val active = isHiding || stack.ordered.isNotEmpty() ||
-            isIslandExpanded ||
-            isOverlayMorphing ||
-            OverlayPreferences.isDebugModeFlow.value
+        val active = isHiding || isIslandExpanded || isOverlayMorphing ||
+            OverlayPreferences.isDebugModeFlow.value || (precomputedStack ?: currentStack()).ordered.isNotEmpty()
         if (active) {
             idleHideJob?.cancel()
             idleHideJob = null
@@ -1622,12 +1817,12 @@ class IslandOverlayViewController(
         )
         if (!canSampleOutline) IslandBackdropLuminanceTracker.updateIslandRegion(null)
         if (isHiding) {
-            removeTouchWindow()
+            hideTouchWindow()
             return
         }
         // Android keeps sending an active gesture beyond the window's bounds. Keep
         // the window stationary so those moves retain their original coordinates.
-        if ((activeTouchGesture || swipeDownPullProgress != null) && touchAdded) {
+        if ((activeTouchGesture || swipeDownPullProgress != null) && touchWindowParams != null) {
             pendingTouchLayoutAfterGesture = true
             return
         }
@@ -1662,15 +1857,8 @@ class IslandOverlayViewController(
             swipeDownBounds = swipeDownBounds,
         )
         if (isIslandExpanded) {
-            _compactIslandBoundsPx.value = emptyList()
             _compactIslandRightEdgePx.value = 0f
         } else {
-            val primaryVisualBounds = compactSurfaceFrame?.attachedBounds ?: compactBounds
-            val secondaryVisualBounds = stack.secondary.mapNotNull { slot ->
-                secondarySurfaceFrames[slot.content]?.let { it.attachedBounds ?: it.bounds }
-            }
-            _compactIslandBoundsPx.value = (listOfNotNull(primaryVisualBounds.takeIf { compactBounds != null }) + secondaryVisualBounds)
-                .map { it.translate(winOffsetX, winOffsetY) }
             _compactIslandRightEdgePx.value = (listOfNotNull(compactBounds) + secondaryBounds)
                 .maxOfOrNull { it.right + winOffsetX } ?: 0f
         }
@@ -1684,11 +1872,10 @@ class IslandOverlayViewController(
             bounds, ISLAND_TOUCH_PADDING_DP * density,
         )
         if (region == null) {
-            removeTouchWindow()
+            hideTouchWindow()
             return
         }
-        val exclusionSizeChanged = !touchAdded ||
-            touchWindowParams?.width != region.width ||
+        val exclusionSizeChanged = touchWindowParams?.width != region.width ||
             touchWindowParams?.height != region.height
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && exclusionSizeChanged) {
             view.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, region.width, region.height))
@@ -1710,34 +1897,25 @@ class IslandOverlayViewController(
             windowAnimations = 0
             applyCutoutMode(this)
         }
-        val geometryChanged = tParams.geometryDiffersFrom(touchWindowParams)
-        touchWindowParams = tParams
-
         try {
-            if (touchAdded && geometryChanged) {
+            if (tParams.geometryDiffersFrom(touchWindowParams)) {
                 wm.updateViewLayout(view, tParams)
-            } else if (!touchAdded) {
-                wm.addView(view, tParams)
-                touchAdded = true
+                touchWindowParams = tParams
             }
+            view.visibility = View.VISIBLE
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    private fun removeTouchWindow() {
+    private fun hideTouchWindow() {
         _compactIslandRightEdgePx.value = 0f
-        _compactIslandBoundsPx.value = emptyList()
-        if (!touchAdded) return
-        val view = touchView ?: return
-        val wm = windowManager ?: return
-        try {
-            wm.removeViewImmediate(view)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        touchAdded = false
+        if (touchWindowParams == null) return
+        touchView?.visibility = View.GONE
         touchWindowParams = null
+        activeTouchGesture = false
+        pendingTouchLayoutAfterGesture = false
+        interacting = false
     }
 
     private fun createExpandedLayoutParams(): WindowManager.LayoutParams {
@@ -1755,7 +1933,7 @@ class IslandOverlayViewController(
 
         // Single stable draw surface; input is handled by the lightweight forwarding window
         // unless an inline reply field explicitly requests IME keyboard focus while expanded.
-        val wantsImeFocus = isKeyboardFocusRequested && isIslandExpanded
+        val wantsImeFocus = isKeyboardFocusRequested && isIslandExpanded && !isHiding
         val flags = if (wantsImeFocus) {
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -1808,6 +1986,32 @@ class IslandOverlayViewController(
         layoutUpdateCoalescer.cancelPending()
         val wm = windowManager ?: return
         if (currentCutoutInfo == null) return
+        if (showingList) {
+            compactView?.let { view ->
+                val params = expandedListWindowParams(context, windowType, presentation == OverlayPresentation.AMBIENT_LIST, listMorph)
+                if (fadingOut || lastCardExiting) {
+                    params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                }
+                if (params.geometryDiffersFrom(compactWindowParams)) {
+                    runCatching {
+                        val window = legacyListDialog?.window
+                        if (window == null) wm.updateViewLayout(view, params)
+                        else window.attributes = window.attributes.apply {
+                            width = params.width
+                            height = params.height
+                            x = params.x
+                            y = params.y
+                            gravity = params.gravity
+                            val touchFlag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            flags = (flags and touchFlag.inv()) or (params.flags and touchFlag)
+                        }
+                    }
+                        .onSuccess { compactWindowParams = params }
+                        .onFailure { it.printStackTrace() }
+                }
+            }
+            return
+        }
 
         compactView?.let { compView ->
             val compParams = createExpandedLayoutParams()
@@ -1846,7 +2050,7 @@ class IslandOverlayViewController(
         if (shouldShowTouch) {
             layoutTouchWindow(precomputedStack = stack)
         } else {
-            removeTouchWindow()
+            hideTouchWindow()
         }
         syncDrawWindowVisibility(precomputedStack = stack)
     }
@@ -1991,6 +2195,9 @@ class IslandOverlayViewController(
     }
 
     private fun observeCustomIsland() {
+        // Each emission replaces the active map. Compare every island against the same
+        // snapshot, then advance it even for updates that didn't trigger an alert.
+        var previousNotifications = CustomIslandNotifications.active.value
         controllerScope.launch {
             var previousMatches = emptyMap<String, String>()
             val foregroundSignals = combine(
@@ -2031,11 +2238,6 @@ class IslandOverlayViewController(
                 }
 
                 val suppressedKeys = CustomIslandNotifications.consumeSuppressedInitialAlertKeys()
-                if (suppressedKeys.isNotEmpty()) {
-                    notifications.values.filter { it.key in suppressedKeys }.forEach {
-                        seenCustomNotifSignatures[it.key] = customNotificationAnnouncementSignature(it)
-                    }
-                }
                 val deviceLocked = ScreenStateTracker.isDeviceLocked.value
                 val lockPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value
                 val visibleNotifications = notifications.values.visibleForLockState(deviceLocked, lockPolicy)
@@ -2050,7 +2252,8 @@ class IslandOverlayViewController(
                     val matched = island.matchingNotification(visibleNotifications) ?: continue
                     if (dismissalTracker.isCustomNotificationDismissed(island.id, matched.key)) continue
                     currentMatches[island.id] = matched.key
-                    when (island.notificationAlertMode(matched, previousMatches[island.id], seenCustomNotifSignatures[matched.key])) {
+                    if (matched.key in suppressedKeys) continue
+                    when (island.notificationAlertMode(matched, previousMatches[island.id], previousNotifications[matched.key])) {
                         AutoAlertMode.EXPAND -> if (island.hasExpandedContent) expandTarget = island
                         AutoAlertMode.ANNOUNCE -> {
                             announcingIds.getOrPut(matched.key) { mutableSetOf() }.add(island.id)
@@ -2060,10 +2263,7 @@ class IslandOverlayViewController(
                     }
                 }
                 previousMatches = currentMatches
-                seenCustomNotifSignatures.clear()
-                notifications.values.forEach {
-                    seenCustomNotifSignatures[it.key] = customNotificationAnnouncementSignature(it)
-                }
+                previousNotifications = notifications
                 if (expandTarget != null) {
                     autoExpandCustomIsland(expandTarget)
                 } else if (announceTarget != null && !isIslandExpanded) {
@@ -2132,16 +2332,62 @@ class IslandOverlayViewController(
 
     fun onConfigurationChanged(newConfig: Configuration) {
         liveTopSystemGestureInsetPx = 0f
+        listMorph = null
+        detachedList = null
         currentCutoutInfo = CutoutDetector.detect(context)
         updateOverlayLayout()
     }
 
-    suspend fun hide() {
-        if (!isOverlayAdded) return
-        if (compactView?.visibility == View.VISIBLE && ScreenStateTracker.isScreenOn.value) {
-            isHiding = true
+    private fun setOverlayAccessible(accessible: Boolean) {
+        val importance = if (accessible) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        compactView?.importantForAccessibility = importance
+        legacyListDialog?.window?.decorView?.importantForAccessibility = importance
+    }
+
+    // Animate the attached surface, including its current position during a list transition.
+    // Input and accessibility focus must be released before the first frame.
+    internal suspend fun fadeOut(preserveDismissals: Boolean, forShade: Boolean = false) {
+        val view = compactView ?: return
+        if (view.isShown && view.height > 0 && ValueAnimator.areAnimatorsEnabled() &&
+            ScreenStateTracker.displayState.value == Display.STATE_ON
+        ) {
+            val bottom = if (showingList) {
+                OverlayPreferences.getExpandedListLayout(context, presentation == OverlayPresentation.AMBIENT_LIST).anchorBottom
+            } else currentCutoutInfo?.edge == CutoutEdge.BOTTOM
+            val distance = if (showingList) 12 else 5
+            val exit = OverlayExit(
+                durationMs = if (forShade) 120 else LarpMotion.scaleIslandDuration(190),
+                offsetDp = if (bottom) distance else -distance,
+            )
+            overlayExit = exit
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) backdropBlurHost?.setExiting(true)
             clearPendingAutoExpansions()
-            removeTouchWindow()
+            hideTouchWindow()
+            setOverlayAccessible(false)
+            updateOverlayLayoutImmediate()
+            // The display may stop delivering frames in the middle of the exit.
+            withTimeoutOrNull(exit.durationMs + 120L) { exit.finished.await() }
+            if (overlayExit !== exit) return
+        }
+        dismiss(preserveDismissals)
+    }
+
+    suspend fun hide(immediate: Boolean = false) {
+        if (!isOverlayAdded) return
+        if (immediate) {
+            // Yield the touch targets and content together to System UI.
+            dismiss(preserveDismissals = true)
+            return
+        }
+        if (showingList) {
+            fadeOut(preserveDismissals = false)
+            return
+        }
+        if (compactView?.visibility == View.VISIBLE && ScreenStateTracker.isScreenOn.value) {
+            collapsingToHide = true
+            clearPendingAutoExpansions()
+            hideTouchWindow()
             idleHideJob?.cancel()
             idleHideJob = null
             if (isOverlayMorphing || isIslandExpanded || swipeDownPullProgress != null) {
@@ -2161,12 +2407,18 @@ class IslandOverlayViewController(
         dismiss()
     }
 
-    private fun dismiss() {
+    private fun dismiss(preserveDismissals: Boolean = false) {
         val wasAdded = isOverlayAdded
         if (!wasAdded && compactView == null) return
+        detachedList = if (showingList && !ScreenStateTracker.isScreenOn.value) {
+            DetachedList(SystemClock.elapsedRealtime(), listMorph, compactView?.height?.takeIf { it > 0 })
+        } else null
+        listMorph = null
+        lastCardExiting = false
         isOverlayAdded = false
         IslandBackdropLuminanceTracker.updateIslandRegion(null)
-        isHiding = false
+        collapsingToHide = false
+        overlayExit = null
         interacting = false
         compactExitFinished = false
         runCatching { rotationDisplayManager?.unregisterDisplayListener(displayListener) }
@@ -2181,8 +2433,7 @@ class IslandOverlayViewController(
         clearPendingAutoExpansions()
         cancelExpandedAutoCollapse()
         seenActivitySignatures.clear()
-        seenCustomNotifSignatures.clear()
-        dismissalTracker.clear()
+        if (!preserveDismissals) dismissalTracker.clear()
         islandLifecycle.clear()
         isSongAnnouncementActive = false
         isIslandExpanded = false
@@ -2193,9 +2444,8 @@ class IslandOverlayViewController(
         backdropBlurHost = null
         _isExpandedOrMorphing.value = false
         _compactIslandRightEdgePx.value = 0f
-        _compactIslandBoundsPx.value = emptyList()
         isCompactSurfaceHidden = false
-        compactPressScale = 1f
+        compactPressScale = ScaleFactor(1f, 1f)
         compactStretch = 0f
         compactSurfaceFrame = null
         secondarySurfaceFrames.clear()
@@ -2203,7 +2453,7 @@ class IslandOverlayViewController(
         secondarySurfaceStretches.clear()
         expansionSourceFrame = null
         expandedCardBounds = null
-        expansionSourceScale = 1f
+        expansionSourceScale = ScaleFactor(1f, 1f)
         expansionSourceStretch = 0f
         selectedSlot = null
         autoExpandedActivityKey = null
@@ -2216,7 +2466,9 @@ class IslandOverlayViewController(
         pendingTouchLayoutAfterGesture = false
         liveTopSystemGestureInsetPx = 0f
 
-        removeTouchWindow()
+        touchView?.let { view ->
+            if (view.parent != null) runCatching { windowManager?.removeViewImmediate(view) }
+        }
         touchView = null
         islandAccessibility = null
         touchWindowParams = null
@@ -2227,12 +2479,17 @@ class IslandOverlayViewController(
             compactLifecycleOwner = null
             if (wasAdded || compView.parent != null) {
                 try {
-                    windowManager?.removeView(compView)
+                    when {
+                        legacyListDialog != null -> legacyListDialog?.dismiss()
+                        showingList -> windowManager?.removeViewImmediate(compView)
+                        else -> windowManager?.removeView(compView)
+                    }
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
             }
             compactView = null
+            legacyListDialog = null
         }
 
     }

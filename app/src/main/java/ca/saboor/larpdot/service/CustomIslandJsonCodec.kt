@@ -158,6 +158,12 @@ internal object CustomIslandJsonCodec {
         }
         island.alertMode?.let { addProperty("alertMode", it.name) }
         island.updateAlertMode?.let { addProperty("updateAlertMode", it.name) }
+        if (island.updateFilter.fields.isNotEmpty()) {
+            add("updateAlertFields", JsonArray().apply { island.updateFilter.fields.forEach { add(it.name) } })
+        }
+        if (island.updateFilter.captures.isNotEmpty()) {
+            add("updateAlertCaptures", JsonArray().apply { island.updateFilter.captures.forEach(::add) })
+        }
         if (island.usesCampfire) addProperty("showBrief", true)
         if (island.alwaysShowSecondaryInfo) addProperty("alwaysShowSecondaryInfo", true)
         if (island.collapseRightWing) addProperty("collapseRightWing", true)
@@ -225,6 +231,14 @@ internal object CustomIslandJsonCodec {
             backgroundColor = OverlayPreferences.IslandBackgroundColorSetting.parse(json.str("backgroundColor").takeIf(String::isNotBlank)),
             alertMode = json.enumOrNull<AutoAlertMode>("alertMode"),
             updateAlertMode = json.enumOrNull<AutoAlertMode>("updateAlertMode"),
+            updateFilter = CustomUpdateFilter(
+                fields = json.strings("updateAlertFields").mapNotNull { name ->
+                    CustomUpdateField.entries.firstOrNull { it.name == name }
+                }.toSet(),
+                captures = json.strings("updateAlertCaptures").filter { name ->
+                    name.length in 1..1000 && name.all { it.isLetterOrDigit() || it == '_' }
+                }.toSet(),
+            ),
             showCampfire = json.bool("showBrief", false),
             alwaysShowSecondaryInfo = json.bool("alwaysShowSecondaryInfo", false),
             collapseRightWing = json.bool("collapseRightWing", false),
@@ -506,6 +520,11 @@ internal object CustomIslandJsonCodec {
 
     fun JsonObject.str(key: String): String =
         get(key)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+
+    private fun JsonObject.strings(key: String): List<String> =
+        get(key)?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.mapNotNull {
+            it.takeIf { value -> value.isJsonPrimitive && value.asJsonPrimitive.isString }?.asString
+        }.orEmpty()
 
     fun JsonObject.int(key: String, default: Int): Int =
         runCatching { get(key)?.takeIf { it.isJsonPrimitive }?.asInt }.getOrNull() ?: default

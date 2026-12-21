@@ -15,7 +15,6 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <!-- Optional usage access identifies the active media app in the foreground. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
@@ -119,13 +118,7 @@
             android:foregroundServiceType="camera"
             android:exported="false" />
 
-        <!-- Internal Audio Playback Capture Service (Android 10+ MediaProjection loopback) -->
-        <service
-            android:name=".service.AudioCaptureService"
-            android:foregroundServiceType="mediaProjection"
-            android:exported="false" />
-
-        <!-- Accessibility Service (Displays over Notification Shade and Lock Screen) -->
+        <!-- Accessibility service for lock screen islands and System UI visibility -->
         <service
             android:name=".service.DotAccessibilityService"
             android:exported="true"

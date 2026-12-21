@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.ArtworkColors
+import ca.saboor.larpdot.service.OutlineSampleRegion
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.canSampleIslandOutline
 import ca.saboor.larpdot.service.computePerimeterSamplePoints
@@ -81,6 +82,36 @@ class IslandPresentationTest {
         // The compact touch target becomes active before the expanded surface finishes collapsing.
         assertFalse(canSampleIslandOutline(isExpanded = false, isMorphing = true))
         assertTrue(canSampleIslandOutline(isExpanded = false, isMorphing = false))
+    }
+
+    @Test fun quickCollapseCanOnlyReuseTheSameRecentOutlineReading() {
+        val sample = OutlineSampleRegion(Rect(400f, 18f, 680f, 90f), listOf(Rect(696f, 18f, 768f, 90f)))
+        val restored = sample.copy()
+        assertFalse(restored.needsSample(previous = null, sampled = sample, sampleAgeMs = 1200))
+        assertTrue(restored.needsSample(previous = null, sampled = sample, sampleAgeMs = 5000))
+        // The underlying app or window changed during the expansion.
+        assertTrue(restored.needsSample(previous = null, sampled = null, sampleAgeMs = 1200))
+        assertTrue(restored.copy(excluded = emptyList()).needsSample(null, sample, 1200))
+        assertTrue(restored.copy(primary = sample.primary.translate(6f, 0f)).needsSample(null, sample, 1200))
+    }
+
+    @Test fun smallLayoutStepsCompareAgainstTheLastSampledPosition() {
+        val start = OutlineSampleRegion(Rect(400f, 18f, 680f, 90f), emptyList())
+        val middle = start.copy(primary = start.primary.translate(15f, 0f))
+        val end = middle.copy(primary = middle.primary.translate(15f, 0f))
+        assertFalse(middle.needsSample(start, start, 50))
+        assertTrue(end.needsSample(middle, start, 100))
+    }
+
+    @Test fun onlyWindowsCoveringTheOutlineOrItsSampleMarginAffectTheReading() {
+        val area = OutlineSampleRegion(Rect(400f, 18f, 680f, 90f), emptyList())
+        assertTrue(area.overlapsWindow(0, 0, 1080, 2400))
+        assertTrue(area.overlapsWindow(0, 0, 1080, 80))
+        assertTrue(area.overlapsWindow(0, 98, 1080, 2400))
+        assertFalse(area.overlapsWindow(0, 99, 1080, 2400))
+        assertFalse(area.overlapsWindow(0, 1400, 1080, 2400))
+        assertFalse(area.overlapsWindow(0, 0, 392, 2400))
+        assertFalse(area.overlapsWindow(689, 0, 1080, 2400))
     }
 
     @Test fun outlineSamplesStayOutsideTheIslandAndSecondaryBubbles() {

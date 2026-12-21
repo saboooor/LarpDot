@@ -7,9 +7,9 @@ import {
 import { CatalogSignIn } from '~/components/CatalogSignIn';
 import { PresetEditorForm } from '~/components/PresetEditorForm';
 import {
-  catalogLoginUrl,
+  catalogReturnPath,
   getCatalogUser,
-  githubOAuthConfig,
+  catalogAuthAvailable,
 } from '~/util/catalogAuth';
 import { saveCatalogPreset } from '~/util/catalogPresetWriter';
 import { decodeShareInput } from '~/util/presets';
@@ -23,14 +23,14 @@ export const useSubmitPreset = routeAction$(async (form, event) => {
 
 export const usePresetSubmission = routeLoader$(async (event) => {
   event.cacheControl({ noStore: true });
-  const user = await getCatalogUser(event);
+  const user = getCatalogUser(event);
   const rawCode = (event.query.get('code') ?? '').trim();
   const decoded = user && rawCode ? await decodeShareInput(rawCode) : null;
   return {
     login: user?.login ?? null,
-    loginUrl: catalogLoginUrl('/presets/submit/'),
-    authAvailable: Boolean(githubOAuthConfig(event)),
-    authFailed: event.query.get('login') === 'failed',
+    returnTo: catalogReturnPath('/presets/submit/'),
+    authAvailable: catalogAuthAvailable(event),
+    authFailed: event.query.has('error'),
     draft: {
       rawCode,
       decoded,
@@ -49,7 +49,7 @@ export default component$(() => {
     <PresetEditorForm action={action} draft={data.draft} login={data.login} />
   ) : (
     <CatalogSignIn
-      loginUrl={data.loginUrl}
+      returnTo={data.returnTo}
       available={data.authAvailable}
       error={data.authFailed}
       rawCode={data.draft.rawCode}

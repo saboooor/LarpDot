@@ -1,9 +1,5 @@
 import { component$ } from '@qwik.dev/core';
-import {
-  Link,
-  routeLoader$,
-  type DocumentHead,
-} from '@qwik.dev/router';
+import { Link, routeLoader$, type DocumentHead } from '@qwik.dev/router';
 import { desc } from 'drizzle-orm';
 import ArrowRight from 'lucide-icons-qwik/icons/ArrowRight';
 import BellRing from 'lucide-icons-qwik/icons/BellRing';
@@ -18,20 +14,24 @@ import SiGithub from 'simple-icons-qwik/icons/SiGithub';
 import { HeroIslandDemo } from '~/components/HeroIslandDemo';
 import { GITHUB_REPO_URL } from '~/components/Nav';
 import { PresetCard } from '~/components/PresetCard';
-import { getDB, presets, type CatalogPreset } from '~/util/db';
+import { getDB, presets } from '~/util/db';
+import {
+  publicPresetColumns,
+  type PublicCatalogPreset,
+} from '~/util/presetQueries';
 
 export const useFeaturedPresets = routeLoader$(async () => {
   try {
     const db = getDB();
     const featured = await db
-      .select()
+      .select(publicPresetColumns)
       .from(presets)
       .orderBy(desc(presets.copies), desc(presets.createdAt))
       .limit(4)
       .all();
     return featured;
   } catch {
-    return [] as CatalogPreset[];
+    return [] as PublicCatalogPreset[];
   }
 });
 
@@ -46,7 +46,7 @@ const FEATURES = [
     icon: Music,
     title: 'Music Island',
     description:
-      'Live playback info, album art, customizable player controls, and visualizer modes (BPM, device audio capture, or audio preview).',
+      'Live playback info, album art, customizable player controls, and a visualizer that automatically switches between phone audio, song previews, BPM, and simulated bars.',
   },
   {
     icon: BellRing,
@@ -80,36 +80,34 @@ export default component$(() => {
   return (
     <div class="mx-auto max-w-6xl px-4 sm:px-6">
       {/* Hero */}
-      <section class="grid items-center gap-12 pt-14 pb-16 lg:grid-cols-12 lg:pt-20 lg:pb-24">
-        <div class="flex flex-col gap-6 lg:col-span-7">
-          <div class="text-sm text-lum-text-secondary">
-            Android 8.0+ (API 26) • Kotlin & Jetpack Compose
-          </div>
-
-          <h1 class="text-4xl font-extrabold tracking-tight sm:text-5xl leading-tight">
+      <section class="-mx-2 pt-2 sm:mx-0 sm:pt-5">
+        <HeroIslandDemo>
+          <h1 class="font-extrabold tracking-tight text-balance">
             A customizable Dynamic Island overlay for Android.
           </h1>
 
-          <p class="text-lum-text-secondary max-w-xl text-base leading-relaxed sm:text-lg">
+          <p class="text-pretty text-slate-200">
             LarpDot wraps your front camera cutout with music playback, ongoing
             live activities, flashlight controls, and shareable Custom Islands
             built with Material 3 Expressive.
           </p>
 
-          <div class="flex flex-wrap items-center gap-3 pt-1">
+          <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
             <Link
-              href="/presets"
-              class="lum-btn lum-bg-lum-accent px-5 py-3 text-sm"
+              href="/presets/"
+              class="lum-btn lum-bg-sky-200/100 hover:lum-bg-sky-200/100 active:lum-bg-sky-200/100 px-4 py-3 text-sm text-slate-950!"
             >
               <Layers size={18} />
-              Browse Preset Catalog
-              <ArrowRight size={16} />
+              <span>
+                <span class="hidden sm:inline">Browse </span>Preset Catalog
+              </span>
+              <ArrowRight size={16} class="hidden sm:block" />
             </Link>
             <a
               href={GITHUB_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"
-              class="lum-btn lum-bg-transparent text-lum-text-secondary px-4 py-3 text-sm hover:text-lum-text"
+              class="lum-btn lum-bg-white/10 hover:lum-bg-white/20 px-4 py-3 text-sm text-white!"
             >
               <span class="fill-current">
                 <SiGithub size={16} />
@@ -117,15 +115,14 @@ export default component$(() => {
               GitHub
             </a>
           </div>
-        </div>
-
-        <div class="lg:col-span-5">
-          <HeroIslandDemo />
-        </div>
+          <div class="hidden text-sm text-slate-300 sm:block">
+            Android 8.0+ (API 26) • Kotlin & Jetpack Compose
+          </div>
+        </HeroIslandDemo>
       </section>
 
       {/* Features */}
-      <section class="py-16">
+      <section id="features" class="pt-8 pb-16">
         <div class="mb-10 max-w-2xl">
           <h2 class="text-2xl font-bold tracking-tight sm:text-3xl">
             Built around your cutout
@@ -140,10 +137,7 @@ export default component$(() => {
           {FEATURES.map((feature) => {
             const Icon = feature.icon;
             return (
-              <div
-                key={feature.title}
-                class="lum-card p-5"
-              >
+              <div key={feature.title} class="lum-card p-5">
                 <div class="text-lum-accent">
                   <Icon size={20} />
                 </div>
@@ -170,17 +164,11 @@ export default component$(() => {
             </p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <Link
-              href="/presets/submit"
-              class="lum-btn text-sm"
-            >
+            <Link href="/presets/submit" class="lum-btn text-sm">
               <Upload size={16} />
               Submit Preset
             </Link>
-            <Link
-              href="/presets"
-              class="lum-btn lum-bg-lum-accent text-sm"
-            >
+            <Link href="/presets" class="lum-btn lum-bg-lum-accent text-sm">
               View All
               <ArrowRight size={16} />
             </Link>
@@ -215,7 +203,7 @@ export default component$(() => {
       </section>
 
       {/* Also check out LarpNotch */}
-      <section class="pb-8 pt-4">
+      <section class="pt-4 pb-8">
         <a
           href="https://github.com/saboooor/LarpNotch"
           target="_blank"

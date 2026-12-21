@@ -9,6 +9,28 @@ import org.junit.Test
 class VisualizerMathTest {
 
     @Test
+    fun beatClockFollowsPlaybackSpeedAndSeeksEvenWithInfrequentReports() {
+        val clock = BeatClock()
+        assertEquals(1000L, clock.position(1000L, 500L, 1.5f))
+        assertEquals(2500L, clock.position(1000L, 1500L, 1.5f))
+        assertEquals(2530L, clock.position(2500L, 1520L, 1.5f))
+        assertEquals(12000L, clock.position(12000L, 1540L, 1.5f))
+        assertEquals(12030L, clock.position(12000L, 1560L, 1.5f))
+    }
+
+    @Test
+    fun smoothPulsePeaksAcrossTheBeatBoundaryAndFullyReleases() {
+        assertEquals(1f, smoothBeatPulse(0f), 0f)
+        assertEquals(1f, smoothBeatPulse(1f), 0f)
+        assertEquals(0.5f, smoothBeatPulse(0.2f), 0.001f)
+        assertEquals(0f, smoothBeatPulse(0.4f), 0f)
+        assertEquals(0f, smoothBeatPulse(0.7f), 0f)
+        val samples = (0..100).map { smoothBeatPulse(it / 100f) }
+        assertTrue(samples.all { it in 0f..1f })
+        assertTrue(samples.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) < 0.08f })
+    }
+
+    @Test
     fun crossoverCutoffsAreStrictlyIncreasingForEverySupportedBandCount() {
         assertEquals(0, crossoverCutoffs(1).size)
         for (bands in 2..16) {

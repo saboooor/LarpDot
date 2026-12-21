@@ -18,6 +18,7 @@ import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.visualizer.AudioPreviewExtractor
 import ca.saboor.larpdot.visualizer.BpmDetector
+import ca.saboor.larpdot.visualizer.LiveAudioVisualizer
 
 class LarpDotApplication : Application() {
     override fun onCreate() {
@@ -35,6 +36,7 @@ class LarpDotApplication : Application() {
         FlashlightController.init(this)
         FullscreenStateTracker.updateOrientation(resources.configuration)
         AudioOutputTracker.init(this)
+        LiveAudioVisualizer.initialize(this)
         SystemEventManager.init(this)
         IslandGlances.start(this)
         ShizukuLiveUpdateSuppressor.initialize(this)

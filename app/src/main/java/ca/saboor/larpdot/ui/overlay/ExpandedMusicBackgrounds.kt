@@ -88,9 +88,11 @@ internal fun ExpandedImageBackground(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            translationY = 22.dp.toPx()
                             scaleX = 1.15f
                             scaleY = 1.15f
+                            // Short cards have less cropped artwork available above the top edge.
+                            val overscan = size.height * (scaleY - 1f) / 2f
+                            translationY = minOf(22.dp.toPx(), (overscan - 1f).coerceAtLeast(0f))
                         }
                         .then(
                             if (supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND) {

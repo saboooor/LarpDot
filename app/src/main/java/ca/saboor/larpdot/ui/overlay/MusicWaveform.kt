@@ -27,11 +27,15 @@ import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.visualizer.AudioPreviewExtractor
 import ca.saboor.larpdot.visualizer.BpmDetector
 import ca.saboor.larpdot.visualizer.BpmVisualizer
+import ca.saboor.larpdot.visualizer.ExtractionState
 import ca.saboor.larpdot.visualizer.LiveAudioVisualizer
 import ca.saboor.larpdot.visualizer.LiveTrackVisualizer
 import ca.saboor.larpdot.visualizer.PreviewAudioPlayer
 import ca.saboor.larpdot.visualizer.TrackVisualizer
+import ca.saboor.larpdot.visualizer.VisualizerSource
 import ca.saboor.larpdot.visualizer.WaveformCanvas
+import ca.saboor.larpdot.visualizer.shouldTryBpm
+import ca.saboor.larpdot.visualizer.visualizerSource
 import ca.saboor.larpdot.visualizer.rememberVsyncClock
 
 @Composable
@@ -65,11 +69,7 @@ internal fun FittedEqualizerWaveform(
     }
 }
 
-/**
- * Animated 5-bar equalizer visualizer component modeled after com.pryshedko.mtisland.
- * Each bar oscillates smoothly with organic sinusoidal harmonics when audio is playing,
- * and gently settles to resting dots when paused.
- */
+/** Uses the same automatic audio source for compact, expanded and editor waveforms. */
 @Composable
 internal fun EqualizerWaveform(
     mediaInfo: MediaTrackInfo,
@@ -92,8 +92,18 @@ internal fun EqualizerWaveform(
     val maxHeight = maxHeightDp.dp
     val waveformModifier = modifier.width(totalWidth).height(maxHeight).morphingElement(visualizerAnchor)
 
-    val visualizerMode by OverlayPreferences.visualizerModeFlow.collectAsState()
-    val isPreviewPlaying by PreviewAudioPlayer.isPlaying.collectAsState()
+    // Observe source changes only. Live frequency samples are read in the draw phase.
+    val capture by LiveAudioVisualizer.status.collectAsState()
+    val previewEnabled by OverlayPreferences.visualizerPreviewFallbackFlow.collectAsState()
+    val bpmEnabled by OverlayPreferences.visualizerBpmFallbackFlow.collectAsState()
+    val preview = if (previewEnabled && capture.useFallbacks) {
+        AudioPreviewExtractor.extractionState.collectAsState().value
+    } else ExtractionState.Idle
+    val bpm = if (shouldTryBpm(capture, previewEnabled, preview, bpmEnabled)) {
+        BpmDetector.currentBpm.collectAsState().value
+    } else null
+    val source = visualizerSource(capture, previewEnabled, preview, bpmEnabled, bpm)
+    val isPreviewPlaying = source == VisualizerSource.PREVIEW && PreviewAudioPlayer.isPlaying.collectAsState().value
 
     val effectiveIsPlaying = !ca.saboor.larpdot.ui.theme.LocalIslandStill.current && !LocalIslandReducedMotion.current && (isPreviewPlaying || mediaInfo.isPlaying)
     val positionMsProvider: () -> Long = {
@@ -102,7 +112,7 @@ internal fun EqualizerWaveform(
         else mediaInfo.positionMs
     }
 
-    if (visualizerMode == OverlayPreferences.VisualizerMode.DEVICE_AUDIO) {
+    if (source == VisualizerSource.PHONE_AUDIO) {
         LiveTrackVisualizer(
             amplitudesProvider = { LiveAudioVisualizer.liveAmplitudes.value },
             isPlaying = effectiveIsPlaying,
@@ -118,30 +128,27 @@ internal fun EqualizerWaveform(
         return
     }
 
-    if (isPreviewPlaying || visualizerMode == OverlayPreferences.VisualizerMode.AUDIO_PREVIEW) {
-        val realAmplitudes by AudioPreviewExtractor.currentAmplitudes.collectAsState()
-        if (realAmplitudes != null && realAmplitudes!!.isNotEmpty()) {
-            TrackVisualizer(
-                amplitudes = realAmplitudes!!,
-                positionMsProvider = positionMsProvider,
-                isPlaying = effectiveIsPlaying,
-                accentColor = gradientStart,
-                secondaryColor = gradientEnd,
-                modifier = waveformModifier,
-                barCount = barCount,
-                barWidth = barWidth,
-                barSpacing = barSpacing,
-                maxHeight = maxHeight,
-                minHeight = minHeight,
-            )
-            return
-        }
+    if (source == VisualizerSource.PREVIEW && preview is ExtractionState.Success) {
+        TrackVisualizer(
+            amplitudes = preview.amplitudes,
+            fps = preview.fps,
+            positionMsProvider = positionMsProvider,
+            isPlaying = effectiveIsPlaying,
+            accentColor = gradientStart,
+            secondaryColor = gradientEnd,
+            modifier = waveformModifier,
+            barCount = barCount,
+            barWidth = barWidth,
+            barSpacing = barSpacing,
+            maxHeight = maxHeight,
+            minHeight = minHeight,
+        )
+        return
     }
 
-    if (visualizerMode == OverlayPreferences.VisualizerMode.BPM) {
-        val currentBpm by BpmDetector.currentBpm.collectAsState()
+    if (source == VisualizerSource.BPM) {
         BpmVisualizer(
-            bpm = currentBpm,
+            bpm = bpm,
             positionMsProvider = positionMsProvider,
             isPlaying = effectiveIsPlaying,
             accentColor = gradientStart,

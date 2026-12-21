@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
@@ -231,6 +232,7 @@ fun ActivityIcon(
     activity: NotificationActivityInfo,
     modifier: Modifier = Modifier,
     iconShape: Shape = RoundedCornerShape(4.dp),
+    compact: Boolean = false,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
@@ -241,10 +243,6 @@ fun ActivityIcon(
     } else null
     val resolvedAppColor = remember(activity.packageName, activity.notificationColor, appDominantColor) {
         resolveActivityAppColor(activity, appDominantColor)
-    }
-    activity.weakSignalInfo?.let { signal ->
-        ReceptionBars(signal.bars, resolveActivityIconTint(activity, useAppColor, appDominantColor, primaryColor), modifier)
-        return
     }
     val maneuver = activity.maneuverIcon
     val callerAvatar = activity.callerAvatar
@@ -320,7 +318,7 @@ fun ActivityIcon(
                 baseDurationMs = 260,
                 label = "activity_vector_tint",
             )
-            val description = when (activity.kind) {
+            val description = activity.weakSignalInfo?.let { "${it.transport}, ${it.bars} of 4 signal bars" } ?: when (activity.kind) {
                 NotificationActivityKind.BLUETOOTH,
                 NotificationActivityKind.AUDIO_OUTPUT,
                 NotificationActivityKind.DND,
@@ -339,7 +337,10 @@ fun ActivityIcon(
                     imageVector = currentVector,
                     contentDescription = description,
                     tint = tint,
-                    modifier = Modifier.fillMaxSize(),
+                    // The DND disc fills 20 units of the 24-unit vector canvas.
+                    modifier = if (compact && currentVector === LarpIcons.DoNotDisturbOn) {
+                        Modifier.fillMaxSize().scale(24f / 20f)
+                    } else Modifier.fillMaxSize(),
                 )
             }
         }
@@ -383,17 +384,31 @@ fun formatCompactStatus(status: String): AnnotatedString {
     }
 }
 
-private val compactActivityIconSize = 18.dp
-private val compactActivityOuterPadding = 8.dp
-internal val compactActivityIconWing = compactActivityIconSize + compactActivityOuterPadding
+internal fun compactActivityIconWidth(activity: NotificationActivityInfo?, height: Dp): Dp =
+    if (activity != null && usesNotificationIconBitmap(activity)) activity.notificationIcon.compactIconWidth(height)
+    else height
 
-/** Size both wings to whichever needs more space, including the padding used by the renderer. */
-fun calculateActivityCompactExtraDp(statusTextWidthDp: Float): Float =
-    maxOf(compactActivityIconWing.value, statusTextWidthDp + compactActivityOuterPadding.value) * 2f
+internal fun compactActivityIconSize(activity: NotificationActivityInfo?, thickness: Dp): Dp {
+    val circular = when (activity?.kind) {
+        NotificationActivityKind.CALL -> activity.callerAvatar != null
+        NotificationActivityKind.DND -> dndActivityIcon(activity) === LarpIcons.DoNotDisturbOn
+        else -> false
+    }
+    return compactContentSize(thickness, circular)
+}
 
-/** Give the icon and ETA the same space around the camera, including the ETA's padding. */
-internal fun compactNavigationExtraDp(statusTextWidthDp: Float): Float =
-    (statusTextWidthDp + compactActivityOuterPadding.value).coerceIn(compactActivityIconWing.value, 68f) * 2f
+internal fun compactActivityLeadingWidth(activity: NotificationActivityInfo?, thickness: Dp): Dp {
+    if (activity?.pairedEarbudBatteryLevels != null) return compactGraphicExtra(thickness, circular = true) / 2
+    val size = compactActivityIconSize(activity, thickness)
+    return compactActivityIconWidth(activity, size) + compactEndInset(thickness, size)
+}
+
+/** Both wings need room for the larger of the icon and the label. */
+internal fun calculateActivityCompactExtraDp(statusTextWidth: Dp, thickness: Dp): Dp =
+    (maxOf(compactContentSize(thickness), statusTextWidth) + compactOuterInset(thickness)) * 2
+
+internal fun compactNavigationExtraDp(statusTextWidth: Dp, thickness: Dp): Dp =
+    calculateActivityCompactExtraDp(statusTextWidth, thickness).coerceAtMost(136.dp)
 
 @Composable
 internal fun rememberCompactActivityExtraDp(
@@ -405,17 +420,16 @@ internal fun rememberCompactActivityExtraDp(
     val isNavigation = activity?.kind == NotificationActivityKind.NAVIGATION
     val hasGauge = activityRadialProgress(activity, progressOutline, MaterialTheme.colorScheme.primary) != null
     val extra = when {
-        activity?.key == IslandGlances.HUB -> 120.dp
-        activity?.pairedEarbudBatteryLevels != null -> compactRadialGaugeExtraDp(cutoutDiameter)
-        hasGauge -> maxOf(compactActivityIconWing * 2f, compactRadialGaugeExtraDp(cutoutDiameter))
+        activity?.pairedEarbudBatteryLevels != null || hasGauge -> compactGraphicExtra(cutoutDiameter, circular = true)
         else -> {
-            val textWidth = rememberCompactStatusTextWidthDp(status, compactFontSize = isNavigation).value
-            if (isNavigation) compactNavigationExtraDp(textWidth).dp else calculateActivityCompactExtraDp(textWidth).dp
+            val textWidth = rememberCompactStatusTextWidthDp(status, compactFontSize = isNavigation)
+            if (isNavigation) compactNavigationExtraDp(textWidth, cutoutDiameter)
+            else calculateActivityCompactExtraDp(textWidth, cutoutDiameter)
         }
     }
     val maxExtra = (LocalConfiguration.current.screenWidthDp.dp - cutoutDiameter - 32.dp)
-        .coerceAtLeast(compactActivityIconWing * 2f)
-    return extra.coerceAtMost(maxExtra)
+        .coerceAtLeast(compactGraphicExtra(cutoutDiameter))
+    return extra.coerceAtLeast(compactActivityLeadingWidth(activity, cutoutDiameter) * 2).coerceAtMost(maxExtra)
 }
 
 @Composable
@@ -450,19 +464,6 @@ internal fun rememberCompactStatusTextWidthDp(
     }
 }
 
-/**
- * Measures status text to calculate dynamic extra width for compact islands
- * (used by live activities, flashlight percentage, etc.).
- */
-@Composable
-fun rememberCompactStatusExtraDp(
-    status: String?,
-): Dp {
-    if (status.isNullOrEmpty()) return 80.dp
-    val measuredTextWidthDp = rememberCompactStatusTextWidthDp(status)
-    return calculateActivityCompactExtraDp(measuredTextWidthDp.value).dp
-}
-
 @Composable
 internal fun rememberActivityCornerWings(
     activity: NotificationActivityInfo?,
@@ -471,7 +472,7 @@ internal fun rememberActivityCornerWings(
     progressOutline: Boolean,
     placement: CompactWingPlacement,
 ): CompactMediaWings {
-    val ring = compactBatteryRingDiameter(thickness)
+    val ring = compactCircleDiameter(thickness)
     val ringInset = compactEndInset(thickness, ring)
     if (activity?.pairedEarbudBatteryLevels != null) {
         return CompactMediaWings(
@@ -481,10 +482,12 @@ internal fun rememberActivityCornerWings(
     }
     val text = rememberCompactStatusTextWidthDp(status, activity?.kind == NotificationActivityKind.NAVIGATION)
     val hasGauge = activityRadialProgress(activity, progressOutline, Color.White) != null
-    val leading = compactActivityIconSize + if (placement == CompactWingPlacement.TRAILING) 0.dp else compactActivityOuterPadding
+    val size = compactActivityIconSize(activity, thickness)
+    val leading = compactActivityIconWidth(activity, size) +
+        if (placement == CompactWingPlacement.TRAILING) 0.dp else compactEndInset(thickness, size)
     val trailing = when {
         hasGauge -> ring + if (placement == CompactWingPlacement.LEADING) 0.dp else ringInset
-        text > 0.dp -> text + if (placement == CompactWingPlacement.LEADING) 0.dp else compactActivityOuterPadding
+        text > 0.dp -> text + if (placement == CompactWingPlacement.LEADING) 0.dp else compactOuterInset(thickness)
         else -> 0.dp
     }
     return CompactMediaWings(leading.value, trailing.value)
@@ -535,11 +538,15 @@ internal fun CompactNotificationActivityContent(
     val showAnnouncement = announcementText != null && announcementAlpha > 0.01f
     val announcementTextStyle = compactMusicWingTextStyle()
 
+    val iconSize = compactActivityIconSize(activity, cutoutDiameterDp)
     val icon = @Composable {
-        if (activity.key == IslandGlances.HUB) HubIcons(Modifier.morphingElement(iconAnchor))
-        else ActivityIcon(
+        val width = compactActivityIconWidth(activity, iconSize)
+        val rotate = isLandscape && width != iconSize
+        ActivityIcon(
             activity = activity,
-            modifier = Modifier.size(compactActivityIconSize).morphingElement(iconAnchor),
+            compact = true,
+            modifier = (if (rotate) Modifier.verticalActivityLabel() else Modifier)
+                .size(width, iconSize).morphingElement(iconAnchor),
         )
     }
 
@@ -567,12 +574,11 @@ internal fun CompactNotificationActivityContent(
         )
     }
 
-    val compactRingDiameter = compactBatteryRingDiameter(cutoutDiameterDp)
-    val compactRingInset = compactEndInset(cutoutDiameterDp, compactRingDiameter)
+    val compactRingDiameter = compactCircleDiameter(cutoutDiameterDp)
     val wingsTogether = wingPlacement != CompactWingPlacement.SPLIT
-    val leadingInset = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp else compactActivityOuterPadding
-    val progressInset = if (radialProgress != null) compactRingInset else compactActivityOuterPadding
-    val trailingInset = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp else progressInset
+    val leadingInset = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp else compactEndInset(cutoutDiameterDp, iconSize)
+    val trailingInset = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp
+        else compactOuterInset(cutoutDiameterDp, circular = radialProgress != null && !(isLandscape && showAnnouncement))
 
     if (isLandscape) {
         Column(
@@ -595,7 +601,7 @@ internal fun CompactNotificationActivityContent(
                     .weight(trailingWingFraction.coerceAtLeast(0.001f))
                     .fillMaxWidth().islandSpread()
                     .padding(bottom = trailingInset),
-                contentAlignment = if (!wingsTogether && radialProgress != null) Alignment.BottomCenter else Alignment.TopCenter,
+                contentAlignment = if (wingsTogether) Alignment.TopCenter else Alignment.BottomCenter,
             ) {
                 if (showAnnouncement) {
                     MarqueeText(
@@ -637,7 +643,6 @@ internal fun CompactNotificationActivityContent(
     } else {
         val leadingWeight = (1f - trailingWingFraction).coerceIn(0f, 1f)
         val trailingWeight = trailingWingFraction.coerceIn(0f, 1f)
-        val announceInset = (cutoutDiameterDp / 3f).coerceAtLeast(compactActivityOuterPadding)
         val showAnnounceLeading = showAnnouncement && announcementText.leadingText.isNotBlank()
         val showAnnounceTrailing = showAnnouncement && announcementText.trailingText.isNotBlank()
         Row(
@@ -651,9 +656,7 @@ internal fun CompactNotificationActivityContent(
                         .weight(leadingWeight)
                         .fillMaxHeight()
                         .swipeAnchoredWing(wingPlacement, trailing = false)
-                        .padding(start = if (showAnnounceLeading && wingPlacement != CompactWingPlacement.TRAILING) {
-                            announceInset
-                        } else leadingInset),
+                        .padding(start = leadingInset),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = when {
                         showAnnounceLeading -> Arrangement.spacedBy(4.dp)
@@ -687,14 +690,7 @@ internal fun CompactNotificationActivityContent(
                         .weight(trailingWeight)
                         .fillMaxHeight()
                         .swipeAnchoredWing(wingPlacement, trailing = true)
-                        .padding(
-                            end = when {
-                                wingPlacement == CompactWingPlacement.LEADING -> 0.dp
-                                radialProgress != null -> compactRingInset
-                                showAnnounceTrailing -> announceInset
-                                else -> compactActivityOuterPadding
-                            },
-                        ),
+                        .padding(end = trailingInset),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = when {
                         showAnnounceTrailing -> Arrangement.spacedBy(4.dp)
@@ -778,9 +774,9 @@ internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = whe
     NotificationActivityKind.GLANCE -> when (activity.key) {
         "glance:pinned" -> if (activity.shortCriticalText.orEmpty().contains(':')) LarpIcons.Timer else LarpIcons.BatteryChargingFull
         "glance:lock" -> LarpIcons.Lock
-        "glance:verification" -> LarpIcons.Keyboard
         IslandGlances.ALARM -> LarpIcons.Timer
-        "glance:wifi", IslandGlances.SIGNAL -> LarpIcons.WifiTethering
+        "glance:wifi" -> signalIcon(wifi = true, bars = if (activity.title.contains("disconnected", ignoreCase = true)) 0 else 4)
+        IslandGlances.SIGNAL -> activity.weakSignalInfo?.let { signalIcon(it.isWifi, it.bars) } ?: signalIcon(false, 0)
         else -> LarpIcons.Notifications
     }
     NotificationActivityKind.SYSTEM_STATUS -> systemStatusActivityIcon(activity)

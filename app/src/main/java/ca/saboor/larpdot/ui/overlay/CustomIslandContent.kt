@@ -1,6 +1,5 @@
 package ca.saboor.larpdot.ui.overlay
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -77,8 +77,6 @@ import ca.saboor.larpdot.ui.components.resolveCustomIslandColor
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.delay
 
-internal val customWidgetWingInset = 4.dp
-
 internal fun customIslandExpandedPadding(cameraClearance: Dp, spanFullIsland: Boolean = false, x: Dp = 8.dp, y: Dp = 8.dp) =
     PaddingValues(
         start = x,
@@ -87,17 +85,8 @@ internal fun customIslandExpandedPadding(cameraClearance: Dp, spanFullIsland: Bo
         bottom = y,
     )
 
-private val customTextWingInset = 10.dp
-private val customTextWingInnerInset = 4.dp
-
-private fun customWingOuterInset(slot: CustomIslandSlot, thickness: Dp, hasText: Boolean = !slot.text.isNullOrBlank()): Dp = when {
-    slot.widgetId != null -> customWidgetWingInset
-    hasText -> customTextWingInset
-    else -> compactEndInset(thickness, secondaryBubbleIconSize(thickness))
-}
-
 private fun customWingInnerInset(slot: CustomIslandSlot, hasText: Boolean = !slot.text.isNullOrBlank()): Dp =
-    if (slot.widgetId == null && hasText) customTextWingInnerInset else 0.dp
+    if (slot.widgetId == null && hasText) compactContentGap else 0.dp
 
 internal fun resolveCustomWingText(slot: CustomIslandSlot, placeholderValues: Map<String, String>): String =
     customIslandText(slot.text.orEmpty(), placeholderValues)
@@ -161,9 +150,13 @@ internal fun rememberMeasuredCustomWingTextWidth(
         resolveCustomWingText(slot, placeholderValues)
     }
     if (resolved.isBlank()) return null
+    return rememberCustomTextWidth(resolved, customWingTextStyle(slot, MaterialTheme.typography.labelMedium))
+}
+
+@Composable
+private fun rememberCustomTextWidth(resolved: String, style: TextStyle): Dp {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val style = customWingTextStyle(slot, MaterialTheme.typography.labelMedium)
     return remember(resolved, style, density, textMeasurer) {
         val measuredPx = textMeasurer.measure(
             text = resolved,
@@ -173,6 +166,78 @@ internal fun rememberMeasuredCustomWingTextWidth(
         ).size.width
         with(density) { ceil(measuredPx.toFloat()).toDp() + 1.dp }
     }
+}
+
+private val CustomIslandSlot.showsCompactGraphic: Boolean
+    get() = widgetId == null && text.isNullOrBlank() && (image != null || icon != null)
+
+private val CustomIslandSlot.showsNotificationIcon: Boolean
+    get() = showsCompactGraphic && image == CustomIslandImage.NOTIFICATION_ICON
+
+internal fun CustomIslandSlot.compactIconSize(thickness: Dp): Dp =
+    if (showsCompactGraphic && image != null) image.compactImageSize(thickness) else compactContentSize(thickness)
+
+internal fun CustomIslandSlot.compactInset(thickness: Dp): Dp =
+    compactEndInset(thickness, compactIconSize(thickness))
+
+internal fun CustomIsland.compactInsets(thickness: Dp): CompactInsets =
+    CompactInsets(left.compactInset(thickness), right.compactInset(thickness))
+
+@Composable
+private fun rememberNotificationIconWidth(island: CustomIsland, thickness: Dp): Dp {
+    val size = compactContentSize(thickness)
+    if (!island.left.showsNotificationIcon && !island.right.showsNotificationIcon) return size
+    return rememberCustomIslandImageBitmap(CustomIslandImage.NOTIFICATION_ICON, customIslandSources(island))
+        .compactIconWidth(size)
+}
+
+@Composable
+private fun CustomIslandSlot.announcementStyle(range: IntRange?): TextStyle =
+    if (range != null && widgetId == null && !text.isNullOrBlank()) {
+        customWingTextStyle(this, MaterialTheme.typography.labelMedium)
+    } else compactMusicWingTextStyle()
+
+private fun CustomIslandSlot.announcementInsets(
+    thickness: Dp, placement: CompactWingPlacement, leading: Boolean, notificationIconWidth: Dp,
+): Dp {
+    val graphic = when {
+        showsNotificationIcon -> notificationIconWidth + 4.dp
+        showsCompactGraphic -> compactIconSize(thickness) + 4.dp
+        else -> 0.dp
+    }
+    val besideCutout = if (leading) CompactWingPlacement.TRAILING else CompactWingPlacement.LEADING
+    val outer = if (placement != besideCutout) compactInset(thickness) else 0.dp
+    val inner = if (placement == CompactWingPlacement.SPLIT) customWingInnerInset(this) else 0.dp
+    return graphic + outer + inner
+}
+
+/** Measure the same insets, graphic and text that CustomIslandWings will place. */
+@Composable
+internal fun rememberCustomAnnouncementWings(
+    island: CustomIsland,
+    announcement: CompactAnnouncementText,
+    thickness: Dp,
+    compactExtra: Dp,
+    placement: CompactWingPlacement,
+): CompactMediaWings {
+    val split = placement == CompactWingPlacement.SPLIT
+    val iconWidth = rememberNotificationIconWidth(island, thickness)
+    val idle = if (split) {
+        val wing = compactExtra.value / 2f
+        CompactMediaWings(wing, wing)
+    } else rememberCustomCornerWings(island, thickness, placement)
+
+    @Composable
+    fun wing(slot: CustomIslandSlot, label: String, range: IntRange?, idleWidth: Float, leading: Boolean): Float {
+        if (label.isBlank()) return idleWidth
+        val text = rememberCustomTextWidth(label, slot.announcementStyle(range))
+        return (text + slot.announcementInsets(thickness, placement, leading, iconWidth)).value
+    }
+
+    return CompactMediaWings(
+        wing(island.left, announcement.leadingText, announcement.leadingRange, idle.leadingDp, leading = true),
+        wing(island.right, announcement.trailingText, announcement.trailingRange, idle.trailingDp, leading = false),
+    )
 }
 
 @Composable
@@ -193,7 +258,7 @@ internal fun rememberCustomIslandCompactExtra(
     }
     val leftTextWidth = rememberMeasuredCustomWingTextWidth(island.left, resolvedPlaceholders)
     val rightTextWidth = rememberMeasuredCustomWingTextWidth(island.right, resolvedPlaceholders)
-    return customIslandCompactExtra(island, thickness, leftTextWidth, rightTextWidth)
+    return customIslandCompactExtra(island, thickness, leftTextWidth, rightTextWidth, rememberNotificationIconWidth(island, thickness))
 }
 
 @Composable
@@ -207,19 +272,20 @@ internal fun rememberCustomCornerWings(
     } else emptyMap()
     val leftText = rememberMeasuredCustomWingTextWidth(island.left, placeholders)
     val rightText = rememberMeasuredCustomWingTextWidth(island.right, placeholders)
+    val iconWidth = rememberNotificationIconWidth(island, thickness)
     val left = customSlotWingWidth(
-        island.left, thickness, leftText,
+        island.left, thickness, leftText, notificationIconWidth = iconWidth,
         padOuter = placement != CompactWingPlacement.TRAILING,
         padInner = false,
     )
     val right = customSlotWingWidth(
-        island.right, thickness, rightText,
+        island.right, thickness, rightText, notificationIconWidth = iconWidth,
         padOuter = placement != CompactWingPlacement.LEADING,
         padInner = false,
     )
     val leading = if (!island.left.hasContent && !island.right.hasContent) {
-        secondaryBubbleIconSize(thickness) + if (placement != CompactWingPlacement.TRAILING) {
-            customWingOuterInset(island.left, thickness, hasText = false)
+        compactContentSize(thickness) + if (placement != CompactWingPlacement.TRAILING) {
+            compactOuterInset(thickness)
         } else 0.dp
     } else left
     return CompactMediaWings(leading.value, right.value)
@@ -231,6 +297,7 @@ internal fun customSlotWingWidth(
     measuredTextWidth: Dp? = null,
     padOuter: Boolean = true,
     padInner: Boolean = true,
+    notificationIconWidth: Dp = compactContentSize(thickness),
 ): Dp {
     if (!slot.hasContent && measuredTextWidth == null) return 0.dp
     val hasText = slot.widgetId == null && (measuredTextWidth != null || !slot.text.isNullOrBlank())
@@ -238,9 +305,10 @@ internal fun customSlotWingWidth(
         slot.widgetId != null -> slot.width.dp
         measuredTextWidth != null -> measuredTextWidth
         !slot.text.isNullOrBlank() -> slot.width.dp
-        else -> secondaryBubbleIconSize(thickness)
+        slot.showsNotificationIcon -> notificationIconWidth
+        else -> slot.compactIconSize(thickness)
     }
-    val outer = if (padOuter) customWingOuterInset(slot, thickness, hasText) else 0.dp
+    val outer = if (padOuter) slot.compactInset(thickness) else 0.dp
     val inner = if (padInner) customWingInnerInset(slot, hasText) else 0.dp
     return contentWidth + outer + inner
 }
@@ -261,7 +329,8 @@ internal fun rememberCustomIslandCompactLeadingWing(
         emptyMap()
     }
     val leftTextWidth = rememberMeasuredCustomWingTextWidth(island.left, resolvedPlaceholders)
-    return customSlotWingWidth(island.left, thickness, leftTextWidth)
+    return customSlotWingWidth(island.left, thickness, leftTextWidth,
+        notificationIconWidth = rememberNotificationIconWidth(island, thickness))
 }
 
 internal fun customIslandCompactExtra(
@@ -269,40 +338,51 @@ internal fun customIslandCompactExtra(
     thickness: Dp,
     leftTextWidth: Dp? = null,
     rightTextWidth: Dp? = null,
+    notificationIconWidth: Dp = compactContentSize(thickness),
 ): Dp {
     if (island == null) return 0.dp
-    val left = customSlotWingWidth(island.left, thickness, leftTextWidth)
-    val right = customSlotWingWidth(island.right, thickness, rightTextWidth)
-    val fallback = secondaryBubbleIconSize(thickness) + customWingOuterInset(island.left, thickness, hasText = false)
+    val left = customSlotWingWidth(island.left, thickness, leftTextWidth, notificationIconWidth = notificationIconWidth)
+    val right = customSlotWingWidth(island.right, thickness, rightTextWidth, notificationIconWidth = notificationIconWidth)
+    val fallback = compactContentSize(thickness) + compactOuterInset(thickness)
     return (if (left == 0.dp && right == 0.dp) fallback else maxOf(left, right)) * 2
 }
 
 @Composable
-internal fun rememberSecondaryCustomRightInfoExtentDp(
-    island: CustomIsland?,
-    thicknessDp: Float,
-): Float {
-    if (island == null || !island.left.hasContent || !island.right.hasContent) return 0f
-    val rightTextWidth = if (island.right.widgetId == null && !island.right.text.isNullOrBlank()) {
-        val sources = customIslandSources(island)
-        val placeholders = rememberCustomIslandPlaceholderValues(island, sources, preview = false)
-        rememberMeasuredCustomWingTextWidth(island.right, placeholders)?.value
-    } else null
-    return secondaryCustomRightInfoExtentDp(island, thicknessDp, rightTextWidth)
+internal fun announcementContainsRightWing(island: CustomIsland?, announcement: CompactAnnouncementText): Boolean {
+    if (island == null || !island.left.hasContent || island.right.widgetId != null || island.right.text.isNullOrBlank()) {
+        return false
+    }
+    val range = announcement.trailingRange ?: return false
+    val values = rememberCustomIslandPlaceholderValues(island, customIslandSources(island), preview = false)
+    return resolveCustomWingText(island.right, values) == announcement.trailingText.substring(range)
 }
 
-internal fun secondaryCustomRightInfoExtentDp(
-    island: CustomIsland?,
-    thicknessDp: Float,
-    rightTextWidthDp: Float? = null,
-): Float {
-    if (island == null || !island.left.hasContent || !island.right.hasContent) return 0f
-    return when {
-        island.right.widgetId != null -> island.right.width.toFloat().coerceIn(24f, 96f)
-        rightTextWidthDp != null -> rightTextWidthDp.coerceIn(12f, 96f)
-        !island.right.text.isNullOrBlank() -> island.right.width.toFloat().coerceIn(24f, 96f)
-        else -> secondaryBubbleIconSize(thicknessDp.dp).value
-    }
+@Composable
+internal fun rememberSecondaryCustomWings(island: CustomIsland?, thickness: Dp): CompactMediaWings? {
+    if (island == null || !island.left.hasContent || !island.right.hasContent) return null
+    val placeholders = if (island.left.text != null || island.right.text != null) {
+        rememberCustomIslandPlaceholderValues(island, customIslandSources(island), preview = false)
+    } else emptyMap()
+    return secondaryCustomWings(
+        island, thickness,
+        rememberMeasuredCustomWingTextWidth(island.left, placeholders),
+        rememberMeasuredCustomWingTextWidth(island.right, placeholders),
+        rememberNotificationIconWidth(island, thickness),
+    )
+}
+
+internal fun secondaryCustomWings(
+    island: CustomIsland,
+    thickness: Dp,
+    leftTextWidth: Dp? = null,
+    rightTextWidth: Dp? = null,
+    notificationIconWidth: Dp = compactContentSize(thickness),
+): CompactMediaWings? {
+    if (!island.left.hasContent || !island.right.hasContent) return null
+    fun width(slot: CustomIslandSlot, text: Dp?) = customSlotWingWidth(
+        slot, thickness, text, padOuter = false, padInner = false, notificationIconWidth = notificationIconWidth,
+    ).value.coerceIn(1f, 96f)
+    return CompactMediaWings(width(island.left, leftTextWidth), width(island.right, rightTextWidth))
 }
 
 internal val CustomIslandIcon.image: ImageVector
@@ -455,11 +535,12 @@ internal fun CustomIslandCompactContent(
     leftAnchor: IslandElementAnchor? = null,
     rightAnchor: IslandElementAnchor? = null,
     announcement: CompactAnnouncementText? = null,
+    announcementWings: CompactMediaWings? = null,
     cutoutSpan: Dp = thickness,
     wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     wingGap: Dp = 0.dp,
 ) {
-    val iconSize = secondaryBubbleIconSize(thickness)
+    val iconSize = compactContentSize(thickness)
     val announcementAlpha by animateFloatAsState(
         targetValue = if (announcement != null) 1f else 0f,
         animationSpec = ca.saboor.larpdot.ui.theme.LarpMotion.fade(220),
@@ -469,34 +550,11 @@ internal fun CustomIslandCompactContent(
     if (announcement != null) lastAnnouncement = announcement
     val activeAnnouncement = announcement ?: lastAnnouncement
     val hasCaptureReveal = activeAnnouncement?.let { it.titleRange != null || it.subtitleRange != null } == true
-    val captureReveal = remember(island.id) { Animatable(0f) }
-    LaunchedEffect(announcement) {
-        if (announcement != null) {
-            if (announcement.titleRange != null || announcement.subtitleRange != null) {
-                captureReveal.snapTo(0f)
-                captureReveal.animateTo(
-                    1f,
-                    ca.saboor.larpdot.ui.theme.LarpMotion.timing(
-                        440,
-                        easing = androidx.compose.animation.core.LinearEasing,
-                    ),
-                )
-            } else {
-                captureReveal.snapTo(1f)
-            }
-        } else if (hasCaptureReveal) {
-            captureReveal.animateTo(
-                0f,
-                ca.saboor.larpdot.ui.theme.LarpMotion.timing(
-                    240,
-                    easing = androidx.compose.animation.core.LinearEasing,
-                ),
-            )
-        }
-    }
+    val captureReveal = rememberCaptureReveal(island.id, announcement != null && hasCaptureReveal)
     val showAnnouncement = (!isLandscape || hasCaptureReveal) &&
         activeAnnouncement != null &&
-        if (hasCaptureReveal) announcement != null || captureReveal.value > 0.01f else announcementAlpha > 0.01f
+        if (hasCaptureReveal) announcement != null || captureReveal > 0.01f else announcementAlpha > 0.01f
+    val notificationWidth = if (showAnnouncement) rememberNotificationIconWidth(island, thickness) else iconSize
     val needsDominant = showAnnouncement ||
         island.left.iconColor.mode == CustomColorMode.DOMINANT ||
         island.right.iconColor.mode == CustomColorMode.DOMINANT ||
@@ -510,13 +568,7 @@ internal fun CustomIslandCompactContent(
         rememberCustomIslandPlaceholderValues(island, sources, preview = false)
     } else emptyMap()
     val appOverride = island.tapAppPackage.takeIf { island.tapAction == CustomIslandTapAction.OPEN_APP }
-    val announcementStyle = compactMusicWingTextStyle()
     val accentColor = dominantColor ?: MaterialTheme.colorScheme.primary
-    val leftIsGraphic = island.left.widgetId == null && island.left.text.isNullOrBlank() &&
-        (island.left.image != null || island.left.icon != null)
-    val rightIsGraphic = island.right.widgetId == null && island.right.text.isNullOrBlank() &&
-        (island.right.image != null || island.right.icon != null)
-
     CustomIslandWings(
         diameter = thickness,
         island = island,
@@ -532,16 +584,19 @@ internal fun CustomIslandCompactContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (leftIsGraphic) {
-                        CustomIslandWing(island.left, iconSize, sources, placeholderValues, appOverride, dominantColor, leftAnchor)
+                    if (island.left.showsCompactGraphic) {
+                        CustomIslandWing(island.left, thickness, sources, placeholderValues, appOverride, dominantColor, leftAnchor)
                     }
                     val leadingRange = activeAnnouncement.leadingRange
                     AnnouncementRevealText(
                         text = activeAnnouncement.leadingText,
                         color = activeAnnouncement.leadingColor(accentColor),
-                        style = announcementStyle,
+                        style = island.left.announcementStyle(leadingRange),
                         highlightRange = leadingRange,
-                        reveal = if (leadingRange != null) captureReveal.value else announcementAlpha,
+                        targetWidth = announcementWings?.let {
+                            it.leadingDp.dp - island.left.announcementInsets(thickness, wingPlacement, true, notificationWidth)
+                        },
+                        reveal = if (leadingRange != null) captureReveal else announcementAlpha,
                         textAlign = TextAlign.End,
                         fadeWidth = 6.dp,
                         initialDelayMillis = 600,
@@ -553,7 +608,7 @@ internal fun CustomIslandCompactContent(
                     )
                 }
             } else if (island.left.hasContent) {
-                CustomIslandWing(island.left, iconSize, sources, placeholderValues, appOverride, dominantColor, leftAnchor)
+                CustomIslandWing(island.left, thickness, sources, placeholderValues, appOverride, dominantColor, leftAnchor)
             } else if (!island.right.hasContent) {
                 Icon(LarpIcons.Apps, contentDescription = island.name.ifBlank { "Custom island" }, modifier = Modifier.size(iconSize))
             }
@@ -569,9 +624,12 @@ internal fun CustomIslandCompactContent(
                     AnnouncementRevealText(
                         text = activeAnnouncement.trailingText,
                         color = activeAnnouncement.trailingColor(accentColor),
-                        style = announcementStyle,
+                        style = island.right.announcementStyle(trailingRange),
                         highlightRange = trailingRange,
-                        reveal = if (trailingRange != null) captureReveal.value else announcementAlpha,
+                        targetWidth = announcementWings?.let {
+                            it.trailingDp.dp - island.right.announcementInsets(thickness, wingPlacement, false, notificationWidth)
+                        },
+                        reveal = if (trailingRange != null) captureReveal else announcementAlpha,
                         textAlign = TextAlign.Start,
                         fadeWidth = 6.dp,
                         initialDelayMillis = 600,
@@ -581,12 +639,12 @@ internal fun CustomIslandCompactContent(
                         isExiting = announcement == null,
                         modifier = Modifier.weight(1f),
                     )
-                    if (rightIsGraphic) {
-                        CustomIslandWing(island.right, iconSize, sources, placeholderValues, appOverride, dominantColor, rightAnchor)
+                    if (island.right.showsCompactGraphic) {
+                        CustomIslandWing(island.right, thickness, sources, placeholderValues, appOverride, dominantColor, rightAnchor)
                     }
                 }
             } else {
-                CustomIslandWing(island.right, iconSize, sources, placeholderValues, appOverride, dominantColor, rightAnchor)
+                CustomIslandWing(island.right, thickness, sources, placeholderValues, appOverride, dominantColor, rightAnchor)
             }
         },
     )
@@ -622,7 +680,7 @@ internal fun CustomIslandWings(
                         .swipeAnchoredWing(wingPlacement, trailing = false)
                         .padding(
                             start = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp
-                                else customWingOuterInset(island.left, diameter, leftHasText),
+                                else island.left.compactInset(diameter),
                             end = if (wingPlacement != CompactWingPlacement.SPLIT) 0.dp else customWingInnerInset(island.left, leftHasText),
                         ),
                     contentAlignment = if (wingsTogether) Alignment.CenterEnd else Alignment.CenterStart,
@@ -638,7 +696,7 @@ internal fun CustomIslandWings(
                         .padding(
                             start = if (wingPlacement != CompactWingPlacement.SPLIT) 0.dp else customWingInnerInset(island.right, rightHasText),
                             end = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp
-                                else customWingOuterInset(island.right, diameter, rightHasText),
+                                else island.right.compactInset(diameter),
                         ),
                     contentAlignment = if (wingsTogether) Alignment.CenterStart else Alignment.CenterEnd,
                 ) {
@@ -653,7 +711,7 @@ internal fun CustomIslandWings(
 @Composable
 internal fun CustomIslandWing(
     slot: CustomIslandSlot,
-    iconSize: Dp,
+    thickness: Dp,
     sources: CustomIslandSources?,
     placeholderValues: Map<String, String>,
     appOverride: String?,
@@ -661,9 +719,10 @@ internal fun CustomIslandWing(
     anchor: IslandElementAnchor? = null,
 ) {
     val widget = slot.widgetId
+    val iconSize = compactContentSize(thickness)
     val iconTint = resolveCustomIslandColor(slot.iconColor, MaterialTheme.colorScheme.primary, dominantColor)
     if (widget != null) {
-        Box(Modifier.padding(vertical = customWidgetWingInset), contentAlignment = Alignment.Center) {
+        Box(Modifier.height(iconSize), contentAlignment = Alignment.Center) {
             CustomIslandWidget(widget, interactive = false, modifier = Modifier.width(slot.width.dp).fillMaxHeight(),
                 colorKey = slot.colorKey)
         }
@@ -679,8 +738,8 @@ internal fun CustomIslandWing(
         CustomIslandImageContent(
             slot.image,
             sources,
-            Modifier.size(iconSize).morphingElement(anchor),
-            compact = true,
+            Modifier.morphingElement(anchor),
+            compactThickness = thickness,
             preview = false,
             appOverride = appOverride,
             tint = if (slot.image == CustomIslandImage.NOTIFICATION_ICON) iconTint else null,
@@ -722,7 +781,6 @@ internal fun CustomExpandedWingIcon(
             source = slot.image,
             sources = sources,
             modifier = iconModifier,
-            compact = false,
             preview = preview,
             appOverride = appOverride,
             tint = if (slot.image == CustomIslandImage.NOTIFICATION_ICON) iconTint else null,
@@ -752,7 +810,7 @@ internal fun ExpandedCustomIslandContent(
     cutoutCenterX: Dp = 0.dp,
     cutoutCenterY: Dp = 0.dp,
     cutoutDiameterDp: Dp = 0.dp,
-    backgroundOpacity: Float = OverlayPreferences.expandedBackgroundOpacity.collectAsState().value,
+    backgroundOpacity: Float = rememberExpandedBackgroundOpacity(),
     leftWingAnchor: IslandElementAnchor? = null,
     rightWingAnchor: IslandElementAnchor? = null,
     leftWingWidth: Dp = Dp.Unspecified,
@@ -764,10 +822,12 @@ internal fun ExpandedCustomIslandContent(
     campfireSearch: CampfireAppSearch? = null,
     cutoutSpan: Dp = cutoutDiameterDp,
     pagerState: androidx.compose.foundation.pager.PagerState? = null,
+    allowScrolling: Boolean = interactive,
+    drawBackground: Boolean = true,
 ) {
     val slot = island.main
     val hasWingIcons = island.expandedLeft.hasContent || island.expandedRight.hasContent
-    val hasBackground = island.backgroundStyle != OverlayPreferences.ExpandedBackgroundStyle.NONE
+    val hasBackground = drawBackground && island.backgroundStyle != OverlayPreferences.ExpandedBackgroundStyle.NONE
     val needsDominant = (hasBackground && island.effectiveBackgroundImage == CustomIslandImage.NOTIFICATION_ICON) ||
         island.expandedLeft.iconColor.mode == CustomColorMode.DOMINANT ||
         island.expandedRight.iconColor.mode == CustomColorMode.DOMINANT ||
@@ -799,7 +859,7 @@ internal fun ExpandedCustomIslandContent(
                 modifier = Modifier.matchParentSize().clip(backgroundShape),
             )
         }
-        CustomIslandPages(island, interactive, pagerState, searching = campfireSearch?.searching == true) { pageId, currentPage ->
+        CustomIslandPages(island, allowScrolling, pagerState, searching = campfireSearch?.searching == true) { pageId, currentPage ->
             val showCampfire = island.usesCampfire && pageId.isEmpty()
             val components = island.componentsOnPage(pageId)
             CampfireLayout(showCampfire, topInset, interactive && currentPage, keyboardFocus = onRequestKeyboardFocus,
@@ -813,6 +873,7 @@ internal fun ExpandedCustomIslandContent(
                         interactive,
                         preview = false,
                         pageId = pageId,
+                        allowScrolling = allowScrolling,
                     )
                 } else {
                     val placeholderValues = if (sources != null && (island.expandedLeft.text != null || island.expandedRight.text != null)) {
@@ -852,7 +913,8 @@ internal fun ExpandedCustomIslandContent(
                         } else null,
                     ) { centerModifier ->
                         if (components.isNotEmpty()) {
-                            CustomExpandedComponents(island, centerModifier, interactive, preview = false, pageId = pageId)
+                            CustomExpandedComponents(island, centerModifier, interactive, preview = false, pageId = pageId,
+                                allowScrolling = allowScrolling)
                         } else {
                             Spacer(centerModifier)
                         }

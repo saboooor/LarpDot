@@ -17,14 +17,9 @@
     "outDir": "tmp",
     "noEmit": true,
     "paths": {
-      "~/*": ["./src/*"]
+      "~/*": ["./src/*"],
+      "@builder.io/qwik-city": ["./node_modules/@qwik.dev/router"]
     }
   },
-  "include": [
-    "src",
-    "drizzle",
-    "./*.d.ts",
-    "./*.config.ts",
-    "vite.lint.ts"
-  ]
+  "include": ["src", "drizzle", "./*.d.ts", "./*.config.ts", "vite.lint.ts"]
 }

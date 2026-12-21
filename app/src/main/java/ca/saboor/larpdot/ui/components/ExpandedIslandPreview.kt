@@ -51,8 +51,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import ca.saboor.larpdot.visualizer.BpmDetector
-import ca.saboor.larpdot.visualizer.rememberBpmPulse
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.media.AdjacentMediaSession
 import ca.saboor.larpdot.media.DominantColorExtractor
@@ -77,8 +75,10 @@ import ca.saboor.larpdot.ui.overlay.compactVisualizerWidthDp
 import ca.saboor.larpdot.ui.overlay.configuredCompactMediaWings
 import ca.saboor.larpdot.ui.overlay.expandedMediaCardMaxHeight
 import ca.saboor.larpdot.ui.overlay.expandedMediaCardWidth
+import ca.saboor.larpdot.ui.overlay.expandedMusicBounce
 import ca.saboor.larpdot.ui.overlay.fitCompactMediaWings
 import ca.saboor.larpdot.ui.overlay.rememberLiveMediaPositionMs
+import ca.saboor.larpdot.ui.overlay.rememberMusicIslandScale
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
@@ -169,16 +169,7 @@ fun ExpandedIslandPreview(
         if (onElementClick == null) emptyMap()
         else MusicPreviewElement.entries.associateWith { element -> { onElementClick(element) } }
     }
-    val pulseEntireIsland by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
     val pulseAmount by OverlayPreferences.pulseAmountFlow.collectAsState()
-    val currentBpm by BpmDetector.currentBpm.collectAsState()
-    val isBpmResolved by BpmDetector.isResolved.collectAsState()
-    val bpmPulseState = rememberBpmPulse(
-        bpm = currentBpm.takeIf { nowPlaying.hasMedia && isBpmResolved },
-        positionMsProvider = { livePositionMsState.value },
-        isPlaying = previewTrack.isPlaying,
-        enabled = pulseEntireIsland,
-    )
 
     val compactExtraDp = compactMediaBaseExtraDp(
         artStyle = minimizedStyle,
@@ -197,7 +188,8 @@ fun ExpandedIslandPreview(
         showTitle = hasMinimizedTitle,
         announcing = isAnnouncing,
         visualizerWidthDp = visualizerWidthDp,
-        cameraDiameterDp = cutoutSpan.value,
+        cameraDiameterDp = cutoutDiameterDp.value,
+        cameraSpanDp = cutoutSpan.value,
         cameraCenterXPx = cutoutInfo.centerX,
         landscape = false,
     )
@@ -353,6 +345,7 @@ fun ExpandedIslandPreview(
 
         // Compact Pill Live Preview
         AnimatedVisibility(showMinimizedPreview || tourStep == AppTourStep.MUSIC_WING_PREVIEW, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
+            val musicScale = rememberMusicIslandScale(previewTrack, active = nowPlaying.hasMedia)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -367,13 +360,10 @@ fun ExpandedIslandPreview(
                     cornerRadius = chrome.compactCornerRadius,
                     outlineColor = chrome.outline,
                     modifier = Modifier.appTourTarget(AppTourStep.MUSIC_WING_PREVIEW).graphicsLayer {
-                        val pulse = bpmPulseState.value * pulseAmount
-                        if (pulseEntireIsland && previewTrack.isPlaying && pulse > 0f) {
-                            val scale = 1f + 0.035f * pulse
-                            scaleX = scale
-                            scaleY = scale
-                            if (cutoutMode.attachesToEdge) transformOrigin = TransformOrigin(0.5f, 0f)
-                        }
+                        val scale = musicScale?.invoke()
+                        scaleX = scale?.scaleX ?: 1f
+                        scaleY = scale?.scaleY ?: 1f
+                        if (cutoutMode.attachesToEdge) transformOrigin = TransformOrigin(0.5f, 0f)
                     },
                 ) {
                     Box(
@@ -433,6 +423,7 @@ fun ExpandedIslandPreview(
                         modifier = Modifier
                             .width(previewCardWidth)
                             .onSizeChanged { size -> previewHeight = with(density) { size.height.toDp() } }
+                            .expandedMusicBounce(previewTrack)
                             .then(
                                 if (selectedElement == MusicPreviewElement.EXPANDED_BACKGROUND)
                                     Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, containerShape)

@@ -28,7 +28,6 @@ import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
 private val earbudPairGap = 8.dp
-internal val secondaryEarbudRingGap = 2.dp
 
 internal fun expandedEarbudPairSize(diameter: Dp, stacked: Boolean): DpSize =
     if (stacked) DpSize(diameter, diameter * 2 + earbudPairGap)
@@ -48,11 +47,11 @@ internal fun CompactEarbudBatteryContent(
     wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     wingGap: Dp = 0.dp,
 ) {
-    val diameter = compactBatteryRingDiameter(thickness)
+    val diameter = compactCircleDiameter(thickness)
+    val inset = compactEndInset(thickness, diameter)
     if (announcement != null) {
-        val wingExtent = diameter + compactEndInset(thickness, diameter)
         SecondaryAnnouncementWings(
-            announcement, MaterialTheme.colorScheme.primary, isLandscape, wingExtent, wingExtent,
+            announcement, MaterialTheme.colorScheme.primary, isLandscape, thickness, diameter + inset, inset,
             leading = {
                 CompactEarbudBattery(levels.left, left = true, charging = levels.leftCharging, diameter = diameter, modifier = Modifier.morphingElement(leftAnchor))
             },
@@ -62,7 +61,6 @@ internal fun CompactEarbudBatteryContent(
         )
         return
     }
-    val inset = compactEndInset(thickness, diameter)
     val wingsTogether = wingPlacement != CompactWingPlacement.SPLIT
     val leadingWeight = if (isLandscape && !wingsTogether) 1f else (1f - trailingWingFraction).coerceIn(0f, 1f)
     val trailingWeight = if (isLandscape && !wingsTogether) 1f else trailingWingFraction.coerceIn(0f, 1f)

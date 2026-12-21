@@ -108,7 +108,7 @@ internal fun LarpConfigurationCard(includeExpandedCornerRadius: Boolean = true) 
         }
         val liquidMotion by OverlayPreferences.liquidBubbleMotionFlow.collectAsState()
         LarpSwitchRow("Liquid bubble motion", liquidMotion, { OverlayPreferences.setLiquidBubbleMotion(context, it) },
-            subtitle = "Briefly connect nearby bubbles as they appear or disappear.")
+            subtitle = "Bubbles split from the island and merge back into it.")
         if (resolvedMode.attachesToEdge) {
             LarpSwitchRow(
                 title = "Attach secondary bubbles",

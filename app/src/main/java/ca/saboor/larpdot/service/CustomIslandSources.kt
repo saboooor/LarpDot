@@ -19,13 +19,19 @@ internal data class CustomIslandSources(
     val image get() = (notification ?: activityNotification)?.artwork
     val notificationIcon get() = (notification ?: activityNotification)?.smallIcon
     val notificationColor get() = (notification ?: activityNotification)?.notificationColor
+    private val contentNotification get() = notification ?: activityCustomContentNotification ?: activityNotification
     val notificationContentView
-        get() = notification?.contentView
-            ?: activityCustomContentNotification?.customContentView
-            ?: activityCustomContentNotification?.contentView
-            ?: activityNotification?.contentView
+        get() = contentNotification?.customContentView ?: contentNotification?.contentView ?: activityNotification?.contentView
+    val notificationContentText: String
+        get() {
+            val item = contentNotification
+            val title = item?.title.orEmpty().ifBlank { activity?.title.orEmpty() }
+            val body = item?.text.orEmpty().ifBlank { formatConversationHistory(item?.messages.orEmpty()) }
+                .ifBlank { activity?.text.orEmpty() }
+            return listOf(title, body).filter(String::isNotBlank).distinct().joinToString("\n")
+        }
     val hasCustomNotificationContent: Boolean
-        get() = (notification ?: activityCustomContentNotification ?: activityNotification)?.hasCustomContent == true
+        get() = contentNotification?.hasCustomContent == true
     val notificationActions: List<NotificationActivityAction>
         get() {
             val target = notification ?: activityNotification
@@ -128,10 +134,12 @@ internal fun CustomIsland.sendCurrentQuickReply(
 internal fun CustomIsland.runTapAction(
     context: Context,
     expand: () -> Unit,
+    displayedSources: CustomIslandSources? = null,
     onAppLaunched: ((packageName: String?) -> Unit)? = null,
 ) {
     val isLocked = ScreenStateTracker.isDeviceLocked.value
     val lockPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value
+    fun tapSources() = displayedSources ?: currentSources(isLocked, lockPolicy)
     val handled = when (tapAction) {
         CustomIslandTapAction.EXPAND -> {
             expand()
@@ -139,13 +147,13 @@ internal fun CustomIsland.runTapAction(
         }
         CustomIslandTapAction.NONE -> true
         CustomIslandTapAction.OPEN_APP -> {
-            val app = tapAppPackage ?: currentSources(isLocked, lockPolicy).appPackage
+            val app = tapAppPackage ?: tapSources().appPackage
             val opened = app != null && NotificationActivityState.openApp(context, app)
             if (opened) onAppLaunched?.invoke(app)
             opened
         }
         CustomIslandTapAction.OPEN_NOTIFICATION -> {
-            val sources = currentSources(isLocked, lockPolicy)
+            val sources = tapSources()
             val notification = sources.notification ?: sources.activityNotification
             val (opened, launchedPkg) = when {
                 notification != null -> NotificationActivityState.open(context, notification.packageName, notification.contentIntent) to notification.packageName
@@ -156,7 +164,7 @@ internal fun CustomIsland.runTapAction(
             opened || isLocked
         }
         CustomIslandTapAction.RUN_NOTIFICATION_ACTION -> {
-            val sources = currentSources(isLocked, lockPolicy)
+            val sources = tapSources()
             val title = notificationActionTitle.trim()
             val action = sources.notificationActions.firstOrNull { it.title.equals(title, ignoreCase = true) }
             if (action != null) performCurrentNotificationAction(context, sources.notificationKey, action)

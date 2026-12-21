@@ -27,6 +27,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -240,10 +241,9 @@ internal fun Modifier.islandDragGestures(
 
 internal val expandedIslandSwipeThreshold = 24.dp
 
-internal fun islandSwipeReveal(initiallyOpen: Boolean, revealTravel: Float, fullTravel: Float): Float {
-    val start = if (initiallyOpen) 1f else 0f
-    return (start + revealTravel / fullTravel.coerceAtLeast(1f)).coerceIn(0f, 1f)
-}
+/** Travel is cumulative since touch slop, measured from the frame caught by the finger. */
+internal fun islandSwipeReveal(start: Float, revealTravel: Float, fullTravel: Float): Float =
+    (start + revealTravel / fullTravel.coerceAtLeast(1f)).coerceIn(0f, 1f)
 
 internal fun islandSwipeProgressVelocity(velocity: Float, travel: Float): Float =
     (velocity / travel.coerceAtLeast(1f)).coerceIn(-8f, 8f)
@@ -256,13 +256,22 @@ internal fun rememberIslandPanelReveal(
     releaseVelocity: Float,
 ): Float {
     val target = if (open) 1f else 0f
-    val pulled = pullDistance?.let { islandSwipeReveal(open, it, fullTravel) }
     val progress = remember { Animatable(target) }
     val reducedMotion = LocalIslandReducedMotion.current
     // Follow the pointer directly. Keep the last displayed sample until the
     // release spring has taken ownership, even if the gesture was interrupted.
     var lastPull by remember { mutableStateOf<Float?>(null) }
-    if (pulled != null) SideEffect { lastPull = pulled }
+    var displayed by remember { mutableFloatStateOf(target) }
+    val pulled = pullDistance?.let { distance ->
+        // The spring can already be one frame ahead when the new pull is composed.
+        val start = remember { displayed }
+        islandSwipeReveal(start, distance, fullTravel)
+    }
+    val reveal = (pulled ?: lastPull ?: progress.value).coerceIn(0f, 1f)
+    SideEffect {
+        displayed = reveal
+        if (pulled != null) lastPull = pulled
+    }
     LaunchedEffect(target, pulled != null, reducedMotion) {
         if (pulled != null) return@LaunchedEffect
         val start = lastPull
@@ -274,7 +283,7 @@ internal fun rememberIslandPanelReveal(
             progress.animateTo(target, LarpMotion.islandResize(), initialVelocity = velocity)
         }
     }
-    return (pulled ?: lastPull ?: progress.value).coerceIn(0f, 1f)
+    return reveal
 }
 
 internal fun compactSwipeScaleY(travel: Float, height: Float, attachedEdge: CutoutEdge?): Float {
@@ -340,7 +349,7 @@ internal fun GraphicsLayerScope.applyCompactSwipeStretch(
     edge: CutoutEdge?,
     edgeExtension: Dp,
     pinToEdge: Boolean = false,
-    baseScale: Float = 1f,
+    baseScale: ScaleFactor = ScaleFactor(1f, 1f),
     inverse: Boolean = false,
     leanPivotX: Float = 0.5f,
     leanPivotY: Float = 0.5f,
@@ -350,8 +359,8 @@ internal fun GraphicsLayerScope.applyCompactSwipeStretch(
     // Incompressible fluid volume conservation: stretching one axis gently narrows the perpendicular axis.
     val swipeScaleX = primarySwipeScaleX * incompressibleCrossAxisScale(primarySwipeScaleY, coupling = 0.28f)
     val swipeScaleY = primarySwipeScaleY * incompressibleCrossAxisScale(primarySwipeScaleX, coupling = 0.34f)
-    scaleX = if (inverse) 1f / swipeScaleX else baseScale * swipeScaleX
-    scaleY = if (inverse) 1f / swipeScaleY else baseScale * swipeScaleY
+    scaleX = if (inverse) 1f / swipeScaleX else baseScale.scaleX * swipeScaleX
+    scaleY = if (inverse) 1f / swipeScaleY else baseScale.scaleY * swipeScaleY
     val extension = edgeExtension.toPx()
     val pivot = when {
         abs(horizontal) > compactSwipePivotThreshold -> TransformOrigin(compactSwipePivotX(horizontal), 0.5f)

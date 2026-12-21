@@ -413,9 +413,10 @@ internal fun rememberCustomExpandedWidths(
     preview: Boolean = false,
     previewSources: CustomIslandSources? = null,
     showEmptyWings: Boolean = false,
+    fillWidth: Boolean = false,
 ): CustomExpandedWidths {
     val slot = island.main
-    val fixedWidth = (slot.width.dp + slot.paddingX.dp * 2).takeUnless { slot.autoWidth }
+    val fixedWidth = if (fillWidth) maxWidth else (slot.width.dp + slot.paddingX.dp * 2).takeUnless { slot.autoWidth }
     val hasButtons = island.expandedComponents.any { it.kind == CustomComponentKind.BUTTONS }
     if (fixedWidth != null && !hasButtons) {
         return CustomExpandedWidths(fixedWidth.coerceAtMost(maxWidth))
@@ -517,6 +518,7 @@ internal fun CustomExpandedComponents(
     selectedComponentId: String? = null,
     onSelectComponent: ((String) -> Unit)? = null,
     pageId: String = "",
+    allowScrolling: Boolean = interactive || preview,
 ) {
     val sources = customIslandSources(island)
     val needsDominant = island.expandedComponents.any {
@@ -531,10 +533,12 @@ internal fun CustomExpandedComponents(
     val source = island.condition.takeIf { island.visibility == CustomIslandVisibility.CONDITIONAL }
     val values = rememberCustomIslandPlaceholderValues(island, sources, preview)
     val actions = sources.notificationActions
+    // Embedded Android views can invoke arbitrary app intents. Use the card's guarded tap while locked.
+    val interactiveViews = interactive && LocalLockedIslandSources.current == null
 
     val scrolling = if (island.usesCampfire && pageId.isEmpty()) Modifier else {
         val scrollState = rememberScrollState()
-        Modifier.verticalScroll(scrollState, enabled = (interactive || preview) && scrollState.maxValue > 0)
+        Modifier.verticalScroll(scrollState, enabled = allowScrolling && scrollState.maxValue > 0)
     }
     Column(
         modifier = modifier.then(scrolling),
@@ -586,7 +590,7 @@ internal fun CustomExpandedComponents(
                                     if (provider != null) WidgetProviderPreview(provider, widgetModifier, component.colorKey)
                                     else Text("Widget unavailable", color = Color.White, modifier = widgetModifier)
                                 } else {
-                                    CustomIslandWidget(id, interactive, widgetModifier, component.colorKey)
+                                    CustomIslandWidget(id, interactiveViews, widgetModifier, component.colorKey)
                                 }
                             }
                         }
@@ -613,7 +617,6 @@ internal fun CustomExpandedComponents(
                                     source = image,
                                     sources = sources,
                                     modifier = imageModifier,
-                                    compact = false,
                                     preview = preview,
                                     appOverride = resolvedApp,
                                     tint = if (isNotificationIcon) {
@@ -626,8 +629,9 @@ internal fun CustomExpandedComponents(
                         CustomComponentKind.NOTIFICATION_CONTENT -> {
                             CustomNotificationContentView(
                                 remoteViews = sources.notificationContentView,
-                                interactive = interactive && !preview,
+                                interactive = interactiveViews && !preview,
                                 preview = preview,
+                                ambientFallback = sources.notificationContentText,
                                 modifier = Modifier.fillMaxWidth().wrapContentHeight().islandSpread(),
                             )
                         }
@@ -825,7 +829,12 @@ internal fun CustomNotificationContentView(
     interactive: Boolean,
     preview: Boolean,
     modifier: Modifier = Modifier,
+    ambientFallback: String = "",
 ) {
+    if (LocalAmbientTime.current != null) {
+        AmbientNotificationContent(remoteViews, ambientFallback, modifier)
+        return
+    }
     if (remoteViews == null) {
         if (preview) {
             Box(

@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.BreadcrumbTracker
 import ca.saboor.larpdot.service.DotAccessibilityService
+import ca.saboor.larpdot.service.ExpandedIslandListMode
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ShizukuBatteryStatus
@@ -250,6 +251,7 @@ private fun IslandBehaviorCard() {
     val expandedAutoCollapseSeconds by OverlayPreferences.expandedAutoCollapseSecondsFlow.collectAsState()
     val animationSpeed by OverlayPreferences.animationSpeedFlow.collectAsState()
     val holdToExpandDurationMs by OverlayPreferences.holdToExpandDurationMsFlow.collectAsState()
+    val expandedList by OverlayPreferences.expandedIslandListFlow.collectAsState()
     val hideWhenScreenOff by OverlayPreferences.hideWhenScreenOffFlow.collectAsState()
     val hideOnLockScreen by OverlayPreferences.hideOnLockScreenFlow.collectAsState()
     val hideInFullscreen by OverlayPreferences.hideInFullscreenFlow.collectAsState()
@@ -344,21 +346,59 @@ private fun IslandBehaviorCard() {
 
         LarpDivider()
 
-        LarpSwitchRow(
-            title = "Hide When Screen Is Off",
-            icon = LarpIcons.PowerSettingsNew,
-            checked = hideWhenScreenOff,
-            onCheckedChange = { OverlayPreferences.setHideWhenScreenOffEnabled(context, it) },
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Expanded island list", style = MaterialTheme.typography.titleMedium)
+            LarpConnectedButtons(
+                options = ExpandedIslandListMode.entries.map { mode ->
+                    LarpButtonOption(
+                        checked = expandedList == mode,
+                        label = mode.label,
+                        onCheckedChange = { OverlayPreferences.setExpandedIslandList(context, mode) },
+                    )
+                },
+                scrollable = true,
+            )
+            Text(
+                text = "Show active islands as expanded cards in priority order. Scroll on the lock screen. " +
+                    "The always-on display (AOD) shows a read-only list on supported devices.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            AnimatedVisibility(
+                visible = expandedList != ExpandedIslandListMode.OFF,
+                enter = LarpMotion.reveal,
+                exit = LarpMotion.conceal,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Anyone can see these cards, including custom widgets. Notifications follow your lock screen privacy settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ExpandedListSettings(expandedList)
+                }
+            }
+        }
 
-        LarpDivider()
+        if (!expandedList.alwaysOn) {
+            LarpDivider()
+            LarpSwitchRow(
+                title = "Hide When Screen Is Off",
+                icon = LarpIcons.PowerSettingsNew,
+                checked = hideWhenScreenOff,
+                onCheckedChange = { OverlayPreferences.setHideWhenScreenOffEnabled(context, it) },
+            )
+        }
 
-        LarpSwitchRow(
-            title = "Hide on Lock Screen",
-            icon = LarpIcons.Lock,
-            checked = hideOnLockScreen,
-            onCheckedChange = { OverlayPreferences.setHideOnLockScreenEnabled(context, it) },
-        )
+        if (!expandedList.lockScreen) {
+            LarpDivider()
+            LarpSwitchRow(
+                title = "Hide on Lock Screen",
+                icon = LarpIcons.Lock,
+                checked = hideOnLockScreen,
+                onCheckedChange = { OverlayPreferences.setHideOnLockScreenEnabled(context, it) },
+            )
+        }
 
         LarpDivider()
 

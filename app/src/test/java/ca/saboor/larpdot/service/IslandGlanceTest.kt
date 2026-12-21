@@ -50,20 +50,6 @@ class IslandGlanceTest {
         assertEquals(23 * 3_600_000L, finish - start)
     }
 
-    @Test fun verificationCodesRequireContextAndBoundedDigits() {
-        assertEquals("005021", VerificationCards.extract("Your verification code is 005021"))
-        assertEquals("0317", VerificationCards.extract("0317 is your OTP."))
-        assertEquals("123456", VerificationCards.extract("Votre code de vérification : 123-456"))
-        assertEquals("3D90H", VerificationCards.extract("Código de verificación: 3D90H"))
-        assertEquals("234567", VerificationCards.extract("验证码：234 567"))
-        assertEquals("098765", VerificationCards.extract("Verification code: G-098765"))
-        assertEquals("7a1B9", VerificationCards.extract("@example.com #7a1B9"))
-        assertNull(VerificationCards.extract("Order 123456 is your OTP"))
-        assertNull(VerificationCards.extract("Verification code: 4321 USD"))
-        assertNull(VerificationCards.extract("Order 123456 is ready"))
-        assertNull(VerificationCards.extract("Verification code: 1234567890"))
-    }
-
     @Test fun searchRanksStartsThenWordsThenSubstrings() {
         val labels = listOf("Dreamap", "Offline Map", "Maps", "Weather")
         val matches = labels.mapNotNull { label ->
@@ -129,11 +115,11 @@ class IslandGlanceTest {
 
     @Test fun additionalEnabledCardsGetSeparateIslandSlots() {
         val alarm = glance("glance:alarm", "Clock", "Next alarm", "", "07:00", 100)
-        val hub = glance("glance:hub", "Notifications", "Notification hub", "", "2", 0)
+        val calendar = glance(IslandGlances.CALENDAR, "Calendar", "Meeting", "", "10:00", 0)
         val route = route("Turn left")
         fun visible(locked: Boolean) = builtInIslandSlots(false, false, route, emptyList(),
-            eligibleActivities = listOf(route, hub, alarm), deviceLocked = locked).ordered.map { it.content.activityKey }
-        assertEquals(setOf(route.key, alarm.key, hub.key), visible(false).toSet())
+            eligibleActivities = listOf(route, calendar, alarm), deviceLocked = locked).ordered.map { it.content.activityKey }
+        assertEquals(setOf(route.key, alarm.key, calendar.key), visible(false).toSet())
         assertEquals(listOf(route.key), visible(true))
     }
 }

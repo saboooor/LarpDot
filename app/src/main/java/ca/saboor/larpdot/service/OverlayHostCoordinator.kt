@@ -2,8 +2,10 @@ package ca.saboor.larpdot.service
 
 import android.content.Context
 import android.content.res.Configuration
+import android.view.Display
 import ca.saboor.larpdot.ui.overlay.BreadcrumbOverlayController
 import ca.saboor.larpdot.ui.overlay.QuickShadeSwipeController
+import kotlinx.coroutines.delay
 
 /**
  * Shared overlay lifecycle coordinator owned by both [DotOverlayService] and
@@ -29,12 +31,7 @@ internal class OverlayHostCoordinator {
 
         val controller = IslandOverlayViewController(context, windowType)
         overlayController = controller
-        breadcrumbController = BreadcrumbOverlayController(
-            context = context,
-            windowType = windowType,
-            isIslandExpandedFlow = controller.isExpandedOrMorphingFlow,
-            compactIslandBoundsPxFlow = controller.compactIslandBoundsPxFlow,
-        )
+        breadcrumbController = BreadcrumbOverlayController(context, windowType)
         quickShadeSwipeController = QuickShadeSwipeController(
             context = context,
             windowType = windowType,
@@ -43,16 +40,37 @@ internal class OverlayHostCoordinator {
         )
     }
 
-    fun show() {
-        quickShadeSwipeController?.show()
-        overlayController?.show()
+    suspend fun show(presentation: OverlayPresentation) {
+        val controller = overlayController ?: return
+        if (presentation == OverlayPresentation.NORMAL && controller.hasAttachedList) {
+            controller.fadeOut(preserveDismissals = true)
+        }
+        if (presentation == OverlayPresentation.NORMAL) quickShadeSwipeController?.show()
+        else quickShadeSwipeController?.hide()
+        controller.show(presentation)
         breadcrumbController?.show()
     }
 
-    suspend fun hide() {
+    suspend fun onShadeOpening() {
         breadcrumbController?.hide()
         quickShadeSwipeController?.hide()
-        overlayController?.hide()
+        overlayController?.fadeOut(preserveDismissals = true, forShade = true)
+    }
+
+    suspend fun hide(immediate: Boolean = false, pendingDisplayState: Int? = null) {
+        breadcrumbController?.hide()
+        quickShadeSwipeController?.hide()
+        val controller = overlayController ?: return
+        if (!immediate && pendingDisplayState != null && controller.hasAttachedList) {
+            // SCREEN_OFF can precede DOZE by seconds. Start moving while frames are still
+            // available and remove touch immediately. Never create a list over a hidden keyguard.
+            controller.show(OverlayPresentation.AMBIENT_LIST)
+            if (pendingDisplayState == Display.STATE_ON) return
+            // Some panels pass through OFF briefly. The next request cancels this delay
+            // on wake, confirmed doze, or any change to visibility policy.
+            delay(400L)
+        }
+        controller.hide(immediate)
     }
 
     fun onConfigurationChanged(newConfig: Configuration) {

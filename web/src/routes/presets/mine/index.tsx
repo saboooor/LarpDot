@@ -1,12 +1,13 @@
 import { component$ } from '@qwik.dev/core';
-import { Link, routeLoader$, type DocumentHead } from '@qwik.dev/router';
+import { useSignOut } from '~/routes/plugin@auth';
+import { Form, Link, routeLoader$, type DocumentHead } from '@qwik.dev/router';
 import Pencil from 'lucide-icons-qwik/icons/Pencil';
 import { CatalogSignIn } from '~/components/CatalogSignIn';
 import { BackToCatalogLink } from '~/components/PresetShared';
 import {
-  catalogLoginUrl,
+  catalogReturnPath,
   getCatalogUser,
-  githubOAuthConfig,
+  catalogAuthAvailable,
 } from '~/util/catalogAuth';
 import {
   parseCatalogQueryParams,
@@ -15,13 +16,13 @@ import {
 
 export const useMyPresets = routeLoader$(async (event) => {
   event.cacheControl({ noStore: true });
-  const user = await getCatalogUser(event);
+  const user = getCatalogUser(event);
   if (!user) {
     return {
       signedIn: false as const,
-      loginUrl: catalogLoginUrl('/presets/mine/'),
-      authAvailable: Boolean(githubOAuthConfig(event)),
-      authFailed: event.query.get('login') === 'failed',
+      returnTo: catalogReturnPath('/presets/mine/'),
+      authAvailable: catalogAuthAvailable(event),
+      authFailed: event.query.has('error'),
     };
   }
 
@@ -31,7 +32,7 @@ export const useMyPresets = routeLoader$(async (event) => {
     }),
     { defaultPerPage: 20, minPerPage: 20, maxPerPage: 20 }
   );
-  const { items, total } = await queryCatalogPresets(params, user.githubId);
+  const { items, total } = await queryCatalogPresets(params, user.id);
   return {
     signedIn: true as const,
     login: user.login,
@@ -47,10 +48,11 @@ export const useMyPresets = routeLoader$(async (event) => {
 
 export default component$(() => {
   const data = useMyPresets().value;
+  const signOut = useSignOut();
   if (!data.signedIn) {
     return (
       <CatalogSignIn
-        loginUrl={data.loginUrl}
+        returnTo={data.returnTo}
         available={data.authAvailable}
         error={data.authFailed}
       />
@@ -63,13 +65,14 @@ export default component$(() => {
       <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 class="text-2xl font-bold">My Presets</h1>
-          <p class="text-lum-text-secondary text-sm">@{data.login}</p>
+          <p class="text-lum-text-secondary text-sm">{data.login}</p>
         </div>
-        <form action="/auth/logout/" method="post">
+        <Form action={signOut}>
+          <input type="hidden" name="redirectTo" value="/presets/" />
           <button class="lum-btn text-sm" type="submit">
             Sign out
           </button>
-        </form>
+        </Form>
       </div>
       {data.items.length ? (
         <ul class="lum-card divide-lum-border divide-y p-4">

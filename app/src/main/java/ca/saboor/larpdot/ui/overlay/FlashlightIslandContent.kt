@@ -169,10 +169,22 @@ internal fun CompactFlashlightIcon(size: Dp, iconAnchor: IslandElementAnchor? = 
     )
 }
 
-/**
- * Minimized pill content when Flashlight is active:
- * Symmetrically aligned capsule keeping the camera cutout centered.
- */
+@Composable
+internal fun rememberFlashlightCompactExtra(
+    status: String,
+    thickness: Dp,
+    left: OverlayPreferences.MinimizedFlashlightSideContent,
+    right: OverlayPreferences.MinimizedFlashlightSideContent,
+): Dp {
+    val percentage = OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE
+    val radial = OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS
+    val hasGauge = (left == radial || right == radial) && status.removeSuffix("%").isNotBlank()
+    val graphic = compactGraphicExtra(thickness, circular = hasGauge)
+    return if (left == percentage || right == percentage) {
+        maxOf(graphic, calculateActivityCompactExtraDp(rememberCompactStatusTextWidthDp(status), thickness))
+    } else graphic
+}
+
 @Composable
 internal fun rememberFlashlightCornerWings(
     status: String,
@@ -182,14 +194,14 @@ internal fun rememberFlashlightCornerWings(
     val left by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
     val right by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
     val text = rememberCompactStatusTextWidthDp(status)
-    val ring = compactBatteryRingDiameter(thickness)
     fun extent(side: OverlayPreferences.MinimizedFlashlightSideContent, padOuter: Boolean): Float {
-        val inset = if (padOuter) 8.dp else 0.dp
+        val size = compactContentSize(thickness, circular = side == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS)
+        val inset = if (padOuter) compactEndInset(thickness, size) else 0.dp
         return when (side) {
-            OverlayPreferences.MinimizedFlashlightSideContent.ICON -> (18.dp + inset).value
+            OverlayPreferences.MinimizedFlashlightSideContent.ICON -> (size + inset).value
             OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE -> if (text > 0.dp) (text + inset).value else 0f
             OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS -> if (status.removeSuffix("%").isNotBlank()) {
-                (ring + if (padOuter) compactEndInset(thickness, ring) else 0.dp).value
+                (size + inset).value
             } else 0f
         }
     }
@@ -225,8 +237,7 @@ internal fun CompactFlashlightContent(
     val maxStrength by FlashlightController.maxStrength.collectAsState()
     val strengthFraction = getFlashlightStrengthFraction(torchStrength, maxStrength)
     val percentLabel = status.removeSuffix("%").trim()
-    val compactRingDiameter = compactBatteryRingDiameter(cutoutDiameterDp)
-    val compactRingInset = compactEndInset(cutoutDiameterDp, compactRingDiameter)
+    val contentSize = compactContentSize(cutoutDiameterDp)
 
     val isPercentage = status.contains('%')
     val formattedStatus = remember(status) { formatCompactStatus(status) }
@@ -262,7 +273,7 @@ internal fun CompactFlashlightContent(
     ) {
         when (side) {
             OverlayPreferences.MinimizedFlashlightSideContent.ICON -> {
-                CompactFlashlightIcon(size = 18.dp, iconAnchor = wingIconAnchor)
+                CompactFlashlightIcon(size = contentSize, iconAnchor = wingIconAnchor)
             }
             OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS -> {
                 if (percentLabel.isNotEmpty()) {
@@ -270,7 +281,7 @@ internal fun CompactFlashlightContent(
                         progress = strengthFraction,
                         text = percentLabel,
                         color = FlashlightWhite,
-                        diameter = compactRingDiameter,
+                        diameter = compactCircleDiameter(cutoutDiameterDp),
                         modifier = Modifier.morphingElement(wingProgressAnchor),
                     )
                 }
@@ -297,16 +308,10 @@ internal fun CompactFlashlightContent(
     }
 
     val wingsTogether = wingPlacement != CompactWingPlacement.SPLIT
-    val leadingInset = when {
-        wingPlacement == CompactWingPlacement.TRAILING -> 0.dp
-        leftHasRadial && percentLabel.isNotEmpty() -> compactRingInset
-        else -> 8.dp
-    }
-    val trailingInset = when {
-        wingPlacement == CompactWingPlacement.LEADING -> 0.dp
-        rightHasRadial && percentLabel.isNotEmpty() -> compactRingInset
-        else -> 8.dp
-    }
+    val leadingInset = if (wingPlacement == CompactWingPlacement.TRAILING) 0.dp
+        else compactOuterInset(cutoutDiameterDp, circular = leftHasRadial)
+    val trailingInset = if (wingPlacement == CompactWingPlacement.LEADING) 0.dp
+        else compactOuterInset(cutoutDiameterDp, circular = rightHasRadial)
     if (isLandscape) {
         Column(
             modifier = modifier.fillMaxSize(),
@@ -328,7 +333,7 @@ internal fun CompactFlashlightContent(
                     .weight(trailingWingFraction.coerceAtLeast(0.001f))
                     .fillMaxWidth().islandSpread()
                     .padding(bottom = trailingInset),
-                contentAlignment = if (!wingsTogether && rightHasRadial && percentLabel.isNotEmpty()) Alignment.BottomCenter else Alignment.TopCenter,
+                contentAlignment = if (wingsTogether) Alignment.TopCenter else Alignment.BottomCenter,
             ) {
                 RenderFlashlightWingContent(rightSide, rightIconAnchor, rightProgressAnchor)
             }
@@ -475,6 +480,7 @@ internal fun ExpandedFlashlightContent(
             FlashlightController.toggleFlashlight()
         }
     }
+    val ambient = LocalAmbientTime.current != null
     val currentToggle by rememberUpdatedState(toggle)
     val isFlashlightOn by FlashlightController.isFlashlightOn.collectAsState()
     val torchStrength by FlashlightController.torchStrength.collectAsState()
@@ -580,7 +586,7 @@ internal fun ExpandedFlashlightContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (isSlider) 8.dp else 4.dp),
             ) {
-                FlashlightTorchToggleButton(
+                if (!ambient) FlashlightTorchToggleButton(
                     isFlashlightOn = isFlashlightOn,
                     accentColor = accentColor,
                     inactiveTint = if (isSlider) Color.Gray else Color.White.copy(alpha = 0.40f),
@@ -611,7 +617,7 @@ internal fun ExpandedFlashlightContent(
                 verticalArrangement = Arrangement.spacedBy(if (isSlider) 8.dp else 0.dp),
             ) {
                 StrengthControl(Modifier.weight(1f).islandSpread())
-                FlashlightTorchToggleButton(
+                if (!ambient) FlashlightTorchToggleButton(
                     isFlashlightOn = isFlashlightOn,
                     accentColor = accentColor,
                     inactiveTint = Color.White.copy(alpha = 0.40f),

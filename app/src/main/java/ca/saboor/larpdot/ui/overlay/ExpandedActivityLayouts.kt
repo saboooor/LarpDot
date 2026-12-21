@@ -600,7 +600,7 @@ internal fun ExpandedBluetoothPodsSection(
                 )
             }
             Spacer(Modifier.weight(1f))
-            ActivityMetaPill(
+            if (LocalAmbientTime.current == null) ActivityMetaPill(
                 text = "Output",
                 icon = LarpIcons.Speaker,
                 tint = Color.White,
@@ -829,13 +829,9 @@ internal fun CallAvatarPulseRing(
     }
 }
 
-/** Live ticking tabular-numeral readout for calls & active clock timer notifications. */
 @Composable
-internal fun rememberLiveChronometerText(
-    baseElapsedRealtime: Long?,
-    countsDown: Boolean,
-): String? {
-    if (baseElapsedRealtime == null) return null
+private fun rememberChronometerNow(baseElapsedRealtime: Long): Long {
+    LocalAmbientTime.current?.let { return it }
     var now by remember(baseElapsedRealtime) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(baseElapsedRealtime) {
         while (true) {
@@ -843,6 +839,17 @@ internal fun rememberLiveChronometerText(
             delay(500L)
         }
     }
+    return now
+}
+
+/** Live ticking tabular-numeral readout for calls & active clock timer notifications. */
+@Composable
+internal fun rememberLiveChronometerText(
+    baseElapsedRealtime: Long?,
+    countsDown: Boolean,
+): String? {
+    if (baseElapsedRealtime == null) return null
+    val now = rememberChronometerNow(baseElapsedRealtime)
     val deltaMs = if (countsDown) {
         (baseElapsedRealtime - now).coerceAtLeast(0L)
     } else {
@@ -857,13 +864,7 @@ internal fun rememberIsTimerUrgent(
     countsDown: Boolean,
 ): Boolean {
     if (!countsDown || baseElapsedRealtime == null) return false
-    var now by remember(baseElapsedRealtime) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(baseElapsedRealtime) {
-        while (true) {
-            now = SystemClock.elapsedRealtime()
-            delay(500L)
-        }
-    }
+    val now = rememberChronometerNow(baseElapsedRealtime)
     return isTimerUrgent(baseElapsedRealtime, countsDown = true, nowElapsedRealtime = now)
 }
 
@@ -1056,7 +1057,7 @@ internal fun ExpandedSystemStatusSection(
                 containerColor = accentColor.copy(alpha = 0.20f),
             )
             Spacer(Modifier.weight(1f))
-            ActivityMetaPill(
+            if (LocalAmbientTime.current == null) ActivityMetaPill(
                 text = "Manage",
                 icon = LarpIcons.Settings,
                 tint = Color.White,

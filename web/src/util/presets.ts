@@ -219,6 +219,17 @@ export interface CustomIslandComponent {
 
 type AlertMode = 'OFF' | 'ANNOUNCE' | 'EXPAND';
 
+const UPDATE_ALERT_FIELDS = [
+  'TITLE',
+  'CONTENT',
+  'PROGRESS',
+  'ACTIONS',
+  'SENDER',
+  'MESSAGES',
+  'CHANNEL',
+] as const;
+type UpdateAlertField = (typeof UPDATE_ALERT_FIELDS)[number];
+
 function alertMode(value: unknown): AlertMode | undefined {
   return value === 'OFF' || value === 'ANNOUNCE' || value === 'EXPAND'
     ? value
@@ -235,6 +246,8 @@ export interface PortableCustomIsland {
   activityKind?: string;
   alertMode?: AlertMode;
   updateAlertMode?: AlertMode;
+  updateAlertFields?: UpdateAlertField[];
+  updateAlertCaptures?: string[];
   backgroundColor?: string;
   backgroundStyle?: ExpandedBackgroundStyle;
   backgroundImage?: CustomIslandImage;
@@ -896,6 +909,19 @@ function normalizeIsland(
   const backgroundColor = readString(raw.backgroundColor);
   const showAlert = alertMode(raw.alertMode);
   const updateAlert = alertMode(raw.updateAlertMode);
+  const rawFields = raw.updateAlertFields;
+  const updateAlertFields = Array.isArray(rawFields)
+    ? UPDATE_ALERT_FIELDS.filter((field) => rawFields.includes(field))
+    : [];
+  const updateAlertCaptures = Array.isArray(raw.updateAlertCaptures)
+    ? [
+        ...new Set(
+          raw.updateAlertCaptures
+            .map(readString)
+            .filter((name) => /^[\p{L}\p{Nd}_]{1,1000}$/u.test(name))
+        ),
+      ]
+    : [];
   const rawBgStyle = readString(raw.backgroundStyle);
   const backgroundStyle = BACKGROUND_STYLE_SET.has(rawBgStyle)
     ? (rawBgStyle as ExpandedBackgroundStyle)
@@ -932,6 +958,8 @@ function normalizeIsland(
     ...(activityKind ? { activityKind } : {}),
     ...(showAlert ? { alertMode: showAlert } : {}),
     ...(updateAlert ? { updateAlertMode: updateAlert } : {}),
+    ...(updateAlertFields.length ? { updateAlertFields } : {}),
+    ...(updateAlertCaptures.length ? { updateAlertCaptures } : {}),
     ...(/^(default|black|dominant|custom|material_you):[0-9a-f]{6}$/i.test(backgroundColor)
       ? { backgroundColor }
       : {}),

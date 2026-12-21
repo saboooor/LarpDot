@@ -8,7 +8,9 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,6 +19,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -169,6 +172,34 @@ internal fun rollingVerticalTransition(
     )
 }
 
+// Opening the player can mount two timestamps and several labels in one frame. A new
+// label has nothing to roll from. Create its transition only on the first replacement,
+// then keep it alive so subsequent updates can interrupt an in-flight roll.
+@Composable
+private fun <T : Any> RollingContent(
+    targetState: T,
+    label: String,
+    transitionSpec: () -> ContentTransform,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    content: @Composable (T) -> Unit,
+) {
+    var initial by remember { mutableStateOf<T?>(targetState) }
+    if (initial == targetState) {
+        Box(modifier, contentAlignment = contentAlignment) { content(targetState) }
+        return
+    }
+
+    val state = remember { MutableTransitionState(checkNotNull(initial)) }
+    if (initial != null) SideEffect { initial = null }
+    state.targetState = targetState
+    rememberTransition(state, label).AnimatedContent(
+        modifier = modifier,
+        contentAlignment = contentAlignment,
+        transitionSpec = { transitionSpec() },
+    ) { content(it) }
+}
+
 /**
  * Per-character vertical odometer text for timers, chronometers, timestamps, percentages,
  * BPM readouts, playback speeds, and numeric metrics.
@@ -220,7 +251,7 @@ fun RollingCounterText(
                 } else {
                     effectiveStyle
                 }
-                AnimatedContent(
+                RollingContent(
                     targetState = ch,
                     transitionSpec = {
                         rollingVerticalTransition(
@@ -283,7 +314,7 @@ fun RollingText(
 
     val durationMs = currentRollingDurationMs(230)
 
-    AnimatedContent(
+    RollingContent(
         targetState = text,
         modifier = modifier.clipToBounds(),
         contentAlignment = textAlign.contentAlignment(),
@@ -348,7 +379,7 @@ fun RollingMarqueeText(
 
     val durationMs = currentRollingDurationMs(240)
 
-    AnimatedContent(
+    RollingContent(
         targetState = text,
         modifier = modifier.clipToBounds(),
         contentAlignment = textAlign.contentAlignment(),

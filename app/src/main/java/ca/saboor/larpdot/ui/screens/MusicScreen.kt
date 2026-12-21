@@ -2,37 +2,28 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import android.app.Activity
 import android.content.Context
-import android.media.projection.MediaProjectionManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.media.MediaPlaybackState
-import ca.saboor.larpdot.service.AudioCaptureService
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.IslandElementGrid
 import ca.saboor.larpdot.ui.components.IslandElementTile
@@ -51,8 +42,8 @@ import ca.saboor.larpdot.ui.overlay.expandedMediaCardWidth
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlin.math.roundToInt
 import ca.saboor.larpdot.ui.theme.motionItem
-import ca.saboor.larpdot.visualizer.AudioPreviewExtractor
 import ca.saboor.larpdot.visualizer.BpmDetector
+import ca.saboor.larpdot.visualizer.LiveAudioVisualizer
 import ca.saboor.larpdot.visualizer.PreviewAudioPlayer
 
 private fun musicPreviewElementLabel(element: MusicPreviewElement): String = when (element) {
@@ -114,33 +105,12 @@ fun MusicScreen(
     cutoutInfo: CutoutInfo,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    var showHqWarningDialog by remember { mutableStateOf(false) }
     var selectedPreviewElement by rememberSaveable { mutableStateOf<MusicPreviewElement?>(null) }
 
-    val mediaProjectionManager = remember(context) {
-        context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-    }
-
-    val screenCaptureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            OverlayPreferences.setVisualizerMode(context, OverlayPreferences.VisualizerMode.DEVICE_AUDIO)
-            PreviewAudioPlayer.stop()
-            AudioCaptureService.start(
-                context,
-                result.resultCode,
-                result.data!!,
-                OverlayPreferences.waveformBandCountFlow.value,
-            )
-        }
-    }
-
-    DisposableEffect(Unit) {
-        AudioPreviewExtractor.setDemoPreviewVisible(true)
-        onDispose {
-            AudioPreviewExtractor.setDemoPreviewVisible(false)
+    LifecycleStartEffect(Unit) {
+        LiveAudioVisualizer.setDemoVisible(true)
+        onStopOrDispose {
+            LiveAudioVisualizer.setDemoVisible(false)
             PreviewAudioPlayer.stop()
         }
     }
@@ -226,56 +196,15 @@ fun MusicScreen(
                         if (step?.isMusicInspector == true) tour.activate(step)
                     },
                     onWidthChanged = { tour?.activate(AppTourStep.MUSIC_WIDTH) },
-                    mediaProjectionManager = mediaProjectionManager,
-                    screenCaptureLauncher = screenCaptureLauncher,
-                    onRequestAudioPreviewWarning = { showHqWarningDialog = true },
                 )
             }
         }
-    }
-
-    if (showHqWarningDialog) {
-        AlertDialog(
-            onDismissRequest = { showHqWarningDialog = false },
-            title = {
-                Text(
-                    text = "Battery Usage",
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            },
-            text = {
-                Text(
-                    text = "Audio preview analysis decodes song previews on your device and uses more battery.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    shapes = ButtonDefaults.shapes(),
-                    onClick = {
-                        OverlayPreferences.setVisualizerMode(context, OverlayPreferences.VisualizerMode.AUDIO_PREVIEW)
-                        showHqWarningDialog = false
-                    },
-                ) {
-                    Text("Enable")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    shapes = ButtonDefaults.shapes(),
-                    onClick = { showHqWarningDialog = false },
-                ) {
-                    Text("Cancel")
-                }
-            },
-        )
     }
 }
 
 @Composable
 private fun MusicBpmSyncEffect() {
     val nowPlaying by MediaPlaybackState.currentTrack.collectAsState()
-    val visualizerMode by OverlayPreferences.visualizerModeFlow.collectAsState()
     val minimizedBpmPulseEnabled by OverlayPreferences.minimizedBpmPulseEnabledFlow.collectAsState()
     val expandedBpmPulseEnabled by OverlayPreferences.expandedBpmPulseEnabledFlow.collectAsState()
     val pulseEntireIslandEnabled by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
@@ -283,13 +212,11 @@ private fun MusicBpmSyncEffect() {
     LaunchedEffect(
         nowPlaying.title,
         nowPlaying.artist,
-        visualizerMode,
         minimizedBpmPulseEnabled,
         expandedBpmPulseEnabled,
         pulseEntireIslandEnabled,
     ) {
-        if (visualizerMode == OverlayPreferences.VisualizerMode.BPM ||
-            minimizedBpmPulseEnabled ||
+        if (minimizedBpmPulseEnabled ||
             expandedBpmPulseEnabled ||
             pulseEntireIslandEnabled
         ) {

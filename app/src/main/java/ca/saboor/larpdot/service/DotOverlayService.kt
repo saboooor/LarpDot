@@ -41,14 +41,18 @@ class DotOverlayService : Service() {
         _isRunning.value = true
 
         serviceScope.launch {
-            OverlayVisibilityPolicy.visibilityFlow()
-                .combine(OverlayPreferences.isEnabledFlow) { visible, enabled -> (visible && enabled) to enabled }
+            OverlayVisibilityPolicy.requestFlow()
+                .combine(OverlayPreferences.isEnabledFlow) { request, enabled -> request to enabled }
                 .distinctUntilChanged()
-                .collectLatest { (shouldShow, enabled) ->
-                    if (shouldShow) {
-                        overlayHost.show()
+                .collectLatest { (request, enabled) ->
+                    // Only the accessibility host can distinguish a secure lock screen from its unlock prompt.
+                    if (enabled && !request.checkKeyguard && request.presentation != OverlayPresentation.HIDDEN) {
+                        overlayHost.show(request.presentation)
                     } else {
-                        overlayHost.hide()
+                        overlayHost.hide(
+                            immediate = request.checkKeyguard,
+                            pendingDisplayState = request.pendingDisplayState.takeIf { enabled },
+                        )
                         if (!enabled && !OverlayPreferences.isEnabledFlow.value) stopSelf()
                     }
                 }

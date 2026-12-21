@@ -152,7 +152,7 @@ internal fun ExpandedIslandContent(
     showDominantGlow: Boolean = OverlayPreferences.showExpandedDominantColorGlowFlow.collectAsState().value,
     glowSides: OverlayPreferences.ExpandedGlowSides = OverlayPreferences.expandedGlowSidesFlow.collectAsState().value,
     cameraCoverStyle: OverlayPreferences.CameraCoverStyle = OverlayPreferences.cameraCoverStyleFlow.collectAsState().value,
-    backgroundOpacity: Float = OverlayPreferences.expandedBackgroundOpacity.collectAsState().value,
+    backgroundOpacity: Float = rememberExpandedBackgroundOpacity(),
     backgroundShape: Shape = RectangleShape,
     expandedCutoutSpan: Dp = cutoutDiameterDp,
     waveformBandCount: Int = OverlayPreferences.waveformBandCountFlow.collectAsState().value,
@@ -200,8 +200,10 @@ internal fun ExpandedIslandContent(
     val audioOutputBackground by OverlayPreferences.audioOutputBackgroundFlow.collectAsState()
     val bpmChipBackground by OverlayPreferences.bpmChipBackgroundFlow.collectAsState()
     val quickSeekSeconds by OverlayPreferences.musicQuickSeekSecondsFlow.collectAsState()
-    LaunchedEffect(mediaInfo.title, mediaInfo.artist) {
-        if (mediaInfo.title.isNotBlank()) {
+    val ambient = LocalAmbientTime.current != null
+    val needsTempo = !ambient && (bpmPulseEnabled || elementVisibility.bpm)
+    LaunchedEffect(mediaInfo.title, mediaInfo.artist, needsTempo) {
+        if (needsTempo && mediaInfo.title.isNotBlank()) {
             BpmDetector.syncTrack(mediaInfo.title, mediaInfo.artist)
         }
     }
@@ -349,12 +351,14 @@ internal fun ExpandedIslandContent(
             musicColors = musicColors,
             currentBpm = currentBpm,
             audioOutputStyle = audioOutputStyle,
-            audioOutputPosition = audioOutputPosition,
+            audioOutputPosition = audioOutputPosition.takeUnless { ambient },
             audioOutputBackground = audioOutputBackground,
             bpmChipBackground = bpmChipBackground,
             quickSeekStepMs = quickSeekSeconds.coerceIn(5, 60) * 1000L,
             trackInfoStyle = trackInfoStyle,
-            elementVisibility = elementVisibility,
+            elementVisibility = if (ambient) elementVisibility.copy(
+                mainControls = false, appActions = false, playbackSpeed = false,
+            ) else elementVisibility,
             waveformBandCount = waveformBandCount,
             playbackControlsStyle = playbackControlsStyle,
             progressBarColorMode = progressBarColorMode,
@@ -422,7 +426,7 @@ private class ExpandedLayoutParams(
     val musicColors: ArtworkColors,
     val currentBpm: Float?,
     val audioOutputStyle: OverlayPreferences.AudioOutputStyle,
-    val audioOutputPosition: OverlayPreferences.ExpandedAudioOutputPosition,
+    val audioOutputPosition: OverlayPreferences.ExpandedAudioOutputPosition?,
     val audioOutputBackground: Boolean,
     val bpmChipBackground: Boolean,
     val quickSeekStepMs: Long,

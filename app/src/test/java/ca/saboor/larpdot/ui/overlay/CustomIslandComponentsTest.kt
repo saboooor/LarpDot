@@ -4,6 +4,7 @@ import android.app.Notification
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.CustomColorMode
@@ -335,6 +336,18 @@ class CustomIslandComponentsTest {
         )
         assertTrue(singleSide.effectiveTitleOnRight)
         assertEquals(15..21, singleSide.trailingRange)
+    }
+
+    @Test fun captureStaysWithinTheSpaceOpenedByTheWing() {
+        // At rest the right and left wings hug their respective outside edges.
+        assertEquals(12, captureOffset(12, 90, 30, 0f, TextAlign.Start))
+        assertEquals(0, captureOffset(12, 90, 30, 0f, TextAlign.End))
+        // A prefix three times the suffix length gets three quarters of the available space.
+        assertEquals(15, captureOffset(20, 90, 30, 0.5f, TextAlign.Start))
+        assertEquals(5, captureOffset(20, 30, 90, 0.5f, TextAlign.End))
+        assertEquals(0, captureOffset(-2, 30, 90, 0.5f, TextAlign.Start))
+        assertEquals(90, captureOffset(132, 90, 30, 1f, TextAlign.Start))
+        assertEquals(102, captureOffset(132, 90, 30, 1f, TextAlign.End))
     }
 
     @Test fun outwardBlurWaveRadiatesFromRegexEdgeAndSettlesSharp() {

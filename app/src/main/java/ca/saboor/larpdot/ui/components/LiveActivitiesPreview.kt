@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -80,14 +81,8 @@ internal enum class LiveActivityPreviewSample(val label: String) {
 }
 
 @Composable
-internal fun LiveActivitiesPreview(
-    cutoutInfo: CutoutInfo,
-    selectedSample: LiveActivityPreviewSample,
-    modifier: Modifier = Modifier,
-) {
+internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSample): NotificationActivityInfo {
     val context = LocalContext.current
-    val density = LocalDensity.current
-
     val noopPendingIntent = remember(context) {
         PendingIntent.getBroadcast(
             context,
@@ -97,7 +92,7 @@ internal fun LiveActivitiesPreview(
         )
     }
     val nowElapsed = remember(selectedSample) { SystemClock.elapsedRealtime() }
-    val sampleActivity = remember(selectedSample, nowElapsed, noopPendingIntent) {
+    return remember(selectedSample, nowElapsed, noopPendingIntent) {
         when (selectedSample) {
             LiveActivityPreviewSample.SIGNAL -> requireNotNull(weakSignalGlance(
                 WeakSignalInfo(true, 1, -84, 12, "Internet available"), noopPendingIntent,
@@ -249,7 +244,16 @@ internal fun LiveActivitiesPreview(
             )
         }
     }
+}
 
+@Composable
+internal fun LiveActivitiesPreview(
+    cutoutInfo: CutoutInfo,
+    selectedSample: LiveActivityPreviewSample,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val sampleActivity = rememberActivityPreviewSample(selectedSample)
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val accentColor = rememberActivityAccentColor(sampleActivity)
@@ -267,7 +271,9 @@ internal fun LiveActivitiesPreview(
         sampleActivity, compactStatus, cutoutDiameterDp, activitySettings.progressOutline,
     )
     val wing = targetCompactExtra.value / 2f
-    val fittedWings = rememberFittedCompactWings(CompactMediaWings(wing, wing), cutoutSpan.value, cutoutInfo.centerX)
+    // The preview centers its camera even on devices with a corner cutout.
+    val previewCenterX = LocalWindowInfo.current.containerSize.width / 2f
+    val fittedWings = rememberFittedCompactWings(CompactMediaWings(wing, wing), cutoutSpan.value, previewCenterX)
     val animatedCompactWidth by animateDpAsState(
         targetValue = cutoutSpan + fittedWings.widthDp.dp,
         animationSpec = LarpMotion.resize(),

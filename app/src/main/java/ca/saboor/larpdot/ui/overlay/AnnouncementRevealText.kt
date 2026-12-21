@@ -1,21 +1,24 @@
 package ca.saboor.larpdot.ui.overlay
 
 import android.os.Build
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
@@ -23,8 +26,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -34,10 +39,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ca.saboor.larpdot.ui.components.LocalAnnouncementMarquee
+import ca.saboor.larpdot.ui.components.LocalIslandTextWidthAnimating
 import ca.saboor.larpdot.ui.components.MarqueeText
+import ca.saboor.larpdot.ui.components.RollingCounterText
 import ca.saboor.larpdot.ui.components.contentAlignment
+import ca.saboor.larpdot.ui.components.isRollingCounterCandidate
 import ca.saboor.larpdot.ui.components.rememberFittedFontSizeSp
 import ca.saboor.larpdot.ui.components.rememberIslandTextWidthSettled
+import ca.saboor.larpdot.ui.theme.LarpMotion
+import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
+import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import ca.saboor.larpdot.ui.theme.motionBlur
 import ca.saboor.larpdot.ui.theme.rememberMotionBlur
 import kotlin.math.roundToInt
@@ -56,15 +68,24 @@ private fun smoothstep(edge0: Float, edge1: Float, value: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
-/**
- * Outward width-expansion fraction for flanking text around a regex capture.
- * Uses cubic ease-out on enter so space opens ahead of the blur wave, and quadratic ease-out
- * on exit so the text collapses in sync with the shrinking pill while staying ahead of the blur wave.
- */
-internal fun outwardExpandFraction(reveal: Float, isExiting: Boolean = false): Float {
-    val p = reveal.coerceIn(0f, 1f)
-    val inv = 1f - p
-    return if (isExiting) 1f - inv * inv else 1f - inv * inv * inv
+/** Match the shell spring, including speed preferences and reversals during a notification update. */
+@Composable
+internal fun rememberCaptureReveal(islandId: String?, visible: Boolean): Float {
+    val progress = remember(islandId) { Animatable(0f, visibilityThreshold = 0.001f) }
+    val speed = islandAnimationDurationMultiplier().coerceIn(0.5f, 2.0f)
+    val reducedMotion = LocalIslandReducedMotion.current
+    LaunchedEffect(progress, visible, speed, reducedMotion) {
+        val target = if (visible) 1f else 0f
+        if (reducedMotion) progress.snapTo(target)
+        else if (progress.value != target) progress.animateTo(target, LarpMotion.islandResize(speed))
+    }
+    return progress.value.coerceIn(0f, 1f)
+}
+
+/** Ease the small slide of the outer letters along the same path in both directions. */
+internal fun outwardExpandFraction(reveal: Float): Float {
+    val inv = 1f - reveal.coerceIn(0f, 1f)
+    return 1f - inv * inv * inv
 }
 
 /**
@@ -129,6 +150,7 @@ internal fun AnnouncementRevealText(
     velocity: Dp = 35.dp,
     minFontSize: TextUnit = 10.5.sp,
     isExiting: Boolean = false,
+    targetWidth: Dp? = null,
 ) {
     val validRange = highlightRange?.takeIf {
         text.isNotEmpty() &&
@@ -164,70 +186,83 @@ internal fun AnnouncementRevealText(
     val mergedStyle = remember(baseStyle, style, color) {
         baseStyle.merge(style).let { if (color != Color.Unspecified) it.copy(color = color) else it }
     }
-    val density = LocalDensity.current
     val prefix = remember(text, validRange) { text.substring(0, validRange.first) }
     val anchor = remember(text, validRange) { text.substring(validRange.first, validRange.last + 1) }
     val suffix = remember(text, validRange) { text.substring(validRange.last + 1) }
 
-    BoxWithConstraints(modifier, contentAlignment = textAlign.contentAlignment()) {
+    BoxWithConstraints(modifier.clipToBounds(), contentAlignment = textAlign.contentAlignment()) {
         val widthSettled = rememberIslandTextWidthSettled(constraints) && !isExiting
-        val fittedSizeSp = if (widthSettled) {
-            rememberFittedFontSizeSp(annotatedText, mergedStyle, constraints, minFontSize)
-        } else null
+        // Fit once against the destination. Keep that same fit when reversing the spring,
+        // even if the announcement is dismissed before the wing finishes opening.
+        val density = LocalDensity.current
+        val fitWidth = targetWidth?.let { with(density) { it.roundToPx().coerceAtLeast(0) } }
+            ?: constraints.maxWidth.takeIf { widthSettled }
+        var lastFitWidth by remember(text) { mutableStateOf<Int?>(null) }
+        if (fitWidth != null) SideEffect { lastFitWidth = fitWidth }
+        val viewport = fitWidth ?: lastFitWidth
+        val fittedSizeSp = viewport?.let {
+            rememberFittedFontSizeSp(annotatedText, mergedStyle, Constraints(maxWidth = it), minFontSize)
+        }
 
         val p = reveal.coerceIn(0f, 1f)
-        if (p >= 0.999f && widthSettled && fittedSizeSp == null) {
-            MarqueeText(
-                text = text,
-                color = color,
-                style = style,
-                textAlign = textAlign,
-                fadeWidth = fadeWidth,
-                initialDelayMillis = initialDelayMillis,
-                repeatDelayMillis = repeatDelayMillis,
-                velocity = velocity,
-                minFontSize = minFontSize,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            return@BoxWithConstraints
-        }
-
-        val computedStyle = remember(mergedStyle, fittedSizeSp) {
-            val baseSp = if (mergedStyle.fontSize.isSp) mergedStyle.fontSize.value else -1f
-            val scale = if (fittedSizeSp != null && fittedSizeSp > 0f && baseSp > 0f) {
-                (fittedSizeSp / baseSp).coerceIn(0.1f, 1f)
-            } else 1f
-            if (scale < 0.999f) {
-                mergedStyle.copy(
-                    fontSize = fittedSizeSp!!.sp,
-                    lineHeight = if (mergedStyle.lineHeight.isSp) {
-                        (mergedStyle.lineHeight.value * scale).sp
-                    } else mergedStyle.lineHeight,
+        val marqueeAlpha = if (fittedSizeSp == null && viewport != null) smoothstep(0.70f, 0.99f, p) else 0f
+        if (marqueeAlpha > 0f && viewport != null) {
+            // Keep the scrolling viewport and reader stable through the crossfade. Changing
+            // either one resets the scroll position to the start of the message.
+            val reader = LocalAnnouncementMarquee.current
+            var lastReader by remember(text) { mutableStateOf(reader) }
+            if (reader != null) SideEffect { lastReader = reader }
+            CompositionLocalProvider(
+                LocalAnnouncementMarquee provides (reader ?: lastReader),
+                LocalIslandTextWidthAnimating provides false,
+            ) {
+                MarqueeText(
+                    text = text,
+                    color = color,
+                    style = style,
+                    textAlign = textAlign,
+                    fadeWidth = fadeWidth,
+                    initialDelayMillis = initialDelayMillis,
+                    repeatDelayMillis = repeatDelayMillis,
+                    velocity = velocity,
+                    modifier = Modifier.requiredWidth(with(density) { viewport.toDp() }).graphicsLayer { alpha = marqueeAlpha },
                 )
-            } else mergedStyle
+            }
+            if (marqueeAlpha == 1f) return@BoxWithConstraints
         }
-        // Keep a steady font size while collapsing back into the regex instead of shrinking
-        // text size frame-by-frame as the pill narrows.
-        var stableStyle by remember(text, mergedStyle) { mutableStateOf(computedStyle) }
-        if (widthSettled) stableStyle = computedStyle
 
-        val fadePx = with(density) { fadeWidth.toPx() }
+        val scale = if (fittedSizeSp != null && fittedSizeSp > 0f && mergedStyle.fontSize.isSp) {
+            (fittedSizeSp / mergedStyle.fontSize.value).coerceIn(0.1f, 1f)
+        } else 1f
         OutwardRegexRevealRow(
             prefix = prefix,
             anchor = anchor,
             suffix = suffix,
-            style = stableStyle,
+            style = mergedStyle,
+            scale = 1f + (scale - 1f) * p,
+            opacity = 1f - marqueeAlpha,
             reveal = p,
-            isExiting = isExiting,
             textAlign = textAlign,
-            fadePx = fadePx,
         )
     }
 }
 
-private class RevealOverflowState {
-    var left: Boolean = false
-    var right: Boolean = false
+/** Share the space that actually opened between the two ends. A long prefix must
+ * never push the captured text through the opposite edge of a still-narrow wing. */
+internal fun captureOffset(
+    available: Int, prefixWidth: Int, suffixWidth: Int, reveal: Float, textAlign: TextAlign,
+): Int {
+    if (available <= 0) return 0
+    val flankWidth = prefixWidth + suffixWidth
+    if (flankWidth == 0) return 0
+    val shown = minOf(available.toFloat(), flankWidth * reveal)
+    // The compact wing hugs the outside edge. The full label aligns toward the camera.
+    val alignment = when (textAlign) {
+        TextAlign.End, TextAlign.Right -> reveal
+        TextAlign.Center -> 0.5f
+        else -> 1f - reveal
+    }
+    return (shown * prefixWidth / flankWidth + (available - shown) * alignment).roundToInt()
 }
 
 @Composable
@@ -237,47 +272,27 @@ private fun OutwardRegexRevealRow(
     suffix: String,
     style: TextStyle,
     reveal: Float,
-    isExiting: Boolean,
     textAlign: TextAlign,
-    fadePx: Float,
+    scale: Float,
+    opacity: Float,
 ) {
-    val expand = outwardExpandFraction(reveal, isExiting = isExiting)
-    val overflow = remember { RevealOverflowState() }
-    val overflowModifier = Modifier
-        .graphicsLayer {
-            clip = true
-            compositingStrategy = if (overflow.left || overflow.right) {
-                CompositingStrategy.Offscreen
-            } else {
-                CompositingStrategy.Auto
-            }
-        }
-        .drawWithContent {
-            drawContent()
-            if (!overflow.left && !overflow.right) return@drawWithContent
-            val edge = fadePx.coerceIn(0f, size.width * 0.25f)
-            if (edge <= 0f) return@drawWithContent
-            if (overflow.left) {
-                val leftMask = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), endX = edge)
-                drawRect(leftMask, size = Size(edge, size.height), blendMode = BlendMode.DstOut)
-            }
-            if (overflow.right) {
-                val rightMask = Brush.horizontalGradient(
-                    listOf(Color.Transparent, Color.Black),
-                    startX = size.width - edge,
-                    endX = size.width,
-                )
-                drawRect(
-                    rightMask,
-                    topLeft = Offset(size.width - edge, 0f),
-                    size = Size(edge, size.height),
-                    blendMode = BlendMode.DstOut,
-                )
-            }
-        }
-
     Layout(
-        modifier = overflowModifier,
+        // Scale the whole line around its vertical center. Remeasuring characters at
+        // fractional font sizes would round each rolling digit independently.
+        modifier = Modifier.layout { measurable, constraints ->
+            val scaled = if (constraints.hasBoundedWidth) {
+                constraints.copy(minWidth = 0, maxWidth = (constraints.maxWidth / scale).roundToInt())
+            } else constraints
+            val line = measurable.measure(scaled)
+            layout(if (constraints.hasBoundedWidth) constraints.maxWidth else line.width, line.height) {
+                line.placeWithLayer(0, 0) {
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = opacity
+                }
+            }
+        },
         content = {
             if (prefix.isNotEmpty()) {
                 BlurWaveSegment(
@@ -285,24 +300,21 @@ private fun OutwardRegexRevealRow(
                     style = style,
                     outwardsLeft = true,
                     reveal = reveal,
-                    isExiting = isExiting,
                 )
             } else {
                 Box(Modifier)
             }
-            Text(
-                text = anchor,
-                style = style,
-                maxLines = 1,
-                softWrap = false,
-            )
+            if (isRollingCounterCandidate(anchor)) {
+                RollingCounterText(anchor, style = style, shrinkPercentSymbol = '%' in anchor)
+            } else {
+                Text(text = anchor, style = style, maxLines = 1, softWrap = false)
+            }
             if (suffix.isNotEmpty()) {
                 BlurWaveSegment(
                     text = suffix,
                     style = style,
                     outwardsLeft = false,
                     reveal = reveal,
-                    isExiting = isExiting,
                 )
             } else {
                 Box(Modifier)
@@ -319,36 +331,12 @@ private fun OutwardRegexRevealRow(
         val anchorPlaceable = measurables[1].measure(unconstrained)
         val suffixPlaceable = measurables[2].measure(unconstrained)
 
-        val prefixShown = (prefixPlaceable.width * expand).roundToInt()
-        val suffixShown = (suffixPlaceable.width * expand).roundToInt()
-        val rawTotalWidth = prefixShown + anchorPlaceable.width + suffixShown
-        val layoutWidth = if (constraints.hasBoundedWidth) {
-            rawTotalWidth.coerceAtMost(constraints.maxWidth)
-        } else {
-            rawTotalWidth
-        }
+        val layoutWidth = if (constraints.hasBoundedWidth) constraints.maxWidth
+            else prefixPlaceable.width + anchorPlaceable.width + suffixPlaceable.width
         val layoutHeight = maxOf(prefixPlaceable.height, anchorPlaceable.height, suffixPlaceable.height)
-
-        val startX = if (rawTotalWidth <= layoutWidth) {
-            0
-        } else {
-            val naturalStart = when (textAlign) {
-                TextAlign.End, TextAlign.Right -> layoutWidth - rawTotalWidth
-                TextAlign.Center -> (layoutWidth - rawTotalWidth) / 2
-                else -> 0
-            }
-            // Keep the crisp regex anchor visible inside the viewport while flanking text overflows.
-            val minStartForAnchor = -prefixShown
-            val maxStartForAnchor = layoutWidth - prefixShown - anchorPlaceable.width
-            val lo = minOf(minStartForAnchor, maxStartForAnchor)
-            val hi = maxOf(minStartForAnchor, maxStartForAnchor)
-            naturalStart.coerceIn(lo, hi)
-        }
-
-        overflow.left = startX < -1
-        overflow.right = startX + rawTotalWidth > layoutWidth + 1
-
-        val anchorX = startX + prefixShown
+        val anchorX = captureOffset(
+            layoutWidth - anchorPlaceable.width, prefixPlaceable.width, suffixPlaceable.width, reveal, textAlign,
+        )
         layout(layoutWidth, layoutHeight) {
             val anchorY = (layoutHeight - anchorPlaceable.height) / 2
             if (prefix.isNotEmpty() && reveal > 0.001f) {
@@ -375,7 +363,6 @@ private fun BlurWaveSegment(
     style: TextStyle,
     outwardsLeft: Boolean,
     reveal: Float,
-    isExiting: Boolean,
 ) {
     if (reveal >= 0.999f) {
         Text(text = text, style = style, maxLines = 1, softWrap = false)
@@ -401,7 +388,7 @@ private fun BlurWaveSegment(
     val padYPx = with(density) { padY.roundToPx() }
     val maxSlidePx = with(density) { 4.dp.toPx() }
     val slideDirection = if (outwardsLeft) 1f else -1f
-    val remaining = 1f - outwardExpandFraction(reveal, isExiting = isExiting)
+    val remaining = 1f - outwardExpandFraction(reveal)
     val sharpSlidePx = slideDirection * maxSlidePx * remaining * 0.55f
     val blurSlidePx = slideDirection * maxSlidePx * remaining
 
@@ -472,8 +459,11 @@ private fun BlurWaveSegment(
             }
         },
     ) { measurables, constraints ->
-        val blurPlaceable = measurables[0].measure(constraints)
-        val sharpPlaceable = measurables[1].measure(constraints)
+        // The padding belongs to the blur layer, not the line box. Don't shorten the
+        // text during the wave and then jump back to full height at either endpoint.
+        val padded = constraints.copy(maxHeight = Constraints.Infinity)
+        val blurPlaceable = measurables[0].measure(padded)
+        val sharpPlaceable = measurables[1].measure(padded)
         val contentWidth = (sharpPlaceable.width - 2 * padXPx).coerceAtLeast(0)
         val contentHeight = (sharpPlaceable.height - 2 * padYPx).coerceAtLeast(0)
         layout(contentWidth, contentHeight) {
@@ -494,8 +484,10 @@ private fun buildOutwardMaskBrush(
     val startStop = (padX / totalWidth).coerceIn(0f, 0.49f)
     val endStop = ((totalWidth - padX) / totalWidth).coerceIn(0.51f, 1f)
 
+    // Keep the feather just inside the moving edge until the last letters have room.
+    val wave = (reveal + WAVE_FEATHER * smoothstep(0.72f, 1f, reveal)) / (1f + WAVE_FEATHER)
     fun alphaAt(u: Float): Color {
-        val sample = outwardWaveAlphas(u, reveal)
+        val sample = outwardWaveAlphas(u, wave)
         val a = if (useSharp) sample.sharpAlpha else sample.blurAlpha
         return Color.Black.copy(alpha = a)
     }

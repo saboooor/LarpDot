@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.core.net.toUri
+import ca.saboor.larpdot.MainActivity
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityState
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+// Android also reports our overlay views and backdrop dialogs as window state changes.
+// Only opening the main activity is a switch to LarpDot.
+internal fun isForegroundAppWindow(packageName: String?, className: String?, ownPackage: String?): Boolean =
+    packageName != ownPackage || className == MainActivity::class.java.name
 
 object ForegroundAppTracker {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -212,7 +218,10 @@ object ForegroundAppTracker {
             }
             return
         }
-        setForegroundPackage(event.packageName?.toString())
+        val pkg = event.packageName?.toString()
+        if (isForegroundAppWindow(pkg, event.className?.toString(), appContext?.packageName)) {
+            setForegroundPackage(pkg)
+        }
     }
 
     fun setForegroundPackage(pkg: String?) {

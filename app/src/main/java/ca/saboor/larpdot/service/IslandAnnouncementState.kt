@@ -22,17 +22,42 @@ data class IslandAnnouncement(
     val customIslandIds: Set<String> = emptySet(),
 )
 
-internal fun customNotificationAnnouncementSignature(item: CustomNotification): String =
-    "${item.postedAt}|${item.title.trim()}|${item.text.trim()}"
-
 internal fun CustomIsland.notificationAlertMode(
     notification: CustomNotification,
     previousMatchKey: String?,
-    previousSignature: String?,
-): AutoAlertMode = when {
-    previousSignature == customNotificationAnnouncementSignature(notification) -> AutoAlertMode.OFF
-    previousSignature != null && previousMatchKey == notification.key -> effectiveUpdateAlertMode
-    else -> effectiveAlertMode
+    previous: CustomNotification?,
+): AutoAlertMode {
+    if (previous == null) return effectiveAlertMode
+    if (previous === notification) return AutoAlertMode.OFF
+
+    val titleChanged = previous.title.trim() != notification.title.trim()
+    val contentChanged = previous.text.trim() != notification.text.trim()
+    val isUpdate = previousMatchKey == notification.key
+    if (!isUpdate || updateFilter.anyUpdate) {
+        // Keep the original repost behavior for "Any update" and newly matching notifications.
+        if (!titleChanged && !contentChanged && previous.postedAt == notification.postedAt) return AutoAlertMode.OFF
+        return if (isUpdate) effectiveUpdateAlertMode else effectiveAlertMode
+    }
+    if (effectiveUpdateAlertMode == AutoAlertMode.OFF) return AutoAlertMode.OFF
+    val channelChanged = previous.channelId != notification.channelId
+    val fieldChanged = updateFilter.fields.any { field ->
+        when (field) {
+            CustomUpdateField.TITLE -> titleChanged
+            CustomUpdateField.CONTENT -> contentChanged
+            CustomUpdateField.CHANNEL -> channelChanged
+            CustomUpdateField.ACTIONS -> previous.actionLabels != notification.actionLabels
+            CustomUpdateField.PROGRESS -> previous.progress != notification.progress
+            CustomUpdateField.SENDER -> latestConversationSender(previous.messages) != latestConversationSender(notification.messages)
+            CustomUpdateField.MESSAGES -> previous.messages != notification.messages
+        }
+    }
+    if (fieldChanged) return effectiveUpdateAlertMode
+    if (updateFilter.captures.isNotEmpty() && (titleChanged || contentChanged || channelChanged)) {
+        val before = notificationRule.extractCaptureValues(previous)
+        val after = notificationRule.extractCaptureValues(notification)
+        if (updateFilter.captures.any { before[it]?.text != after[it]?.text }) return effectiveUpdateAlertMode
+    }
+    return AutoAlertMode.OFF
 }
 
 internal fun buildActivityAnnouncement(info: NotificationActivityInfo): IslandAnnouncement? {

@@ -159,16 +159,13 @@ internal object ActivityAndBlacklistPrefsStore {
                 calendarWindowMinutes = prefs.getInt("glance_calendarWindowMinutes", 0),
                 calendarAllDay = prefs.getBoolean("glance_calendarAllDay", false),
                 alarmRemaining = prefs.getBoolean("glance_alarmRemaining", false),
-                codeTimeoutSeconds = prefs.getInt("glance_codeTimeout", 60).coerceIn(15, 120),
                 weakSignal = prefs.getBoolean("glance_weakSignal", false),
                 wifiAnnouncements = prefs.getBoolean("glance_wifiAnnouncements", false),
                 pinnedClock = prefs.getBoolean("glance_pinnedClock", false),
                 pinnedBattery = prefs.getBoolean("glance_pinnedBattery", false),
                 pinnedBatteryLowOnly = prefs.getBoolean("glance_pinnedBatteryLowOnly", false),
                 lockIndicator = prefs.getBoolean("glance_lockIndicator", false),
-                verificationCodes = prefs.getBoolean("glance_verificationCodes", false),
                 hotspotUsage = prefs.getBoolean("glance_hotspotUsage", false),
-                notificationHub = prefs.getBoolean("glance_notificationHub", false),
                 stillWhenIdle = prefs.getBoolean("glance_stillWhenIdle", false),
                 progressOutline = prefs.getBoolean(KEY_NOTIFICATION_PROGRESS_OUTLINE_ENABLED, true),
                 hideStatusBarLiveUpdates = prefs.getBoolean(KEY_NOTIFICATION_HIDE_STATUS_BAR_LIVE_UPDATES, false),
@@ -264,16 +261,13 @@ internal object ActivityAndBlacklistPrefsStore {
             putInt("glance_calendarWindowMinutes", settings.calendarWindowMinutes)
             putBoolean("glance_calendarAllDay", settings.calendarAllDay)
             putBoolean("glance_alarmRemaining", settings.alarmRemaining)
-            putInt("glance_codeTimeout", settings.codeTimeoutSeconds)
             putBoolean("glance_weakSignal", settings.weakSignal)
             putBoolean("glance_wifiAnnouncements", settings.wifiAnnouncements)
             putBoolean("glance_pinnedClock", settings.pinnedClock)
             putBoolean("glance_pinnedBattery", settings.pinnedBattery)
             putBoolean("glance_pinnedBatteryLowOnly", settings.pinnedBatteryLowOnly)
             putBoolean("glance_lockIndicator", settings.lockIndicator)
-            putBoolean("glance_verificationCodes", settings.verificationCodes)
             putBoolean("glance_hotspotUsage", settings.hotspotUsage)
-            putBoolean("glance_notificationHub", settings.notificationHub)
             putBoolean("glance_stillWhenIdle", settings.stillWhenIdle)
             putBoolean(KEY_NOTIFICATION_PROGRESS_OUTLINE_ENABLED, settings.progressOutline)
             putBoolean(KEY_NOTIFICATION_HIDE_STATUS_BAR_LIVE_UPDATES, settings.hideStatusBarLiveUpdates)

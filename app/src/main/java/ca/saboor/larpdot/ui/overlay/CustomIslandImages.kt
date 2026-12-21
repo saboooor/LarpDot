@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.DominantColorExtractor
 import ca.saboor.larpdot.media.MediaPlaybackState
@@ -126,6 +127,7 @@ internal fun rememberCustomIslandOutlineAccent(island: CustomIsland?): Color {
 
 @Composable
 internal fun customIslandSources(island: CustomIsland): CustomIslandSources {
+    LocalLockedIslandSources.current?.let { return it }
     val media by MediaPlaybackState.currentTrack.collectAsState()
     val current by NotificationActivityState.current.collectAsState()
     val activities by NotificationActivityState.eligibleActivities.collectAsState()
@@ -278,17 +280,23 @@ internal fun CustomIslandExpandedBackground(
     }
 }
 
+// Compact photos and app icons are cropped to a circle. Notification marks preserve their silhouette.
+internal fun CustomIslandImage.compactImageSize(thickness: Dp): Dp =
+    compactContentSize(thickness, circular = this != CustomIslandImage.NOTIFICATION_ICON)
+
 @Composable
 internal fun CustomIslandImageContent(
     source: CustomIslandImage,
     sources: CustomIslandSources,
     modifier: Modifier,
-    compact: Boolean,
+    compactThickness: Dp? = null,
     preview: Boolean,
     appOverride: String? = null,
     tint: Color? = null,
     preserveAspectRatio: Boolean = false,
 ) {
+    val compactSize = compactThickness?.let { source.compactImageSize(it) }
+    val compact = compactSize != null
     val bitmap = rememberCustomIslandImageBitmap(source, sources, appOverride)
     if (bitmap == null && !preview && !compact) return
     val hasNotificationIcon = !preview && source == CustomIslandImage.NOTIFICATION_ICON && sources.notificationIcon != null
@@ -299,6 +307,12 @@ internal fun CustomIslandImageContent(
         contentAlignment = Alignment.Center,
         label = "custom_island_image",
     ) { currentBitmap ->
+        val imageModifier = if (compactSize == null) modifier else {
+            val width = if (source == CustomIslandImage.NOTIFICATION_ICON) {
+                currentBitmap.compactIconWidth(compactSize)
+            } else compactSize
+            modifier.size(width, compactSize)
+        }
         if (currentBitmap != null) {
             val image = remember(currentBitmap) { currentBitmap.asImageBitmap() }
             if (source == CustomIslandImage.NOTIFICATION_ICON) {
@@ -307,13 +321,11 @@ internal fun CustomIslandImageContent(
                         (currentBitmap.width.toFloat() / currentBitmap.height.toFloat()).coerceIn(0.25f, 6f),
                         matchHeightConstraintsFirst = true,
                     )
-                } else {
-                    Modifier.padding(if (compact) 1.dp else 4.dp)
-                }
+                } else if (compact) Modifier else Modifier.padding(4.dp)
                 Image(
                     bitmap = image,
                     contentDescription = source.label,
-                    modifier = modifier.then(aspectModifier),
+                    modifier = imageModifier.then(aspectModifier),
                     contentScale = ContentScale.Fit,
                     colorFilter = tint?.let { ColorFilter.tint(it) },
                 )
@@ -321,24 +333,24 @@ internal fun CustomIslandImageContent(
                 Image(
                     bitmap = image,
                     contentDescription = source.label,
-                    modifier = modifier.clip(if (compact) CircleShape else RoundedCornerShape(12.dp)),
+                    modifier = imageModifier.clip(if (compact) CircleShape else RoundedCornerShape(12.dp)),
                     contentScale = if (compact || source == CustomIslandImage.ALBUM_ART) ContentScale.Crop else ContentScale.Fit,
                 )
             }
         } else if (hasNotificationIcon) {
             // Keep the morph's layout anchor while the notification icon is being decoded.
-            Box(modifier)
+            Box(imageModifier)
         } else {
             val fallbackTint = if (source == CustomIslandImage.NOTIFICATION_ICON) {
                 tint ?: MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.outline
             }
-            Box(modifier, contentAlignment = Alignment.Center) {
+            Box(imageModifier, contentAlignment = Alignment.Center) {
                 Icon(
                     source.placeholderIcon,
                     source.label,
-                    modifier = if (compact) Modifier.fillMaxSize() else Modifier.size(24.dp),
+                    modifier = Modifier.size(compactThickness?.let { compactContentSize(it) } ?: 24.dp),
                     tint = fallbackTint,
                 )
             }

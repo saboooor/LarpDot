@@ -128,6 +128,9 @@ object SystemEventManager {
 
     private val _isDoNotDisturbActive = MutableStateFlow(false)
     val isDoNotDisturbActive: StateFlow<Boolean> = _isDoNotDisturbActive.asStateFlow()
+    private val _isBatterySaverActive = MutableStateFlow(false)
+    internal val isBatterySaverActive = _isBatterySaverActive.asStateFlow()
+
     internal data class Accessory(val name: String, val battery: Int?, val earbuds: EarbudBatteryLevels?)
     private val connectedAccessories = MutableStateFlow<Map<String, Accessory>>(emptyMap())
     internal val accessories = connectedAccessories.asStateFlow()
@@ -237,6 +240,7 @@ object SystemEventManager {
                     dismissAlert("system_battery_low")
                 }
                 PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                    _isBatterySaverActive.value = batterySaverEnabled(context)
                     if (lowBatteryNotifiedForSession && settings.enabled && settings.batteryLow && settings.permanentLowBattery) {
                         val pct = lastLowBatteryPercent.takeIf { it > 0 } ?: getBatteryPercentage(context)
                         postLowBatteryAlert(context, pct, permanent = true)
@@ -417,6 +421,7 @@ object SystemEventManager {
             _placeholderData.update { it.copy(batteryPercent = initialBattery) }
         }
         ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        _isBatterySaverActive.value = batterySaverEnabled(app)
         isRegistered = true
         registerSystemStatusCallbacks(app)
         ShizukuEarbudBattery.initialize()
@@ -1113,12 +1118,14 @@ object SystemEventManager {
         }
     }
 
+    private fun batterySaverEnabled(context: Context) =
+        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+
     private fun postLowBatteryAlert(context: Context, percent: Int, permanent: Boolean) {
-        val isPowerSave = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
         postAlert(
             key = "system_battery_low",
             title = "Low Battery",
-            text = BatteryStatusFormatter.buildLowBatterySubtitle(percent, isPowerSave),
+            text = BatteryStatusFormatter.buildLowBatterySubtitle(percent, batterySaverEnabled(context)),
             kind = NotificationActivityKind.BATTERY_LOW,
             permanent = permanent,
             progress = percent.takeIf { it > 0 },

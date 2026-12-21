@@ -37,13 +37,13 @@
     "drizzle:push": "drizzle-kit push",
     "drizzle:studio": "drizzle-kit studio",
     "wrangler:migrate-local": "wrangler d1 migrations apply larpdot --local",
-    "wrangler:migrate-remote": "wrangler d1 migrations apply larpdot --remote",
-    "db:generate-seed": "node scripts/generate-seed.mjs",
-    "db:seed-local": "node scripts/generate-seed.mjs && wrangler d1 execute larpdot --local --file=drizzle/seed.sql",
-    "db:seed-remote": "node scripts/generate-seed.mjs && wrangler d1 execute larpdot --remote --file=drizzle/seed.sql"
+    "wrangler:migrate-remote": "wrangler d1 migrations apply larpdot --remote"
   },
   "sideEffects": false,
   "devDependencies": {
+    "@auth/drizzle-adapter": "1.11.3",
+    "@auth/qwik": "0.9.3",
+    "@fontsource-variable/figtree": "^5.3.1",
     "@luminescent/icons-qwik": "^0.1.2",
     "@luminescent/ui": "^7.2.1",
     "@luminescent/ui-qwik": "7.0.0",

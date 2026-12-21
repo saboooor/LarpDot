@@ -9,6 +9,16 @@ import org.junit.Test
 
 class IslandMicroAnimationsTest {
 
+    @Test
+    fun yarisMatchesTheWholeTrackTitleWithCommonPunctuation() {
+        assertTrue(isYarisTrack("Why's this dealer?"))
+        assertTrue(isYarisTrack("  WHY’S THIS DEALER  "))
+        assertTrue(isYarisTrack("whys this dealer"))
+        assertFalse(isYarisTrack("Why's this dealer? (Remix)"))
+        assertFalse(isYarisTrack("Another song about why's this dealer"))
+        assertFalse(isYarisTrack(""))
+    }
+
     private fun sampleActivity(
         kind: NotificationActivityKind,
         title: String = "",

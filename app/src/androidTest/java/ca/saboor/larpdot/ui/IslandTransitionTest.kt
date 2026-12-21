@@ -1,7 +1,11 @@
 package ca.saboor.larpdot.ui
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -11,15 +15,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.media.MediaTrackInfo
@@ -30,6 +39,7 @@ import ca.saboor.larpdot.service.*
 import ca.saboor.larpdot.ui.overlay.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -149,7 +159,7 @@ class IslandTransitionTest {
                     onCollapse = {},
                     onCompactHiddenChanged = { hidden = it },
                     onExitFinished = { exits++ },
-                    compactPressScale = 1f,
+                    compactPressScale = ScaleFactor(1f, 1f),
                     compactStretch = 0f,
                     configuredCustomIsland = island,
                     interactiveProgress = pull,
@@ -168,6 +178,187 @@ class IslandTransitionTest {
         compose.runOnUiThread { pull = null }
         compose.mainClock.advanceTimeBy(1600)
         compose.runOnIdle { assertEquals(1, exits) }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 31)
+    fun musicBlurWindowsStaySizedThroughOvershootAndHideAsCollapseStarts() {
+        lateinit var activity: Activity
+        var host by mutableStateOf<IslandBackdropBlurHost?>(null)
+        var expanded by mutableStateOf(true)
+        val opacity = OverlayPreferences.expandedBackgroundOpacity.value
+        val blur = OverlayPreferences.backdropBlurMode.value
+        val elements = OverlayPreferences.expandedElementVisibilityFlow.value
+        fun backdrops() = WindowInspector.getGlobalWindowViews().mapNotNull {
+            val params = it.layoutParams as? WindowManager.LayoutParams ?: return@mapNotNull null
+            params.takeIf { it.title.toString().startsWith("LarpDot backdrop ") }
+        }
+        val sizes = mutableMapOf<String, Pair<Int, Int>>()
+
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            activity = checkNotNull(LocalActivity.current)
+            val backdrop = host ?: return@setContent
+            val metrics = activity.resources.displayMetrics
+            val d = metrics.density
+            val x = metrics.widthPixels / 2f
+            val source = CompactIslandFrame(Rect(x + 65 * d, 10 * d, x + 93 * d, 38 * d), isSecondary = true)
+            val track = MediaTrackInfo(title = "Playing", artist = "Artist", durationMs = 120000,
+                upNext = UpNextTrackInfo(title = "Next song", artist = "Artist"))
+            CompositionLocalProvider(LocalIslandBackdropBlurHost provides backdrop) {
+                MaterialTheme {
+                    IslandSurfaceOverlay(
+                        cutoutInfo = CutoutInfo(x, 24f * d, 8f * d, true),
+                        mediaInfo = track, notificationActivity = null,
+                        expandedType = IslandType.MEDIA, fromTinyDot = true, isExpanded = expanded,
+                        sourceFrame = source, returnFrame = source, onCollapse = {},
+                        onCompactHiddenChanged = {}, onExitFinished = {},
+                        compactPressScale = ScaleFactor(1f, 1f), compactStretch = 0f,
+                    )
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        assumeTrue(activity.windowManager.isCrossWindowBlurEnabled)
+        try {
+            compose.runOnIdle {
+                OverlayPreferences.setBackdropBlurMode(activity, OverlayPreferences.BackdropBlurMode.LITE)
+                OverlayPreferences.setExpandedBackgroundOpacity(activity, 0.6f)
+                OverlayPreferences.setExpandedElementVisibility(activity, elements.copy(upNext = true))
+                host = checkNotNull(IslandBackdropBlurHost.attach(
+                    activity, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL, activity.window.decorView,
+                ))
+            }
+            // Check the actual window dimensions as the player bounces past its final size.
+            repeat(25) {
+                compose.mainClock.advanceTimeBy(32)
+                compose.runOnIdle {
+                    for (window in backdrops().filter { it.alpha > 0f }) {
+                        val size = window.width to window.height
+                        assertEquals(sizes.getOrPut(window.title.toString()) { size }, size)
+                    }
+                }
+            }
+            compose.runOnIdle {
+                assertEquals(setOf("LarpDot backdrop EXPANDED", "LarpDot backdrop UP_NEXT"), sizes.keys)
+                assertEquals(2, backdrops().count { it.alpha > 0f })
+                expanded = false
+            }
+            compose.mainClock.advanceTimeBy(64)
+            compose.onNodeWithText("Playing", useUnmergedTree = true).assertIsDisplayed()
+            compose.runOnIdle {
+                for (window in backdrops()) {
+                    assertEquals(0f, window.alpha, 0f)
+                    assertTrue(window.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+                    assertEquals(sizes[window.title.toString()], window.width to window.height)
+                }
+            }
+        } finally {
+            compose.runOnIdle { host?.close() }
+            OverlayPreferences.setExpandedElementVisibility(activity, elements)
+            OverlayPreferences.setExpandedBackgroundOpacity(activity, opacity)
+            OverlayPreferences.setBackdropBlurMode(activity, blur)
+        }
+    }
+
+    @Test fun catchingAnExpandedCardDuringSnapBackPreservesItsCurrentSize() {
+        val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+        val d = metrics.density
+        val x = metrics.widthPixels / 2f
+        val source = CompactIslandFrame(Rect(x - 45 * d, 10 * d, x + 45 * d, 38 * d))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    IslandSurfaceOverlay(
+                        cutoutInfo = CutoutInfo(x, 24 * d, 14 * d, true),
+                        mediaInfo = MediaTrackInfo(title = "Track", artist = "Artist"),
+                        notificationActivity = null, expandedType = IslandType.MEDIA,
+                        fromTinyDot = false, isExpanded = true,
+                        sourceFrame = source, returnFrame = source,
+                        onCollapse = {}, onCompactHiddenChanged = {}, onExitFinished = {},
+                        compactPressScale = ScaleFactor(1f, 1f), compactStretch = 0f,
+                    )
+                }
+            }
+        }
+        val root = compose.onRoot()
+        fun width(): Float {
+            val image = root.captureToImage().asAndroidBitmap()
+            val y = (44 * d).toInt()
+            fun inShell(i: Int) = android.graphics.Color.red(image.getPixel(i, y)) < 140
+            return ((image.width - 1 downTo 0).first(::inShell) - (0 until image.width).first(::inShell) + 1) / d
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        val open = width()
+        root.performTouchInput {
+            down(Offset(x, 85f * d))
+            moveBy(Offset(0f, -46f * d))
+        }
+        compose.mainClock.advanceTimeByFrame()
+        root.performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(48)
+        val returning = width()
+        assertTrue("Expected a partial collapse, open=$open returning=$returning", returning < open - 15f)
+        root.performTouchInput {
+            down(Offset(x, 85f * d))
+            moveBy(Offset(0f, -10f * d))
+        }
+        compose.mainClock.advanceTimeByFrame()
+        val grabbed = width()
+        root.performTouchInput { cancel() }
+        assertEquals(returning, grabbed, 10f)
+        compose.mainClock.advanceTimeBy(1000)
+        assertEquals(open, width(), 1f)
+    }
+
+    @Test fun fullyOpenedCardReturnsDirectlyToTheNewBubblePosition() = checkDirectReturn(openingMs = 1200)
+
+    @Test fun interruptedOpeningReturnsDirectlyToTheNewBubblePosition() = checkDirectReturn(openingMs = 112)
+
+    private fun checkDirectReturn(openingMs: Long) {
+        val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+        val d = metrics.density
+        val x = metrics.widthPixels / 2f
+        fun bubble(offset: Float) = CompactIslandFrame(
+            Rect(x + (offset - 14) * d, 10 * d, x + (offset + 14) * d, 38 * d), isSecondary = true,
+        )
+        val source = bubble(88f)
+        val destination = bubble(-88f)
+        var expanded by mutableStateOf(true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    IslandSurfaceOverlay(
+                        cutoutInfo = CutoutInfo(x, 24 * d, 14 * d, true),
+                        mediaInfo = MediaTrackInfo(title = "Track", artist = "Artist"),
+                        notificationActivity = null, expandedType = IslandType.MEDIA,
+                        fromTinyDot = true, isExpanded = expanded,
+                        sourceFrame = source, returnFrame = if (expanded) source else destination,
+                        onCollapse = {}, onCompactHiddenChanged = {}, onExitFinished = {},
+                        compactPressScale = ScaleFactor(1f, 1f), compactStretch = 0f,
+                    )
+                }
+            }
+        }
+        fun center(): Float {
+            val image = compose.onRoot().captureToImage().asAndroidBitmap()
+            val y = (24 * d).toInt()
+            fun inShell(i: Int) = android.graphics.Color.red(image.getPixel(i, y)) < 140
+            val left = (0 until image.width).first(::inShell)
+            val right = (image.width - 1 downTo 0).first(::inShell)
+            return ((left + right + 1) / 2f - x) / d
+        }
+        compose.mainClock.advanceTimeBy(openingMs)
+        val start = center()
+        if (openingMs < 1200) assertTrue("Expected a partial opening, center=$start", start in 1f..85f)
+        compose.runOnIdle { expanded = false }
+        val centers = listOf(start) + List(20) {
+            compose.mainClock.advanceTimeBy(32)
+            center()
+        }
+        assertTrue("Detour toward the previous bubble $centers", centers.zipWithNext().all { (a, b) -> b <= a + 1f })
+        assertEquals(-88f, centers.last(), 1f)
     }
 
     @Test fun everyIslandCompletesCollapseAfterExpansion() {
@@ -212,7 +403,7 @@ class IslandTransitionTest {
                             onCollapse = {},
                             onCompactHiddenChanged = {},
                             onExitFinished = { exits++ },
-                            compactPressScale = 1f,
+                            compactPressScale = ScaleFactor(1f, 1f),
                             compactStretch = 0f,
                             configuredCustomIsland = custom.takeIf { type == IslandType.CUSTOM },
                         )
@@ -224,6 +415,9 @@ class IslandTransitionTest {
             compose.runOnUiThread { scene = index; expanded = true }
             compose.mainClock.advanceTimeBy(1200)
             compose.waitForIdle()
+            if (cases[index].first == IslandType.MEDIA) {
+                compose.onNodeWithText("Next song", useUnmergedTree = true).assertIsDisplayed()
+            }
             compose.runOnUiThread { expanded = false }
             compose.mainClock.advanceTimeBy(64)
             assertEquals("Premature handoff for ${cases[index]}", index, exits)

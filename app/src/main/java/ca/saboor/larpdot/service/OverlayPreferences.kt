@@ -139,7 +139,6 @@ object OverlayPreferences {
     const val DEFAULT_WAVEFORM_BAR_WIDTH = 2.2f
     private const val KEY_WAVEFORM_BAR_SPACING = "waveform_bar_spacing"
     const val DEFAULT_WAVEFORM_BAR_SPACING = 2.0f
-    const val KEY_VISUALIZER_MODE = "visualizer_mode"
     const val KEY_PREVIEW_AUDIO_SOURCE = "preview_audio_source"
 
     enum class CameraCoverStyle(val label: String, val description: String) {
@@ -411,22 +410,10 @@ object OverlayPreferences {
         }
     }
 
-    enum class VisualizerMode(val key: String, val title: String, val description: String) {
-        SIMULATED("simulated", "Simulated", "Smooth flowing wave animation"),
-        BPM("bpm", "BPM Beat Sync", "Rhythmic pulse locked to track tempo (zero CPU impact)"),
-        DEVICE_AUDIO("device_audio", "Device Audio", "Live internal audio captured directly from phone"),
-        AUDIO_PREVIEW("audio_preview", "Preview Audio", "Decodes 30s audio offline to extract frequency bands");
-
-        companion object {
-            fun fromKey(key: String?): VisualizerMode = entries.firstOrNull { it.key == key } ?: SIMULATED
-        }
-    }
-
     enum class PreviewAudioSource(val key: String, val title: String, val subtitle: String) {
         AUTO("auto", "Auto", "Tries Deezer first, falls back to iTunes"),
         DEEZER("deezer", "Deezer", "Queries Deezer 30s preview catalog"),
-        ITUNES("itunes", "iTunes", "Queries iTunes Search API"),
-        DEVICE("device", "Device (Live)", "Captures internal audio directly from phone");
+        ITUNES("itunes", "iTunes", "Queries iTunes Search API");
 
         companion object {
             fun fromKey(key: String?): PreviewAudioSource = entries.firstOrNull { it.key == key } ?: AUTO
@@ -647,6 +634,39 @@ object OverlayPreferences {
     )
     private val isDebugModePref = BooleanPref(KEY_DEBUG_MODE, false)
     private val hideWhenScreenOffPref = BooleanPref(KEY_HIDE_WHEN_SCREEN_OFF, true)
+    private val expandedIslandListPref = enumByNamePref("expanded_island_list", ExpandedIslandListMode.OFF)
+    private fun listLayoutPref(key: String): PrefState<ExpandedListLayout> {
+        val defaults = ExpandedListLayout()
+        return PrefState(
+            default = defaults,
+            read = { prefs ->
+                ExpandedListLayout(
+                    prefs.getInt("${key}_count", defaults.maxCards),
+                    prefs.getInt("${key}_top", defaults.topPercent),
+                    prefs.getInt("${key}_horizontal", defaults.horizontalPercent),
+                    prefs.getInt("${key}_width", defaults.widthPercent),
+                    prefs.getInt("${key}_height", defaults.heightPercent),
+                    prefs.getBoolean("${key}_anchor_bottom", defaults.anchorBottom),
+                    prefs.getInt("${key}_bottom", defaults.bottomPercent),
+                    prefs.getBoolean("${key}_black_outline", defaults.blackWithOutline),
+                )
+            },
+            write = { editor, layout ->
+                editor.putInt("${key}_count", layout.maxCards)
+                    .putInt("${key}_top", layout.topPercent)
+                    .putInt("${key}_horizontal", layout.horizontalPercent)
+                    .putInt("${key}_width", layout.widthPercent)
+                    .putInt("${key}_height", layout.heightPercent)
+                    .putBoolean("${key}_anchor_bottom", layout.anchorBottom)
+                    .putInt("${key}_bottom", layout.bottomPercent)
+                    .putBoolean("${key}_black_outline", layout.blackWithOutline)
+            },
+            normalize = ExpandedListLayout::normalized,
+        )
+    }
+    private val lockLayoutPref = listLayoutPref("lock_list")
+    private val ambientLayoutPref = listLayoutPref("ambient_list")
+    private fun listLayout(ambient: Boolean) = if (ambient) ambientLayoutPref else lockLayoutPref
     private val hideOnLockScreenPref = BooleanPref(KEY_HIDE_ON_LOCK_SCREEN, false)
     private val hideInFullscreenPref = BooleanPref(KEY_HIDE_IN_FULLSCREEN, false)
     private val hideInLandscapePref = BooleanPref(KEY_HIDE_IN_LANDSCAPE, false)
@@ -676,12 +696,8 @@ object OverlayPreferences {
     private val waveformBandCountPref = IntPref(KEY_WAVEFORM_BAND_COUNT, DEFAULT_WAVEFORM_BAND_COUNT)
     private val waveformBarWidthPref = FloatPref(KEY_WAVEFORM_BAR_WIDTH, DEFAULT_WAVEFORM_BAR_WIDTH)
     private val waveformBarSpacingPref = FloatPref(KEY_WAVEFORM_BAR_SPACING, DEFAULT_WAVEFORM_BAR_SPACING)
-    private val visualizerModePref = EnumPref(
-        KEY_VISUALIZER_MODE,
-        VisualizerMode.SIMULATED,
-        parse = VisualizerMode::fromKey,
-        serialize = { it.key },
-    )
+    private val visualizerPreviewFallbackPref = BooleanPref("visualizer_preview_fallback", true)
+    private val visualizerBpmFallbackPref = BooleanPref("visualizer_bpm_fallback", true)
     private val previewAudioSourcePref = EnumPref(
         KEY_PREVIEW_AUDIO_SOURCE,
         PreviewAudioSource.AUTO,
@@ -796,6 +812,8 @@ object OverlayPreferences {
     val cameraCoverSoftnessFlow: StateFlow<Float> = cameraCoverSoftnessPref.flow
     val isDebugModeFlow: StateFlow<Boolean> = isDebugModePref.flow
     val hideWhenScreenOffFlow: StateFlow<Boolean> = hideWhenScreenOffPref.flow
+    val expandedIslandListFlow = expandedIslandListPref.flow
+    internal fun expandedListLayoutFlow(ambient: Boolean) = listLayout(ambient).flow
     val hideOnLockScreenFlow: StateFlow<Boolean> = hideOnLockScreenPref.flow
     val hideInFullscreenFlow: StateFlow<Boolean> = hideInFullscreenPref.flow
     val hideInLandscapeFlow: StateFlow<Boolean> = hideInLandscapePref.flow
@@ -815,7 +833,8 @@ object OverlayPreferences {
     val waveformBandCountFlow: StateFlow<Int> = waveformBandCountPref.flow
     val waveformBarWidthFlow: StateFlow<Float> = waveformBarWidthPref.flow
     val waveformBarSpacingFlow: StateFlow<Float> = waveformBarSpacingPref.flow
-    val visualizerModeFlow: StateFlow<VisualizerMode> = visualizerModePref.flow
+    val visualizerPreviewFallbackFlow = visualizerPreviewFallbackPref.flow
+    val visualizerBpmFallbackFlow = visualizerBpmFallbackPref.flow
     val previewAudioSourceFlow: StateFlow<PreviewAudioSource> = previewAudioSourcePref.flow
     val islandBackgroundColorRgb: StateFlow<Int> = islandBackgroundColorRgbPref.flow
     val islandBackgroundColorMaterialYou: StateFlow<Boolean> = islandBackgroundColorMaterialYouPref.flow
@@ -904,6 +923,9 @@ object OverlayPreferences {
         isShowExpandedFlashlightOutlineEnabled(context)
         isFlashlightBoostEnabled(context)
         isHideWhenScreenOffEnabled(context)
+        getExpandedIslandList(context)
+        getExpandedListLayout(context, ambient = false)
+        getExpandedListLayout(context, ambient = true)
         isHideOnLockScreenEnabled(context)
         isHideInFullscreenEnabled(context)
         isHideInLandscapeEnabled(context)
@@ -1003,7 +1025,8 @@ object OverlayPreferences {
         getWaveformBandCount(context)
         getWaveformBarWidth(context)
         getWaveformBarSpacing(context)
-        getVisualizerMode(context)
+        isVisualizerPreviewFallbackEnabled(context)
+        isVisualizerBpmFallbackEnabled(context)
         getPreviewAudioSource(context)
     }
 
@@ -1261,6 +1284,13 @@ object OverlayPreferences {
     fun isHideWhenScreenOffEnabled(context: Context): Boolean = hideWhenScreenOffPref.get(getPrefs(context))
     fun setHideWhenScreenOffEnabled(context: Context, enabled: Boolean) = hideWhenScreenOffPref.set(getPrefs(context), enabled)
 
+    internal fun getExpandedListLayout(context: Context, ambient: Boolean) = listLayout(ambient).get(getPrefs(context))
+    internal fun setExpandedListLayout(context: Context, ambient: Boolean, layout: ExpandedListLayout) =
+        listLayout(ambient).set(getPrefs(context), layout)
+
+    fun getExpandedIslandList(context: Context) = expandedIslandListPref.get(getPrefs(context))
+    fun setExpandedIslandList(context: Context, mode: ExpandedIslandListMode) = expandedIslandListPref.set(getPrefs(context), mode)
+
     fun isHideOnLockScreenEnabled(context: Context): Boolean = hideOnLockScreenPref.get(getPrefs(context))
     fun setHideOnLockScreenEnabled(context: Context, enabled: Boolean) = hideOnLockScreenPref.set(getPrefs(context), enabled)
 
@@ -1328,8 +1358,10 @@ object OverlayPreferences {
     fun getWaveformBarSpacing(context: Context): Float = waveformBarSpacingPref.get(getPrefs(context))
     fun setWaveformBarSpacing(context: Context, spacingDp: Float) = waveformBarSpacingPref.set(getPrefs(context), spacingDp)
 
-    fun getVisualizerMode(context: Context): VisualizerMode = visualizerModePref.get(getPrefs(context))
-    fun setVisualizerMode(context: Context, mode: VisualizerMode) = visualizerModePref.set(getPrefs(context), mode)
+    fun isVisualizerPreviewFallbackEnabled(context: Context) = visualizerPreviewFallbackPref.get(getPrefs(context))
+    fun setVisualizerPreviewFallbackEnabled(context: Context, enabled: Boolean) = visualizerPreviewFallbackPref.set(getPrefs(context), enabled)
+    fun isVisualizerBpmFallbackEnabled(context: Context) = visualizerBpmFallbackPref.get(getPrefs(context))
+    fun setVisualizerBpmFallbackEnabled(context: Context, enabled: Boolean) = visualizerBpmFallbackPref.set(getPrefs(context), enabled)
 
     fun getPreviewAudioSource(context: Context): PreviewAudioSource = previewAudioSourcePref.get(getPrefs(context))
     fun setPreviewAudioSource(context: Context, source: PreviewAudioSource) = previewAudioSourcePref.set(getPrefs(context), source)

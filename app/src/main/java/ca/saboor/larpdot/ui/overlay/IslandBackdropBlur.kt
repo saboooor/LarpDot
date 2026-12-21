@@ -33,10 +33,16 @@ import ca.saboor.larpdot.R
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
+import ca.saboor.larpdot.service.SystemEventManager
 import java.util.function.Consumer
 import kotlin.math.roundToInt
 
-internal enum class BackdropBlurRegion { EXPANDED, UP_NEXT }
+internal class BackdropBlurRegion(val name: String) {
+    companion object {
+        val EXPANDED = BackdropBlurRegion("EXPANDED")
+        val UP_NEXT = BackdropBlurRegion("UP_NEXT")
+    }
+}
 
 internal data class BackdropBlurCorners(val topLeft: Float, val topRight: Float, val bottomLeft: Float, val bottomRight: Float) {
     val maximum get() = maxOf(topLeft, topRight, bottomLeft, bottomRight)
@@ -66,8 +72,12 @@ internal class IslandBackdropBlurHost private constructor(
         val display = checkNotNull(context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY))
         context.createWindowContext(display, windowType, null)
     } else context
-    private val windows = mutableMapOf<BackdropBlurRegion, BackdropWindow>()
+    private val windows = mutableListOf<BackdropWindow>()
+    var clipBounds: IntRect? = null
+    private val fadeDepth = (expandedListFadeDepth.value * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
     private val frames = mutableMapOf<BackdropBlurRegion, BlurFrame>()
+    private var overlayAlpha = 1f
+    private var exiting = false
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         drawBackdrops()
         true
@@ -76,11 +86,14 @@ internal class IslandBackdropBlurHost private constructor(
         private set
 
     companion object {
-        fun attach(context: Context, windowType: Int, drawView: View): IslandBackdropBlurHost? {
+        fun attach(context: Context, windowType: Int, drawView: View, listCapacity: Int = 0): IslandBackdropBlurHost? {
             var host: IslandBackdropBlurHost? = null
             return try {
                 host = IslandBackdropBlurHost(context, windowType, drawView)
-                BackdropBlurRegion.entries.forEach { host.windows[it] = host.BackdropWindow(it) }
+                // Blur windows must be attached before the content window. Reuse them as cards scroll.
+                val names = if (listCapacity > 0) List(listCapacity) { "LIST_$it" }
+                    else listOf(BackdropBlurRegion.EXPANDED.name, BackdropBlurRegion.UP_NEXT.name)
+                for (name in names) host.windows.add(host.BackdropWindow(name, keepSize = listCapacity == 0))
                 drawView.viewTreeObserver.addOnPreDrawListener(host.preDrawListener)
                 host.available = true
                 host
@@ -107,30 +120,64 @@ internal class IslandBackdropBlurHost private constructor(
         if (drawView.isShown) drawView.invalidate() else drawBackdrops()
     }
 
+    fun setOverlayAlpha(alpha: Float) {
+        if (overlayAlpha == alpha) return
+        overlayAlpha = alpha
+        drawView.invalidate()
+    }
+
+    fun setExiting(value: Boolean) {
+        exiting = value
+        if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) drawBackdrops()
+    }
+
     private fun drawBackdrops() {
         if (!available) return
         try {
-            windows.forEach { (region, window) ->
-                val frame = frames[region]
-                if (frame == null) window.hide() else window.update(frame)
+            val clip = clipBounds
+            var used = 0
+            for (frame in frames.values) {
+                if (used == windows.size) break
+                val bounds = clip?.let { frame.bounds.intersect(it) } ?: frame.bounds
+                if (bounds.isEmpty) continue
+                if (bounds == frame.bounds) {
+                    windows[used++].update(frame)
+                    continue
+                }
+                // System blur lives in a separate window, outside the list's Compose alpha mask.
+                // Inset clipped edges and taper the radius as the last sliver scrolls away.
+                val inset = IntRect(
+                    bounds.left, bounds.top + minOf(fadeDepth, bounds.top - frame.bounds.top),
+                    bounds.right, bounds.bottom - minOf(fadeDepth, frame.bounds.bottom - bounds.bottom),
+                )
+                if (inset.isEmpty) continue
+                val fraction = minOf(1f, inset.height.toFloat() / fadeDepth)
+                windows[used++].update(frame.copy(bounds = inset, radius = frame.radius * fraction))
             }
+            for (index in used until windows.size) windows[index].hide()
         } catch (error: RuntimeException) {
             Log.w("IslandBackdropBlur", "Could not update the backdrop", error)
             close()
         }
     }
 
+    fun hideAll() {
+        frames.clear()
+        clipBounds = null
+        drawBackdrops()
+    }
+
     fun close() {
         available = false
         drawView.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
-        windows.values.forEach { runCatching { it.dialog.dismiss() } }
+        windows.forEach { runCatching { it.dialog.dismiss() } }
         windows.clear()
         frames.clear()
     }
 
     private data class BlurFrame(val bounds: IntRect, val radius: Float, val corner: Float)
 
-    private inner class BackdropWindow(region: BackdropBlurRegion) {
+    private inner class BackdropWindow(name: String, private val keepSize: Boolean) {
         val dialog = Dialog(windowContext, R.style.Theme_LarpDot_BackdropBlur)
         private val window = checkNotNull(dialog.window)
         private var bounds: IntRect? = null
@@ -144,7 +191,7 @@ internal class IslandBackdropBlurHost private constructor(
             window.setType(windowType)
             window.setBackgroundDrawable(background)
             window.attributes = window.attributes.apply {
-                title = "LarpDot backdrop ${region.name}"
+                title = "LarpDot backdrop $name"
                 gravity = Gravity.TOP or Gravity.LEFT
                 width = 1
                 height = 1
@@ -162,19 +209,22 @@ internal class IslandBackdropBlurHost private constructor(
         }
 
         fun update(frame: BlurFrame) {
-            val newRadius = frame.radius.roundToInt()
+            val newRadius = (frame.radius * overlayAlpha).roundToInt()
             if (newRadius <= 0) {
                 hide()
                 return
             }
             val newCorner = frame.corner.roundToInt()
             val newBounds = frame.bounds
-            if (newBounds == bounds && newCorner == corner && newRadius == radius) return
+            val touchFlag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            val touchable = !exiting && windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            val touchChanged = touchable != (window.attributes.flags and touchFlag == 0)
+            if (newBounds == bounds && newCorner == corner && newRadius == radius && !touchChanged) return
             if (newCorner != corner) {
                 corner = newCorner
                 background.cornerRadius = corner.toFloat()
             }
-            if (newBounds != bounds) {
+            if (newBounds != bounds || touchChanged) {
                 bounds = newBounds
                 window.attributes = window.attributes.apply {
                     x = newBounds.left
@@ -182,9 +232,7 @@ internal class IslandBackdropBlurHost private constructor(
                     width = newBounds.width
                     height = newBounds.height
                     alpha = 1f
-                    if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
-                        flags = flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                    }
+                    flags = if (touchable) flags and touchFlag.inv() else flags or touchFlag
                 }
             }
             if (newRadius != radius) {
@@ -199,9 +247,13 @@ internal class IslandBackdropBlurHost private constructor(
             bounds = null
             radius = 0
             window.setBackgroundBlurRadius(0)
+            // Reuse the player's two surfaces between taps. The lock screen can
+            // have many more cards, so release their full-size buffers when hidden.
             window.attributes = window.attributes.apply {
-                width = 1
-                height = 1
+                if (!keepSize) {
+                    width = 1
+                    height = 1
+                }
                 alpha = 0f
                 flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             }
@@ -229,6 +281,19 @@ internal fun rememberBackdropBlurAvailable(): Boolean {
         }
     }
     return enabled
+}
+
+// Battery Saver can make the active blur mode OFF even when the user selected Lite or Full.
+internal fun expandedBackgroundOpacity(opacity: Float, requestedBlur: BackdropBlurMode, batterySaver: Boolean): Float =
+    if (batterySaver && requestedBlur != BackdropBlurMode.OFF) 1f else opacity.coerceIn(0f, 1f)
+
+@Composable
+internal fun rememberExpandedBackgroundOpacity(): Float {
+    val opacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
+    if (opacity >= 1f) return 1f
+    val requested by OverlayPreferences.backdropBlurMode.collectAsState()
+    val batterySaver by SystemEventManager.isBatterySaverActive.collectAsState()
+    return expandedBackgroundOpacity(opacity, requested, batterySaver)
 }
 
 @Composable

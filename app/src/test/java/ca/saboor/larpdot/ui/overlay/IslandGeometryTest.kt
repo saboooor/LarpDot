@@ -11,6 +11,7 @@ import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomIslandWidgetLabels
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.AlbumArtStyle
+import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
 import ca.saboor.larpdot.service.OverlayPreferences.ExpandedBackgroundStyle
 import ca.saboor.larpdot.service.customIslandDisplayInfo
 import ca.saboor.larpdot.ui.components.sampleOpaqueRgb
@@ -164,14 +165,14 @@ class IslandGeometryTest {
     @Test fun customCompactWidthUsesTheLongestWingAndItsOuterInset() {
         val island = CustomIsland("test", "Test island")
         val icons = island.copy(left = island.left.copy(icon = CustomIslandIcon.STAR))
-        assertEquals(52.dp, customIslandCompactExtra(icons, 32.dp))
+        assertEquals(50.dp, customIslandCompactExtra(icons, 32.dp))
 
         val widget = icons.copy(right = icons.right.copy(widgetId = 1, width = 72))
-        assertEquals(152.dp, customIslandCompactExtra(widget, 32.dp))
+        assertEquals(158.dp, customIslandCompactExtra(widget, 32.dp))
 
         val shortText = icons.copy(right = icons.right.copy(text = "Hi", width = 72))
-        assertEquals(60.dp, customIslandCompactExtra(shortText, 32.dp, rightTextWidth = 16.dp))
-        assertEquals(188.dp, customIslandCompactExtra(shortText, 32.dp, rightTextWidth = 80.dp))
+        assertEquals(54.dp, customIslandCompactExtra(shortText, 32.dp, rightTextWidth = 16.dp))
+        assertEquals(182.dp, customIslandCompactExtra(shortText, 32.dp, rightTextWidth = 80.dp))
     }
 
     @Test fun blankResolvedWingTextReservesNoSpace() {
@@ -180,13 +181,11 @@ class IslandGeometryTest {
         val empty = text.withoutBlankWingText(mapOf("description" to "  "))
         assertFalse(empty.hasContent)
         assertEquals(0.dp, customSlotWingWidth(empty, 32.dp))
-        assertEquals(
-            0f,
-            secondaryCustomRightInfoExtentDp(
+        assertNull(
+            secondaryCustomWings(
                 island.copy(left = island.left.copy(icon = CustomIslandIcon.STAR), right = empty),
-                thicknessDp = 32f,
+                32.dp,
             ),
-            0.01f,
         )
 
         val iconFallback = text.copy(icon = CustomIslandIcon.STAR)
@@ -378,35 +377,84 @@ class IslandGeometryTest {
         }
     }
 
-    @Test fun compactCircleInsetMatchesTheClearanceAcrossThePill() {
-        val thickness = 24.dp
-        assertEquals(4.dp, compactEndInset(thickness, compactNestedArtworkSize(thickness)))
-        assertEquals(3.dp, compactEndInset(thickness, compactBatteryRingDiameter(thickness)))
+    @Test fun compactIconsKeepClearOfTheRoundedEndsAtEveryCameraSize() {
+        for ((height, content) in listOf(16 to 10, 24 to 14, 28 to 16, 32 to 18, 36 to 20)) {
+            val padding = compactOuterInset(height.dp)
+            assertEquals(content.dp, compactContentSize(height.dp))
+            assertEquals(height.dp, padding * 2 + content.dp)
+            assertEquals((content.dp + padding) * 2, compactGraphicExtra(height.dp))
+            // Even a fully painted square must have space at its corners.
+            assertTrue(content * kotlin.math.sqrt(2f) < height)
+        }
+    }
 
-        val narrowThickness = 16.dp
-        val narrowRing = compactBatteryRingDiameter(narrowThickness)
-        assertEquals(14.dp, narrowRing)
-        assertEquals(1.dp, compactEndInset(narrowThickness, narrowRing))
+    @Test fun musicKeepsArtworkSizeAndMatchesTheOppositeInset() {
+        assertEquals(16.dp, compactNestedArtworkSize(28.dp))
+        assertEquals(22.dp, compactCircleDiameter(28.dp))
+        assertEquals(6.dp, compactMusicInfoInset(28.dp, fullBleed = false, hasRing = false))
+        assertEquals(3.dp, compactMusicInfoInset(28.dp, fullBleed = false, hasRing = true))
+        assertEquals(4.dp, compactMusicInfoInset(28.dp, fullBleed = true, hasRing = false))
+    }
+
+    @Test fun visualizerSpacingLeavesTheFullBarWidthInEitherPosition() {
+        val bars = compactVisualizerWidthDp(true, 5, 2.2f, 2f)
+        assertEquals(19f, bars, 0.001f)
+        for (height in listOf(20.dp, 24.dp, 28.dp, 32.dp, 36.dp)) {
+            val inset = compactVisualizerInset(height)
+            assertEquals(compactOuterInset(height) + 1.dp, inset)
+            val main = compactMediaWings(0f, bars, inset)
+            assertEquals(bars, main.trailingDp - inset.value, 0.001f)
+            for (bleed in listOf(false, true)) for (ring in listOf(false, true)) {
+                val insets = secondaryMusicInsets(height, bleed, ring, visualizer = true)
+                val width = secondaryItemWidthDp(
+                    IslandType.MEDIA, height.value, true, musicRightInfoExtentDp = bars, insets = insets,
+                )
+                val art = height - insets.leading * 2
+                assertEquals(inset, insets.trailing)
+                assertEquals(bars, width - (art + insets.total + compactContentGap).value, 0.001f)
+                assertEquals(compactMusicInfoInset(height, bleed, ring),
+                    secondaryMusicInsets(height, bleed, ring, visualizer = false).trailing)
+            }
+        }
+    }
+
+    @Test fun circularGaugesMatchMusicAndKeepTheOtherIconAtItsOwnSize() {
+        for (height in listOf(16.dp, 22.4.dp, 24.dp, 28.dp, 32.dp, 36.dp)) {
+            val circle = compactCircleDiameter(height)
+            val inset = compactMusicInfoInset(height, fullBleed = false, hasRing = true)
+            val icon = compactContentSize(height)
+            val insets = compactStatusInsets(height, icon, gauge = true)
+            assertEquals(inset, insets.trailing)
+            assertEquals(compactOuterInset(height), insets.leading)
+            assertTrue(inset < insets.leading)
+            assertEquals(height, circle + inset * 2)
+            assertEquals((circle + inset) * 2, compactGraphicExtra(height, circular = true))
+            val width = secondaryItemWidthDp(
+                IslandType.NOTIFICATION_ACTIVITY, height.value, true,
+                measuredWings = CompactMediaWings(icon.value, circle.value), insets = insets,
+            )
+            assertEquals((icon + insets.leading + compactContentGap + circle + inset).value, width, 0.001f)
+        }
     }
 
     @Test fun shortTitleDoesNotExpandToTheMaximum() {
-        val natural = compactTextMediaWings(60f, 24f, 0f, false)
+        val natural = compactTextMediaWings(60f, 24f, 0f, false, 6f)
         val atHalf = fitCompactMediaWings(natural, 24f, 400f, 200f, 50f, symmetric = true)
         val atFull = fitCompactMediaWings(natural, 24f, 400f, 200f, 100f, symmetric = true)
-        assertEquals(32f, atFull.leadingDp, 0.001f)
-        assertEquals(32f, atFull.trailingDp, 0.001f)
+        assertEquals(30f, atFull.leadingDp, 0.001f)
+        assertEquals(30f, atFull.trailingDp, 0.001f)
         assertEquals(atHalf, atFull)
     }
 
     @Test fun longTitleStopsAtTheConfiguredLimit() {
-        val natural = compactTextMediaWings(60f, 600f, 0f, false)
+        val natural = compactTextMediaWings(60f, 600f, 0f, false, 6f)
         assertEquals(CompactMediaWings(94f, 94f), fitCompactMediaWings(natural, 24f, 400f, 200f, 50f, symmetric = true))
         assertEquals(CompactMediaWings(188f, 188f), fitCompactMediaWings(natural, 24f, 400f, 200f, 100f, symmetric = true))
     }
 
     @Test fun announcementFitsEachTextWingAndNestedArtwork() {
-        val natural = compactTextMediaWings(60f, 30f, 50f, true, 21f)
-        assertEquals(CompactMediaWings(51f, 58f), natural)
+        val natural = compactTextMediaWings(60f, 30f, 50f, true, 6f, 21f)
+        assertEquals(CompactMediaWings(51f, 56f), natural)
         val fitted = fitCompactMediaWings(natural, 24f, 400f, 200f, 100f)
         assertEquals(natural.leadingDp, fitted.leadingDp, 0.001f)
         assertEquals(natural.trailingDp, fitted.trailingDp, 0.001f)
@@ -414,7 +462,7 @@ class IslandGeometryTest {
 
     @Test fun longAnnouncementHidesSecondaryBubblesBeforeShrinkingText() {
         // Short announcement fits alongside secondary bubbles -> keep bubbles visible.
-        val shortAnnouncement = compactTextMediaWings(60f, 35f, 40f, true, 21f)
+        val shortAnnouncement = compactTextMediaWings(60f, 35f, 40f, true, 6f, 21f)
         assertFalse(
             shouldHideSecondaryBubblesForAnnouncement(
                 requested = shortAnnouncement,
@@ -427,7 +475,7 @@ class IslandGeometryTest {
             ),
         )
         // Long announcement gets squeezed by secondary bubbles -> hide bubbles first.
-        val longAnnouncement = compactTextMediaWings(60f, 120f, 95f, true, 21f)
+        val longAnnouncement = compactTextMediaWings(60f, 120f, 95f, true, 6f, 21f)
         assertTrue(
             shouldHideSecondaryBubblesForAnnouncement(
                 requested = longAnnouncement,
@@ -548,6 +596,18 @@ class IslandGeometryTest {
     @Test fun compactBackgroundStaysOpaqueWithTransparentExpandedSetting() {
         assertEquals(1f, islandBackgroundAlpha(0f, 0f), 0f)
         assertEquals(1f, islandBackgroundAlpha(0.4f, -0.1f), 0f)
+    }
+
+    @Test fun batterySaverOnlyOverridesOpacityWhenBlurWasRequested() {
+        for (opacity in listOf(0f, 0.4f, 1f)) {
+            assertEquals(opacity, expandedBackgroundOpacity(opacity, BackdropBlurMode.OFF, batterySaver = true), 0f)
+            for (mode in listOf(BackdropBlurMode.LITE, BackdropBlurMode.FULL)) {
+                assertEquals(1f, expandedBackgroundOpacity(opacity, mode, batterySaver = true), 0f)
+            }
+            for (mode in BackdropBlurMode.entries) {
+                assertEquals(opacity, expandedBackgroundOpacity(opacity, mode, batterySaver = false), 0f)
+            }
+        }
     }
 
     @Test fun expandedBackgroundInterpolatesAndClampsSpringOvershoot() {

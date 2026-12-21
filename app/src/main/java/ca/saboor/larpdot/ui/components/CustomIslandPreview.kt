@@ -61,7 +61,6 @@ import ca.saboor.larpdot.ui.overlay.CustomIslandWidget
 import ca.saboor.larpdot.ui.overlay.CustomIslandWings
 import ca.saboor.larpdot.ui.overlay.CustomExpandedComponents
 import ca.saboor.larpdot.ui.overlay.CustomWingText
-import ca.saboor.larpdot.ui.overlay.customWidgetWingInset
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 import ca.saboor.larpdot.ui.overlay.image
@@ -69,7 +68,7 @@ import ca.saboor.larpdot.ui.overlay.rememberCustomIslandCompactExtra
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandDominantColor
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandOutlineAccent
 import ca.saboor.larpdot.ui.overlay.rememberCustomIslandPlaceholderValues
-import ca.saboor.larpdot.ui.overlay.secondaryBubbleIconSize
+import ca.saboor.larpdot.ui.overlay.compactContentSize
 import ca.saboor.larpdot.ui.overlay.withoutBlankWingText
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
@@ -343,7 +342,7 @@ private fun CustomWingPreview(
         CustomSlotPreview(
             slot = slot,
             modifier = Modifier.width(slot.width.dp).fillMaxHeight(),
-            iconSize = secondaryBubbleIconSize(diameter),
+            thickness = diameter,
             sources = sources,
             placeholderValues = placeholderValues,
             appOverride = appOverride,
@@ -356,7 +355,7 @@ private fun CustomWingPreview(
 private fun CustomSlotPreview(
     slot: CustomIslandSlot,
     modifier: Modifier = Modifier,
-    iconSize: Dp,
+    thickness: Dp,
     sources: CustomIslandSources?,
     placeholderValues: Map<String, String>,
     appOverride: String?,
@@ -364,10 +363,11 @@ private fun CustomSlotPreview(
 ) {
     val widgetId = slot.widgetId
     val provider = remember(widgetId) { widgetId?.let(CustomIslandWidgets::info) }
+    val iconSize = compactContentSize(thickness)
     val iconModifier = Modifier.size(iconSize)
     val iconTint = resolveCustomIslandColor(slot.iconColor, MaterialTheme.colorScheme.primary, dominantColor)
     when {
-        widgetId != null && provider != null -> Box(Modifier.padding(vertical = customWidgetWingInset)) {
+        widgetId != null && provider != null -> Box(Modifier.height(iconSize)) {
             CustomIslandWidget(widgetId, interactive = false, modifier = modifier, colorKey = slot.colorKey)
         }
         slot.text != null -> CustomWingText(
@@ -380,8 +380,8 @@ private fun CustomSlotPreview(
         slot.image != null && sources != null -> CustomIslandImageContent(
             slot.image,
             sources,
-            iconModifier,
-            compact = true,
+            Modifier,
+            compactThickness = thickness,
             preview = true,
             appOverride = appOverride,
             tint = if (slot.image == CustomIslandImage.NOTIFICATION_ICON) iconTint else null,

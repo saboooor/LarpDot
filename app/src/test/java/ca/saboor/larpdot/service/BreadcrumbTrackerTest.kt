@@ -1,7 +1,8 @@
 package ca.saboor.larpdot.service
 
-import androidx.compose.ui.geometry.Rect
+import ca.saboor.larpdot.MainActivity
 import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.ui.overlay.calculateBreadcrumbLayoutSpec
 import ca.saboor.larpdot.ui.overlay.shouldTriggerBreadcrumbShadeSwipe
 import org.junit.Assert.assertEquals
@@ -11,6 +12,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BreadcrumbTrackerTest {
+
+    @Test
+    fun overlayWindowsDoNotCreateAnAppSwitch() {
+        val ownPackage = "ca.saboor.larpdot"
+        for (window in listOf("android.view.View", "androidx.compose.ui.platform.ComposeView", "android.app.Dialog", null)) {
+            assertFalse(isForegroundAppWindow(ownPackage, window, ownPackage))
+        }
+        assertTrue(isForegroundAppWindow(ownPackage, MainActivity::class.java.name, ownPackage))
+        assertTrue(isForegroundAppWindow("com.example.other", "android.view.View", ownPackage))
+    }
 
     @Test
     fun directRedirectShowsPreviousAppBreadcrumb() {
@@ -188,63 +199,45 @@ class BreadcrumbTrackerTest {
     }
 
     @Test
-    fun breadcrumbWidthStopsBeforeTheNearestVisibleBubble() {
+    fun breadcrumbUsesFullSpaceUpToThePhysicalCamera() {
         val cutout = CutoutInfo(centerX = 180f, centerY = 24f, radiusPx = 12f, isAutoDetected = true)
-        val spec = calculateBreadcrumbLayoutSpec(
-            cutout = cutout,
-            screenWidthPx = 360,
-            density = 1f,
-            isLandscape = false,
-            islandBoundsPx = listOf(
-                Rect(100f, 4f, 260f, 32f),
-                Rect(72f, 4f, 94f, 32f),
-                Rect(16f, 60f, 70f, 80f),
-            ),
-        )
+        val spec = calculateBreadcrumbLayoutSpec(cutout, 360, 1f, false)
 
         assertEquals(12, spec.xPx)
-        assertEquals(56f, spec.maxWidthDp, 0.01f)
+        assertEquals(152f, spec.maxWidthDp, 0.01f)
+        assertEquals(34f, spec.touchHeightDp, 0.01f)
     }
 
     @Test
-    fun breadcrumbMovesPastACornerIslandWhenThereIsNoRoomBeforeIt() {
-        val cutout = CutoutInfo(centerX = 24f, centerY = 24f, radiusPx = 12f, isAutoDetected = true)
-        val spec = calculateBreadcrumbLayoutSpec(
-            cutout = cutout,
-            screenWidthPx = 360,
-            density = 1f,
-            isLandscape = false,
-            islandBoundsPx = listOf(Rect(12f, 4f, 160f, 32f), Rect(166f, 4f, 192f, 32f)),
-        )
+    fun syntheticIslandAnchorDoesNotConstrainBreadcrumbs() {
+        val cutout = CutoutInfo(centerX = 180f, centerY = 12f, radiusPx = 16f, isAutoDetected = false)
+        val spec = calculateBreadcrumbLayoutSpec(cutout, 360, 1f, false)
 
-        assertEquals(196, spec.xPx)
-        assertEquals(156f, spec.maxWidthDp, 0.01f)
+        assertEquals(12, spec.xPx)
+        assertEquals(340f, spec.maxWidthDp, 0.01f)
     }
 
     @Test
-    fun breadcrumbUsesTheSpaceAboveBubblesWithoutTakingTheirTouchArea() {
-        val cutout = CutoutInfo(centerX = 340f, centerY = 24f, radiusPx = 12f, isAutoDetected = true)
-        val spec = calculateBreadcrumbLayoutSpec(
-            cutout = cutout,
-            screenWidthPx = 360,
-            density = 1f,
-            isLandscape = false,
-            islandBoundsPx = listOf(Rect(70f, 23f, 240f, 55f)),
-        )
+    fun breadcrumbCanUseFullWidthAboveTheCamera() {
+        val cutout = CutoutInfo(centerX = 180f, centerY = 32f, radiusPx = 12f, isAutoDetected = true)
+        val spec = calculateBreadcrumbLayoutSpec(cutout, 360, 1f, false)
+        val taller = calculateBreadcrumbLayoutSpec(cutout, 360, 1f, false, labelHeightDp = 24f)
 
-        assertEquals(12, spec.xPx)
-        assertEquals(312f, spec.maxWidthDp, 0.01f)
-        assertEquals(19f, spec.touchHeightDp, 0.01f)
+        assertEquals(340f, spec.maxWidthDp, 0.01f)
+        assertEquals(152f, taller.maxWidthDp, 0.01f)
+        assertEquals(38f, taller.touchHeightDp, 0.01f)
     }
 
     @Test
     fun notchBreadcrumbShiftsLeftOnlyAsFarAsNeededAndStillClearsTheCorner() {
-        val cutout = CutoutInfo(130f, 10f, 18f, true, displayCornerRadiusPx = 36f)
+        val cutout = CutoutInfo(
+            130f, 10f, 18f, true, displayCornerRadiusPx = 36f, detectedMode = IslandCutoutMode.NOTCH,
+        )
         val fitsAfterShift = calculateBreadcrumbLayoutSpec(
-            cutout, 360, 1f, false, desiredWidthDp = 94f, attachedCutout = true,
+            cutout, 360, 1f, false, desiredWidthDp = 94f,
         )
         val needsEllipsis = calculateBreadcrumbLayoutSpec(
-            cutout, 360, 1f, false, desiredWidthDp = 120f, attachedCutout = true,
+            cutout, 360, 1f, false, desiredWidthDp = 120f,
         )
 
         assertEquals(14, fitsAfterShift.xPx)
@@ -255,14 +248,8 @@ class BreadcrumbTrackerTest {
 
     @Test
     fun breadcrumbHidesWhenNoGapCanFitTheArrowAndLabel() {
-        val cutout = CutoutInfo(centerX = 120f, centerY = 24f, radiusPx = 12f, isAutoDetected = true)
-        val spec = calculateBreadcrumbLayoutSpec(
-            cutout = cutout,
-            screenWidthPx = 240,
-            density = 1f,
-            isLandscape = false,
-            islandBoundsPx = listOf(Rect(20f, 4f, 208f, 32f)),
-        )
+        val cutout = CutoutInfo(centerX = 60f, centerY = 24f, radiusPx = 24f, isAutoDetected = true)
+        val spec = calculateBreadcrumbLayoutSpec(cutout, 120, 1f, false)
 
         assertEquals(0f, spec.maxWidthDp, 0.01f)
     }

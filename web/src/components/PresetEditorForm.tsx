@@ -38,15 +38,31 @@ interface PresetEditorProps {
 
 export const PresetEditorForm = component$<PresetEditorProps>(
   ({ action, draft, login, editingSlug }) => {
-    const shareInput = useSignal(draft.rawCode);
-    const decoded = useSignal<DecodedLarpDotShare | null>(draft.decoded);
+    const submitted = (field: string) => {
+      const value = action.value?.failed
+        ? action.formData?.get(field)
+        : undefined;
+      return typeof value === 'string' ? value : undefined;
+    };
+    const rawCode = submitted('shareInput') ?? draft.rawCode;
+    const shareInput = useSignal(rawCode);
+    const decoded = useSignal<DecodedLarpDotShare | null>(
+      rawCode === draft.rawCode ? draft.decoded : null
+    );
     const parseError = useSignal<string | null>(draft.error ?? null);
 
-    const name = useSignal(draft.name ?? draft.decoded?.name ?? '');
-    const description = useSignal(
-      draft.description ?? draft.decoded?.description ?? ''
+    const name = useSignal(
+      submitted('name') ?? draft.name ?? draft.decoded?.name ?? ''
     );
-    const appName = useSignal(draft.appName ?? draft.decoded?.appName ?? '');
+    const description = useSignal(
+      submitted('description') ??
+        draft.description ??
+        draft.decoded?.description ??
+        ''
+    );
+    const appName = useSignal(
+      submitted('appName') ?? draft.appName ?? draft.decoded?.appName ?? ''
+    );
     const requestId = useSignal(0);
 
     const handleDecode = $(async (raw: string) => {
@@ -74,9 +90,15 @@ export const PresetEditorForm = component$<PresetEditorProps>(
       }
     });
 
-    // Restore the Android share code after returning from GitHub in this browser tab.
+    // Restore the Android share code after returning from Google in this browser tab.
     // oxlint-disable-next-line qwik/no-use-visible-task
     useVisibleTask$(async () => {
+      if (rawCode !== draft.rawCode) {
+        const currentId = ++requestId.value;
+        const parsed = await decodeShareInput(rawCode);
+        if (requestId.value === currentId) decoded.value = parsed;
+        return;
+      }
       if (editingSlug || draft.rawCode) return;
       let raw: string | null;
       try {
@@ -111,7 +133,7 @@ export const PresetEditorForm = component$<PresetEditorProps>(
           </div>
         )}
 
-        <Form action={action} class="flex flex-col gap-6">
+        <Form action={action} reloadDocument class="flex flex-col gap-6">
           {/* Step 1: Share code or JSON */}
           <div class="lum-card p-5">
             <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -235,7 +257,7 @@ export const PresetEditorForm = component$<PresetEditorProps>(
               <span class="text-lum-text-secondary text-xs font-medium">
                 Author
               </span>
-              <p class="py-2 text-sm">@{login}</p>
+              <p class="py-2 text-sm">{login}</p>
             </div>
 
             <div class="flex flex-col gap-1.5 sm:col-span-2">

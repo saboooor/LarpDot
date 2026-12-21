@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivityState
@@ -278,50 +279,41 @@ class IslandStackTest {
     }
 
     @Test fun secondaryItemWidthReturnsThicknessWhenMiniPillDisabled() {
-        val thickness = 28f
-        assertEquals(thickness, secondaryItemWidthDp(IslandType.MEDIA, thickness, false, "100%", "5m", musicRightInfoExtentDp = 16f), 0.001f)
-        assertEquals(thickness, secondaryItemWidthDp(IslandType.FLASHLIGHT, thickness, false, "100%", "5m"), 0.001f)
-        assertEquals(thickness, secondaryItemWidthDp(IslandType.NOTIFICATION_ACTIVITY, thickness, false, "100%", "5m"), 0.001f)
+        for (type in IslandType.entries) {
+            val width = secondaryItemWidthDp(
+                type, 28f, false, musicRightInfoExtentDp = 16f, measuredWings = CompactMediaWings(16f, 35f),
+            )
+            assertEquals(28f, width, 0.001f)
+        }
     }
 
     @Test fun secondaryItemWidthExpandsToMiniPillWhenEnabledAndContentPresent() {
-        val thickness = 28f
-        // The music mini pill adds its trailing content width and inset
-        assertEquals(thickness + 28f, secondaryItemWidthDp(IslandType.MEDIA, thickness, true, "", null, musicRightInfoExtentDp = 16f), 0.001f)
-        // Media without right-side info stays a dot
-        assertEquals(thickness, secondaryItemWidthDp(IslandType.MEDIA, thickness, true, "", null), 0.001f)
-
-        // Flashlight with status expands by 24dp
-        assertEquals(thickness + 24f, secondaryItemWidthDp(IslandType.FLASHLIGHT, thickness, true, "100%", null), 0.001f)
-        // Flashlight without status stays a dot
-        assertEquals(thickness, secondaryItemWidthDp(IslandType.FLASHLIGHT, thickness, true, "", null), 0.001f)
-
-        // Notification activity with short status (e.g. "5m") expands by 24dp
-        assertEquals(thickness + 24f, secondaryItemWidthDp(IslandType.NOTIFICATION_ACTIVITY, thickness, true, "", "5m"), 0.001f)
-        // Notification activity with longer status (e.g. "12:30") expands by 34dp
-        assertEquals(thickness + 34f, secondaryItemWidthDp(IslandType.NOTIFICATION_ACTIVITY, thickness, true, "", "12:30"), 0.001f)
-        // Notification activity with empty/null status stays a dot
-        assertEquals(thickness, secondaryItemWidthDp(IslandType.NOTIFICATION_ACTIVITY, thickness, true, "", null), 0.001f)
-        assertEquals(thickness, secondaryItemWidthDp(IslandType.NOTIFICATION_ACTIVITY, thickness, true, "", ""), 0.001f)
+        for (type in IslandType.entries) {
+            assertEquals(28f, secondaryItemWidthDp(type, 28f, true), 0.001f)
+            val details = CompactMediaWings(16f, 24f)
+            val width = secondaryItemWidthDp(
+                type, 28f, true, musicRightInfoExtentDp = 24f, measuredWings = details,
+            )
+            assertEquals(56f, width, 0.001f)
+        }
     }
 
     @Test fun earbudMiniPillFitsBothRingsAndTheGap() {
-        assertEquals(44f, secondaryItemWidthDp(
-            IslandType.NOTIFICATION_ACTIVITY, 24f, true, "", null,
-            smaller = true, hasEarbudBatteryLevels = true,
+        assertEquals(46f, secondaryItemWidthDp(
+            IslandType.NOTIFICATION_ACTIVITY, 24f, true, hasEarbudBatteryLevels = true,
         ), 0.001f)
         assertEquals(24f, secondaryItemWidthDp(
-            IslandType.NOTIFICATION_ACTIVITY, 24f, false, "", null,
-            hasEarbudBatteryLevels = true,
+            IslandType.NOTIFICATION_ACTIVITY, 24f, false, hasEarbudBatteryLevels = true,
         ), 0.001f)
     }
 
     @Test fun smallerSecondaryMiniPillsReduceExtraSpaceWhileFittingTheirContents() {
-        assertEquals(48f, secondaryItemWidthDp(IslandType.MEDIA, 24f, true, "", null, smaller = true, musicRightInfoExtentDp = 12f), 0.001f)
-        assertEquals(44f, secondaryItemWidthDp(IslandType.FLASHLIGHT, 24f, true, "100%", null, smaller = true), 0.001f)
-        assertEquals(51f, secondaryItemWidthDp(IslandType.FLASHLIGHT, 28f, true, "100%", null, smaller = true), 0.001f)
-        assertEquals(54f, secondaryItemWidthDp(IslandType.NOTIFICATION_ACTIVITY, 24f, true, "", "12:30", smaller = true), 0.001f)
-        assertEquals(24f, secondaryItemWidthDp(IslandType.NOTIFICATION_ACTIVITY, 24f, true, "", null, smaller = true), 0.001f)
+        for (type in IslandType.entries) {
+            val width = secondaryItemWidthDp(
+                type, 24f, true, musicRightInfoExtentDp = 12f, measuredWings = CompactMediaWings(14f, 12f),
+            )
+            assertEquals(40f, width, 0.001f)
+        }
     }
 
     @Test fun stackedPillWidthWithExtentsConstrainsCorrectlyForAsymmetricExtents() {
@@ -346,8 +338,8 @@ class IslandStackTest {
     }
 
     @Test fun compactMediaUsesTheWiderWingForBothSides() {
-        assertEquals(CompactMediaWings(60f, 60f), compactMediaWings(120f, 19f))
-        assertEquals(CompactMediaWings(78f, 78f), compactMediaWings(120f, 70f))
+        assertEquals(CompactMediaWings(60f, 60f), compactMediaWings(120f, 19f, 6.dp))
+        assertEquals(CompactMediaWings(76f, 76f), compactMediaWings(120f, 70f, 6.dp))
     }
 
     @Test fun customPriorityOrderControlsMainIslandWinner() {

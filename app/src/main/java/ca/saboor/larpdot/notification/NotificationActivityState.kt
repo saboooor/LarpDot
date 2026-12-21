@@ -21,7 +21,9 @@ import android.widget.Toast
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import androidx.core.os.BundleCompat
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.media.MediaPlaybackState
+import ca.saboor.larpdot.service.NotificationAccessService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -147,14 +149,11 @@ data class NotificationActivitySettings(
     val weakSignal: Boolean = false,
     val wifiAnnouncements: Boolean = false,
     val hotspotUsage: Boolean = false,
-    val notificationHub: Boolean = false,
     val stillWhenIdle: Boolean = false,
     val pinnedClock: Boolean = false,
     val pinnedBattery: Boolean = false,
     val pinnedBatteryLowOnly: Boolean = false,
     val lockIndicator: Boolean = false,
-    val verificationCodes: Boolean = false,
-    val codeTimeoutSeconds: Int = 60,
 ) {
     companion object {
         val DEFAULT_ACTIVITY_BUTTON_STYLE = OverlayPreferences.PlaybackControlsStyle(
@@ -569,6 +568,16 @@ object NotificationActivityState {
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    // The unlock prompt can tear down the overlay before Android finishes cancelling the notification.
+    internal fun dismissNotification(context: Context, key: String) {
+        val app = context.applicationContext
+        scope.launch(Dispatchers.Main.immediate) {
+            if (!NotificationAccessService.dismissNotification(key)) {
+                Toast.makeText(app, R.string.notification_dismiss_unavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     internal fun currentAction(key: String, action: NotificationActivityAction): NotificationActivityAction? =

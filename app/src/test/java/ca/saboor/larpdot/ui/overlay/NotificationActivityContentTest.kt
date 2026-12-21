@@ -3,12 +3,14 @@ package ca.saboor.larpdot.ui.overlay
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
+import ca.saboor.larpdot.notification.WeakSignalInfo
 import ca.saboor.larpdot.service.AutoExpandAlertQueue
 import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.service.isPermanentShortTermAlert
@@ -17,6 +19,7 @@ import ca.saboor.larpdot.service.autoExpandActivitySignature
 import ca.saboor.larpdot.service.selectAutoAnnounceActivities
 import ca.saboor.larpdot.service.selectAutoExpandActivities
 import ca.saboor.larpdot.service.selectAutoExpandActivity
+import ca.saboor.larpdot.service.weakSignalGlance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,6 +27,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NotificationActivityContentTest {
+
+    @Test fun weakSignalIconsReflectTransportAndReception() {
+        fun icon(wifi: Boolean, bars: Int) = activityIcon(requireNotNull(weakSignalGlance(
+            WeakSignalInfo(wifi, bars, null, null, "Internet available"),
+        )))
+        for (bars in 0..1) {
+            assertEquals("wifi_$bars", icon(true, bars).name)
+            assertEquals("cellular_$bars", icon(false, bars).name)
+        }
+    }
 
     @Test
     fun onlyAvailableEarbudUsesTheRegularGaugeAndItsSideIcon() {
@@ -236,19 +249,12 @@ class NotificationActivityContentTest {
 
     @Test
     fun calculateCompactExtraDpExpandsDynamicallyWithTextWidth() {
-        val defaultExtra = calculateActivityCompactExtraDp(0f)
-        assertEquals(52f, defaultExtra, 0.001f)
-
-        val smallExtra = calculateActivityCompactExtraDp(14f)
-        assertEquals(52f, smallExtra, 0.001f)
-
-        val largeExtra = calculateActivityCompactExtraDp(65f)
-        assertEquals(146f, largeExtra, 0.001f)
-        assertTrue(largeExtra > smallExtra)
-
-        assertEquals(52f, compactNavigationExtraDp(0f), 0.001f)
-        assertEquals(64f, compactNavigationExtraDp(24f), 0.001f)
-        assertEquals(136f, compactNavigationExtraDp(80f), 0.001f)
+        assertEquals(44.dp, calculateActivityCompactExtraDp(0.dp, 28.dp))
+        assertEquals(44.dp, calculateActivityCompactExtraDp(14.dp, 28.dp))
+        assertEquals(142.dp, calculateActivityCompactExtraDp(65.dp, 28.dp))
+        assertEquals(44.dp, compactNavigationExtraDp(0.dp, 28.dp))
+        assertEquals(60.dp, compactNavigationExtraDp(24.dp, 28.dp))
+        assertEquals(136.dp, compactNavigationExtraDp(80.dp, 28.dp))
     }
 
     @Test
@@ -698,6 +704,8 @@ class NotificationActivityContentTest {
         val dndOff = dndActive.copy(title = "Do Not Disturb Off", text = "Notifications resumed")
 
         assertEquals(LarpIcons.DoNotDisturbOn, activityIcon(dndActive))
+        assertEquals(22.dp, compactActivityIconSize(dndActive, 28.dp))
+        assertEquals(16.dp, compactActivityIconSize(dndActive.copy(title = "Driving"), 28.dp))
         assertEquals(LarpIcons.Bedtime, activityIcon(dndActive.copy(title = "Bedtime")))
         assertEquals(LarpIcons.DirectionsCar, activityIcon(dndActive.copy(title = "Driving")))
         assertEquals(LarpIcons.SportsEsports, activityIcon(dndActive.copy(title = "Gaming")))

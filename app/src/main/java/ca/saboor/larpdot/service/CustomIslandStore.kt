@@ -143,6 +143,23 @@ internal data class CustomIslandComponent(
     val pageId: String = "",
 )
 
+internal enum class CustomUpdateField(val label: String, val description: String) {
+    TITLE("Title", "Only when the notification title changes."),
+    CONTENT("Content", "Only when the notification body changes."),
+    PROGRESS("Progress", "Only when the progress bar changes, appears or disappears."),
+    ACTIONS("Actions", "Only when the notification’s action labels change."),
+    SENDER("Sender", "Only when the latest sender in a conversation changes."),
+    MESSAGES("Messages", "Only when the recent messages in a conversation change."),
+    CHANNEL("Channel", "Only when the app moves the notification to another channel."),
+}
+
+internal data class CustomUpdateFilter(
+    val fields: Set<CustomUpdateField> = emptySet(),
+    val captures: Set<String> = emptySet(),
+) {
+    val anyUpdate get() = fields.isEmpty() && captures.isEmpty()
+}
+
 internal data class CustomIsland(
     val id: String,
     val name: String = "",
@@ -168,6 +185,7 @@ internal data class CustomIsland(
     val showCampfire: Boolean = false,
     val updateAlertMode: ca.saboor.larpdot.notification.AutoAlertMode? = null,
     val extraPages: List<String> = emptyList(),
+    val updateFilter: CustomUpdateFilter = CustomUpdateFilter(),
 ) {
     // An empty ID is the original page, including in configurations saved before pages existed.
     val pageIds get() = listOf("") + extraPages
@@ -655,6 +673,10 @@ internal object CustomIslandStore {
 
     fun setUpdateAlertMode(id: String, mode: ca.saboor.larpdot.notification.AutoAlertMode) {
         updateIsland(id) { it.copy(updateAlertMode = mode) }
+    }
+
+    fun setUpdateFilter(id: String, filter: CustomUpdateFilter) {
+        updateIsland(id) { it.copy(updateFilter = filter) }
     }
 
     fun setCampfire(id: String, enabled: Boolean) = updateIsland(id) { it.copy(showCampfire = enabled) }

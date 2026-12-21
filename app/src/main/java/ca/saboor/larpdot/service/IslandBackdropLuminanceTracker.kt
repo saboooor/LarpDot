@@ -1,7 +1,11 @@
 package ca.saboor.larpdot.service
 
+import android.graphics.Bitmap
+import android.graphics.Picture
+import android.graphics.Rect as PixelRect
 import android.os.Build
 import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +21,8 @@ import kotlin.math.roundToInt
 
 /** The outline fades out completely by this sRGB channel value. */
 private const val OUTLINE_FADE_END = 18f
+private const val SAMPLE_REUSE_MS = 5_000L
+private const val SAMPLE_MARGIN_PX = 8
 
 internal fun dynamicIslandOutlineStrength(pixelArgbs: IntArray): Float {
     if (pixelArgbs.isEmpty()) return 0f
@@ -50,6 +56,28 @@ internal fun resolveIslandOutlineStrength(
 internal fun canSampleIslandOutline(isExpanded: Boolean, isMorphing: Boolean): Boolean =
     !isExpanded && !isMorphing
 
+internal data class OutlineSampleRegion(val primary: Rect, val excluded: List<Rect>) {
+    fun overlapsWindow(left: Int, top: Int, right: Int, bottom: Int): Boolean =
+        left <= (primary.right + SAMPLE_MARGIN_PX).roundToInt() &&
+            top <= (primary.bottom + SAMPLE_MARGIN_PX).roundToInt() &&
+            right > (primary.left - SAMPLE_MARGIN_PX).roundToInt() &&
+            bottom > (primary.top - SAMPLE_MARGIN_PX).roundToInt()
+
+    fun needsSample(previous: OutlineSampleRegion?, sampled: OutlineSampleRegion?, sampleAgeMs: Long): Boolean {
+        // Expanding temporarily clears the region. Only reuse a recent reading
+        // when the same compact island and exclusions return over the same window.
+        if (previous == null) return this != sampled || sampleAgeMs >= SAMPLE_REUSE_MS
+
+        // Compare with the last reading so a sequence of small steps still
+        // refreshes the outline when the island has moved far enough.
+        val origin = sampled?.primary ?: previous.primary
+        return abs(origin.width - primary.width) > 36f ||
+            abs(origin.height - primary.height) > 36f ||
+            abs(origin.center.x - primary.center.x) > 24f ||
+            abs(origin.top - primary.top) > 24f
+    }
+}
+
 /**
  * Generates screen pixel coordinates in a thin ring just outside [islandBounds], skipping any
  * coordinates that fall inside [islandBounds] or [excludeBounds] (such as secondary bubbles).
@@ -59,7 +87,7 @@ internal fun computePerimeterSamplePoints(
     excludeBounds: List<Rect>,
     screenWidth: Int,
     screenHeight: Int,
-    marginPx: Int = 8,
+    marginPx: Int = SAMPLE_MARGIN_PX,
     samplesPerEdge: Int = 14,
 ): List<Pair<Int, Int>> {
     if (screenWidth <= 0 || screenHeight <= 0 || islandBounds.width <= 0f || islandBounds.height <= 0f) {
@@ -125,6 +153,32 @@ internal fun computePerimeterSamplePoints(
     return points.toList()
 }
 
+// Pack just the perimeter into one row before copying pixels to the CPU. A
+// full 1344 x 2992 screenshot otherwise costs 15 MiB to read about 42 pixels.
+@RequiresApi(Build.VERSION_CODES.R)
+internal fun readOutlinePixels(source: Bitmap, points: List<Pair<Int, Int>>): IntArray {
+    if (points.isEmpty()) return IntArray(0)
+    val row = Picture()
+    val canvas = row.beginRecording(points.size, 1)
+    val src = PixelRect()
+    val dst = PixelRect()
+    try {
+        points.forEachIndexed { i, (x, y) ->
+            src.set(x, y, x + 1, y + 1)
+            dst.set(i, 0, i + 1, 1)
+            canvas.drawBitmap(source, src, dst, null)
+        }
+    } finally {
+        row.endRecording()
+    }
+    val bitmap = Bitmap.createBitmap(row, points.size, 1, Bitmap.Config.ARGB_8888)
+    return try {
+        IntArray(points.size).also { bitmap.getPixels(it, 0, it.size, 0, 0, it.size, 1) }
+    } finally {
+        bitmap.recycle()
+    }
+}
+
 /**
  * Samples pixels immediately outside the Dynamic Island via AccessibilityService.takeScreenshot
  * (Android 11+) to adjust outline opacity based on how dark the background is.
@@ -137,9 +191,9 @@ object IslandBackdropLuminanceTracker {
     private val _outlineStrength = MutableStateFlow(0f)
     val outlineStrength: StateFlow<Float> = _outlineStrength.asStateFlow()
 
-    private data class SampleRegion(val primary: Rect, val excluded: List<Rect>)
-
-    private var region: SampleRegion? = null
+    private var region: OutlineSampleRegion? = null
+    private var sampledRegion: OutlineSampleRegion? = null
+    internal val watchedRegion: OutlineSampleRegion? get() = region ?: sampledRegion
 
     private var lastSampleElapsedMs: Long = 0L
     private var sampleJob: Job? = null
@@ -148,24 +202,24 @@ object IslandBackdropLuminanceTracker {
     fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     fun updateIslandRegion(primary: Rect?, exclude: List<Rect> = emptyList()) {
-        val previous = region?.primary
-        if (primary == previous && (primary == null || region?.excluded == exclude)) return
-        region = primary?.let { SampleRegion(it, exclude) }
+        val previous = region
+        if (primary == previous?.primary && (primary == null || previous?.excluded == exclude)) return
         if (primary == null) {
+            region = null
             sampleJob?.cancel()
             sampleJob = null
             return
         }
-        val movedSignificantly = previous == null ||
-            abs(previous.width - primary.width) > 36f ||
-            abs(previous.height - primary.height) > 36f ||
-            abs(previous.top - primary.top) > 24f
-        if (movedSignificantly) {
+        val next = OutlineSampleRegion(primary, exclude)
+        region = next
+        if (next.needsSample(previous, sampledRegion, SystemClock.elapsedRealtime() - lastSampleElapsedMs)) {
             requestSample()
         }
     }
 
     fun requestSample(delayMs: Long = SETTLE_DELAY_MS) {
+        // Real window changes invalidate the sample even while expanded.
+        sampledRegion = null
         if (!isSupported()) return
         if (OverlayPreferences.islandOutlineModeFlow.value != OverlayPreferences.IslandOutlineMode.DYNAMIC) return
         if (!ScreenStateTracker.isScreenOn.value) return
@@ -190,11 +244,12 @@ object IslandBackdropLuminanceTracker {
         sampleJob?.cancel()
         sampleJob = null
         region = null
+        sampledRegion = null
         _outlineStrength.value = 0f
     }
 
     private fun performSampleNow() {
-        if (captureInFlight) return
+        if (captureInFlight || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (OverlayPreferences.islandOutlineModeFlow.value != OverlayPreferences.IslandOutlineMode.DYNAMIC) return
         if (!ScreenStateTracker.isScreenOn.value || !DotAccessibilityService.isServiceConnected.value) return
         val capturedRegion = region ?: return
@@ -202,48 +257,29 @@ object IslandBackdropLuminanceTracker {
         captureInFlight = true
         lastSampleElapsedMs = SystemClock.elapsedRealtime()
 
-        DotAccessibilityService.takeScreenshotBitmap { bitmap ->
-            if (bitmap == null) {
-                finishSample(capturedRegion, null)
-                return@takeScreenshotBitmap
-            }
-            scope.launch(Dispatchers.Default) {
-                val strength = try {
-                    val points = computePerimeterSamplePoints(
-                        islandBounds = capturedRegion.primary,
-                        excludeBounds = capturedRegion.excluded,
-                        screenWidth = bitmap.width,
-                        screenHeight = bitmap.height,
-                    )
-                    if (points.isEmpty()) {
-                        null
-                    } else {
-                        val samples = IntArray(points.size) { idx ->
-                            val (x, y) = points[idx]
-                            bitmap.getPixel(x, y)
-                        }
-                        dynamicIslandOutlineStrength(samples)
-                    }
-                } catch (_: Throwable) {
-                    null
-                } finally {
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                }
-                scope.launch(Dispatchers.Main.immediate) {
-                    finishSample(capturedRegion, strength)
-                }
-            }
-        }
+        DotAccessibilityService.readScreenshot(
+            read = { source ->
+                val points = computePerimeterSamplePoints(
+                    islandBounds = capturedRegion.primary,
+                    excludeBounds = capturedRegion.excluded,
+                    screenWidth = source.width,
+                    screenHeight = source.height,
+                )
+                if (points.isEmpty()) null else dynamicIslandOutlineStrength(readOutlinePixels(source, points))
+            },
+            onResult = { strength -> finishSample(capturedRegion, strength) },
+        )
     }
 
-    private fun finishSample(capturedRegion: SampleRegion, strength: Float?) {
+    private fun finishSample(capturedRegion: OutlineSampleRegion, strength: Float?) {
         captureInFlight = false
-        // Even identical bounds after a collapse belong to a new sampling period.
+        // A result still in flight when the island disappeared is no longer valid.
         if (region !== capturedRegion) {
-            if (region != null && sampleJob == null) requestSample()
+            if (region != null && sampleJob?.isActive != true) requestSample()
         } else if (strength != null &&
             OverlayPreferences.islandOutlineModeFlow.value == OverlayPreferences.IslandOutlineMode.DYNAMIC
         ) {
+            if (sampleJob?.isActive != true) sampledRegion = capturedRegion
             _outlineStrength.value = strength
         }
     }

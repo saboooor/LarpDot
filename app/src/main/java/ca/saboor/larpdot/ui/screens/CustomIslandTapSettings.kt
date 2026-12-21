@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandNotifications
@@ -41,6 +42,9 @@ import ca.saboor.larpdot.service.queryIntentActivitiesCompat
 import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandTapAction
 import ca.saboor.larpdot.service.CustomIslandVisibility
+import ca.saboor.larpdot.service.CustomNotificationRule
+import ca.saboor.larpdot.service.CustomUpdateField
+import ca.saboor.larpdot.service.CustomUpdateFilter
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -92,6 +96,79 @@ internal fun CustomIslandBehaviorSettings(island: CustomIsland) {
                 title = "On update", subtitle = "When the matching notification changes",
                 mode = island.effectiveUpdateAlertMode, onModeChange = { CustomIslandStore.setUpdateAlertMode(island.id, it) },
             )
+            if (island.effectiveUpdateAlertMode != AutoAlertMode.OFF) {
+                CustomUpdateFilterSelector(island.updateFilter, island.notificationRule, island.effectiveUpdateAlertMode) {
+                    CustomIslandStore.setUpdateFilter(island.id, it)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomUpdateFilterSelector(
+    filter: CustomUpdateFilter,
+    rule: CustomNotificationRule,
+    mode: AutoAlertMode,
+    onChange: (CustomUpdateFilter) -> Unit,
+) {
+    val declared = remember(rule) { rule.declaredCapturePlaceholders() }
+    val missing = remember(declared, filter.captures) { filter.captures - declared.toSet() }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            if (mode == AutoAlertMode.ANNOUNCE) "Announcement triggers" else "Expansion triggers",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+            when {
+                filter.anyUpdate -> "Any update includes reposts with unchanged text. Select fields to limit alerts."
+                filter.fields.size + filter.captures.size > 1 -> "Triggers when any selected value changes."
+                filter.fields.isNotEmpty() -> filter.fields.single().description
+                else -> "Only when {${filter.captures.single()}} changes."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LarpConnectedButtons(
+            singleSelection = false,
+            maxButtonsPerRow = 2,
+            options = buildList {
+                add(LarpButtonOption("Any update", filter.anyUpdate, icon = LarpIcons.NotificationsActive) {
+                    onChange(CustomUpdateFilter())
+                })
+                for (field in CustomUpdateField.entries) {
+                    val icon = when (field) {
+                        CustomUpdateField.TITLE -> LarpIcons.FormatSize
+                        CustomUpdateField.CONTENT -> LarpIcons.ChatBubble
+                        CustomUpdateField.PROGRESS -> LarpIcons.DonutLarge
+                        CustomUpdateField.ACTIONS -> LarpIcons.TouchApp
+                        CustomUpdateField.SENDER -> LarpIcons.Share
+                        CustomUpdateField.MESSAGES -> LarpIcons.ChatBubble
+                        CustomUpdateField.CHANNEL -> LarpIcons.Layers
+                    }
+                    add(LarpButtonOption(field.label, field in filter.fields, icon = icon) { checked ->
+                        onChange(filter.copy(fields = if (checked) filter.fields + field else filter.fields - field))
+                    })
+                }
+            },
+        )
+        if (declared.isNotEmpty() || missing.isNotEmpty()) {
+            Text("Captured values", style = MaterialTheme.typography.titleSmall)
+            LarpConnectedButtons(
+                singleSelection = false,
+                maxButtonsPerRow = 2,
+                options = (declared + missing).map { name ->
+                    LarpButtonOption("{$name}", name in filter.captures, icon = LarpIcons.Tune) { checked ->
+                        onChange(filter.copy(captures = if (checked) filter.captures + name else filter.captures - name))
+                    }
+                },
+            )
+            if (missing.isNotEmpty()) {
+                Text(
+                    "Remove ${missing.joinToString { "{$it}" }} or add the missing values back under Condition.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

@@ -154,9 +154,8 @@ class QuickShadeSwipeController(
                 ScreenStateTracker.isScreenOn,
                 ScreenStateTracker.isDeviceLocked,
                 FullscreenStateTracker.isFullscreenOrGame,
-                DotAccessibilityService.isNotificationShadeOpenFlow,
-            ) { screenOn, locked, fullscreen, shadeOpen ->
-                screenOn && !locked && !fullscreen && !shadeOpen
+            ) { screenOn, locked, fullscreen ->
+                screenOn && !locked && !fullscreen
             }
             combine(
                 OverlayPreferences.rightSwipeFullShadeEnabledFlow,

@@ -26,6 +26,7 @@ import ca.saboor.larpdot.notification.sendNotificationQuickReply
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.roundToInt
 
 private const val PATTERN_CACHE_MAX_SIZE = 64
 private val notificationPatternCacheLock = Any()
@@ -497,6 +498,8 @@ internal fun mergeNotificationActions(
     return if (extras.isEmpty()) regular else regular + extras
 }
 
+internal data class CustomNotificationProgress(val value: Int, val max: Int, val indeterminate: Boolean)
+
 internal data class CustomNotification(
     val key: String,
     val packageName: String,
@@ -519,6 +522,7 @@ internal data class CustomNotification(
     val smartReplies: List<String> = emptyList(),
     val smartActions: List<NotificationActivityAction> = emptyList(),
     val messages: List<CustomChatMessage> = emptyList(),
+    val progress: CustomNotificationProgress? = null,
 )
 
 internal fun CustomNotification.isVisibleOnLockScreen(
@@ -598,8 +602,9 @@ internal fun loadNotificationSmallIconBitmap(context: Context, icon: Icon): Bitm
     } else {
         128f / maxIntrinsic
     }
-    val width = (intrinsicWidth * scale).toInt().coerceAtLeast(24)
-    val height = (intrinsicHeight * scale).toInt().coerceAtLeast(24)
+    // Use one scale for both axes. A minimum on each axis stretches thin wordmarks.
+    val width = (intrinsicWidth * scale).roundToInt().coerceAtLeast(1)
+    val height = (intrinsicHeight * scale).roundToInt().coerceAtLeast(1)
     val raw = drawable.toBitmap(width, height, Bitmap.Config.ARGB_8888)
     trimTransparentBitmap(raw)
 }.getOrNull()
@@ -690,6 +695,8 @@ internal object CustomIslandNotifications {
             CustomReplyAction(title, remoteInput, intent, choices)
         }
         val messages = parsedMessaging?.messages.orEmpty()
+        val progressMax = extras?.getInt(Notification.EXTRA_PROGRESS_MAX) ?: 0
+        val indeterminate = extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE) == true
         val item = CustomNotification(
             sbn.key, sbn.packageName, notification.channelId.orEmpty(),
             extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().take(250),
@@ -710,6 +717,11 @@ internal object CustomIslandNotifications {
             smartReplies = rankingMeta.smartReplies,
             smartActions = rankingMeta.smartActions,
             messages = messages,
+            progress = when {
+                indeterminate -> CustomNotificationProgress(0, 0, true)
+                progressMax > 0 -> CustomNotificationProgress(extras.getInt(Notification.EXTRA_PROGRESS), progressMax, false)
+                else -> null
+            },
         )
         if (!allowAnnouncement && !activeItems.value.containsKey(item.key)) {
             synchronized(suppressedInitialAlertKeys) { suppressedInitialAlertKeys.add(item.key) }

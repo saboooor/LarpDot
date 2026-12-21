@@ -9,9 +9,9 @@ import {
 
 interface PreviewControls {
   setOpen(open: boolean): void;
-  setActions(open: boolean): void;
-  skip(direction: number): void;
-  changeBrightness(steps: number): void;
+  setActions?(open: boolean): void;
+  skip?(direction: number): void;
+  changeBrightness?(steps: number): void;
 }
 
 export function bindPreviewGestures(
@@ -44,11 +44,42 @@ export function bindPreviewGestures(
         brightnessSteps: number;
       }
     | undefined;
+  let unitsPerPixel = 1;
   const sample = (e: PointerEvent): Sample => ({
-    x: e.clientX,
-    y: e.clientY,
+    x: e.clientX * unitsPerPixel,
+    y: e.clientY * unitsPerPixel,
     time: e.timeStamp,
   });
+  let holdFrame = 0;
+  const setHold = (value: number) =>
+    frame.style.setProperty('--hold', String(value));
+  function releaseHold() {
+    cancelAnimationFrame(holdFrame);
+    settle(frame, 'hold', cssNumber(frame, '--hold'), 0, 0.8, 420, 0, setHold);
+  }
+  function startHold() {
+    stopSpring(frame, 'hold');
+    const start = performance.now();
+    const initial = cssNumber(frame, '--hold');
+    const reduced = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches;
+    const grow = (now: number) => {
+      if (!drag || drag.axis) return;
+      const progress = clamp((now - start) / 300);
+      if (!reduced) setHold(initial + (1 - initial) * progress);
+      if (progress < 1) {
+        holdFrame = requestAnimationFrame(grow);
+      } else {
+        // The expansion inherits the current scale. Lifting the finger must not toggle it again.
+        const { id } = drag;
+        drag = undefined;
+        controls.setOpen(true);
+        if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
+      }
+    };
+    holdFrame = requestAnimationFrame(grow);
+  }
   const down = (e: PointerEvent) => {
     if (
       !e.isPrimary ||
@@ -58,6 +89,9 @@ export function bindPreviewGestures(
       drag
     )
       return;
+    // The homepage scales a full Android viewport to fit narrow screens.
+    unitsPerPixel =
+      surface.offsetWidth / (surface.getBoundingClientRect().width || 1);
     const start = sample(e);
     const compact = frame.dataset.open !== 'true';
     const compactHeight = cssNumber(frame, '--compact-h') || 24;
@@ -78,20 +112,21 @@ export function bindPreviewGestures(
       brightnessSteps: 0,
     };
     surface.setPointerCapture(e.pointerId);
-    frame.toggleAttribute('data-pressed', compact);
+    if (compact) startHold();
   };
   function update(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.id) return;
-    const dx = e.clientX - drag.start.x,
-      dy = e.clientY - drag.start.y;
+    const point = sample(e);
+    const dx = point.x - drag.start.x,
+      dy = point.y - drag.start.y;
     const samples = drag.samples;
-    samples.push(sample(e));
+    samples.push(point);
     while (samples.length > 1 && samples[0].time < e.timeStamp - 100)
       samples.shift();
     if (!drag.axis) {
       drag.axis = swipeAxis(dx, dy, drag.compact);
       if (!drag.axis) return;
-      frame.removeAttribute('data-pressed');
+      if (drag.compact) releaseHold();
       if (drag.axis === 'y') {
         drag.panel =
           !drag.compact &&
@@ -101,6 +136,7 @@ export function bindPreviewGestures(
         if (drag.panel) stopSpring(surface, 'actions');
         else {
           stopSpring(frame, 'open');
+          stopSpring(frame, 'content');
           drag.open = cssNumber(frame, '--open');
         }
       } else {
@@ -117,6 +153,7 @@ export function bindPreviewGestures(
     if (surface.dataset.mode === 'music')
       setPull(clamp(resisted / drag.art, -1, 1));
     if (drag.compact) {
+      frame.style.setProperty('--direction', String(Math.sign(dx)));
       setStretch(
         Math.min(
           cssNumber(frame, '--compact-w') * 0.18,
@@ -126,7 +163,7 @@ export function bindPreviewGestures(
       if (surface.dataset.mode === 'flashlight') {
         const steps = Math.trunc(dx / 28);
         if (steps !== drag.brightnessSteps)
-          controls.changeBrightness(steps - drag.brightnessSteps);
+          controls.changeBrightness?.(steps - drag.brightnessSteps);
         drag.brightnessSteps = steps;
       }
     }
@@ -136,21 +173,22 @@ export function bindPreviewGestures(
     if (!cancel) update(e);
     const g = drag;
     drag = undefined;
-    frame.removeAttribute('data-pressed');
+    if (g.compact && !g.axis) releaseHold();
     if (surface.hasPointerCapture(e.pointerId))
       surface.releasePointerCapture(e.pointerId);
-    const dx = e.clientX - g.start.x,
-      dy = e.clientY - g.start.y;
+    const point = sample(e);
+    const dx = point.x - g.start.x,
+      dy = point.y - g.start.y;
     const first = g.samples[0],
       dt = Math.max(1, e.timeStamp - first.time) / 1000;
     if (g.axis === 'y') {
       const velocity = cancel
         ? 0
-        : clamp((e.clientY - first.y) / dt / (g.panel ? 48 : g.range), -8, 8);
+        : clamp((point.y - first.y) / dt / (g.panel ? 48 : g.range), -8, 8);
       const commit = !cancel && Math.abs(dy) >= 24;
       if (g.panel) {
         const open = commit ? dy > 0 : surface.dataset.actions === 'true';
-        controls.setActions(open);
+        controls.setActions?.(open);
         animateActions(open, velocity);
       } else {
         const open = commit ? dy > 0 : !g.compact;
@@ -167,9 +205,18 @@ export function bindPreviewGestures(
         'stretch',
         cssNumber(frame, '--stretch'),
         0,
-        0.8,
-        810,
-        0,
+        0.62,
+        280,
+        cancel
+          ? 0
+          : clamp(
+              ((point.x - first.x) / dt) *
+                Math.sign(dx) *
+                0.65 *
+                (g.limit / (g.limit + Math.abs(dx))) ** 2,
+              -120,
+              120
+            ),
         setStretch
       );
       if (surface.dataset.mode !== 'music') return;
@@ -177,22 +224,30 @@ export function bindPreviewGestures(
       const resistance = (g.limit / (g.limit + Math.abs(dx))) ** 2;
       const velocity = cancel
         ? 0
-        : clamp((((e.clientX - first.x) / dt) * resistance) / g.art, -8, 8);
-      settle(
-        surface,
-        'track',
-        cssNumber(surface, '--pull') / 100,
-        commit ? Math.sign(dx) : 0,
-        commit ? 0.9 : 0.8,
-        commit ? 300 : 810,
-        velocity,
-        setPull,
-        () => {
-          if (commit) controls.skip(dx < 0 ? 1 : -1);
-        }
-      );
+        : clamp((((point.x - first.x) / dt) * resistance) / g.art, -8, 8);
+      slideTrack(commit ? -Math.sign(dx) : 0, velocity);
     } else if (!cancel) controls.setOpen(g.compact);
   }
+  function slideTrack(direction: number, velocity: number) {
+    settle(
+      surface,
+      'track',
+      cssNumber(surface, '--pull') / 100,
+      -direction,
+      direction ? 0.9 : 0.8,
+      direction ? 300 : 810,
+      velocity,
+      setPull,
+      () => {
+        if (direction) controls.skip?.(direction);
+      }
+    );
+  }
+  const skipClick = (event: MouseEvent) => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLElement>('[data-skip]');
+    if (button && !drag) slideTrack(Number(button.dataset.skip), 0);
+  };
   function animateActions(open: boolean, velocity?: number) {
     settle(
       surface,
@@ -210,7 +265,9 @@ export function bindPreviewGestures(
   const changes = new MutationObserver((records) => {
     if (records.some((r) => r.attributeName === 'data-mode')) {
       drag = undefined;
-      frame.removeAttribute('data-pressed');
+      cancelAnimationFrame(holdFrame);
+      stopSpring(frame, 'hold');
+      setHold(0);
       stopSpring(frame, 'stretch');
       setStretch(0);
       releaseMorph(frame, frame.dataset.open === 'true');
@@ -234,6 +291,7 @@ export function bindPreviewGestures(
     attributes: true,
     attributeFilter: ['data-mode', 'data-track', 'data-actions'],
   });
+  surface.addEventListener('click', skipClick);
   surface.addEventListener('pointerdown', down);
   surface.addEventListener('pointermove', update);
   surface.addEventListener('pointerup', up);
@@ -241,6 +299,9 @@ export function bindPreviewGestures(
   surface.addEventListener('lostpointercapture', cancel);
   return () => {
     changes.disconnect();
+    cancelAnimationFrame(holdFrame);
+    stopSpring(frame, 'hold');
+    surface.removeEventListener('click', skipClick);
     surface.removeEventListener('pointerdown', down);
     surface.removeEventListener('pointermove', update);
     surface.removeEventListener('pointerup', up);

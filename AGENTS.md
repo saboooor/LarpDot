@@ -99,5 +99,44 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 33. **Whole-island pulse during a hold**
     - Keep beat-driven scaling out of tap-and-hold feedback on both the main island and secondary music bubble. Preserve the current size at touch-down and hand off smoothly to expansion.
 
+34. **Island-dependent breadcrumbs**
+    - Keep the status-bar breadcrumb at its own configured position, respecting the physical display cutout. Islands, bubbles and announcements must not move, resize, hide or intercept taps on it. Overlay windows must never count as app switches.
+
+35. **Close button on the expanded island list**
+    - Keep the lock screen and always-on display lists and their previews free of a manual close or hide button.
+
+36. **Lock screen cards over device unlock controls**
+    - Keep the expanded list off the system PIN, pattern and password prompt. Restore it when returning to the lock screen.
+
+37. **Notification Hub**
+    - Do not aggregate active notifications into a grouped inbox island or a strip of app icons. Individual Live Activities and notification-linked custom islands remain available.
+
+38. **Verification Codes**
+    - Do not scan notifications for verification codes, show a dedicated code island, or offer a copy-code action.
+
+39. **Action buttons on the always-on display**
+    - Keep AOD islands and their previews read-only and free of action buttons and dismiss panels. Keep controls and swipe-to-dismiss available on the lock screen.
+
+40. **Manual visualizer mode picker**
+    - Try Phone Audio and Shizuku first, followed by Preview, BPM and simulated bars. Preview and BPM have independent fallback switches.
+
+41. **Islands over the notification shade**
+    - Hide islands and their touch targets while the notification shade or Quick Settings is open, including on the lock screen. Restore them when the panel closes.
+
+42. **Horizontal scaling in the Yaris Easter egg**
+    - The “Why’s This Dealer?” bounce changes only the music island’s height. Keep its width fixed on each beat, including in previews and secondary bubbles.
+
+43. **Secondary bubbles sliding out from behind the island**
+    - With liquid bubble motion enabled, grow secondary bubbles from the neighboring shell and merge them back on dismissal. Keep the icon outside the main island.
+
+44. **Translucent islands with blur enabled in Battery Saver**
+    - Keep expanded islands opaque during Battery Saver when Lite or Full backdrop blur is selected. With blur set to Off, respect the saved opacity in either power mode.
+
+45. **Square notification icon slots and equal-width secondary details**
+    - Size notification icons from their visible aspect ratio and let each side of a revealed secondary bubble use its measured width. Match side padding to the top and bottom padding. Keep the closed bubble round.
+
+46. **Crowded compact icons and inconsistent music padding**
+    - Give boxy icons and wordmarks clearance from the curved shell in main and secondary islands. Keep circular album artwork at its own size and use the same outer spacing for music details in either position.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

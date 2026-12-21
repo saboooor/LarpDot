@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -33,11 +34,11 @@ import ca.saboor.larpdot.ui.overlay.CameraCover
 import ca.saboor.larpdot.ui.overlay.CompactFlashlightContent
 import ca.saboor.larpdot.ui.overlay.ExpandedFlashlightAmbientGlow
 import ca.saboor.larpdot.ui.overlay.ExpandedFlashlightContent
+import ca.saboor.larpdot.ui.overlay.expandedFlashlightCardSize
 import ca.saboor.larpdot.ui.overlay.IslandType
-import ca.saboor.larpdot.ui.overlay.compactRadialGaugeExtraDp
 import androidx.compose.foundation.border
 import ca.saboor.larpdot.ui.overlay.rememberCompactFlashlightStatus
-import ca.saboor.larpdot.ui.overlay.rememberCompactStatusExtraDp
+import ca.saboor.larpdot.ui.overlay.rememberFlashlightCompactExtra
 import ca.saboor.larpdot.ui.overlay.rememberExpandedIslandColor
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
@@ -106,16 +107,11 @@ private fun FlashlightCompactPreview(
 ) {
     val leftSide by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
     val rightSide by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
-    val hasRadial = leftSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS ||
-        rightSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS
     val cutoutMode = chrome.cutoutMode
     val cutoutDiameterDp = chrome.cutoutDiameterDp
     val cutoutSpan = chrome.cutoutSpan
     val flashlightStatus = rememberCompactFlashlightStatus()
-    val compactExtraDp = maxOf(
-        if (hasRadial) compactRadialGaugeExtraDp(cutoutDiameterDp) else 0.dp,
-        rememberCompactStatusExtraDp(flashlightStatus).coerceAtLeast(56.dp),
-    )
+    val compactExtraDp = rememberFlashlightCompactExtra(flashlightStatus, cutoutDiameterDp, leftSide, rightSide)
     val compactWidth = cutoutSpan + compactExtraDp
 
     Box(
@@ -175,19 +171,16 @@ private fun FlashlightExpandedPreview(
 
     val screenWidthDp = configuration.screenWidthDp.dp
     val isHorizontal = orientation == OverlayPreferences.FlashlightOrientation.HORIZONTAL
-    val targetCardWidth = if (isHorizontal) screenWidthDp - 32.dp else minOf(screenWidthDp - 96.dp, 220.dp)
-    val targetCardHeight = if (isHorizontal) {
-        cutoutDiameterDp + if (beamStyle == OverlayPreferences.FlashlightBeamStyle.SLIDER) 64.dp else 96.dp
-    } else {
-        290.dp
-    }
+    val target = expandedFlashlightCardSize(
+        isHorizontal, beamStyle, screenWidthDp, screenWidthDp - 32.dp, Dp.Infinity, cutoutDiameterDp + 8.dp,
+    )
     val previewCardWidth by animateDpAsState(
-        targetValue = targetCardWidth,
+        targetValue = target.width,
         animationSpec = LarpMotion.resize(),
         label = "flashlight_preview_width",
     )
     val previewCardHeight by animateDpAsState(
-        targetValue = targetCardHeight,
+        targetValue = target.height,
         animationSpec = LarpMotion.resize(),
         label = "flashlight_preview_height",
     )

@@ -15,6 +15,13 @@
       "when": 1797058134580,
       "tag": "0001_superb_chronomancer",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797307532143,
+      "tag": "0002_google_catalog_auth",
+      "breakpoints": true
     }
   ]
 }

@@ -18,7 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.ui.theme.LocalIslandStill
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.theme.LarpIcons
+import ca.saboor.larpdot.ui.theme.motionFraction
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.abs
@@ -36,24 +37,22 @@ import kotlin.math.sin
 
 private val BpmChipShape = RoundedCornerShape(8.dp)
 
-private fun interpolatedTrackTimeMs(
-    anchorPosAndTime: LongArray,
-    livePos: Long,
-    now: Long,
-    isPlaying: Boolean,
-): Long {
-    if (anchorPosAndTime[0] < 0L) {
-        anchorPosAndTime[0] = livePos
-        anchorPosAndTime[1] = now
-    } else {
-        val expectedAnchorMs = anchorPosAndTime[0] + if (isPlaying) (now - anchorPosAndTime[1]).coerceAtLeast(0L) else 0L
-        if (abs(livePos - expectedAnchorMs) > 600L) {
-            anchorPosAndTime[0] = livePos
-            anchorPosAndTime[1] = now
-        }
+internal class BeatClock {
+    private var anchorPosition = -1L
+    private var anchorTime = 0L
+    private var lastPosition = -1L
+
+    fun position(livePos: Long, now: Long, speed: Float): Long {
+        val elapsed = ((now - anchorTime).coerceAtLeast(0L) * speed).toLong()
+        val expected = anchorPosition + elapsed
+        // Only a new position report can indicate a seek. Some players report just once.
+        val reset = anchorPosition < 0L || (livePos != lastPosition && abs(livePos - expected) > 600L)
+        lastPosition = livePos
+        if (!reset) return expected
+        anchorPosition = livePos.coerceAtLeast(0L)
+        anchorTime = now
+        return anchorPosition
     }
-    val elapsed = if (isPlaying) (now - anchorPosAndTime[1]).coerceAtLeast(0L) else 0L
-    return (anchorPosAndTime[0] + elapsed).coerceAtLeast(0L)
 }
 
 /**
@@ -81,8 +80,7 @@ fun BpmVisualizer(
     val playback = rememberVisualizerPlaybackStates(isBpmActive, labelPrefix = "bpm")
     val vsyncClock = rememberVsyncClock(isBpmActive)
 
-    // [0] = lastReportedPos, [1] = lastReportedTime; updated strictly inside DrawScope.
-    val anchorPosAndTime = remember { longArrayOf(-1L, 0L) }
+    val clock = remember(isPlaying) { BeatClock() }
     val beatDurationMs = 60_000.0 / (bpm ?: 0f).toDouble().coerceIn(60.0, 240.0)
 
     WaveformCanvas(modifier, accentColor, secondaryColor, metrics.totalWidthPx) { gradient ->
@@ -90,12 +88,7 @@ fun BpmVisualizer(
         val playProgress = playback.playProgress.value
         val playAlpha = playback.playAlpha.value
 
-        val exactMs = interpolatedTrackTimeMs(
-            anchorPosAndTime = anchorPosAndTime,
-            livePos = latestPositionProvider(),
-            now = SystemClock.elapsedRealtime(),
-            isPlaying = isPlaying,
-        )
+        val exactMs = clock.position(latestPositionProvider(), SystemClock.elapsedRealtime(), if (isPlaying) 1f else 0f)
         val currentBeatExact = exactMs.toDouble() / beatDurationMs
         val beatIndex = currentBeatExact.toInt()
         val beatPhase = (currentBeatExact - beatIndex).coerceIn(0.0, 1.0)
@@ -133,6 +126,10 @@ fun BpmVisualizer(
     }
 }
 
+// Squeeze for a fifth of a beat and spring back over the next two fifths.
+internal fun smoothBeatPulse(phase: Float): Float =
+    1f - motionFraction(phase, 0f, 0.4f) + motionFraction(phase, 0.8f, 1f)
+
 /**
  * Remembers a real-time 0f..1f beat pulse state synchronized to the track's BPM.
  * Reads live position inside frame callbacks without recomposing the caller.
@@ -143,30 +140,32 @@ fun rememberBpmPulse(
     positionMsProvider: () -> Long,
     isPlaying: Boolean,
     enabled: Boolean = true,
+    smooth: Boolean = false,
+    playbackSpeed: Float = 1f,
 ): State<Float> {
     val reducedMotion = LocalIslandReducedMotion.current || LocalIslandStill.current
     val pulseState = remember { mutableFloatStateOf(0f) }
     val latestPositionProvider by rememberUpdatedState(positionMsProvider)
 
-    LaunchedEffect(isPlaying, enabled, bpm, reducedMotion) {
+    LaunchedEffect(isPlaying, enabled, bpm, reducedMotion, smooth, playbackSpeed) {
         if (reducedMotion || !isPlaying || !enabled || bpm == null || bpm <= 0f) {
             pulseState.floatValue = 0f
             return@LaunchedEffect
         }
-        val anchorPosAndTime = longArrayOf(latestPositionProvider(), SystemClock.elapsedRealtime())
+        val clock = BeatClock()
         val beatDurationMs = 60_000.0 / bpm.toDouble().coerceIn(60.0, 240.0)
+        val speed = playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
 
         while (isActive && isPlaying && enabled) {
-            withFrameNanos {
-                val exactMs = interpolatedTrackTimeMs(
-                    anchorPosAndTime = anchorPosAndTime,
-                    livePos = latestPositionProvider(),
-                    now = SystemClock.elapsedRealtime(),
-                    isPlaying = true,
-                )
+            withFrameMillis { now ->
+                val exactMs = clock.position(latestPositionProvider(), now, speed)
                 val currentBeatExact = exactMs.toDouble() / beatDurationMs
                 val beatIndex = currentBeatExact.toInt()
                 val beatPhase = (currentBeatExact - beatIndex).coerceIn(0.0, 1.0)
+                if (smooth) {
+                    pulseState.floatValue = smoothBeatPulse(beatPhase.toFloat())
+                    return@withFrameMillis
+                }
                 val measureBeat = ((beatIndex % 4) + 4) % 4
 
                 // Downbeats get full punch, other beats keep a solid musical pulse

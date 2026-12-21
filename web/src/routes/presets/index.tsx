@@ -15,6 +15,7 @@ import SearchCode from 'lucide-icons-qwik/icons/SearchCode';
 import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import { PresetCard } from '~/components/PresetCard';
+import { getCatalogUser } from '~/util/catalogAuth';
 import { getDB, presets } from '~/util/db';
 import {
   parseCatalogQueryParams,
@@ -29,7 +30,9 @@ interface AppCategoryOption {
   total: number;
 }
 
-export const useCatalogData = routeLoader$(async ({ query }) => {
+export const useCatalogData = routeLoader$(async (event) => {
+  const { query } = event;
+  const signedIn = Boolean(getCatalogUser(event));
   const params = parseCatalogQueryParams(query, {
     defaultPerPage: 12,
     minPerPage: 6,
@@ -66,6 +69,7 @@ export const useCatalogData = routeLoader$(async ({ query }) => {
       totalCount: total,
       appCategories,
       ...params,
+      signedIn,
       dbError: null as string | null,
     };
   } catch (err) {
@@ -74,6 +78,7 @@ export const useCatalogData = routeLoader$(async ({ query }) => {
       totalCount: 0,
       appCategories: [] as AppCategoryOption[],
       ...params,
+      signedIn,
       dbError: err instanceof Error ? err.message : 'Database unavailable',
     };
   }
@@ -131,8 +136,11 @@ export default component$(() => {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <Link href="/presets/mine/" class="lum-btn px-3.5 py-2.5 text-sm font-medium">
-            My Presets
+          <Link
+            href="/presets/mine/"
+            class="lum-btn px-3.5 py-2.5 text-sm font-medium"
+          >
+            {data.signedIn ? 'My Presets' : 'Sign in'}
           </Link>
           <Link
             href="/presets/inspect"
@@ -169,7 +177,7 @@ export default component$(() => {
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <div class="inline-flex rounded-xl bg-lum-card-bg p-1 text-xs">
+            <div class="bg-lum-card-bg inline-flex rounded-xl p-1 text-xs">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -264,7 +272,7 @@ export default component$(() => {
         {(data.search || data.app || data.kind !== 'all') && (
           <button
             type="button"
-            class="text-lum-accent transition-colors hover:text-lum-accent"
+            class="text-lum-accent hover:text-lum-accent transition-colors"
             onClick$={() =>
               void updateURL({ search: '', app: '', kind: 'all', page: 1 })
             }
@@ -283,7 +291,7 @@ export default component$(() => {
         </div>
       ) : (
         <div class="lum-card items-center justify-center gap-3 px-6 py-16 text-center">
-          <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-lum-input-bg text-lum-accent">
+          <div class="bg-lum-input-bg text-lum-accent flex h-12 w-12 items-center justify-center rounded-2xl">
             {data.kind === 'bundle' ? (
               <Package size={24} />
             ) : (
@@ -332,8 +340,7 @@ export default component$(() => {
             Previous
           </button>
           <span class="text-lum-text-secondary px-3 text-xs">
-            Page <strong>{data.page}</strong> of{' '}
-            <strong>{totalPages}</strong>
+            Page <strong>{data.page}</strong> of <strong>{totalPages}</strong>
           </span>
           <button
             type="button"

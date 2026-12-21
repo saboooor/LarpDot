@@ -30,7 +30,7 @@ internal fun secondaryMusicRightInfoExtent(
 ): Dp {
     val info = compactMusicRightInfo(timestamp, showTitle && mediaInfo.title.isNotBlank(), visualizerWidth > 0.dp)
     if (info == CompactMusicRightInfo.NONE) return 0.dp
-    if (info == CompactMusicRightInfo.VISUALIZER) return if (isLandscape) 12.dp else visualizerWidth.coerceAtMost(96.dp)
+    if (info == CompactMusicRightInfo.VISUALIZER) return if (isLandscape) secondaryVisualizerHeight else visualizerWidth.coerceAtMost(96.dp)
 
     val sample = if (info == CompactMusicRightInfo.TIMESTAMP) {
         compactTimestampWidthSample(mediaInfo.durationMs, timestamp)
@@ -97,42 +97,49 @@ internal fun rememberRequestedCompactMediaWings(
         collapseRightWing,
         wingPlacement,
     ) {
+        val thickness = cameraDiameterDp.dp
+        val hasRing = showProgressRing && hasMedia && mediaDurationMs > 0L
+        val infoInset = compactMusicInfoInset(
+            thickness, hasArt && albumArtStyle != OverlayPreferences.AlbumArtStyle.NESTED, hasRing,
+        )
+        val visualizerInset = compactVisualizerInset(thickness)
         fun sideTimestampWidth(side: OverlayPreferences.MinimizedMusicSideContent): Float {
             val ts = timestampForMusicSide(side)
             if (ts == OverlayPreferences.MinimizedMusicTimestamp.NONE) return 0f
             return textMeasurer.measure(
                 AnnotatedString(compactTimestampWidthSample(mediaDurationMs, ts)),
                 style = labelStyle, softWrap = false, maxLines = 1,
-            ).size.width / density + 8f
+            ).size.width / density + infoInset.value
         }
 
         fun textWidth(text: String): Float = textMeasurer.measure(
             AnnotatedString(text), style = labelStyle, softWrap = false, maxLines = 1,
         ).size.width / density + 1f
 
+        val renderedArtworkSize = if (hasRing) compactCircleDiameter(thickness) else compactNestedArtworkSize(thickness)
         if (wingPlacement != CompactWingPlacement.SPLIT && (!announcing || landscape)) {
-            val thickness = cameraDiameterDp.dp
-            val nestedArt = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
-            val hasRing = showProgressRing && hasMedia && mediaDurationMs > 0L
-            val ringSize = compactBatteryRingDiameter(thickness)
-            val artSize = if (nestedArt) {
-                val size = compactNestedArtworkSize(thickness)
-                if (hasRing) maxOf(size, ringSize) else size
-            } else if (!hasArt) {
-                if (hasRing) ringSize else thickness.coerceIn(16.dp, 32.dp)
-            } else thickness
+            val insetArtwork = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED || (!hasArt && hasRing)
+            val artSize = when {
+                insetArtwork -> renderedArtworkSize
+                !hasArt -> thickness.coerceIn(16.dp, 32.dp)
+                else -> thickness
+            }
             fun extent(side: OverlayPreferences.MinimizedMusicSideContent, padding: Boolean): Float {
-                val inset = if (padding) 8f else 0f
+                val inset = when {
+                    !padding -> 0f
+                    side == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER -> visualizerInset.value
+                    else -> infoInset.value
+                }
                 return when (side) {
                     OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART ->
-                        (artSize + if (nestedArt && padding) compactEndInset(thickness, artSize) else 0.dp).value
+                        (artSize + if (insetArtwork && padding) compactEndInset(thickness, artSize) else 0.dp).value
                     OverlayPreferences.MinimizedMusicSideContent.VISUALIZER ->
-                        if (visualizerWidthDp <= 0f) 0f else if (landscape) 13.5f else visualizerWidthDp + inset
+                        if (visualizerWidthDp <= 0f) 0f else (if (landscape) compactVisualizerHeight.value else visualizerWidthDp) + inset
                     OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE ->
                         if (landscape || mediaTitle.isBlank()) 0f else textWidth(mediaTitle) + inset
                     OverlayPreferences.MinimizedMusicSideContent.TIME_LEFT,
                     OverlayPreferences.MinimizedMusicSideContent.TIME_ELAPSED,
-                    -> if (mediaDurationMs <= 0L) 0f else sideTimestampWidth(side) - 8f + if (landscape) 0f else inset
+                    -> if (mediaDurationMs <= 0L) 0f else sideTimestampWidth(side) - infoInset.value + inset
                 }
             }
             return@remember CompactMediaWings(
@@ -142,17 +149,15 @@ internal fun rememberRequestedCompactMediaWings(
         }
 
         if (!landscape && !announcing && collapseRightWing) {
-            val thickness = cameraDiameterDp.dp
             val leftLeadingDp = when (leftSide) {
                 OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART ->
                     compactMediaBaseExtraDp(
                         albumArtStyle,
                         thickness,
                         showProgressRing && hasMedia,
-                        compactRadialGaugeExtraDp(thickness),
                     ).value / 2f
                 OverlayPreferences.MinimizedMusicSideContent.VISUALIZER ->
-                    if (visualizerWidthDp > 0f) visualizerWidthDp + 8f else 24f
+                    if (visualizerWidthDp > 0f) visualizerWidthDp + visualizerInset.value else 24f
                 OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE -> {
                     val base = compactMediaBaseExtraDp(OverlayPreferences.AlbumArtStyle.NESTED, thickness, false).value
                     compactTextMediaWings(
@@ -160,6 +165,7 @@ internal fun rememberRequestedCompactMediaWings(
                         titleWidthDp = textWidth(mediaTitle),
                         artistWidthDp = 0f,
                         announcing = false,
+                        outerInsetDp = infoInset.value,
                     ).leadingDp
                 }
                 OverlayPreferences.MinimizedMusicSideContent.TIME_LEFT,
@@ -169,16 +175,7 @@ internal fun rememberRequestedCompactMediaWings(
             return@remember CompactMediaWings(leadingDp = leftLeadingDp, trailingDp = 0f)
         }
 
-        fun renderedNestedArtworkSize(thickness: Dp): Dp {
-            val nested = compactNestedArtworkSize(thickness)
-            return if (showProgressRing && hasMedia && mediaDurationMs > 0L) {
-                maxOf(nested, compactBatteryRingDiameter(thickness))
-            } else nested
-        }
-
         if (!landscape && announcing) {
-            val thickness = cameraDiameterDp.dp
-            val renderedArtworkSize = renderedNestedArtworkSize(thickness)
             val baseExtra = when {
                 !hasArtSide -> compactMediaBaseExtraDp(OverlayPreferences.AlbumArtStyle.NESTED, thickness, false).value
                 albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED -> cameraDiameterDp + renderedArtworkSize.value
@@ -189,20 +186,22 @@ internal fun rememberRequestedCompactMediaWings(
                 titleWidthDp = textWidth(mediaTitle.ifBlank { "Playing Track" }),
                 artistWidthDp = textWidth(mediaArtist.ifBlank { "Media Player" }),
                 announcing = true,
-                announcementArtWidthDp = if (leftSide == OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART &&
-                    albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED && hasArt
-                ) {
-                    val startInset = compactEndInset(thickness, renderedArtworkSize)
-                    (renderedArtworkSize + startInset + 4.dp).value
-                } else 0f,
+                announcementArtWidthDp = when {
+                    leftSide == OverlayPreferences.MinimizedMusicSideContent.ALBUM_ART &&
+                        albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED && hasArt ->
+                        (renderedArtworkSize + compactEndInset(thickness, renderedArtworkSize) + compactContentGap).value
+                    leftSide == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER && visualizerWidthDp > 0f ->
+                        visualizerWidthDp + visualizerInset.value + compactContentGap.value
+                    else -> infoInset.value
+                },
                 announcementVisualizerWidthDp = if (rightSide == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER && visualizerWidthDp > 0f) {
-                    visualizerWidthDp + 4f
+                    visualizerWidthDp + compactContentGap.value
                 } else 0f,
-                announcementEndInsetDp = (cameraDiameterDp / 3f).coerceAtLeast(8f),
+                outerInsetDp = if (rightSide == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER) {
+                    visualizerInset.value
+                } else infoInset.value,
             )
         } else if (!landscape && (hasTitleSide || showTitle)) {
-            val thickness = cameraDiameterDp.dp
-            val renderedArtworkSize = renderedNestedArtworkSize(thickness)
             val baseExtra = when {
                 !hasArtSide -> maxOf(extraWidthDp, sideTimestampWidth(leftSide) * 2f, sideTimestampWidth(rightSide) * 2f)
                 albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED -> cameraDiameterDp + renderedArtworkSize.value
@@ -213,11 +212,12 @@ internal fun rememberRequestedCompactMediaWings(
                 titleWidthDp = textWidth(mediaTitle),
                 artistWidthDp = 0f,
                 announcing = false,
+                outerInsetDp = infoInset.value,
             )
             val extraWing = maxOf(
                 sideTimestampWidth(leftSide),
                 sideTimestampWidth(rightSide),
-                if (hasVisualizerSide && visualizerWidthDp > 0f) visualizerWidthDp + 8f else 0f,
+                if (hasVisualizerSide && visualizerWidthDp > 0f) visualizerWidthDp + visualizerInset.value else 0f,
             )
             CompactMediaWings(
                 maxOf(baseWings.leadingDp, extraWing),
@@ -226,7 +226,7 @@ internal fun rememberRequestedCompactMediaWings(
         } else {
             val timeExtraWidth = maxOf(sideTimestampWidth(leftSide), sideTimestampWidth(rightSide)) * 2f
             val artExtra = if (hasArtSide) extraWidthDp else maxOf(48f, timeExtraWidth)
-            compactMediaWings(maxOf(artExtra, timeExtraWidth), if (hasVisualizerSide) visualizerWidthDp else 0f)
+            compactMediaWings(maxOf(artExtra, timeExtraWidth), if (hasVisualizerSide) visualizerWidthDp else 0f, visualizerInset)
         }
     }
 }
@@ -285,7 +285,7 @@ internal fun configuredCompactMediaWings(
 internal fun rememberAnnouncementCompactWings(
     title: String,
     subtitle: String,
-    cameraDiameterDp: Float,
+    insets: CompactInsets,
     leadingChromeDp: Float,
     trailingChromeDp: Float,
     baseExtraDp: Float,
@@ -294,7 +294,7 @@ internal fun rememberAnnouncementCompactWings(
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = compactMusicWingTextStyle()
     return remember(
-        title, subtitle, cameraDiameterDp, leadingChromeDp, trailingChromeDp,
+        title, subtitle, insets, leadingChromeDp, trailingChromeDp,
         baseExtraDp, density, textMeasurer, labelStyle,
     ) {
         fun measureWidthDp(text: String): Float {
@@ -306,13 +306,13 @@ internal fun rememberAnnouncementCompactWings(
                 maxLines = 1,
             ).size.width / density + 1f
         }
-        val endInset = (cameraDiameterDp / 3f).coerceAtLeast(8f)
+        val startInset = insets.leading.value
         val titleW = measureWidthDp(title)
         val subtitleW = measureWidthDp(subtitle)
         val leadingArtDp = when {
-            titleW > 0f -> if (leadingChromeDp > 0f) leadingChromeDp + endInset + 4f else endInset
-            leadingChromeDp > 0f -> leadingChromeDp + endInset
-            else -> maxOf(baseExtraDp / 2f, endInset)
+            titleW > 0f -> if (leadingChromeDp > 0f) leadingChromeDp + startInset + 4f else startInset
+            leadingChromeDp > 0f -> leadingChromeDp + startInset
+            else -> maxOf(baseExtraDp / 2f, startInset)
         }
         val trailingChromeTotalDp = if (subtitleW > 0f && trailingChromeDp > 0f) trailingChromeDp + 4f else trailingChromeDp
         compactTextMediaWings(
@@ -322,7 +322,7 @@ internal fun rememberAnnouncementCompactWings(
             announcing = true,
             announcementArtWidthDp = leadingArtDp,
             announcementVisualizerWidthDp = trailingChromeTotalDp,
-            announcementEndInsetDp = endInset,
+            outerInsetDp = insets.trailing.value,
         )
     }
 }

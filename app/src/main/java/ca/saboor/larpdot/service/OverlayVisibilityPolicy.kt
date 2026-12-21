@@ -1,34 +1,110 @@
 package ca.saboor.larpdot.service
 
+import android.view.Display
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+
+enum class ExpandedIslandListMode(val label: String, val lockScreen: Boolean, val alwaysOn: Boolean) {
+    OFF("Off", false, false),
+    LOCK_SCREEN("Lock screen", true, false),
+    ALWAYS_ON("AOD", false, true),
+    BOTH("Both", true, true),
+}
+
+internal enum class OverlayPresentation {
+    HIDDEN, NORMAL, LOCK_LIST, AMBIENT_LIST;
+
+    val isList get() = this == LOCK_LIST || this == AMBIENT_LIST
+}
+
+// NORMAL can span a lock/unlock without a change in presentation.
+internal data class OverlayRequest(
+    val presentation: OverlayPresentation,
+    val onLockScreen: Boolean,
+    val secure: Boolean,
+    // Only an already visible list can carry over until the display settles.
+    val pendingDisplayState: Int? = null,
+) {
+    val checkKeyguard get() = onLockScreen && secure
+}
 
 object OverlayVisibilityPolicy {
-    fun visibilityFlow(): Flow<Boolean> = combine(
-        OverlayPreferences.isEnabledFlow,
+    fun visibilityFlow(): Flow<Boolean> = requestFlow().map { it.presentation != OverlayPresentation.HIDDEN }
+
+    internal fun requestFlow(): Flow<OverlayRequest> = combine(
+        combine(
+            OverlayPreferences.isEnabledFlow,
+            OverlayPreferences.hideWhenScreenOffFlow,
+            OverlayPreferences.hideOnLockScreenFlow,
+            FullscreenStateTracker.isFullscreenOrGame,
+            OverlayPreferences.hideInFullscreenFlow,
+            FullscreenStateTracker.isLandscape,
+            OverlayPreferences.hideInLandscapeFlow,
+            SystemEventManager.isDoNotDisturbActive,
+            OverlayPreferences.hideInDndFlow,
+            ScreenStateTracker.lockScreenNotificationPolicy.map { it.isSecureLockScreen },
+        ) { it },
         ScreenStateTracker.isScreenOn,
-        OverlayPreferences.hideWhenScreenOffFlow,
         ScreenStateTracker.isDeviceLocked,
-        OverlayPreferences.hideOnLockScreenFlow,
-        FullscreenStateTracker.isFullscreenOrGame,
-        OverlayPreferences.hideInFullscreenFlow,
-        FullscreenStateTracker.isLandscape,
-        OverlayPreferences.hideInLandscapeFlow,
-        SystemEventManager.isDoNotDisturbActive,
-        OverlayPreferences.hideInDndFlow,
-    ) { values ->
-        shouldShowOverlay(
+        ScreenStateTracker.displayState,
+        OverlayPreferences.expandedIslandListFlow,
+    ) { values, screenOn, locked, displayState, mode ->
+        request(
             isEnabled = values[0],
-            isScreenOn = values[1],
-            hideWhenScreenOff = values[2],
-            isLocked = values[3],
-            hideOnLockScreen = values[4],
-            isFullscreen = values[5],
-            hideInFullscreen = values[6],
-            isLandscape = values[7],
-            hideInLandscape = values[8],
-            isDndActive = values[9],
-            hideInDnd = values[10],
+            isScreenOn = screenOn,
+            isLocked = locked,
+            displayState = displayState,
+            mode = mode,
+            hideWhenScreenOff = values[1],
+            hideOnLockScreen = values[2],
+            isFullscreen = values[3],
+            hideInFullscreen = values[4],
+            isLandscape = values[5],
+            hideInLandscape = values[6],
+            isDndActive = values[7],
+            hideInDnd = values[8],
+            secure = values[9],
+        )
+    }
+
+    internal fun request(
+        isEnabled: Boolean,
+        isScreenOn: Boolean,
+        isLocked: Boolean,
+        displayState: Int,
+        mode: ExpandedIslandListMode,
+        secure: Boolean,
+        hideWhenScreenOff: Boolean = true,
+        hideOnLockScreen: Boolean = false,
+        isFullscreen: Boolean = false,
+        hideInFullscreen: Boolean = false,
+        isLandscape: Boolean = false,
+        hideInLandscape: Boolean = false,
+        isDndActive: Boolean = false,
+        hideInDnd: Boolean = false,
+    ): OverlayRequest {
+        val isDozing = displayState == Display.STATE_DOZE || displayState == Display.STATE_DOZE_SUSPEND
+        val awaitingDoze = mode.alwaysOn && !isScreenOn && !isDozing
+        val list = when {
+            mode.alwaysOn && isDozing -> OverlayPresentation.AMBIENT_LIST
+            awaitingDoze -> OverlayPresentation.HIDDEN
+            isScreenOn && isLocked && mode.lockScreen -> OverlayPresentation.LOCK_LIST
+            else -> null
+        }
+        val visible = shouldShowOverlay(
+            isEnabled, isScreenOn, hideWhenScreenOff && list == null,
+            isLocked, hideOnLockScreen && list == null,
+            isFullscreen, hideInFullscreen, isLandscape, hideInLandscape, isDndActive, hideInDnd,
+        )
+        val presentation = if (visible) list ?: OverlayPresentation.NORMAL else OverlayPresentation.HIDDEN
+        return OverlayRequest(
+            presentation,
+            onLockScreen = presentation != OverlayPresentation.HIDDEN && isScreenOn && isLocked && !isDozing,
+            secure = secure,
+            pendingDisplayState = displayState.takeIf {
+                visible && awaitingDoze && isLocked && mode.lockScreen
+            },
         )
     }
 

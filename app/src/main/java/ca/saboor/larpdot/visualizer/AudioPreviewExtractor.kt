@@ -35,7 +35,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -56,7 +55,7 @@ sealed class ExtractionState {
         val artist: String,
         val previewUrl: String?,
         val audioFilePath: String?,
-        val frameCount: Int,
+        val amplitudes: FloatArray,
         val fps: Int,
         val bandCount: Int,
         val sourceName: String = "iTunes",
@@ -69,19 +68,8 @@ sealed class ExtractionState {
 }
 
 /**
- * Background Audio Feature Extractor for dynamic multi-band audio-reactive visuals.
- *
- * Capabilities:
- * - Dynamically processes however many frequency bands are enabled (3, 4, 5, 6, or 7 bands).
- * - Queries iTunes Search API for 30-second AAC/MP3 song previews.
- * - Extracts and decodes PCM audio buffers using MediaExtractor and MediaCodec offline.
- * - Blends interleaved stereo channels into mono to eliminate channel phase jitter.
- * - Dynamically computes 2nd-order cascaded IIR crossover filters for N-1 cutoffs to cleanly
- *   separate audio into exactly N frequency bands.
- * - Applies per-band peak normalization (AGC) so every enabled band dances vibrantly.
- * - Caches computed multi-band FloatArrays tagged by track key and band count.
- * - Enforces thermal and battery guardrails (PowerManager.isPowerSaveMode).
- * - Strictly executes off the main thread with zero leaks on track switching.
+ * Decodes Deezer or iTunes previews into normalized frequency bands when live audio
+ * is unavailable. The waveform and settings share one result for the current song.
  */
 object AudioPreviewExtractor {
 
@@ -89,7 +77,6 @@ object AudioPreviewExtractor {
 
     // Binary cache format header for MultiBand v3 ('MBA3')
     private const val CACHE_MAGIC = 0x4D424133
-    const val DEFAULT_BAND_COUNT = OverlayPreferences.DEFAULT_WAVEFORM_BAND_COUNT
 
     private const val MAX_DISK_CACHE_BYTES = 25L * 1024L * 1024L
     private const val MAX_DISK_CACHE_FILES = 40
@@ -111,300 +98,129 @@ object AudioPreviewExtractor {
         failedCache[key] = reason to System.currentTimeMillis()
     }
 
-    private val _currentAmplitudes = MutableStateFlow<FloatArray?>(null)
-    val currentAmplitudes: StateFlow<FloatArray?> = _currentAmplitudes.asStateFlow()
-
     private val _extractionState = MutableStateFlow<ExtractionState>(ExtractionState.Idle)
     val extractionState: StateFlow<ExtractionState> = _extractionState.asStateFlow()
 
     private val extractorScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var activeJob: Job? = null
-    private val demoPreviewVisible = MutableStateFlow(false)
-    private var lastKey: String? = null
-    private var lastBandCount: Int = -1
-    private var lastSource: OverlayPreferences.PreviewAudioSource? = null
 
-    val targetFps: Int
+    private val targetFps: Int
         get() = if (Runtime.getRuntime().availableProcessors() <= 4) 30 else 60
 
     fun initialize(context: Context) {
         val appContext = context.applicationContext
-        OverlayPreferences.getVisualizerMode(appContext)
-        OverlayPreferences.getWaveformBandCount(appContext)
-        OverlayPreferences.getPreviewAudioSource(appContext)
 
         val currentSong = MediaPlaybackState.currentTrack.map { track ->
             if (track.hasMedia) track.title to track.artist else null
         }.distinctUntilChanged()
-        val previewSong = combine(currentSong, OverlayPreferences.isEnabledFlow, demoPreviewVisible) { song, overlayEnabled, showDemo ->
-            song.takeIf { showDemo || overlayEnabled }
-        }
         extractorScope.launch {
+            var activeJob: Job? = null
             combine(
-                previewSong,
-                OverlayPreferences.visualizerModeFlow,
+                currentSong,
+                LiveAudioVisualizer.status,
+                OverlayPreferences.visualizerPreviewFallbackFlow,
                 OverlayPreferences.waveformBandCountFlow,
                 OverlayPreferences.previewAudioSourceFlow,
-            ) { song, mode, bands, source ->
-                PreviewRequest(
-                    song?.first,
-                    song?.second,
-                    mode == OverlayPreferences.VisualizerMode.AUDIO_PREVIEW,
-                    bands,
-                    source,
-                )
+            ) { song, capture, previewEnabled, bands, source ->
+                if (capture.useFallbacks && previewEnabled && bands > 0 && song != null && song.first.isNotBlank()) {
+                    PreviewRequest(song.first, song.second, bands.coerceAtMost(32), source)
+                } else null
             }.distinctUntilChanged().collect { request ->
-                syncTrack(appContext, request.title, request.artist, request.enabled, request.bandCount, request.source)
+                activeJob?.cancel()
+                activeJob = null
+                if (request == null) {
+                    _extractionState.value = ExtractionState.Idle
+                    return@collect
+                }
+                val (title, artist, bands, source) = request
+                val processing = ExtractionState.Processing(title, artist, bands, source.title)
+                _extractionState.value = processing
+                activeJob = launch {
+                    val result = loadOrExtract(appContext, request)
+                    // A late response must not replace a new song or re-enable a disabled fallback.
+                    if (isActive) _extractionState.compareAndSet(processing, result)
+                }
             }
         }
     }
 
-    fun setDemoPreviewVisible(visible: Boolean) {
-        demoPreviewVisible.value = visible
-    }
-
     private data class PreviewRequest(
-        val title: String?,
-        val artist: String?,
-        val enabled: Boolean,
+        val title: String,
+        val artist: String,
         val bandCount: Int,
         val source: OverlayPreferences.PreviewAudioSource,
     )
 
-    private fun syncTrack(
-        context: Context,
-        title: String?,
-        artist: String?,
-        isHqEnabled: Boolean,
-        bandCount: Int,
-        previewSource: OverlayPreferences.PreviewAudioSource,
-    ) {
-        val safeBands = bandCount.coerceIn(1, 32)
-
-        if (!isHqEnabled || title.isNullOrBlank()) {
-            activeJob?.cancel()
-            activeJob = null
-            lastKey = null
-            lastBandCount = -1
-            lastSource = null
-            _currentAmplitudes.value = null
-            _extractionState.value = ExtractionState.Idle
-            return
-        }
-
-        // Thermal & Power Guardrail: Disable extraction when battery saver is active
-        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    private suspend fun loadOrExtract(context: Context, request: PreviewRequest): ExtractionState {
+        val (title, artist, bandCount, source) = request
+        val powerManager = context.getSystemService(PowerManager::class.java)
         if (powerManager?.isPowerSaveMode == true) {
-            Log.d(TAG, "Battery saver active: disabling RMS extraction (fallback to simulated waveform)")
-            activeJob?.cancel()
-            activeJob = null
-            _currentAmplitudes.value = null
-            _extractionState.value = ExtractionState.Failed(title, "Battery Saver is active")
-            return
+            return ExtractionState.Failed(title, "Battery Saver is active")
         }
 
-        val trackKey = sanitizeKey(title, artist ?: "")
-        val cacheKey = "${trackKey}_${previewSource.key}_${safeBands}b"
-
-        // Guard: If this exact track, band count, and source is already active, loaded, or previously failed, do NOT re-check!
-        if (trackKey == lastKey && safeBands == lastBandCount && previewSource == lastSource) {
-            if (_currentAmplitudes.value != null || activeJob?.isActive == true) {
-                return
-            }
-            val failedReason = cachedFailure(cacheKey)
-            if (failedReason != null) {
-                if (_extractionState.value !is ExtractionState.Failed) {
-                    _extractionState.value = ExtractionState.Failed(title, failedReason)
-                }
-                return
-            }
-        }
-
-        activeJob?.cancel()
-        activeJob = null
+        val trackKey = sanitizeKey(title, artist)
+        val cacheKey = "${trackKey}_${source.key}_${bandCount}b"
         val cacheFolder = File(context.cacheDir, "visualizer_cache")
-        val audioFile = File(cacheFolder, "audio_${trackKey}_${previewSource.key}.m4a")
-        val audioPath = if (audioFile.exists() && audioFile.length() > 0) audioFile.absolutePath else null
+        val audioFile = File(cacheFolder, "audio_${trackKey}_${source.key}.m4a")
+        val cacheFile = File(cacheFolder, "mb3_${bandCount}b_${source.key}_${trackKey}.bin")
 
-        // Check in-memory cache first for instant 0ms restoration
-        val inMemory = memoryCache.get(cacheKey)
-        if (inMemory != null) {
-            lastKey = trackKey
-            lastBandCount = safeBands
-            lastSource = previewSource
-            _currentAmplitudes.value = inMemory
-            _extractionState.value = ExtractionState.Success(
-                trackTitle = title,
-                artist = artist ?: "",
-                previewUrl = null,
-                audioFilePath = audioPath,
-                frameCount = inMemory.size / safeBands,
-                fps = targetFps,
-                bandCount = safeBands,
-                sourceName = previewSource.title,
-            )
-            return
-        }
+        fun success(amplitudes: FloatArray, preview: PreviewFetchResult? = null) = ExtractionState.Success(
+            trackTitle = title,
+            artist = artist,
+            previewUrl = preview?.url,
+            audioFilePath = audioFile.absolutePath.takeIf { audioFile.length() > 0 },
+            amplitudes = amplitudes,
+            fps = targetFps,
+            bandCount = bandCount,
+            sourceName = preview?.sourceName ?: source.title,
+        )
 
-        // Check failure cache to avoid spamming network for non-existent previews
-        val failedReason = cachedFailure(cacheKey)
-        if (failedReason != null) {
-            lastKey = trackKey
-            lastBandCount = safeBands
-            lastSource = previewSource
-            _currentAmplitudes.value = null
-            _extractionState.value = ExtractionState.Failed(title, failedReason)
-            return
-        }
-
-        _currentAmplitudes.value = null
-        lastKey = trackKey
-        lastBandCount = safeBands
-        lastSource = previewSource
-        _extractionState.value = ExtractionState.Processing(title, artist ?: "", safeBands, previewSource.title)
-
-        activeJob = extractorScope.launch {
-            try {
-                val amplitudes = loadOrExtract(
-                    context.applicationContext,
-                    trackKey,
-                    cacheKey,
-                    title,
-                    artist ?: "",
-                    safeBands,
-                    previewSource,
-                )
-                if (isActive) {
-                    _currentAmplitudes.value = amplitudes
-                    if (amplitudes != null) {
-                        failedCache.remove(cacheKey)
-                    }
-                }
-            } catch (_: CancellationException) {
-                // Rapid track skip or setting change
-            } catch (e: Throwable) {
-                Log.w(TAG, "Failed to extract audio preview: ${e.message}")
-                if (isActive) {
-                    val reason = e.message ?: "Processing error"
-                    rememberFailure(cacheKey, reason)
-                    _currentAmplitudes.value = null
-                    _extractionState.value = ExtractionState.Failed(title, reason)
-                }
-            }
-        }
-    }
-
-    private suspend fun loadOrExtract(
-        context: Context,
-        trackKey: String,
-        cacheKey: String,
-        title: String,
-        artist: String,
-        bandCount: Int,
-        previewSource: OverlayPreferences.PreviewAudioSource,
-    ): FloatArray? {
-        val cacheFolder = File(context.cacheDir, "visualizer_cache")
-        if (!cacheFolder.exists()) {
-            cacheFolder.mkdirs()
-        }
-
-        val cacheFile = File(cacheFolder, "mb3_${bandCount}b_${previewSource.key}_${trackKey}.bin")
-        val audioFile = File(cacheFolder, "audio_${trackKey}_${previewSource.key}.m4a")
-
-        if (cacheFile.exists() && cacheFile.length() > 0) {
-            val cachedData = readDiskCache(cacheFile, bandCount)
-            if (cachedData != null && cachedData.isNotEmpty()) {
-                val now = System.currentTimeMillis()
-                cacheFile.setLastModified(now)
-                if (audioFile.exists()) audioFile.setLastModified(now)
-                memoryCache.put(cacheKey, cachedData)
-                val audioPath = if (audioFile.exists() && audioFile.length() > 0) audioFile.absolutePath else null
-                currentCoroutineContext().ensureActive()
-                _extractionState.value = ExtractionState.Success(
-                    trackTitle = title,
-                    artist = artist,
-                    previewUrl = null,
-                    audioFilePath = audioPath,
-                    frameCount = cachedData.size / bandCount,
-                    fps = targetFps,
-                    bandCount = bandCount,
-                    sourceName = previewSource.title,
-                )
-                return cachedData
-            }
-        }
-
-        // Fetch preview url from requested source
-        var resolvedSourceName = previewSource.title
-        val previewUrl = if (audioFile.exists() && audioFile.length() > 0) {
-            null
-        } else {
-            val result = fetchPreview(title, artist, previewSource)
-            if (result != null) {
-                resolvedSourceName = result.sourceName
-                result.url
-            } else {
-                null
-            }
-        }
-        currentCoroutineContext().ensureActive()
-
-        if (!audioFile.exists() || audioFile.length() == 0L) {
-            if (previewUrl == null) {
-                val reason = "No 30-second preview found on ${previewSource.title}"
-                rememberFailure(cacheKey, reason)
-                _extractionState.value = ExtractionState.Failed(title, reason)
-                return null
-            }
-
-            try {
-                VisualizerHttp.downloadToFile(previewUrl, audioFile)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val reason = e.message ?: "Download failed"
-                rememberFailure(cacheKey, reason)
-                _extractionState.value = ExtractionState.Failed(title, reason)
-                return null
-            }
-        }
-
-        if (!audioFile.exists() || audioFile.length() == 0L) {
-            val reason = "Audio preview unavailable"
+        suspend fun failure(reason: String): ExtractionState.Failed {
+            currentCoroutineContext().ensureActive()
             rememberFailure(cacheKey, reason)
-            _extractionState.value = ExtractionState.Failed(title, reason)
-            return null
+            return ExtractionState.Failed(title, reason)
         }
 
-        // Decode raw audio and perform dynamic N-band frequency separation on Dispatchers.Default
-        val extracted = withContext(Dispatchers.Default) {
-            decodeAudioToDynamicBandsRms(audioFile, targetFps, bandCount, currentCoroutineContext()[Job])
-        }
+        try {
+            memoryCache.get(cacheKey)?.let { return success(it) }
+            cachedFailure(cacheKey)?.let { return ExtractionState.Failed(title, it) }
+            cacheFolder.mkdirs()
+            if (cacheFile.length() > 0) {
+                val cachedData = readDiskCache(cacheFile, bandCount)
+                if (cachedData != null && cachedData.isUsablePreview(bandCount)) {
+                    val now = System.currentTimeMillis()
+                    cacheFile.setLastModified(now)
+                    if (audioFile.exists()) audioFile.setLastModified(now)
+                    memoryCache.put(cacheKey, cachedData)
+                    return success(cachedData)
+                }
+            }
 
-        if (extracted != null && extracted.isNotEmpty()) {
+            val preview = if (audioFile.length() > 0) null else {
+                val result = fetchPreview(title, artist, source)
+                    ?: return failure("No 30-second preview found on ${source.title}")
+                currentCoroutineContext().ensureActive()
+                VisualizerHttp.downloadToFile(result.url, audioFile)
+                result
+            }
+            if (audioFile.length() == 0L) return failure("Audio preview unavailable")
+
+            val extracted = withContext(Dispatchers.Default) {
+                decodeAudioToDynamicBandsRms(audioFile, targetFps, bandCount, currentCoroutineContext()[Job])
+            }
+            if (extracted == null || !extracted.isUsablePreview(bandCount)) {
+                return failure("Failed to decode audio track")
+            }
             writeDiskCache(cacheFile, extracted, bandCount)
             memoryCache.put(cacheKey, extracted)
             trimDiskCache(cacheFolder, setOf(audioFile, cacheFile))
             failedCache.remove(cacheKey)
-            currentCoroutineContext().ensureActive()
-            _extractionState.value = ExtractionState.Success(
-                trackTitle = title,
-                artist = artist,
-                previewUrl = previewUrl,
-                audioFilePath = audioFile.absolutePath,
-                frameCount = extracted.size / bandCount,
-                fps = targetFps,
-                bandCount = bandCount,
-                sourceName = resolvedSourceName,
-            )
-            return extracted
-        } else {
-            val reason = "Failed to decode audio track"
-            rememberFailure(cacheKey, reason)
-            _extractionState.value = ExtractionState.Failed(title, reason)
+            return success(extracted, preview)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to extract audio preview: ${e.message}")
+            return failure(e.message ?: "Processing error")
         }
-
-        return null
     }
 
     private data class PreviewFetchResult(
@@ -444,15 +260,16 @@ object AudioPreviewExtractor {
         return fetchPreviewUrlFromJson("https://itunes.apple.com/search?term=$query&entity=song&limit=1", "results", "previewUrl", "iTunes")
     }
 
-    private fun fetchPreview(
+    private suspend fun fetchPreview(
         title: String,
         artist: String,
         source: OverlayPreferences.PreviewAudioSource = OverlayPreferences.PreviewAudioSource.AUTO,
     ): PreviewFetchResult? {
         return when (source) {
             OverlayPreferences.PreviewAudioSource.AUTO -> {
-                fetchDeezerPreviewUrl(title, artist)?.let { PreviewFetchResult(it, "Deezer") }
-                    ?: fetchItunesPreviewUrl(title, artist)?.let { PreviewFetchResult(it, "iTunes") }
+                fetchDeezerPreviewUrl(title, artist)?.let { return PreviewFetchResult(it, "Deezer") }
+                currentCoroutineContext().ensureActive()
+                fetchItunesPreviewUrl(title, artist)?.let { PreviewFetchResult(it, "iTunes") }
             }
             OverlayPreferences.PreviewAudioSource.DEEZER -> {
                 fetchDeezerPreviewUrl(title, artist)?.let { PreviewFetchResult(it, "Deezer") }
@@ -460,7 +277,6 @@ object AudioPreviewExtractor {
             OverlayPreferences.PreviewAudioSource.ITUNES -> {
                 fetchItunesPreviewUrl(title, artist)?.let { PreviewFetchResult(it, "iTunes") }
             }
-            OverlayPreferences.PreviewAudioSource.DEVICE -> null
         }
     }
 

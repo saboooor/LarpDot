@@ -7,9 +7,9 @@ import {
 import { CatalogSignIn } from '~/components/CatalogSignIn';
 import { PresetEditorForm } from '~/components/PresetEditorForm';
 import {
-  catalogLoginUrl,
+  catalogReturnPath,
   getCatalogUser,
-  githubOAuthConfig,
+  catalogAuthAvailable,
 } from '~/util/catalogAuth';
 import { ownedPreset, saveCatalogPreset } from '~/util/catalogPresetWriter';
 import { getDB, presets } from '~/util/db';
@@ -25,13 +25,13 @@ export const useEditPreset = routeAction$(async (form, event) => {
 export const useEditablePreset = routeLoader$(async (event) => {
   event.cacheControl({ noStore: true });
   const slug = event.params.slug ?? '';
-  const user = await getCatalogUser(event);
+  const user = getCatalogUser(event);
   if (!user) {
     return {
       draft: null,
-      loginUrl: catalogLoginUrl('/presets/' + slug + '/edit/'),
-      authAvailable: Boolean(githubOAuthConfig(event)),
-      authFailed: event.query.get('login') === 'failed',
+      returnTo: catalogReturnPath('/presets/' + slug + '/edit/'),
+      authAvailable: catalogAuthAvailable(event),
+      authFailed: event.query.has('error'),
     };
   }
 
@@ -43,7 +43,7 @@ export const useEditablePreset = routeLoader$(async (event) => {
       shareCode: presets.shareCode,
     })
     .from(presets)
-    .where(ownedPreset(slug, user.githubId))
+    .where(ownedPreset(slug, user.id))
     .get();
   if (!found) throw event.error(404, 'Preset not found in your account.');
   const { shareCode: rawCode, name, description, appName } = found;
@@ -73,7 +73,7 @@ export default component$(() => {
     />
   ) : (
     <CatalogSignIn
-      loginUrl={data.loginUrl}
+      returnTo={data.returnTo}
       available={data.authAvailable}
       error={data.authFailed}
     />

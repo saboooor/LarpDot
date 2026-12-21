@@ -1,9 +1,5 @@
 import { component$, useContext, useSignal } from '@qwik.dev/core';
-import {
-  Link,
-  routeLoader$,
-  type DocumentHead,
-} from '@qwik.dev/router';
+import { Link, routeLoader$, type DocumentHead } from '@qwik.dev/router';
 import { eq } from 'drizzle-orm';
 import Check from 'lucide-icons-qwik/icons/Check';
 import Copy from 'lucide-icons-qwik/icons/Copy';
@@ -53,9 +49,9 @@ export const usePresetDetail = routeLoader$(async (event) => {
       status(404);
       return null;
     }
-    const { ownerGithubId, ...publicPreset } = found;
-    const user = ownerGithubId ? await getCatalogUser(event) : null;
-    return { ...publicPreset, canEdit: user !== null && ownerGithubId === user.githubId };
+    const { ownerId, ...publicPreset } = found;
+    const user = ownerId ? getCatalogUser(event) : null;
+    return { ...publicPreset, canEdit: user !== null && ownerId === user.id };
   } catch {
     status(500);
     return null;
@@ -83,10 +79,7 @@ export default component$(() => {
         <p class="text-lum-text-secondary text-sm">
           This preset may have been removed or the link may be incorrect.
         </p>
-        <Link
-          href="/presets"
-          class="lum-btn lum-bg-lum-accent text-sm"
-        >
+        <Link href="/presets" class="lum-btn lum-bg-lum-accent text-sm">
           Back to Preset Catalog
         </Link>
       </section>
@@ -117,7 +110,7 @@ export default component$(() => {
                 variant="detail"
               />
 
-              <span class="inline-flex items-center gap-1 rounded-full bg-lum-input-bg px-2.5 py-0.5 text-xs text-lum-text-secondary">
+              <span class="bg-lum-input-bg text-lum-text-secondary inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs">
                 <Layers size={12} class="text-lum-accent" />
                 {appLabel}
               </span>
@@ -134,7 +127,8 @@ export default component$(() => {
             </h1>
 
             <p class="text-lum-text-secondary mt-1 text-xs">
-              Shared by <strong class="text-lum-text-secondary">{preset.author}</strong> •{' '}
+              Shared by{' '}
+              <strong class="text-lum-text-secondary">{preset.author}</strong> •{' '}
               {createdLabel} •{' '}
               <span class="font-mono">
                 {copyCount.value} {copyCount.value === 1 ? 'copy' : 'copies'}
@@ -142,7 +136,7 @@ export default component$(() => {
             </p>
 
             {preset.description && (
-              <p class="mt-3 max-w-2xl text-sm leading-relaxed text-lum-text-secondary">
+              <p class="text-lum-text-secondary mt-3 max-w-2xl text-sm leading-relaxed">
                 {preset.description}
               </p>
             )}
@@ -150,7 +144,10 @@ export default component$(() => {
 
           <div class="flex flex-wrap items-center gap-2">
             {preset.canEdit && (
-              <Link href={'/presets/' + preset.slug + '/edit/'} class="lum-btn px-4 py-2.5 text-sm">
+              <Link
+                href={'/presets/' + preset.slug + '/edit/'}
+                class="lum-btn px-4 py-2.5 text-sm"
+              >
                 <Pencil size={16} /> Edit
               </Link>
             )}
@@ -205,7 +202,7 @@ export default component$(() => {
 
       {/* Islands in preset / bundle */}
       <div class="mb-6 flex flex-col gap-4">
-        <h2 class="text-sm font-semibold tracking-wide text-lum-text-secondary uppercase">
+        <h2 class="text-lum-text-secondary text-sm font-semibold tracking-wide uppercase">
           {islands.length === 1
             ? 'Island Configuration'
             : `Included Islands (${islands.length})`}
@@ -214,11 +211,8 @@ export default component$(() => {
         {islands.map((item, idx) => {
           const isl = item.island;
           return (
-            <div
-              key={idx}
-              class="lum-card grid gap-6 p-5 md:grid-cols-12"
-            >
-              <div class="flex flex-col items-center justify-center rounded-2xl bg-lum-card-bg p-5 md:col-span-5">
+            <div key={idx} class="lum-card grid gap-6 p-5 md:grid-cols-12">
+              <div class="bg-lum-card-bg flex flex-col items-center justify-center rounded-2xl p-5 md:col-span-5">
                 <IslandPreview island={isl} mode="interactive" />
               </div>
 
@@ -233,19 +227,19 @@ export default component$(() => {
                 </div>
 
                 <dl class="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
-                  <div class="rounded-xl bg-lum-input-bg p-2.5">
+                  <div class="bg-lum-input-bg rounded-xl p-2.5">
                     <dt class="text-lum-text-secondary">Trigger</dt>
                     <dd class="mt-0.5 font-semibold">
                       {formatVisibilityLabel(isl.visibility, isl.condition)}
                     </dd>
                   </div>
-                  <div class="rounded-xl bg-lum-input-bg p-2.5">
+                  <div class="bg-lum-input-bg rounded-xl p-2.5">
                     <dt class="text-lum-text-secondary">Tap action</dt>
                     <dd class="mt-0.5 font-semibold">
                       {formatTapActionLabel(isl.tapAction)}
                     </dd>
                   </div>
-                  <div class="rounded-xl bg-lum-input-bg p-2.5">
+                  <div class="bg-lum-input-bg rounded-xl p-2.5">
                     <dt class="text-lum-text-secondary">Expanded size</dt>
                     <dd class="mt-0.5 font-mono font-semibold">
                       {isl.MAIN.width}×{isl.MAIN.height} dp
@@ -254,11 +248,11 @@ export default component$(() => {
                 </dl>
 
                 <div class="grid gap-2 text-xs sm:grid-cols-2">
-                  <div class="rounded-xl bg-lum-input-bg p-3">
+                  <div class="bg-lum-input-bg rounded-xl p-3">
                     <div class="text-lum-text-secondary mb-1.5 font-semibold">
                       Compact Wings
                     </div>
-                    <ul class="space-y-1 text-lum-text-secondary">
+                    <ul class="text-lum-text-secondary space-y-1">
                       <li>
                         <span class="text-lum-text-secondary">Left: </span>
                         {describeSlot(isl.LEFT)}
@@ -270,11 +264,11 @@ export default component$(() => {
                     </ul>
                   </div>
 
-                  <div class="rounded-xl bg-lum-input-bg p-3">
+                  <div class="bg-lum-input-bg rounded-xl p-3">
                     <div class="text-lum-text-secondary mb-1.5 font-semibold">
                       Expanded Layout
                     </div>
-                    <ul class="space-y-1 text-lum-text-secondary">
+                    <ul class="text-lum-text-secondary space-y-1">
                       {slotHasContent(isl.EXPANDED_LEFT) && (
                         <li>
                           <span class="text-lum-text-secondary">
@@ -312,14 +306,16 @@ export default component$(() => {
                   isl.notificationRule.channel ||
                   (isl.notificationRule.conditions &&
                     isl.notificationRule.conditions.length > 0)) && (
-                  <div class="rounded-xl bg-lum-input-bg p-3 text-xs">
+                  <div class="bg-lum-input-bg rounded-xl p-3 text-xs">
                     <div class="text-lum-text-secondary mb-1 font-semibold">
                       Notification Rule
                     </div>
-                    <div class="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-lum-text-secondary">
-                      {notificationRulePackages(isl.notificationRule).map((pkg) => (
-                        <span key={pkg}>pkg: {pkg}</span>
-                      ))}
+                    <div class="text-lum-text-secondary flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs">
+                      {notificationRulePackages(isl.notificationRule).map(
+                        (pkg) => (
+                          <span key={pkg}>pkg: {pkg}</span>
+                        )
+                      )}
                       {isl.notificationRule.channel && (
                         <span>channel: {isl.notificationRule.channel}</span>
                       )}
@@ -337,9 +333,7 @@ export default component$(() => {
                                     ? 'text'
                                     : 'channel';
                               const op =
-                                c.operator === 'NOT_CONTAINS'
-                                  ? '!~'
-                                  : '~';
+                                c.operator === 'NOT_CONTAINS' ? '!~' : '~';
                               return `${prefix}${field} ${op} "${c.pattern}"`;
                             })
                             .join('')}
@@ -366,7 +360,7 @@ export default component$(() => {
       {/* Share Code & Import Instructions */}
       <div class="lum-card grid gap-5 p-5 md:grid-cols-12">
         <div class="md:col-span-7">
-          <div class="mb-2 text-xs font-semibold tracking-wide text-lum-text-secondary uppercase">
+          <div class="text-lum-text-secondary mb-2 text-xs font-semibold tracking-wide uppercase">
             LarpDot Share Code
           </div>
           <textarea
@@ -376,26 +370,24 @@ export default component$(() => {
             onClick$={(_, el) => {
               el.select();
             }}
-            class="lum-input w-full font-mono text-xs text-lum-accent"
+            class="lum-input text-lum-accent w-full font-mono text-xs"
           />
         </div>
         <div class="md:col-span-5">
-          <div class="mb-2 text-xs font-semibold tracking-wide text-lum-text-secondary uppercase">
+          <div class="text-lum-text-secondary mb-2 text-xs font-semibold tracking-wide uppercase">
             How to import in LarpDot
           </div>
           <ol class="text-lum-text-secondary list-decimal space-y-1.5 pl-4 text-xs leading-relaxed">
             <li>
-              Tap <strong>Copy Share Code</strong> (or
-              download the JSON file).
+              Tap <strong>Copy Share Code</strong> (or download the JSON file).
             </li>
             <li>
-              Open <strong>LarpDot</strong> on Android and
-              go to <strong>Custom Islands</strong>.
+              Open <strong>LarpDot</strong> on Android and go to{' '}
+              <strong>Custom Islands</strong>.
             </li>
             <li>
-              Open <strong>Presets → Import</strong>, paste
-              the <code class="text-lum-accent">LARPDOT1:</code> code, and
-              apply it.
+              Open <strong>Presets → Import</strong>, paste the{' '}
+              <code class="text-lum-accent">LARPDOT1:</code> code, and apply it.
             </li>
           </ol>
         </div>

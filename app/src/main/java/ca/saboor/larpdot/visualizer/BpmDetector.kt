@@ -3,6 +3,8 @@ package ca.saboor.larpdot.visualizer
 import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
+import ca.saboor.larpdot.media.MediaPlaybackState
+import ca.saboor.larpdot.service.OverlayPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +15,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,6 +79,22 @@ object BpmDetector {
         val app = context.applicationContext
         if (appContext != null) return
         appContext = app
+        // The chip and pulse effects can request tempo separately from the waveform.
+        scope.launch(Dispatchers.Main) {
+            combine(
+                MediaPlaybackState.currentTrack,
+                LiveAudioVisualizer.status,
+                OverlayPreferences.visualizerPreviewFallbackFlow,
+                AudioPreviewExtractor.extractionState,
+                OverlayPreferences.visualizerBpmFallbackFlow,
+            ) { track, capture, previewEnabled, preview, bpmEnabled ->
+                if (shouldTryBpm(capture, previewEnabled, preview, bpmEnabled) &&
+                    (!previewEnabled || (preview as? ExtractionState.Failed)?.trackTitle == track.title)
+                ) track.title to track.artist else null
+            }.distinctUntilChanged().collect { song ->
+                if (song != null) syncTrack(song.first, song.second)
+            }
+        }
         scope.launch {
             try {
                 val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

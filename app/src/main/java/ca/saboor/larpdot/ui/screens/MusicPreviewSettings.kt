@@ -1,9 +1,6 @@
 package ca.saboor.larpdot.ui.screens
 
 import android.content.Context
-import android.content.Intent
-import android.media.projection.MediaProjectionManager
-import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,10 +31,6 @@ import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.MusicPreviewElement
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
-import ca.saboor.larpdot.visualizer.AudioPreviewExtractor
-import ca.saboor.larpdot.visualizer.BpmDetector
-import ca.saboor.larpdot.visualizer.LiveAudioVisualizer
-import ca.saboor.larpdot.visualizer.PreviewAudioPlayer
 import kotlin.math.roundToInt
 
 private val MINIMIZED_ALBUM_ART_STYLES = listOf(
@@ -51,9 +44,6 @@ internal fun MusicPreviewInspectorCard(
     element: MusicPreviewElement,
     onDismiss: () -> Unit,
     onWidthChanged: () -> Unit,
-    mediaProjectionManager: MediaProjectionManager?,
-    screenCaptureLauncher: ActivityResultLauncher<Intent>,
-    onRequestAudioPreviewWarning: () -> Unit,
 ) {
     val context = LocalContext.current
     val minimizedLeftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
@@ -125,12 +115,7 @@ internal fun MusicPreviewInspectorCard(
                             MinimizedAlbumArtSettingsContent(context = context)
                         }
                         OverlayPreferences.MinimizedMusicSideContent.VISUALIZER -> {
-                            MusicVisualizerSettingsHost(
-                                context = context,
-                                mediaProjectionManager = mediaProjectionManager,
-                                screenCaptureLauncher = screenCaptureLauncher,
-                                onRequestAudioPreviewWarning = onRequestAudioPreviewWarning,
-                            )
+                            VisualizerSettingsContent(context)
                         }
                         else -> Unit
                     }
@@ -181,12 +166,7 @@ internal fun MusicPreviewInspectorCard(
                         maxButtonsPerRow = 2,
                     )
                     LarpDivider()
-                    MusicVisualizerSettingsHost(
-                        context = context,
-                        mediaProjectionManager = mediaProjectionManager,
-                        screenCaptureLauncher = screenCaptureLauncher,
-                        onRequestAudioPreviewWarning = onRequestAudioPreviewWarning,
-                    )
+                    VisualizerSettingsContent(context)
                 }
                 MusicPreviewElement.PROGRESS_BAR -> {
                     ProgressBarSettingsContent(context = context)
@@ -373,48 +353,6 @@ internal fun MusicPreviewInspectorCard(
             }
         }
     }
-}
-
-@Composable
-private fun MusicVisualizerSettingsHost(
-    context: Context,
-    mediaProjectionManager: MediaProjectionManager?,
-    screenCaptureLauncher: ActivityResultLauncher<Intent>,
-    onRequestAudioPreviewWarning: () -> Unit,
-) {
-    val waveformBandCount by OverlayPreferences.waveformBandCountFlow.collectAsState()
-    val waveformBarWidth by OverlayPreferences.waveformBarWidthFlow.collectAsState()
-    val waveformBarSpacing by OverlayPreferences.waveformBarSpacingFlow.collectAsState()
-    val visualizerMode by OverlayPreferences.visualizerModeFlow.collectAsState()
-    val previewSource by OverlayPreferences.previewAudioSourceFlow.collectAsState()
-    val extractionState by AudioPreviewExtractor.extractionState.collectAsState()
-    val isPreviewPlaying by PreviewAudioPlayer.isPlaying.collectAsState()
-    val currentBpm by BpmDetector.currentBpm.collectAsState()
-    val isBpmResolved by BpmDetector.isResolved.collectAsState()
-    val isBpmDetecting by BpmDetector.isDetecting.collectAsState()
-    val detectedBpmTrack by BpmDetector.detectedTrack.collectAsState()
-    val isLiveCapturing by LiveAudioVisualizer.isCapturing.collectAsState()
-    val liveErrorMessage by LiveAudioVisualizer.errorMessage.collectAsState()
-
-    VisualizerSettingsContent(
-        context = context,
-        waveformBandCount = waveformBandCount,
-        waveformBarWidth = waveformBarWidth,
-        waveformBarSpacing = waveformBarSpacing,
-        visualizerMode = visualizerMode,
-        previewSource = previewSource,
-        extractionState = extractionState,
-        isPreviewPlaying = isPreviewPlaying,
-        currentBpm = currentBpm,
-        isBpmResolved = isBpmResolved,
-        isBpmDetecting = isBpmDetecting,
-        detectedBpmTrack = detectedBpmTrack,
-        isLiveCapturing = isLiveCapturing,
-        liveErrorMessage = liveErrorMessage,
-        mediaProjectionManager = mediaProjectionManager,
-        screenCaptureLauncher = screenCaptureLauncher,
-        onRequestAudioPreviewWarning = onRequestAudioPreviewWarning,
-    )
 }
 
 @Composable

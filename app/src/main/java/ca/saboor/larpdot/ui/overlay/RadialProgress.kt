@@ -79,15 +79,6 @@ internal fun batteryGaugeColor(
     else -> primaryColor
 }
 
-internal fun compactBatteryRingDiameter(thickness: Dp): Dp =
-    (thickness - 6.dp).coerceIn(18.dp, 22.dp).coerceAtMost((thickness - 2.dp).coerceAtLeast(0.dp))
-
-internal fun compactRadialGaugeExtraDp(thickness: Dp): Dp {
-    val ringDiameter = compactBatteryRingDiameter(thickness)
-    val ringInset = compactEndInset(thickness, ringDiameter)
-    return (ringDiameter + ringInset) * 2
-}
-
 internal fun activityRadialProgress(
     activity: NotificationActivityInfo?,
     progressRingEnabled: Boolean,
@@ -315,7 +306,7 @@ internal fun RadialProgressIcon(
     icon: @Composable (Dp) -> Unit,
 ) {
     Box(modifier.size(diameter), contentAlignment = Alignment.Center) {
-        icon((diameter - 8.dp).coerceIn(10.dp, 13.dp))
+        icon((diameter - 7.dp).coerceIn(6.dp, 13.dp))
         if (progress != null) {
             RadialProgressRing(progress, color, 2.dp, Modifier.fillMaxSize().then(ringModifier))
         }

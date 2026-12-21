@@ -53,7 +53,6 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
-import ca.saboor.larpdot.ui.components.LarpOptionGroupRow
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -408,20 +407,6 @@ fun LiveActivitiesScreen(
                         }
                     }
                     activitySection("Notifications & ongoing activities", ongoingItems)
-                    item("notification_hub") {
-                        LarpCard {
-                            LarpSwitchRow("Notification hub", settings.notificationHub, { updateSettings { copy(notificationHub = it) } },
-                                subtitle = "Group active notifications by app while your phone is unlocked.")
-                        }
-                    }
-                    item("verification_codes") {
-                        LarpCard {
-                            LarpSwitchRow("Verification codes", settings.verificationCodes, { updateSettings { copy(verificationCodes = it) } },
-                                subtitle = "Recognize codes in allowed notifications and copy them while unlocked.")
-                            if (settings.verificationCodes) LarpOptionGroupRow("Show code for", listOf(15, 30, 60, 120),
-                                settings.codeTimeoutSeconds, { "${it}s" }, { updateSettings { copy(codeTimeoutSeconds = it) } })
-                        }
-                    }
                     item("muted") { MutedActivitiesCard() }
                     item("schedule") { UpcomingEventSettings(settings, ::updateSettings) }
                     activitySection("Battery & charging", batteryItems)

@@ -304,8 +304,33 @@ private fun CompactMusicBlendedArtwork(
     }
 }
 
-internal fun compactNestedArtworkSize(thickness: Dp, minimum: Dp = 16.dp): Dp =
-    (thickness - 12.dp).coerceIn(minimum, 24.dp).coerceAtMost(thickness)
+internal val compactVisualizerHeight = 13.5.dp
+internal val secondaryVisualizerHeight = 11.5.dp
+
+// The outer bar needs its own clearance, independent of the artwork and its progress ring.
+internal fun compactVisualizerInset(thickness: Dp): Dp = compactOuterInset(thickness) + 1.dp
+
+internal fun compactMusicInfoInset(thickness: Dp, fullBleed: Boolean, hasRing: Boolean): Dp {
+    val size = when {
+        fullBleed -> (thickness - 8.dp).coerceIn(12.dp, 20.dp)
+        hasRing -> compactCircleDiameter(thickness)
+        else -> compactNestedArtworkSize(thickness, minimum = 14.dp)
+    }
+    return compactEndInset(thickness, size)
+}
+
+internal fun secondaryMusicInsets(
+    thickness: Dp,
+    fullBleed: Boolean,
+    hasRing: Boolean,
+    visualizer: Boolean,
+): CompactInsets {
+    val info = compactMusicInfoInset(thickness, fullBleed, hasRing)
+    return CompactInsets(
+        leading = if (fullBleed) 0.dp else info,
+        trailing = if (visualizer) compactVisualizerInset(thickness) else info,
+    )
+}
 
 @Composable
 private fun CompactMusicArtworkPlaceholder(
@@ -360,13 +385,11 @@ internal fun SecondaryMusicDotContent(
     val dotRadiusPx = with(density) { (bubbleThickness / 2f).toPx() }
     val extraSpan = if (isLandscape) (bubbleHeight - bubbleWidth).coerceAtLeast(0.dp) else (bubbleWidth - bubbleHeight).coerceAtLeast(0.dp)
     val isPillShaped = (isMiniPill || announcement != null) && extraSpan > 4.dp
-    val trailingPadding = 8.dp
-    val ringDiameter = compactBatteryRingDiameter(bubbleThickness)
+    val ringDiameter = compactCircleDiameter(bubbleThickness)
     val hasMusicProgressRing = showProgressRing && mediaInfo.hasMedia && mediaInfo.durationMs > 0L
     val iconScale = (minOf(bubbleWidth, bubbleHeight) / bubbleThickness).coerceIn(0f, 1f)
     val nestedArtSize = compactNestedArtworkSize(bubbleThickness, minimum = 14.dp)
     val leadingSize = if (hasMusicProgressRing) ringDiameter else nestedArtSize
-    val leadingInset = compactEndInset(bubbleThickness, leadingSize)
     val accentColor = if (mediaInfo.albumArt == null) MaterialTheme.colorScheme.primary else mediaInfo.dominantColor
     val livePositionMs = rememberLiveMediaPositionMs(mediaInfo)
     val musicProgressProvider: () -> Float = {
@@ -384,13 +407,16 @@ internal fun SecondaryMusicDotContent(
     val trailingContent = @Composable {
         CompactMusicRightInfoContent(
             trailingInfo, mediaInfo, livePositionMs, trailingTimestamp, isLandscape, bandCount, barWidth, barSpacing,
-            visualizerAnchor, maxHeightDp = 11.5f,
+            visualizerAnchor, maxHeightDp = secondaryVisualizerHeight.value,
         )
     }
 
     val albumArt = mediaInfo.albumArt
     val queuedArtwork = mediaInfo.upNext?.albumArt
     val isEdgeToEdgeArtwork = albumArt != null && albumArtStyle != OverlayPreferences.AlbumArtStyle.NESTED
+    val insets = secondaryMusicInsets(
+        bubbleThickness, isEdgeToEdgeArtwork, hasMusicProgressRing, trailingInfo == CompactMusicRightInfo.VISUALIZER,
+    )
     val leadingSwipe = if (isPillShaped) Modifier.swipeAnchoredWing(trailing = false)
         else Modifier.swipeAnchoredBubbleCenter()
 
@@ -464,29 +490,29 @@ internal fun SecondaryMusicDotContent(
                         accentColor = accentColor,
                         shape = CircleShape,
                         artworkAnchor = artworkAnchor,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(1.dp),
+                        modifier = Modifier.size(ringDiameter),
                     )
                 }
             }
             if (announcement != null) {
                 SecondaryAnnouncementWings(
                     announcement, accentColor, isLandscape, bubbleThickness, announcementTrailingExtent,
+                    trailingInset = insets.trailing,
                     leading = {},
                     trailing = trailingContent,
                     scrim = albumArtStyle != OverlayPreferences.AlbumArtStyle.BASIC_FADED,
                 )
             } else if (isPillShaped) {
+                val artExtent = bubbleThickness + compactContentGap
                 Box(
                     modifier = Modifier
                         .align(if (isLandscape) Alignment.BottomCenter else Alignment.CenterEnd)
                         .swipeAnchoredWing(trailing = true)
                         .padding(
-                            top = if (isLandscape) bubbleThickness else 0.dp,
-                            start = if (!isLandscape) bubbleThickness else 0.dp,
-                            bottom = if (isLandscape) trailingPadding else 0.dp,
-                            end = if (!isLandscape) trailingPadding else 0.dp,
+                            top = if (isLandscape) artExtent else 0.dp,
+                            start = if (!isLandscape) artExtent else 0.dp,
+                            bottom = if (isLandscape) insets.trailing else 0.dp,
+                            end = if (!isLandscape) insets.trailing else 0.dp,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -545,6 +571,7 @@ internal fun SecondaryMusicDotContent(
     if (announcement != null) {
         SecondaryAnnouncementWings(
             announcement, accentColor, isLandscape, bubbleThickness, announcementTrailingExtent,
+            trailingInset = insets.trailing,
             leading = leadingContent,
             trailing = trailingContent,
         )
@@ -553,14 +580,10 @@ internal fun SecondaryMusicDotContent(
 
     if (isLandscape) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (isPillShaped) Modifier.padding(
-                        top = leadingInset,
-                        bottom = trailingPadding,
-                    ) else Modifier
-                ),
+            modifier = Modifier.fillMaxSize().padding(
+                top = if (isPillShaped) insets.leading else 0.dp,
+                bottom = if (isPillShaped) insets.trailing else 0.dp,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = if (isPillShaped) Arrangement.SpaceBetween else Arrangement.Center,
         ) {
@@ -571,21 +594,17 @@ internal fun SecondaryMusicDotContent(
                 leadingContent()
             }
             if (isPillShaped) {
-                Box(Modifier.islandSpread(), contentAlignment = Alignment.Center) {
+                Box(Modifier.islandSpread().padding(top = compactContentGap), contentAlignment = Alignment.Center) {
                     trailingContent()
                 }
             }
         }
     } else {
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (isPillShaped) Modifier.padding(
-                        start = leadingInset,
-                        end = trailingPadding,
-                    ) else Modifier
-                ),
+            modifier = Modifier.fillMaxSize().padding(
+                start = if (isPillShaped) insets.leading else 0.dp,
+                end = if (isPillShaped) insets.trailing else 0.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (isPillShaped) Arrangement.SpaceBetween else Arrangement.Center,
         ) {
@@ -596,7 +615,7 @@ internal fun SecondaryMusicDotContent(
                 leadingContent()
             }
             if (isPillShaped) {
-                Box(Modifier.swipeAnchoredWing(trailing = true), contentAlignment = Alignment.Center) {
+                Box(Modifier.swipeAnchoredWing(trailing = true).padding(start = compactContentGap), contentAlignment = Alignment.Center) {
                     trailingContent()
                 }
             }
@@ -653,7 +672,11 @@ internal fun CompactIslandContent(
         if (mediaInfo.durationMs > 0L) (liveMediaPositionMs.value.toFloat() / mediaInfo.durationMs).coerceIn(0f, 1f) else 0f
     }
     val hasMusicProgressRing = showProgressRing && mediaInfo.hasMedia && mediaInfo.durationMs > 0L
-    val compactRingDiameter = compactBatteryRingDiameter(cutoutDiameterDp)
+    val compactRingDiameter = compactCircleDiameter(cutoutDiameterDp)
+    val infoInset = compactMusicInfoInset(
+        cutoutDiameterDp, mediaInfo.albumArt != null && albumArtStyle != OverlayPreferences.AlbumArtStyle.NESTED,
+        hasMusicProgressRing,
+    )
     val glowAlphaProvider = rememberCompactGlowAlpha(mediaInfo, liveMediaPositionMs, bpmPulseEnabled, pulseAmount)
 
     val leftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
@@ -753,7 +776,9 @@ internal fun CompactIslandContent(
                 padOuterEdge = !cutoutFacesOuterEdge,
                 mediaInfo = mediaInfo,
                 isLandscape = isLandscape,
-                cutoutDiameterDp = cutoutDiameterDp,
+                infoInset = if (sideContent == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER) {
+                    compactVisualizerInset(cutoutDiameterDp)
+                } else infoInset,
                 accentColor = accentColor,
                 showAnnouncementText = showAnnouncementText,
                 announcementAlpha = announcementAlpha,
@@ -864,18 +889,17 @@ private fun CompactMusicArtworkWing(
     val albumArt = mediaInfo.albumArt
     val queuedArtwork = mediaInfo.upNext?.albumArt
     if (albumArt == null) {
-        val isNested = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
-        val placeholderSize = if (isNested) {
-            compactNestedArtworkSize(cutoutDiameterDp)
-        } else {
-            cutoutDiameterDp.coerceIn(16.dp, 32.dp)
+        val insetArtwork = hasProgressRing || albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED
+        val renderedSize = when {
+            hasProgressRing -> compactRingDiameter
+            insetArtwork -> compactNestedArtworkSize(cutoutDiameterDp)
+            else -> cutoutDiameterDp.coerceIn(16.dp, 32.dp)
         }
-        val renderedSize = if (hasProgressRing) compactRingDiameter else placeholderSize
-        val artInset = if (padOuterEdge && isNested) compactEndInset(cutoutDiameterDp, renderedSize) else 0.dp
+        val artInset = if (padOuterEdge && insetArtwork) compactEndInset(cutoutDiameterDp, renderedSize) else 0.dp
         val alignment = when {
             wingsTogether -> joinAlignment
-            isLandscape && isNested -> if (isTrailing) Alignment.BottomCenter else Alignment.TopCenter
-            isNested && !showAnnouncementText -> if (isTrailing) Alignment.CenterEnd else Alignment.CenterStart
+            isLandscape && insetArtwork -> if (isTrailing) Alignment.BottomCenter else Alignment.TopCenter
+            insetArtwork && !showAnnouncementText -> if (isTrailing) Alignment.CenterEnd else Alignment.CenterStart
             isLandscape -> when {
                 isBlendedStyle -> Alignment.Center
                 isTrailing -> Alignment.TopCenter
@@ -919,7 +943,7 @@ private fun CompactMusicArtworkWing(
     when (albumArtStyle) {
         OverlayPreferences.AlbumArtStyle.NESTED -> {
             val albumArtSize = compactNestedArtworkSize(cutoutDiameterDp)
-            val renderedArtSize = if (hasProgressRing) maxOf(albumArtSize, compactRingDiameter) else albumArtSize
+            val renderedArtSize = if (hasProgressRing) compactRingDiameter else albumArtSize
             val innerArtSize = if (hasProgressRing) (renderedArtSize - 5.dp).coerceAtLeast(11.dp) else albumArtSize
             val artInset = if (padOuterEdge) compactEndInset(cutoutDiameterDp, renderedArtSize) else 0.dp
             @Composable
@@ -1006,7 +1030,7 @@ private fun CompactMusicArtworkWing(
                             progressProvider = progressProvider,
                             accentColor = accentColor,
                             artworkAnchor = artworkAnchor,
-                            modifier = Modifier.fillMaxSize().padding(1.dp),
+                            modifier = Modifier.size(compactRingDiameter),
                         )
                     }
                 }
@@ -1054,7 +1078,7 @@ private fun CompactMusicArtworkWing(
                             progressProvider = progressProvider,
                             accentColor = accentColor,
                             artworkAnchor = artworkAnchor,
-                            modifier = Modifier.fillMaxSize().padding(1.dp),
+                            modifier = Modifier.size(compactRingDiameter),
                         )
                     }
                 }
@@ -1093,7 +1117,7 @@ private fun CompactMusicSideInfoWing(
     padOuterEdge: Boolean,
     mediaInfo: MediaTrackInfo,
     isLandscape: Boolean,
-    cutoutDiameterDp: Dp,
+    infoInset: Dp,
     accentColor: Color,
     showAnnouncementText: Boolean,
     announcementAlpha: Float,
@@ -1115,7 +1139,7 @@ private fun CompactMusicSideInfoWing(
         CompactMusicRightInfoContent(
             info, mediaInfo, livePositionMs, timestamp, isLandscape, waveformBandCount,
             waveformBarWidth, waveformBarSpacing, visualizerAnchor,
-            textAlign = if (wingsTogether && isLeading) TextAlign.End else TextAlign.Start,
+            textAlign = if (wingsTogether == isLeading) TextAlign.End else TextAlign.Start,
         )
     }
     Box(
@@ -1128,15 +1152,18 @@ private fun CompactMusicSideInfoWing(
                     .fillMaxSize()
                     .then(
                         if (showAnnouncementText && !isLeading) {
-                            Modifier.padding(start = 4.dp, end = 4.dp, bottom = if (padOuterEdge) 4.dp else 0.dp)
+                            Modifier.padding(horizontal = compactContentGap)
                         } else Modifier
+                    )
+                    .padding(
+                        top = if (padOuterEdge && isLeading) infoInset else 0.dp,
+                        bottom = if (padOuterEdge && !isLeading) infoInset else 0.dp,
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(
                     4.dp,
                     when {
-                        !wingsTogether -> Alignment.CenterVertically
-                        isLeading -> Alignment.Bottom
+                        wingsTogether == isLeading -> Alignment.Bottom
                         else -> Alignment.Top
                     },
                 ),
@@ -1156,11 +1183,7 @@ private fun CompactMusicSideInfoWing(
                 slotContent()
             }
         } else {
-            val edgeInset = when {
-                !padOuterEdge -> 0.dp
-                showAnnouncementText -> (cutoutDiameterDp / 3f).coerceAtLeast(8.dp)
-                else -> 8.dp
-            }
+            val edgeInset = if (padOuterEdge) infoInset else 0.dp
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1263,7 +1286,7 @@ private fun CompactMusicRightInfoContent(
     barWidth: Float,
     barSpacing: Float,
     visualizerAnchor: IslandElementAnchor?,
-    maxHeightDp: Float = 13.5f,
+    maxHeightDp: Float = compactVisualizerHeight.value,
     textAlign: TextAlign = TextAlign.Start,
 ) {
     val labelModifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier
@@ -1312,8 +1335,10 @@ private fun rememberCompactGlowAlpha(
         label = "compact_glow_alpha",
     )
     val currentBpm by BpmDetector.currentBpm.collectAsState()
-    LaunchedEffect(mediaInfo.title, mediaInfo.artist) {
-        if (mediaInfo.title.isNotBlank()) {
+    val pulseEntireIsland by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
+    val needsTempo = bpmPulseEnabled || pulseEntireIsland
+    LaunchedEffect(mediaInfo.title, mediaInfo.artist, needsTempo) {
+        if (needsTempo && mediaInfo.title.isNotBlank()) {
             BpmDetector.syncTrack(mediaInfo.title, mediaInfo.artist)
         }
     }

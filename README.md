@@ -5,7 +5,7 @@ LarpDot is an Android app that adds a customizable Dynamic Island style overlay 
 ## Features
 
 - **Camera cutout alignment:** Detect the cutout and adjust the overlay's size and position manually.
-- **Music island:** Show playback information and controls, customize album art and player layout, and choose a visualizer mode (BPM, device audio, or audio preview).
+- **Music island:** Show playback information and controls and customize album art and player layout. The visualizer tries Phone Audio, then Shizuku, a song preview, BPM and finally simulated bars. You can turn off Preview and BPM independently.
 - **Live activities:** Turn supported ongoing notifications, including progress, navigation, calls, and timers, into island activities.
 - **Flashlight island:** Control the torch and show its status in the island. Swipe right or left on the compact pill or dot, then hold to step through supported brightness levels. Moving farther makes the steps repeat faster and change more levels at once. Optional strength outlines show brightness around the compact island and expanded card. Built-in Camera2 boost uses extended brightness controls on supported Pixel devices; enable it in Flashlight settings and grant camera access. No external flashlight app is required.
 - **Display controls:** Configure tap behavior, lock screen and screen off visibility, and an app blacklist.
@@ -33,25 +33,29 @@ The app is built with Kotlin, Jetpack Compose, and Material 3 Expressive. It sup
 
 The overlay works best on a device with a front camera cutout. Use **Settings → Larp configuration → Cutout alignment** if the automatic position needs adjustment.
 
+### Testing animation performance
+
+Use `./gradlew assembleGithubPerformance` or `./gradlew assemblePlayPerformance` to test frame pacing on a phone. These builds use release optimizations with debugging disabled. They use your local debug key and can update a debug install signed with that key. The APKs are in `app/build/outputs/apk/<flavor>/performance/`.
+
 ## Permissions and feature access
 
 | Access | Used for |
 | --- | --- |
 | Display over other apps | Shows the island above other apps using the standard overlay service. |
 | Notification access | Reads media and ongoing notification state for music and live activities. |
-| Accessibility service | Allows the island to appear over the notification shade and lock screen. It can also manage the overlay in place of the standard overlay service. |
-| Audio capture consent | Requested when starting the device audio visualizer; Android's MediaProjection prompt grants a live capture session. This mode requires Android 10 or newer. |
+| Accessibility service | Shows islands on the lock screen and hides them while the notification shade, Quick Settings or unlock prompt is open. It can also manage the overlay in place of the standard overlay service. |
+| Audio access | Phone Audio uses Android’s built-in output visualizer. On Android 13 or newer, Shizuku can capture media playback when the built-in visualizer can’t read the current output. |
 | Internet | Fetches optional 30 second music previews from Deezer or iTunes for the audio preview visualizer and looks up synced lyrics on LRCLIB when enabled. |
 
 The setup screen links to the Android settings for notification, overlay, and accessibility access. The flashlight feature requires a device with a camera flash. Boost additionally requires camera permission and supported Pixel vendor controls. Levels through 100% use the standard torch API. Only levels above the standard maximum open a camera session and foreground camera service, with a turn-off action. Returning to 100% or below closes the camera and resumes the standard torch. Camera output buffers are discarded; no photos or videos are saved.
 
-In **Islands → Live Activities → Activities**, enable individual cards for upcoming alarms, calendar events, weak signal and grouped notifications. Calendar access is requested when you choose a time window. Hotspot totals use optional Usage Access, and device counts use optional Shizuku access. Under **Islands → Island providers**, approve individual apps to supply cards and music attachments through the [island provider protocol](docs/island-providers.md). **Appearance → Minimized → Motion** controls whether compact islands pause their animations when idle.
+In **Islands → Live Activities → Activities**, enable individual cards for upcoming alarms, calendar events and weak signal. Calendar access is requested when you choose a time window. Hotspot totals use optional Usage Access, and device counts use optional Shizuku access. Under **Islands → Island providers**, approve individual apps to supply cards and music attachments through the [island provider protocol](docs/island-providers.md). **Appearance → Minimized → Motion** controls whether compact islands pause their animations when idle.
 
 Use **Add page** in a custom island or the swipe-down island to organize its expanded components. Swipe horizontally or tap the page arrows to navigate. A further left swipe on the last page reveals Dismiss. Removing a page moves its contents to the preceding page.
 
 Enable Wi-Fi connection announcements in Live Activities to show when Wi-Fi connects or disconnects.
 
-Turn on **Campfire** under **Islands → Swipe-down island → Layout** to see ongoing and upcoming events, connected accessory batteries and approved provider cards above your widgets. Restore a hidden event from the agenda. Search personal and work apps by name and press Go to open the top result. In **Live Activities**, you can pin the clock and battery, enable the lock indicator, or show verification codes from allowed notifications. Long-press and drag the handle on a notification or calendar card to change its maximum height, or double-tap it to restore automatic sizing.
+Turn on **Campfire** under **Islands → Swipe-down island → Layout** to see ongoing and upcoming events, connected accessory batteries and approved provider cards above your widgets. Restore a hidden event from the agenda. Search personal and work apps by name and press Go to open the top result. In **Live Activities**, you can pin the clock and battery or enable the lock indicator. Long-press and drag the handle on a notification or calendar card to change its maximum height, or double-tap it to restore automatic sizing.
 
 ## Development
 

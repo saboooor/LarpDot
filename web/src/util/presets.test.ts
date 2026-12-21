@@ -19,6 +19,8 @@ const sampleIsland: PortableCustomIsland = {
   tapAction: 'OPEN_APP',
   alertMode: 'EXPAND',
   updateAlertMode: 'OFF',
+  updateAlertFields: ['TITLE', 'CONTENT'],
+  updateAlertCaptures: ['eta', '1'],
   backgroundColor: 'custom:123abc',
   tapAppPackage: 'com.spotify.music',
   notificationRule: {
@@ -124,6 +126,14 @@ describe('LarpDot preset codec', () => {
     expect(decoded?.islands[0].island.components[1].page).toBe('controls');
     expect(decoded?.islands[0].island.alertMode).toBe('EXPAND');
     expect(decoded?.islands[0].island.updateAlertMode).toBe('OFF');
+    expect(decoded?.islands[0].island.updateAlertFields).toEqual([
+      'TITLE',
+      'CONTENT',
+    ]);
+    expect(decoded?.islands[0].island.updateAlertCaptures).toEqual([
+      'eta',
+      '1',
+    ]);
     expect(decoded?.islands[0].island.backgroundColor).toBe('custom:123abc');
     expect(decoded?.islands[0].island.RIGHT.icon).toBe('WAVEFORM');
     expect(decoded?.islands[0].island.RIGHT.iconColor?.rgb).toBe(0x1db954);

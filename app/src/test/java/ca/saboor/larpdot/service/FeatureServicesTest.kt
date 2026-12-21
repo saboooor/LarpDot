@@ -236,6 +236,19 @@ class FeatureServicesTest {
         }
     }
 
+    @Test fun visualizerFallbacksAreIndependentAndOldModesUseAutomaticDefaults() {
+        for (mode in listOf("SIMULATED", "BPM", "DEVICE_AUDIO", "AUDIO_PREVIEW")) {
+            val old = IslandConfigurationBackup.fromJson("""{"visualizerMode":"$mode","previewAudioSource":"DEVICE"}""")!!
+            assertTrue(old.visualizerPreviewFallback)
+            assertTrue(old.visualizerBpmFallback)
+            assertEquals(OverlayPreferences.PreviewAudioSource.AUTO, old.previewAudioSource)
+        }
+        val config = IslandBackupConfig(visualizerPreviewFallback = true, visualizerBpmFallback = false)
+        val json = IslandConfigurationBackup.toJson(config)
+        assertFalse(json.contains("visualizerMode"))
+        assertEquals(config, IslandConfigurationBackup.fromJson(json))
+    }
+
     @Test fun themePresetsRoundTripThroughJson() {
         val original = IslandBackupConfig(
             islandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,
@@ -330,7 +343,7 @@ class FeatureServicesTest {
             expandedShowAppActions = false,
             expandedShowVisualizer = false,
             expandedShowBpm = false,
-            visualizerMode = OverlayPreferences.VisualizerMode.BPM,
+            visualizerPreviewFallback = false,
             previewAudioSource = OverlayPreferences.PreviewAudioSource.ITUNES,
             activitiesEnabled = true,
             activityProgress = false,

@@ -60,6 +60,7 @@ import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.IslandBackdropLuminanceTracker
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
+import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.ui.components.ExpandedIslandPreviewSurface
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
@@ -274,7 +275,9 @@ private fun BackdropBlurOptions(selected: BackdropBlurMode, available: Boolean, 
                 onValueChange = { OverlayPreferences.setBackdropBlurRadius(context, it) },
                 onNudge = { OverlayPreferences.setBackdropBlurRadius(context, radius + it * 5f) },
             )
+            val batterySaver by SystemEventManager.isBatterySaverActive.collectAsState()
             val note = when {
+                batterySaver -> "Battery Saver keeps the island opaque while backdrop blur is on."
                 !available -> "Android backdrop blur is currently unavailable."
                 backgroundOpacity >= 0.99f -> "Lower background opacity to see the blur."
                 else -> null

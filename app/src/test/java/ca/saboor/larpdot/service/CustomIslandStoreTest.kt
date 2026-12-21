@@ -26,12 +26,79 @@ class CustomIslandStoreTest {
     fun onlyNewPostsAndUpdatesTriggerTheirRespectiveAlerts() {
         val island = CustomIsland("n", alertMode = AutoAlertMode.EXPAND, updateAlertMode = AutoAlertMode.ANNOUNCE)
         val post = CustomNotification("key", "app", "channel", "Title", "Text", 100, emptyList())
-        val signature = customNotificationAnnouncementSignature(post)
         assertEquals(AutoAlertMode.EXPAND, island.notificationAlertMode(post, null, null))
-        assertEquals(AutoAlertMode.OFF, island.notificationAlertMode(post, post.key, signature))
+        assertEquals(AutoAlertMode.OFF, island.notificationAlertMode(post, post.key, post))
         val update = post.copy(postedAt = 200)
-        assertEquals(AutoAlertMode.ANNOUNCE, island.notificationAlertMode(update, post.key, signature))
-        assertEquals(AutoAlertMode.EXPAND, island.notificationAlertMode(update, null, signature))
+        assertEquals(AutoAlertMode.ANNOUNCE, island.notificationAlertMode(update, post.key, post))
+        assertEquals(AutoAlertMode.EXPAND, island.notificationAlertMode(update, null, post))
+    }
+
+    @Test
+    fun updateFiltersArePerIslandAndIgnoreUnselectedChangesAndReposts() {
+        val post = CustomNotification("key", "app", "channel", "Title", "Text", 100, emptyList())
+        val titleOnly = CustomIsland("title", alertMode = AutoAlertMode.EXPAND, updateAlertMode = AutoAlertMode.ANNOUNCE,
+            updateFilter = CustomUpdateFilter(fields = setOf(CustomUpdateField.TITLE)))
+        val contentOnly = titleOnly.copy(id = "content", updateFilter = CustomUpdateFilter(setOf(CustomUpdateField.CONTENT)))
+        val repost = post.copy(postedAt = 200, title = " Title ", text = "Text\n")
+        val titleChange = repost.copy(title = "New title")
+        val textChange = repost.copy(text = "New text")
+        assertEquals(AutoAlertMode.EXPAND, titleOnly.notificationAlertMode(post, null, null))
+        assertEquals(AutoAlertMode.OFF, titleOnly.notificationAlertMode(repost, post.key, post))
+        assertEquals(AutoAlertMode.OFF, contentOnly.notificationAlertMode(repost, post.key, post))
+        assertEquals(AutoAlertMode.ANNOUNCE, titleOnly.notificationAlertMode(titleChange, post.key, post))
+        assertEquals(AutoAlertMode.OFF, contentOnly.notificationAlertMode(titleChange, post.key, post))
+        assertEquals(AutoAlertMode.ANNOUNCE, contentOnly.notificationAlertMode(textChange, post.key, post))
+        assertEquals(AutoAlertMode.OFF, titleOnly.notificationAlertMode(textChange, post.key, post))
+        assertEquals(AutoAlertMode.EXPAND, titleOnly.notificationAlertMode(textChange, null, post))
+        assertEquals(AutoAlertMode.OFF, titleOnly.copy(updateAlertMode = AutoAlertMode.OFF)
+            .notificationAlertMode(titleChange, post.key, post))
+    }
+
+    @Test
+    fun selectedFieldsTriggerIndependentlyEvenIfThePostTimeDoesNotChange() {
+        val post = CustomNotification("key", "app", "channel", "Title", "Text", 100, emptyList(),
+            messages = listOf(CustomChatMessage("Sam", "Hi")))
+        val updates = mapOf(
+            CustomUpdateField.PROGRESS to post.copy(progress = CustomNotificationProgress(1, 10, false)),
+            CustomUpdateField.ACTIONS to post.copy(actionLabels = listOf("Reply")),
+            CustomUpdateField.CHANNEL to post.copy(channelId = "other"),
+            CustomUpdateField.MESSAGES to post.copy(messages = listOf(CustomChatMessage("Sam", "Hello"))),
+            CustomUpdateField.SENDER to post.copy(messages = listOf(CustomChatMessage("Alex", "Hi"))),
+        )
+        updates.forEach { (field, update) ->
+            val island = CustomIsland("n", updateAlertMode = AutoAlertMode.EXPAND,
+                updateFilter = CustomUpdateFilter(setOf(field, CustomUpdateField.TITLE)))
+            assertEquals(field.name, AutoAlertMode.EXPAND, island.notificationAlertMode(update, post.key, post))
+            assertEquals(AutoAlertMode.EXPAND, island.notificationAlertMode(post.copy(title = "Changed"), post.key, post))
+            assertEquals(AutoAlertMode.OFF, island.notificationAlertMode(post.copy(text = "Changed"), post.key, post))
+        }
+    }
+
+    @Test
+    fun selectedCapturesIgnoreChangesAroundTheValue() {
+        val rule = CustomNotificationRule(packageName = "app", titleContains = "/Go in (?<eta>[0-9]+) min/")
+        val post = CustomNotification("key", "app", "channel", "Go in 10 min", "Stop 1", 100, emptyList())
+        val moved = post.copy(title = "Next bus · Go in 10 min", text = "Stop 2", postedAt = 200)
+        for (name in listOf("eta", "1")) {
+            val island = CustomIsland("n", notificationRule = rule, updateAlertMode = AutoAlertMode.ANNOUNCE,
+                updateFilter = CustomUpdateFilter(captures = setOf(name)))
+            assertEquals(AutoAlertMode.OFF, island.notificationAlertMode(moved, post.key, post))
+            assertEquals(AutoAlertMode.ANNOUNCE, island.notificationAlertMode(moved.copy(title = "Go in 9 min"), post.key, moved))
+        }
+    }
+
+    @Test
+    fun filtersSurviveStorageAndSharingWhileOldIslandsDefaultToAnyUpdate() {
+        val island = CustomIsland("n", name = "Bus", left = CustomIslandSlot(text = "{eta}", width = 60, height = 24),
+            notificationRule = CustomNotificationRule(packageName = "app", titleContains = "/(?<eta>[0-9]+)/"),
+            updateFilter = CustomUpdateFilter(setOf(CustomUpdateField.CONTENT, CustomUpdateField.PROGRESS), setOf("eta")))
+        val json = CustomIslandJsonCodec.encodeIsland(island, true, true)
+        assertEquals(island.updateFilter, CustomIslandJsonCodec.decodeIsland(json, true, false).updateFilter)
+        val share = CustomIslandPresetCodec.toShareCode(CustomIslandPreset(name = "Bus", island = island))
+        assertEquals(island.updateFilter, CustomIslandPresetCodec.fromShareInput(share)?.preset?.island?.updateFilter)
+        json.remove("updateAlertCaptures")
+        json.remove("updateAlertFields")
+        assertTrue(CustomIslandJsonCodec.decodeIsland(json, true, false).updateFilter.anyUpdate)
     }
 
     private fun island(

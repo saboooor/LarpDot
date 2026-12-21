@@ -41,8 +41,6 @@ internal object IslandGlances {
     const val SIGNAL = "glance:signal"
     const val PINNED = "glance:pinned"
     const val LOCK = "glance:lock"
-    const val CODE = "glance:verification"
-    const val HUB = "glance:hub"
     internal val agenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
     internal val hiddenAgenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
     fun restoreEvent(c: Context, instance: String) {
@@ -87,8 +85,6 @@ internal object IslandGlances {
                     watchSchedule(c, opts)
             }
         }
-        scope.launch { settings.map { prefs -> prefs?.takeIf { it.verificationCodes }?.codeTimeoutSeconds }.distinctUntilChanged()
-            .collectLatest { if (it != null) VerificationCards.observe(c, it) } }
         scope.launch { settings.map { it?.takeIf { s -> s.pinnedClock || s.pinnedBattery } }.distinctUntilChanged()
             .collectLatest { if (it != null) watchPinned(c, it) } }
         scope.launch {
@@ -100,7 +96,6 @@ internal object IslandGlances {
         }
         scope.launch { settings.map { it?.wifiAnnouncements == true }.distinctUntilChanged().collectLatest { if (it) watchWifiChanges(c) } }
         scope.launch { settings.map { it?.weakSignal == true }.distinctUntilChanged().collectLatest { if (it) watchWeakSignal(c) } }
-        scope.launch { settings.map { it?.notificationHub == true }.distinctUntilChanged().collectLatest { if (it) NotificationHub.observe(c) } }
         scope.launch { settings.map { it != null }.distinctUntilChanged().collectLatest { if (it) IslandProviders.observe(c) } }
         scope.launch { settings.map { it?.hotspotUsage == true && it.systemStatus }.distinctUntilChanged().collectLatest { if (it) HotspotUsage.observe(c) } }
     }

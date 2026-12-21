@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import android.graphics.Bitmap
 import android.graphics.RenderEffect
 import ca.saboor.larpdot.service.IslandBackdropLuminanceTracker
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -212,61 +213,90 @@ data class CompactMediaWings(val leadingDp: Float, val trailingDp: Float) {
     val trailingFraction: Float get() = if (widthDp > 0f) trailingDp / widthDp else 0.5f
 }
 
-internal fun compactMediaWings(extraWidthDp: Float, visualizerWidthDp: Float): CompactMediaWings {
-    val visualizerWing = if (visualizerWidthDp > 0f) visualizerWidthDp + 8f else 0f
+// Boxy icons need room around their corners. A 24/28/32 dp pill leaves
+// 5/6/7 dp per edge. Use the same slot in the overlay and editor previews.
+internal fun compactContentSize(thickness: Dp, circular: Boolean = false): Dp =
+    if (circular) compactCircleDiameter(thickness)
+    else minOf(thickness * 0.625f, thickness / 2 + 2.dp, 20.dp)
+
+internal fun compactNestedArtworkSize(thickness: Dp, minimum: Dp = 16.dp): Dp =
+    (thickness - 12.dp).coerceIn(minimum, 24.dp).coerceAtMost(thickness)
+
+// Circles can follow the shell's curve. Match the outside of the nested album art ring.
+internal fun compactCircleDiameter(thickness: Dp): Dp =
+    maxOf(compactNestedArtworkSize(thickness), (thickness - 6.dp).coerceIn(18.dp, 22.dp))
+        .coerceAtMost((thickness - 2.dp).coerceAtLeast(0.dp))
+
+internal fun compactEndInset(thickness: Dp, contentSize: Dp): Dp =
+    ((thickness - contentSize) / 2).coerceAtLeast(0.dp)
+
+internal fun compactOuterInset(thickness: Dp, circular: Boolean = false): Dp =
+    compactEndInset(thickness, compactContentSize(thickness, circular))
+
+internal data class CompactInsets(val leading: Dp, val trailing: Dp = leading) {
+    val total: Dp get() = leading + trailing
+}
+
+internal fun compactStatusInsets(thickness: Dp, iconSize: Dp, gauge: Boolean): CompactInsets =
+    CompactInsets(compactEndInset(thickness, iconSize), compactOuterInset(thickness, circular = gauge))
+
+internal val compactContentGap = 4.dp
+
+// Two symmetric wings, each containing one graphic and one outer inset.
+internal fun compactGraphicExtra(thickness: Dp, circular: Boolean = false): Dp =
+    thickness + compactContentSize(thickness, circular)
+
+internal fun compactMediaWings(extraWidthDp: Float, visualizerWidthDp: Float, inset: Dp): CompactMediaWings {
+    val visualizerWing = if (visualizerWidthDp > 0f) visualizerWidthDp + inset.value else 0f
     val wing = maxOf(0f, extraWidthDp / 2f, visualizerWing)
     return CompactMediaWings(wing, wing)
 }
 
-internal fun secondaryBubbleIconSize(thickness: Dp): Dp =
-    (thickness - 8.dp).coerceIn(12.dp, 20.dp)
+// The bitmap has already been trimmed to its visible pixels. Fit unusually wide
+// logos into a bounded slot so the status still has room on small displays.
+internal fun Bitmap?.compactIconWidth(height: Dp): Dp {
+    if (this == null || isRecycled || this.height <= 0) return height
+    return height * (width.toFloat() / this.height).coerceAtMost(3f)
+}
 
-internal fun compactEndInset(thickness: Dp, contentSize: Dp): Dp =
-    ((thickness - contentSize) / 2f).coerceAtLeast(0.dp)
+// A wide mark can use a little more of the circular dot before the label is revealed.
+internal fun secondaryDotIconWidthLimit(thickness: Dp): Dp =
+    minOf(compactContentSize(thickness) + 2.dp, thickness * 0.65f)
 
-fun secondaryItemWidthDp(
+// Share reduced space proportionally, while keeping the original dot visible during a swipe.
+internal fun CompactMediaWings.secondaryLeadingWidth(
+    length: Dp,
+    thickness: Dp,
+    insets: CompactInsets = CompactInsets(compactOuterInset(thickness)),
+): Dp {
+    val available = (length - insets.total - compactContentGap).coerceAtLeast(0.dp)
+    val leading = leadingDp.dp
+    val closedWidth = maxOf(secondaryDotIconWidthLimit(thickness), thickness - insets.leading * 2)
+    return (available * (1f - trailingFraction)).coerceIn(minOf(closedWidth, leading), leading)
+}
+
+internal fun secondaryItemWidthDp(
     type: IslandType,
     thicknessDp: Float,
     isMiniPill: Boolean,
-    flashlightStatus: String,
-    activityStatus: String?,
-    smaller: Boolean = false,
     hasEarbudBatteryLevels: Boolean = false,
     musicRightInfoExtentDp: Float = 0f,
-    customRightInfoExtentDp: Float = 0f,
-    statusTextWidthDp: Float = 0f,
+    measuredWings: CompactMediaWings? = null,
+    insets: CompactInsets = CompactInsets(compactOuterInset(thicknessDp.dp)),
 ): Float {
     if (!isMiniPill) return thicknessDp
+    val thickness = thicknessDp.dp
     if (type == IslandType.NOTIFICATION_ACTIVITY && hasEarbudBatteryLevels) {
-        return (compactRadialGaugeExtraDp(thicknessDp.dp) + secondaryEarbudRingGap).value
+        return (compactGraphicExtra(thickness, circular = true) + compactContentGap).value
     }
     if (type == IslandType.MEDIA) {
-        return if (musicRightInfoExtentDp > 0f) thicknessDp + musicRightInfoExtentDp + 12f else thicknessDp
+        // The artwork is centered in the original dot. Replace its inner inset with the gap.
+        if (musicRightInfoExtentDp <= 0f) return thicknessDp
+        return (thickness - insets.leading + compactContentGap + musicRightInfoExtentDp.dp + insets.trailing).value
     }
-    if (type == IslandType.CUSTOM) {
-        return if (customRightInfoExtentDp > 0f) thicknessDp + customRightInfoExtentDp + 10f else thicknessDp
-    }
-    val extra = when (type) {
-        IslandType.CUSTOM, IslandType.MEDIA -> 0f
-        IslandType.FLASHLIGHT -> if (flashlightStatus.isNotBlank()) 24f else 0f
-        IslandType.NOTIFICATION_ACTIVITY -> when {
-            activityStatus.isNullOrBlank() -> 0f
-            activityStatus.length > 4 -> 34f
-            else -> 24f
-        }
-    }
-    val width = thicknessDp + extra
-    if (!smaller || extra == 0f) return maxOf(width, thicknessDp + statusTextWidthDp)
-
-    val tighterWidth = width - 4f
-    // Leave room for the icon and gauge when the gauge reaches its minimum diameter.
-    val thickness = thicknessDp.dp
-    val icon = secondaryBubbleIconSize(thickness)
-    val ring = compactBatteryRingDiameter(thickness)
-    val iconInset = ((thickness - icon) / 2f).coerceAtLeast(4.dp)
-    val ringInset = compactEndInset(thickness, ring)
-    val gaugeWidth = (iconInset + icon + 2.dp + ring + ringInset).value
-    return maxOf(maxOf(tighterWidth, gaugeWidth).coerceAtMost(width), thicknessDp + statusTextWidthDp)
+    if (measuredWings == null) return thicknessDp
+    val width = measuredWings.widthDp + (insets.total + compactContentGap).value
+    return maxOf(thicknessDp + 5f, width)
 }
 
 internal fun squircleShape(

@@ -3,29 +3,45 @@ import starboyArt from '~/assets/music/starboy.jpg';
 import resonanceArt from '~/assets/music/resonance.jpg';
 import { PreviewMorph } from './PreviewMorph';
 import { bindPreviewGestures } from '~/util/previewGestures';
-import { clamp } from '~/util/previewMotion';
-import { component$, useSignal, useVisibleTask$, $ } from '@qwik.dev/core';
+import { clamp, settle } from '~/util/previewMotion';
+import { beatPulse, waveBands, waveStiffness } from '~/util/previewVisualizer';
+import Flashlight from 'lucide-icons-qwik/icons/Flashlight';
+import Layers from 'lucide-icons-qwik/icons/Layers';
+import Maximize2 from 'lucide-icons-qwik/icons/Maximize2';
+import Minimize2 from 'lucide-icons-qwik/icons/Minimize2';
+import Music from 'lucide-icons-qwik/icons/Music';
+import Navigation from 'lucide-icons-qwik/icons/Navigation';
+import {
+  component$,
+  Slot,
+  useId,
+  useSignal,
+  useVisibleTask$,
+  $,
+} from '@qwik.dev/core';
 import { CompactPreset, ExpandedPreset, PreviewIcon } from './IslandPreview';
 import type { PortableCustomIsland } from '~/util/presets';
-type HeroMode = 'music' | 'live' | 'flashlight' | 'custom';
 
 interface DemoTrack {
   title: string;
   artist: string;
   bpm: number;
   accent: string;
+  secondary: string;
   artBg: string;
 
   progress: number;
   duration: number;
 }
 
+// Colors sampled by Android's DominantColorExtractor from these same covers.
 const DEMO_TRACKS: DemoTrack[] = [
   {
     title: 'Midnight City',
     artist: 'M83',
     bpm: 105,
-    accent: '#88c0dd',
+    accent: '#8c4665',
+    secondary: '#8c273b',
     artBg: `url("${midnightCityArt}")`,
     progress: 0.44,
     duration: 244,
@@ -34,7 +50,8 @@ const DEMO_TRACKS: DemoTrack[] = [
     title: 'Starboy',
     artist: 'The Weeknd',
     bpm: 186,
-    accent: '#fe5261',
+    accent: '#e5c240',
+    secondary: '#c33665',
     artBg: `url("${starboyArt}")`,
     progress: 0.62,
     duration: 230,
@@ -43,7 +60,8 @@ const DEMO_TRACKS: DemoTrack[] = [
     title: 'Resonance',
     artist: 'HOME',
     bpm: 100,
-    accent: '#ffb057',
+    accent: '#d5d5d5',
+    secondary: '#b2b2b2',
     artBg: `url("${resonanceArt}")`,
     progress: 0.31,
     duration: 212,
@@ -52,41 +70,73 @@ const DEMO_TRACKS: DemoTrack[] = [
 
 const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
-const WAVE_BARS = [
-  { height: 7, delay: '0ms' },
-  { height: 14, delay: '-180ms' },
-  { height: 18, delay: '-360ms' },
-  { height: 11, delay: '-120ms' },
-  { height: 15, delay: '-290ms' },
-];
+const HERO_MODES = [
+  { id: 'music', label: 'Music', icon: Music },
+  { id: 'live', label: 'Live Activity', icon: Navigation },
+  { id: 'flashlight', label: 'Flashlight', icon: Flashlight },
+  { id: 'custom', label: 'Custom Island', icon: Layers },
+] as const;
+type HeroMode = (typeof HERO_MODES)[number]['id'];
 
-const HERO_MODES: ReadonlyArray<{ id: HeroMode; label: string }> = [
-  { id: 'music', label: 'Music' },
-  { id: 'live', label: 'Live Activity' },
-  { id: 'flashlight', label: 'Flashlight' },
-  { id: 'custom', label: 'Custom Island' },
-];
-
-const HeroWaveBars = component$<{ paused: boolean }>(({ paused }) => (
-  <span
-    class={{
-      'hero-wave': true,
-      'hero-wave-paused': paused,
-    }}
-    aria-hidden="true"
-    data-anchor="wave"
-  >
-    {WAVE_BARS.map((bar, i) => (
-      <span
-        key={i}
-        style={{
-          height: bar.height + 'px',
-          animationDelay: bar.delay,
-        }}
-      />
-    ))}
-  </span>
-));
+// The compact wing is a measurement target. The same SVG travels all the
+// way to the expanded header, so no second waveform can show through.
+const HeroWaveBars = component$<{ paused: boolean }>((props) => {
+  const gradient = useId();
+  const wave = useSignal<HTMLElement>();
+  // Preserve each spring's velocity when play/pause reverses mid-transition.
+  // oxlint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ track }) => {
+    const playing = track(() => !props.paused);
+    const element = wave.value!;
+    element.querySelectorAll('rect').forEach((bar, i) => {
+      const power = bar.style.getPropertyValue('--power');
+      settle(
+        element,
+        'band-' + i,
+        power ? Number(power) : Number(playing),
+        Number(playing),
+        playing ? waveBands[i].damping : 1,
+        waveStiffness,
+        undefined,
+        (v) => bar.style.setProperty('--power', String(Math.max(0, v)))
+      );
+    });
+  });
+  return (
+    <span class="hero-wave" data-anchor="wave" ref={wave} aria-hidden="true">
+      <svg width="19" height="20" viewBox="0 0 19 20">
+        <defs>
+          <linearGradient
+            id={gradient}
+            gradientUnits="userSpaceOnUse"
+            x1="-0.25"
+            y1="19.75"
+            x2="19.25"
+            y2="0.25"
+          >
+            <stop offset="0" />
+            <stop offset="1" />
+          </linearGradient>
+        </defs>
+        <g fill={'url(#' + gradient + ')'}>
+          {waveBands.map((band, i) => (
+            <rect
+              key={i}
+              x={i * 4.2}
+              width="2.2"
+              rx="1.1"
+              style={{
+                '--low': band.low,
+                '--high': band.high,
+                '--period': band.period + 'ms',
+              }}
+            />
+          ))}
+        </g>
+      </svg>
+    </span>
+  );
+});
 
 const TorchProgressRing = component$<{
   size: number;
@@ -185,6 +235,10 @@ const demoNotification: PortableCustomIsland = {
   ],
 };
 
+// The Android ring starts at the top center and runs clockwise around Material's rounded square.
+const ringPath =
+  'M50 1.1 H70.5 A28.4 28.4 0 0 1 98.9 29.5 V70.5 A28.4 28.4 0 0 1 70.5 98.9 H29.5 A28.4 28.4 0 0 1 1.1 70.5 V29.5 A28.4 28.4 0 0 1 29.5 1.1 Z';
+
 const TrackArt = component$<{
   progress: number;
   compact?: boolean;
@@ -195,34 +249,21 @@ const TrackArt = component$<{
     aria-hidden="true"
     data-anchor="art"
   >
-    <span class="track-lane art-lane">
-      <span class="previous-art">
-        <PreviewIcon icon="PREVIOUS" size={compact ? 14 : 32} />
+    <span class="art-crop">
+      <span class="track-lane art-lane">
+        <span class="previous-art">
+          <PreviewIcon icon="PREVIOUS" size={compact ? 14 : 32} />
+        </span>
+        <span class="art-pane" />
+        <span class="art-pane" style={{ '--hero-art-bg': nextArt }} />
       </span>
-      <span class="art-pane" />
-      <span class="art-pane" style={{ '--hero-art-bg': nextArt }} />
     </span>
     <svg class="art-ring" viewBox="0 0 100 100" preserveAspectRatio="none">
-      <rect
-        x="2"
-        y="2"
-        width="96"
-        height="96"
-        rx="20"
-        fill="none"
-        stroke="white"
-        opacity=".26"
-        stroke-width="2.5"
-      />
-      <rect
-        x="2"
-        y="2"
-        width="96"
-        height="96"
-        rx="20"
+      <path d={ringPath} fill="none" stroke="white" opacity=".28" />
+      <path
+        d={ringPath}
         fill="none"
         stroke="var(--hero-accent)"
-        stroke-width="2.5"
         pathLength="100"
         stroke-dasharray={progress * 100 + ' 100'}
         stroke-linecap="round"
@@ -274,6 +315,45 @@ export const HeroIslandDemo = component$(() => {
       })
     );
   });
+  // Use the app's marquee speed, gap and delays, measuring only the final text lane.
+  // oxlint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ track: watch, cleanup }) => {
+    const mode = watch(() => activeMode.value);
+    const open = watch(() => expanded.value);
+    watch(() => trackIndex.value);
+    if (!open || mode !== 'music') return;
+    const label = stage.value?.querySelector<HTMLElement>('.marquee-text');
+    if (!label || window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+      return;
+    const lane = label.parentElement!;
+    let animation: Animation | undefined;
+    const observer = new ResizeObserver(() => {
+      animation?.cancel();
+      const overflow = label.offsetWidth > lane.clientWidth;
+      lane.toggleAttribute('data-scroll', overflow);
+      if (!overflow) return;
+      const distance = label.offsetWidth + 24;
+      const duration = (distance / 30) * 1000;
+      animation = label.animate(
+        [
+          { transform: 'translateX(0)' },
+          {
+            transform: 'translateX(-' + distance + 'px)',
+            offset: duration / (duration + 1200),
+          },
+          { transform: 'translateX(-' + distance + 'px)' },
+        ],
+        { duration: duration + 1200, delay: 1000, iterations: Infinity }
+      );
+    });
+    observer.observe(lane);
+    observer.observe(label);
+    cleanup(() => {
+      observer.disconnect();
+      animation?.cancel();
+      lane.removeAttribute('data-scroll');
+    });
+  });
   // Start the demo clock only after the phone is visible, and stop it when it leaves view.
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(({ track: watch, cleanup }) => {
@@ -281,31 +361,67 @@ export const HeroIslandDemo = component$(() => {
     const playing = watch(() => isPlaying.value);
     const el = stage.value;
     if (mode !== 'music' || !playing || !el) return;
-    let timer: number | undefined;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let frame = 0;
+    let timer = 0;
+    let visible = false;
+    let last = 0;
+    let seconds = 0;
+    let published = -1;
+    let index = -1;
+    const tick = () => {
+      const now = performance.now();
+      const current = DEMO_TRACKS[trackIndex.value];
+      if (index !== trackIndex.value || published !== progress.value) {
+        // A seek or track change resets the beat at its new playhead.
+        index = trackIndex.value;
+        published = progress.value;
+        seconds = published * current.duration;
+      } else {
+        seconds += ((now - last) / 1000) * speed.value;
+      }
+      last = now;
+      if (seconds >= current.duration) {
+        trackIndex.value = (index + 1) % DEMO_TRACKS.length;
+        progress.value = 0;
+      } else if (seconds - published * current.duration >= 0.25) {
+        published = seconds / current.duration;
+        progress.value = published;
+      }
+      if (!motion.matches) {
+        el.style.setProperty(
+          '--pulse',
+          String(beatPulse(seconds, current.bpm))
+        );
+        frame = requestAnimationFrame(tick);
+      }
+    };
     const stop = () => {
+      cancelAnimationFrame(frame);
       window.clearInterval(timer);
-      timer = undefined;
+      el.style.removeProperty('--pulse');
+      el.toggleAttribute('data-idle', true);
+    };
+    const sync = () => {
+      stop();
+      if (!visible || document.hidden) return;
+      last = performance.now();
+      el.removeAttribute('data-idle');
+      tick();
+      if (motion.matches) timer = window.setInterval(tick, 1000);
     };
     const observer = new IntersectionObserver(([entry]) => {
-      stop();
-      if (!entry.isIntersecting) return;
-      timer = window.setInterval(() => {
-        if (document.hidden) return;
-        const current = DEMO_TRACKS[trackIndex.value];
-        progress.value = Math.min(
-          1,
-          progress.value + speed.value / current.duration
-        );
-        if (progress.value === 1) {
-          trackIndex.value = (trackIndex.value + 1) % DEMO_TRACKS.length;
-          progress.value = 0;
-        }
-      }, 1000);
+      visible = entry.isIntersecting;
+      sync();
     });
     observer.observe(el);
+    motion.addEventListener('change', sync);
+    document.addEventListener('visibilitychange', sync);
     cleanup(() => {
       stop();
       observer.disconnect();
+      motion.removeEventListener('change', sync);
+      document.removeEventListener('visibilitychange', sync);
     });
   });
   const toggle = $(() => {
@@ -317,8 +433,8 @@ export const HeroIslandDemo = component$(() => {
   const mode = activeMode.value;
 
   return (
-    <div class="flex min-w-0 flex-col items-center gap-4">
-      <div class="hero-phone-frame w-full max-w-sm">
+    <div class="hero-device">
+      <div class="hero-phone-frame">
         <div ref={stage} class="hero-island-stage">
           <div class="hero-status-bar" aria-hidden="true">
             <span>9:41</span>
@@ -337,12 +453,12 @@ export const HeroIslandDemo = component$(() => {
             style={{
               '--hero-accent':
                 mode === 'live'
-                  ? '#0f9d58'
+                  ? '#b2c5ff'
                   : mode === 'music'
                     ? track.accent
                     : '#fff',
+              '--hero-secondary': track.secondary,
               '--hero-art-bg': track.artBg,
-              '--beat': 60000 / track.bpm / speed.value + 'ms',
               '--torch-glow': torchOn.value ? 0.08 + fraction * 0.18 : 0,
             }}
           >
@@ -370,7 +486,11 @@ export const HeroIslandDemo = component$(() => {
                       progress={progress.value}
                       compact
                     />
-                    <HeroWaveBars paused={!isPlaying.value} />
+                    <span
+                      class="hero-wave"
+                      data-anchor="wave"
+                      aria-hidden="true"
+                    />
                   </div>
                 )}
                 {mode === 'live' && (
@@ -378,7 +498,7 @@ export const HeroIslandDemo = component$(() => {
                     <span data-anchor="nav">
                       <PreviewIcon icon="NAVIGATION" size={18} />
                     </span>
-                    <strong>{navEnded.value ? 'Ended' : '15 min'}</strong>
+                    <strong>{navEnded.value ? 'Ended' : '15m'}</strong>
                   </div>
                 )}
                 {mode === 'flashlight' && (
@@ -386,10 +506,10 @@ export const HeroIslandDemo = component$(() => {
                     <span data-anchor="torch">
                       <PreviewIcon icon="FLASHLIGHT" size={18} />
                     </span>
-                    <span class="compact-ring">
+                    <span class="compact-ring" data-anchor="strength">
                       <TorchProgressRing
-                        size={22}
-                        radius={9.5}
+                        size={18}
+                        radius={8}
                         strokeWidth={2}
                         trackColor="#fff4"
                         fraction={torchPercent / 100}
@@ -406,10 +526,18 @@ export const HeroIslandDemo = component$(() => {
                 <div class="preview-cover" aria-hidden="true" />
                 {mode === 'music' && (
                   <>
-                    <div class="hero-music-bg" aria-hidden="true" />
+                    <div class="hero-music-bg" aria-hidden="true">
+                      {DEMO_TRACKS.map((item, i) => (
+                        <span
+                          key={item.title}
+                          data-current={String(i === trackIndex.value)}
+                          style={{ '--hero-art-bg': item.artBg }}
+                        />
+                      ))}
+                    </div>
                     <div class="hero-player">
                       <span class="bpm-chip">
-                        <PreviewIcon icon="SPEED" size={13} />
+                        <PreviewIcon icon="SPEED" size={12} />
                         {track.bpm} BPM
                       </span>
                       <div class="player-header">
@@ -420,27 +548,60 @@ export const HeroIslandDemo = component$(() => {
                         <div class="min-w-0 flex-1">
                           <div class="overflow-hidden">
                             <div class="track-lane">
-                              <div aria-hidden="true">
-                                <div class="track-title">Previous track</div>
+                              <div aria-hidden="true" class="previous-info">
+                                <PreviewIcon icon="PREVIOUS" size={26} />
                               </div>
                               <div>
-                                <div class="track-title">{track.title}</div>
+                                <div class="track-title">
+                                  <span
+                                    class="marquee-text"
+                                    data-text={track.title}
+                                  >
+                                    {track.title}
+                                  </span>
+                                </div>
                                 <div class="track-artist">{track.artist}</div>
                               </div>
                               <div aria-hidden="true">
-                                <div class="track-title">{next.title}</div>
+                                <div class="track-title">
+                                  <span>{next.title}</span>
+                                </div>
                                 <div class="track-artist">{next.artist}</div>
                               </div>
                             </div>
                           </div>
                           <div class="output-chip">
-                            <PreviewIcon icon="BLUETOOTH" size={12} />
-                            Pixel Buds Pro
+                            <PreviewIcon icon="PHONE" size={14} />
+                            <span>This phone</span>
                           </div>
                         </div>
-                        <HeroWaveBars paused={!isPlaying.value} />
+                        <div class="player-controls">
+                          <HeroWaveBars paused={!isPlaying.value} />
+                          <button
+                            class="play-button"
+                            type="button"
+                            aria-label={isPlaying.value ? 'Pause' : 'Play'}
+                            onClick$={() => {
+                              isPlaying.value = !isPlaying.value;
+                            }}
+                          >
+                            <span>
+                              <PreviewIcon
+                                icon={isPlaying.value ? 'PAUSE' : 'PLAY'}
+                                size={26}
+                              />
+                            </span>
+                          </button>
+                        </div>
                       </div>
                       <div class="player-progress-row">
+                        <button
+                          type="button"
+                          aria-label="Previous track"
+                          data-skip="-1"
+                        >
+                          <PreviewIcon icon="PREVIOUS" size={24} />
+                        </button>
                         <div class="player-progress">
                           <div
                             class="progress-track"
@@ -450,23 +611,17 @@ export const HeroIslandDemo = component$(() => {
                             class="progress-fill"
                             style={{ width: progress.value * 100 + '%' }}
                           >
-                            {isPlaying.value ? (
-                              <svg
-                                width="360"
-                                height="12"
-                                class="hero-wavy-playing"
-                                aria-hidden="true"
-                              >
-                                <path
-                                  d={'M-20 6 ' + 'q5 -6 10 0t10 0 '.repeat(20)}
-                                  fill="none"
-                                  stroke="currentColor"
-                                  stroke-width="3"
-                                />
-                              </svg>
-                            ) : (
-                              <span class="block h-[3px] w-full bg-current" />
-                            )}
+                            <svg width="360" height="12" aria-hidden="true">
+                              <path
+                                d={'M2 6 ' + 'q6 4 12 0t12 0 '.repeat(18)}
+                                pathLength="432"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="4"
+                                stroke-linecap="round"
+                                vector-effect="non-scaling-stroke"
+                              />
+                            </svg>
                           </div>
                           <input
                             aria-label="Track position"
@@ -481,7 +636,15 @@ export const HeroIslandDemo = component$(() => {
                           />
                         </div>
                         <button
+                          type="button"
+                          aria-label="Next track"
+                          data-skip="1"
+                        >
+                          <PreviewIcon icon="NEXT" size={24} />
+                        </button>
+                        <button
                           class="speed-chip"
+                          data-active={String(speed.value !== 1)}
                           type="button"
                           aria-label={
                             'Playback speed, ' + speed.value + ' times'
@@ -494,36 +657,7 @@ export const HeroIslandDemo = component$(() => {
                               ];
                           }}
                         >
-                          {speed.value}×
-                        </button>
-                      </div>
-                      <div class="player-controls">
-                        <button
-                          type="button"
-                          aria-label="Previous track"
-                          onClick$={() => skip(-1)}
-                        >
-                          <PreviewIcon icon="PREVIOUS" size={24} />
-                        </button>
-                        <button
-                          class="play-button"
-                          type="button"
-                          aria-label={isPlaying.value ? 'Pause' : 'Play'}
-                          onClick$={() => {
-                            isPlaying.value = !isPlaying.value;
-                          }}
-                        >
-                          <PreviewIcon
-                            icon={isPlaying.value ? 'PAUSE' : 'PLAY'}
-                            size={28}
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Next track"
-                          onClick$={() => skip(1)}
-                        >
-                          <PreviewIcon icon="NEXT" size={24} />
+                          {speed.value}x
                         </button>
                       </div>
                     </div>
@@ -533,7 +667,7 @@ export const HeroIslandDemo = component$(() => {
                   <div class="hero-trip">
                     <div class="trip-header">
                       <span class="trip-icon" data-anchor="nav">
-                        <PreviewIcon icon="NAVIGATION" size={34} />
+                        <PreviewIcon icon="NAVIGATION" size={44} />
                       </span>
                       <div>
                         <strong>
@@ -541,7 +675,11 @@ export const HeroIslandDemo = component$(() => {
                             ? 'Trip ended'
                             : 'Turn right on Main St'}
                         </strong>
-                        <small>Maps</small>
+                        <small>
+                          {navEnded.value
+                            ? 'Maps'
+                            : '15 min • 4.2 mi • 10:45 AM'}
+                        </small>
                       </div>
                     </div>
                     {!navEnded.value && (
@@ -558,6 +696,7 @@ export const HeroIslandDemo = component$(() => {
                         ))}
                       </div>
                     )}
+                    <span class="trip-handle" aria-hidden="true" />
                     {!navEnded.value && (
                       <button
                         type="button"
@@ -603,8 +742,8 @@ export const HeroIslandDemo = component$(() => {
                               'px)',
                             background:
                               torchOn.value && tick / 4 <= fraction
-                                ? '#0005'
-                                : '#fff4',
+                                ? '#00000047'
+                                : '#ffffff38',
                           }}
                         />
                       ))}
@@ -626,7 +765,6 @@ export const HeroIslandDemo = component$(() => {
                     <button
                       type="button"
                       class="torch-button"
-                      data-anchor="torch"
                       aria-label={
                         torchOn.value
                           ? 'Turn off flashlight'
@@ -653,18 +791,21 @@ export const HeroIslandDemo = component$(() => {
                         }
                       }}
                     >
-                      <TorchProgressRing
-                        size={42}
-                        radius={18}
-                        strokeWidth={3}
-                        trackColor="#ffffff38"
-                        fraction={torchPercent / 100}
-                        class="absolute"
-                      />
-                      <PreviewIcon
-                        icon={torchOn.value ? 'FLASHLIGHT' : 'FLASHLIGHT_OFF'}
-                        size={22}
-                      />
+                      <span class="torch-ring" data-anchor="strength">
+                        <TorchProgressRing
+                          size={42}
+                          radius={19.5}
+                          strokeWidth={3}
+                          trackColor="#ffffff38"
+                          fraction={torchPercent / 100}
+                        />
+                      </span>
+                      <span data-anchor="torch">
+                        <PreviewIcon
+                          icon={torchOn.value ? 'FLASHLIGHT' : 'FLASHLIGHT_OFF'}
+                          size={22}
+                        />
+                      </span>
                     </button>
                   </div>
                 )}
@@ -693,7 +834,6 @@ export const HeroIslandDemo = component$(() => {
                 )}
               </div>
               <div q:slot="queue" class="queue-reveal">
-                {' '}
                 {mode === 'music' && (
                   <button
                     type="button"
@@ -701,7 +841,7 @@ export const HeroIslandDemo = component$(() => {
                     inert={!expanded.value}
                     aria-hidden={!expanded.value}
                     aria-label={'Play next track, ' + next.title}
-                    onClick$={() => skip(1)}
+                    data-skip="1"
                     style={{
                       '--hero-art-bg': next.artBg,
                     }}
@@ -719,34 +859,40 @@ export const HeroIslandDemo = component$(() => {
             </PreviewMorph>
           </div>
         </div>
-      </div>
-      <div class="flex flex-wrap justify-center gap-1.5">
-        {HERO_MODES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            aria-pressed={mode === m.id}
-            class={['lum-btn text-xs', mode === m.id && 'lum-bg-lum-accent']}
-            onClick$={() => {
-              activeMode.value = m.id;
-              showActions.value = false;
-            }}
-          >
-            {m.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          class="lum-btn text-xs"
-          aria-expanded={expanded.value}
-          onClick$={toggle}
+        <div
+          class="hero-mode-controls"
+          role="group"
+          aria-label="Island preview"
         >
-          {expanded.value ? 'Minimize' : 'Expand'}
-        </button>
+          {HERO_MODES.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={mode === id}
+              aria-label={label}
+              onClick$={() => {
+                activeMode.value = id;
+                showActions.value = false;
+              }}
+            >
+              <Icon size={17} aria-hidden="true" />
+              {label.split(' ')[0]}
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label={expanded.value ? 'Minimize' : 'Expand'}
+            title={expanded.value ? 'Minimize' : 'Expand'}
+            aria-expanded={expanded.value}
+            onClick$={toggle}
+          >
+            {expanded.value ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+          </button>
+        </div>
         {mode === 'live' && expanded.value && (
           <button
             type="button"
-            class="lum-btn text-xs"
+            class="lum-btn lum-bg-white/10 mx-auto mt-2 text-xs text-white!"
             onClick$={() => {
               if (navEnded.value) navEnded.value = false;
               else showActions.value = !showActions.value;
@@ -759,6 +905,9 @@ export const HeroIslandDemo = component$(() => {
                 : 'Show actions'}
           </button>
         )}
+        <div class="hero-copy">
+          <Slot />
+        </div>
       </div>
     </div>
   );

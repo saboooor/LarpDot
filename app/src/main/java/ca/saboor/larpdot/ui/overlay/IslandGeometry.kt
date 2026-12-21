@@ -517,14 +517,14 @@ internal fun compactTextMediaWings(
     titleWidthDp: Float,
     artistWidthDp: Float,
     announcing: Boolean,
+    outerInsetDp: Float,
     announcementArtWidthDp: Float = 0f,
     announcementVisualizerWidthDp: Float = 0f,
-    announcementEndInsetDp: Float = 8f,
 ): CompactMediaWings = if (announcing) {
     CompactMediaWings(
-        (titleWidthDp + if (announcementArtWidthDp > 0f) announcementArtWidthDp else 6f).coerceAtLeast(12f),
-        (artistWidthDp + announcementVisualizerWidthDp + announcementEndInsetDp).coerceAtLeast(12f),
+        (titleWidthDp + if (announcementArtWidthDp > 0f) announcementArtWidthDp else outerInsetDp).coerceAtLeast(12f),
+        (artistWidthDp + announcementVisualizerWidthDp + outerInsetDp).coerceAtLeast(12f),
     )
 } else {
-    CompactMediaWings(baseExtraDp / 2f, maxOf(baseExtraDp / 2f, titleWidthDp + 8f))
+    CompactMediaWings(baseExtraDp / 2f, maxOf(baseExtraDp / 2f, titleWidthDp + outerInsetDp))
 }

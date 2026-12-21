@@ -15,8 +15,8 @@ function formText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-export function ownedPreset(slug: string, githubId: string) {
-  return and(eq(presets.slug, slug), eq(presets.ownerGithubId, githubId));
+export function ownedPreset(slug: string, userId: string) {
+  return and(eq(presets.slug, slug), eq(presets.ownerId, userId));
 }
 
 export async function saveCatalogPreset(
@@ -24,9 +24,9 @@ export async function saveCatalogPreset(
   event: RequestEventAction,
   editingSlug?: string
 ) {
-  const user = await getCatalogUser(event);
+  const user = getCatalogUser(event);
   if (!user) {
-    return event.fail(401, { error: 'Sign in with GitHub to save a preset.' });
+    return event.fail(401, { error: 'Sign in with Google to save a preset.' });
   }
 
   const decoded = await decodeShareInput(formText(form.shareInput));
@@ -69,15 +69,13 @@ export async function saveCatalogPreset(
       const updated = await db
         .update(presets)
         .set(values)
-        .where(ownedPreset(slug, user.githubId))
+        .where(ownedPreset(slug, user.id))
         .returning({ id: presets.id })
         .get();
       if (!updated)
         return event.fail(404, { error: 'Preset not found in your account.' });
     } else {
-      await db
-        .insert(presets)
-        .values({ ...values, slug, ownerGithubId: user.githubId });
+      await db.insert(presets).values({ ...values, slug, ownerId: user.id });
     }
   } catch {
     return event.fail(500, { error: 'Could not save the preset. Try again.' });

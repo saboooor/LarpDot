@@ -143,21 +143,25 @@ internal object LarpMotion {
         visibilityThreshold = visibilityThreshold,
     )
 
-    /** Asymmetric secondary bubble reveal: lush arrival (0.816 damping, 1.1x scale) vs crisp zero-bounce departure (1.0 damping, 0.8x scale). */
+    /** Secondary bubbles keep their asymmetric arrival and departure curves at either speed. */
     fun <T> islandSecondaryRevealSpring(
         entering: Boolean,
         speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         visibilityThreshold: T? = null,
-    ) = if (entering) {
-        islandPresentSpring(
-            speedMultiplier = speedMultiplier,
-            responseScale = MOMENTARY_ARRIVAL_RESPONSE_SCALE,
-            visibilityThreshold = visibilityThreshold,
-        )
-    } else {
-        islandDismissSpring(
-            speedMultiplier = speedMultiplier,
-            responseScale = MOMENTARY_DEPARTURE_RESPONSE_SCALE,
+        liquid: Boolean = false,
+    ): SpringSpec<T> {
+        val speed = if (liquid) speedMultiplier * 1.2f else speedMultiplier
+        val base = if (entering) {
+            islandPresentSpring(speed, MOMENTARY_ARRIVAL_RESPONSE_SCALE, visibilityThreshold)
+        } else {
+            islandDismissSpring(speed, MOMENTARY_DEPARTURE_RESPONSE_SCALE, visibilityThreshold)
+        }
+        if (!liquid) return base
+
+        // Quarter stiffness doubles the duration after the shared speed clamp, even on Smooth.
+        return spring(
+            dampingRatio = base.dampingRatio,
+            stiffness = base.stiffness / 4f,
             visibilityThreshold = visibilityThreshold,
         )
     }

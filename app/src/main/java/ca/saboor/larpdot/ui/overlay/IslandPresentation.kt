@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.notification.NotificationActivityInfo
@@ -17,13 +18,10 @@ internal fun compactMediaBaseExtraDp(
     artStyle: OverlayPreferences.AlbumArtStyle,
     thickness: Dp,
     showOutline: Boolean,
-    radialGaugeExtra: Dp = compactRadialGaugeExtraDp(thickness),
 ): Dp = when (artStyle) {
     OverlayPreferences.AlbumArtStyle.BLENDED -> thickness * 3
-    OverlayPreferences.AlbumArtStyle.NESTED -> maxOf(
-        thickness + compactNestedArtworkSize(thickness),
-        if (showOutline) radialGaugeExtra else 0.dp,
-    )
+    OverlayPreferences.AlbumArtStyle.NESTED ->
+        thickness + if (showOutline) compactCircleDiameter(thickness) else compactNestedArtworkSize(thickness)
     else -> if (showOutline) maxOf(60.dp, thickness * 2) else 60.dp
 }
 
@@ -36,6 +34,22 @@ internal fun compactVisualizerWidthDp(
 ): Float = if (showVisualizer && bandCount > 0) {
     bandCount * barWidth + (bandCount - 1).coerceAtLeast(0) * barSpacing
 } else 0f
+
+internal fun expandedFlashlightCardSize(
+    horizontal: Boolean,
+    beam: OverlayPreferences.FlashlightBeamStyle,
+    screenWidth: Dp,
+    availableWidth: Dp,
+    availableHeight: Dp,
+    topInset: Dp = 0.dp,
+): DpSize {
+    val width = if (horizontal) availableWidth else minOf(screenWidth - 96.dp, 220.dp, availableWidth)
+    val height = if (horizontal) {
+        val content = if (beam == OverlayPreferences.FlashlightBeamStyle.SLIDER) 56.dp else 88.dp
+        (if (topInset > 0.dp) topInset else 8.dp) + content
+    } else 290.dp
+    return DpSize(width.coerceAtLeast(1.dp), minOf(height, availableHeight))
+}
 
 /** Shared width and viewport limits for the live player and its settings preview. */
 internal fun expandedMediaCardWidth(
@@ -73,6 +87,27 @@ data class IslandPresentation(
         if (landscape) diameter + landscapeExtra else thickness
 }
 
+private fun MediaTrackInfo.islandAccent(primaryColor: Color) =
+    if (albumArt == null) primaryColor else dominantColor
+
+/** A secondary bubble or AOD card can have a different source than the main island. */
+@Composable
+internal fun rememberSlotOutlineColor(
+    type: IslandType,
+    tinted: Boolean,
+    media: MediaTrackInfo,
+    activity: NotificationActivityInfo?,
+    custom: CustomIsland?,
+): Color {
+    if (!tinted) return Color.White
+    return when (type) {
+        IslandType.MEDIA -> media.islandAccent(MaterialTheme.colorScheme.primary)
+        IslandType.FLASHLIGHT -> FlashlightWhite
+        IslandType.NOTIFICATION_ACTIVITY -> rememberActivityAccentColor(activity)
+        IslandType.CUSTOM -> rememberCustomIslandOutlineAccent(custom)
+    }
+}
+
 /** Provider adaptation happens once; rendering and geometry consume the same values. */
 @Composable
 internal fun rememberIslandPresentations(
@@ -93,27 +128,16 @@ internal fun rememberIslandPresentations(
     val compactMediaOutline by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
     val flashlightLeftSide by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
     val flashlightRightSide by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
-    val compactFlashOutline = flashlightLeftSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS ||
-        flashlightRightSide == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
     val waveformBandCount by OverlayPreferences.waveformBandCountFlow.collectAsState()
-    val radialGaugeExtra = compactRadialGaugeExtraDp(thickness)
     val activityExtra = rememberCompactActivityExtraDp(activity, activityStatus, cutoutDiameter, activitySettings.progressOutline)
-    val flashlightStatusExtra = rememberCompactStatusExtraDp(flashlightStatus).coerceAtLeast(56.dp)
-    val flashlightExtra = maxOf(
-        if (compactFlashOutline) radialGaugeExtra else 0.dp,
-        flashlightStatusExtra,
-    )
+    val flashlightExtra = rememberFlashlightCompactExtra(flashlightStatus, thickness, flashlightLeftSide, flashlightRightSide)
     val flashlightCollapsedLeading = when (flashlightLeftSide) {
-        OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS -> radialGaugeExtra / 2f
-        OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE -> flashlightStatusExtra / 2f
-        OverlayPreferences.MinimizedFlashlightSideContent.ICON -> 28.dp
+        OverlayPreferences.MinimizedFlashlightSideContent.PERCENTAGE -> flashlightExtra / 2
+        OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS -> compactGraphicExtra(thickness, circular = true) / 2
+        OverlayPreferences.MinimizedFlashlightSideContent.ICON -> compactGraphicExtra(thickness) / 2
     }
-    val activityCollapsedLeading = if (activity?.pairedEarbudBatteryLevels != null) {
-        compactRadialGaugeExtraDp(cutoutDiameter) / 2f
-    } else {
-        compactActivityIconWing
-    }
+    val activityCollapsedLeading = compactActivityLeadingWidth(activity, cutoutDiameter)
     val customCollapsedLeading = rememberCustomIslandCompactLeadingWing(customIsland, cutoutDiameter)
     val activityAccent = rememberActivityAccentColor(activity)
     fun hasMediaWing(side: OverlayPreferences.MinimizedMusicSideContent): Boolean = announcing || when (side) {
@@ -137,12 +161,19 @@ internal fun rememberIslandPresentations(
     val customCompactExtra = rememberCustomIslandCompactExtra(customIsland, cutoutDiameter)
     val customHasLeftWing = customIsland?.left?.hasContent == true || customIsland?.right?.hasContent != true
     val customHasRightWing = customIsland?.right?.hasContent == true
-    val mediaAccent = if (media.albumArt == null) primaryColor else media.dominantColor
+    val mediaAccent = media.islandAccent(primaryColor)
     val mediaHasLeft = hasMediaWing(musicLeftSide)
     val mediaHasRight = hasMediaWing(musicRightSide)
     val flashHasLeft = hasFlashlightWing(flashlightLeftSide)
     val flashHasRight = hasFlashlightWing(flashlightRightSide)
-    val mediaBase = compactMediaBaseExtraDp(artStyle, thickness, compactMediaOutline, radialGaugeExtra)
+    val mediaBase = compactMediaBaseExtraDp(artStyle, thickness, compactMediaOutline)
+    val hasVisualizer = waveformBandCount > 0 && (musicLeftSide == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER ||
+        musicRightSide == OverlayPreferences.MinimizedMusicSideContent.VISUALIZER)
+    val mediaLandscapeExtra = maxOf(
+        mediaBase,
+        if (announcing) 140.dp else 0.dp,
+        if (hasVisualizer) (compactVisualizerHeight + compactVisualizerInset(thickness)) * 2 else 0.dp,
+    )
     return androidx.compose.runtime.remember(
         customCompactExtra,
         customHasLeftWing,
@@ -151,6 +182,7 @@ internal fun rememberIslandPresentations(
         media.artist,
         mediaAccent,
         mediaBase,
+        mediaLandscapeExtra,
         showTitle,
         announcing,
         mediaHasLeft,
@@ -177,7 +209,7 @@ internal fun rememberIslandPresentations(
                 status = media.artist,
                 accent = mediaAccent,
                 compactExtra = maxOf(mediaBase, if (showTitle) 180.dp else 0.dp, if (announcing) 210.dp else 0.dp),
-                landscapeExtra = maxOf(mediaBase, if (announcing) 140.dp else 0.dp),
+                landscapeExtra = mediaLandscapeExtra,
                 hasLeftWingContent = mediaHasLeft,
                 hasRightWingContent = mediaHasRight,
             ),

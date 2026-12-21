@@ -3,6 +3,7 @@
 package ca.saboor.larpdot.ui.overlay
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -251,6 +252,8 @@ private fun readCurrentCallAudioStatus(context: Context): String? {
 @Composable
 private fun rememberCallAudioStatus(enabled: Boolean): String? {
     val context = LocalContext.current
+    val ambientTime = LocalAmbientTime.current
+    if (ambientTime != null) return remember(enabled, ambientTime) { if (enabled) readCurrentCallAudioStatus(context) else null }
     var status by remember(enabled) { mutableStateOf(if (enabled) readCurrentCallAudioStatus(context) else null) }
     LaunchedEffect(enabled) {
         if (!enabled) {
@@ -338,21 +341,24 @@ private fun buildExpandedActivityLayoutModel(
     callAudioStatus: String?,
     panel: ExpandedActivityPanel,
     compactHeader: Boolean,
+    ambient: Boolean,
 ): ExpandedActivityLayoutModel {
     val isNavigation = activity.kind == NotificationActivityKind.NAVIGATION
-    val isSoundMode = activity.kind == NotificationActivityKind.SOUND_MODE
+    val isSoundMode = !ambient && activity.kind == NotificationActivityKind.SOUND_MODE
     val isBatteryDashboard = (
         activity.kind == NotificationActivityKind.BATTERY_CHARGING ||
             activity.kind == NotificationActivityKind.BATTERY_LOW
         ) && activity.progressFraction != null
-    val isBluetoothPanel = activity.kind == NotificationActivityKind.BLUETOOTH
-    val hasBluetoothPods = isBluetoothPanel && activity.earbudBatteryLevels?.let {
+    val isBluetooth = activity.kind == NotificationActivityKind.BLUETOOTH
+    val hasBluetoothPods = isBluetooth && activity.earbudBatteryLevels?.let {
         it.left != null || it.right != null || it.case != null
     } == true
+    val isBluetoothPanel = isBluetooth && (hasBluetoothPods || !ambient ||
+        !activity.bluetoothCodec.isNullOrBlank() || !activity.bluetoothDeviceType.isNullOrBlank())
     val isCallPanel = activity.kind == NotificationActivityKind.CALL
     val isTimerHero = activity.kind == NotificationActivityKind.TIMER && activity.chronometerBaseElapsedRealtime != null
     val isScreenRecordingPanel = activity.kind == NotificationActivityKind.SCREEN_RECORDING
-    val isDndPanel = activity.kind == NotificationActivityKind.DND
+    val isDndPanel = !ambient && activity.kind == NotificationActivityKind.DND
     val isSystemStatusPanel = activity.kind == NotificationActivityKind.SYSTEM_STATUS
     val showMuteOptions = panel == ExpandedActivityPanel.MUTE && !activity.isSystemActivity
     val segmentedProgress = activity.progressStyle?.takeIf {
@@ -374,7 +380,7 @@ private fun buildExpandedActivityLayoutModel(
     val showIndeterminateProgress = !isNavigation && !isBatteryDashboard && segmentedProgress == null &&
         !showProgressBar && activity.progressIndeterminate && !hasRadialGauge
     val hasFooter = showProgressBar || showIndeterminateProgress || segmentedProgress != null ||
-        isSoundMode || isBatteryDashboard || isBluetoothPanel || isCallPanel || isScreenRecordingPanel ||
+        isSoundMode || isBatteryDashboard || isBluetoothPanel || (isCallPanel && !ambient) || isScreenRecordingPanel ||
         showNavigationStrip || isDndPanel || isSystemStatusPanel || showMuteOptions
     return ExpandedActivityLayoutModel(
         subtitle = activitySubtitle(activity, callAudioStatus),
@@ -498,6 +504,7 @@ internal fun expandedActivitySize(
     artwork: ExpandedActivityArtwork? = null,
     compactHeader: Boolean = false,
     preview: Boolean = false,
+    fillWidth: Boolean = false,
 ): DpSize {
     if (activity == null) return DpSize(maxWidth, 80.dp)
     if (activity.kind == NotificationActivityKind.GLANCE) {
@@ -512,10 +519,9 @@ internal fun expandedActivitySize(
                     constraints = androidx.compose.ui.unit.Constraints(maxWidth = with(density) { width.roundToPx() }))
                 188.dp + with(density) { description.size.height.toDp() }
             }
-            activity.key == ca.saboor.larpdot.service.IslandGlances.HUB -> 300.dp
             else -> 188.dp
         }
-        return DpSize(minOf(maxWidth, 336.dp), minOf(maxHeight, height))
+        return DpSize(if (fillWidth) maxWidth else minOf(maxWidth, 336.dp), minOf(maxHeight, height))
     }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -524,18 +530,20 @@ internal fun expandedActivitySize(
     val titleStyle = activityTextStyle(true)
     val subtitleStyle = activityTextStyle(false)
     val callAudioStatus = rememberCallAudioStatus(!preview && activity.kind == NotificationActivityKind.CALL)
-    val notification = rememberActivityNotification(activity.takeUnless { preview })
+    val ambient = LocalAmbientTime.current != null
+    val notification = rememberActivityNotification(activity.takeUnless { preview || ambient })
     val appCustomContentView = notification?.customContentView
     val horizontalPadding = if (spanIconLeftOfCutout) 38.dp else 44.dp
-    val customContentWidth = (maxOf(280.dp, maxWidth * 0.85f).coerceAtMost(maxWidth) - horizontalPadding).coerceAtLeast(120.dp)
+    val contentWidth = if (fillWidth) maxWidth else maxOf(280.dp, maxWidth * 0.85f).coerceAtMost(maxWidth)
+    val customContentWidth = (contentWidth - horizontalPadding).coerceAtLeast(120.dp)
     val customContentHeight = rememberMeasuredRemoteViewHeightDp(appCustomContentView, customContentWidth)
     return remember(
         activity, maxWidth, maxHeight, topInset, cutoutDiameterDp, spanIconLeftOfCutout,
         activitySettings.progressOutline, primaryColor, titleStyle, subtitleStyle,
-        density, measurer, callAudioStatus, customContentHeight, artwork, panel, compactHeader,
+        density, measurer, callAudioStatus, customContentHeight, artwork, panel, compactHeader, fillWidth, ambient,
     ) {
         val model = buildExpandedActivityLayoutModel(
-            activity, activitySettings.progressOutline, primaryColor, callAudioStatus, panel, compactHeader,
+            activity, activitySettings.progressOutline, primaryColor, callAudioStatus, panel, compactHeader, ambient,
         )
         val etaStyle = subtitleStyle.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
         val navSecondaryStyle = subtitleStyle.copy(fontSize = 11.sp, lineHeight = 14.sp)
@@ -604,7 +612,7 @@ internal fun expandedActivitySize(
                 model.showMuteOptions -> 200.dp
                 else -> 0.dp
             }
-            val width = maxOf(minCardWidth, richPanelMinWidth, textNaturalWidth + horizontalChrome)
+            val width = if (fillWidth) maxWidth else maxOf(minCardWidth, richPanelMinWidth, textNaturalWidth + horizontalChrome)
                 .coerceAtMost(maxWidth)
             val textWidthPx = (width - horizontalChrome).coerceAtLeast(1.dp).roundToPx()
             val titleMaxLines = if (model.isNavigation) 3 else 2
@@ -631,7 +639,7 @@ internal fun expandedActivitySize(
             val bluetoothPanelHeight = if (model.isBluetoothPanel) {
                 12.dp + (if (model.hasBluetoothPods) 86.dp else 0.dp) + 36.dp
             } else 0.dp
-            val callControlsHeight = if (model.isCallPanel) 48.dp else 0.dp
+            val callControlsHeight = if (model.isCallPanel && !ambient) 48.dp else 0.dp
             val screenRecordingHeight = if (model.isScreenRecordingPanel) 50.dp else 0.dp
             val muteOptionsHeight = if (model.showMuteOptions) {
                 val count = if (activity.channelId.isNullOrBlank()) 2 else 3
@@ -679,6 +687,24 @@ internal fun expandedActivitySize(
     }
 }
 
+internal fun openExpandedActivity(context: Context, activity: NotificationActivityInfo): Boolean {
+    when (activity.kind) {
+        NotificationActivityKind.AUDIO_OUTPUT, NotificationActivityKind.BLUETOOTH ->
+            AudioOutputTracker.openOutputSwitcher(context)
+        NotificationActivityKind.DND -> SystemEventManager.openDoNotDisturbSettings(context)
+        NotificationActivityKind.SYSTEM_STATUS -> SystemEventManager.openSystemStatusSettings(context, activity.key)
+        NotificationActivityKind.SOUND_MODE -> SystemEventManager.openSoundSettings(context)
+        NotificationActivityKind.BATTERY_CHARGING, NotificationActivityKind.BATTERY_LOW -> {
+            if (!activity.isSystemActivity) return NotificationActivityState.open(context, activity)
+            return runCatching {
+                context.startActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.isSuccess
+        }
+        else -> return NotificationActivityState.open(context, activity)
+    }
+    return true
+}
+
 @Composable
 internal fun ExpandedNotificationActivityContent(
     activity: NotificationActivityInfo,
@@ -706,6 +732,8 @@ internal fun ExpandedNotificationActivityContent(
     onCloseMuteOptions: () -> Unit = {},
     preview: Boolean = false,
     providerLive: Boolean = false,
+    onCardClick: (() -> Unit)? = null,
+    ambientNotification: CustomNotification? = null,
 ) {
     val context = LocalContext.current
     if (activity.kind == NotificationActivityKind.GLANCE) {
@@ -713,21 +741,7 @@ internal fun ExpandedNotificationActivityContent(
         return
     }
     val openApp = {
-        val launched = when {
-            activity.kind == NotificationActivityKind.AUDIO_OUTPUT || activity.kind == NotificationActivityKind.BLUETOOTH -> {
-                AudioOutputTracker.openOutputSwitcher(context)
-                true
-            }
-            activity.kind == NotificationActivityKind.DND -> {
-                SystemEventManager.openDoNotDisturbSettings(context)
-                true
-            }
-            activity.kind == NotificationActivityKind.SYSTEM_STATUS -> {
-                SystemEventManager.openSystemStatusSettings(context, activity.key)
-                true
-            }
-            else -> NotificationActivityState.open(context, activity)
-        }
+        val launched = openExpandedActivity(context, activity)
         if (launched && onAppLaunched != null) {
             onAppLaunched(activity.packageName)
         } else {
@@ -746,10 +760,11 @@ internal fun ExpandedNotificationActivityContent(
         appColor = accentColor,
     )
     val callAudioStatus = rememberCallAudioStatus(!preview && activity.kind == NotificationActivityKind.CALL)
-    val notification = rememberActivityNotification(activity.takeUnless { preview })
+    val ambient = LocalAmbientTime.current != null
+    val notification = if (ambient) ambientNotification else rememberActivityNotification(activity.takeUnless { preview })
     val appCustomContentView = notification?.customContentView
     val model = buildExpandedActivityLayoutModel(
-        activity, activitySettings.progressOutline, accentColor, callAudioStatus, panel, compactHeader,
+        activity, activitySettings.progressOutline, accentColor, callAudioStatus, panel, compactHeader, ambient,
     )
     val hasFooterWithCustomContent = model.hasFooter || appCustomContentView != null || artwork != null
     val startPadding = if (spanIconLeftOfCutout) 18.dp else 22.dp
@@ -798,7 +813,7 @@ internal fun ExpandedNotificationActivityContent(
             }
         }
     }
-    Box(modifier = if (preview) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
+    Box(modifier = if (preview || ambient) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
         if (drawAmbientGlow && activitySettings.ambientGlow) {
             ExpandedActivityAmbientGlow(
                 accentColor = accentColor,
@@ -809,13 +824,14 @@ internal fun ExpandedNotificationActivityContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
-                    if (preview) Modifier else Modifier
+                    if (preview || ambient) Modifier else Modifier
+                        .then(if (onCardClick != null) Modifier.fillMaxSize() else Modifier)
                         .nestedScroll(revealAtScrollEdge)
                         .verticalScroll(scrollState, enabled = scrollState.maxValue > 0)
                         .combinedClickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = openApp,
+                            onClick = onCardClick ?: openApp,
                             onLongClickLabel = "Mute options",
                             onLongClick = onOpenMuteOptions,
                         ),
@@ -876,7 +892,7 @@ internal fun ExpandedNotificationActivityContent(
                 )
             }
 
-            if (model.isCallPanel) {
+            if (model.isCallPanel && !ambient) {
                 Spacer(Modifier.height(12.dp))
                 ExpandedCallControlsSection(accentColor = accentColor, preview = preview)
             }
@@ -926,8 +942,11 @@ internal fun ExpandedNotificationActivityContent(
                 Spacer(Modifier.height(12.dp))
                 CustomNotificationContentView(
                     remoteViews = appCustomContentView,
-                    interactive = true,
+                    interactive = !ambient && onCardClick == null,
                     preview = false,
+                    ambientFallback = ambientNotification?.text?.takeUnless {
+                        it == activity.title || model.subtitle.contains(it)
+                    }.orEmpty(),
                     modifier = Modifier
                         .fillMaxWidth().islandSpread()
                         .wrapContentHeight()

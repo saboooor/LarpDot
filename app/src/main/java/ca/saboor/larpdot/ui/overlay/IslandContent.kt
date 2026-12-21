@@ -10,7 +10,8 @@ import ca.saboor.larpdot.service.CustomIsland
 /** The shell chooses the provider here for both compact and morphing surfaces. */
 @Composable
 internal fun IslandCompactContent(
-    model: IslandModel,
+    type: IslandType,
+    flashlightStatus: String,
     media: MediaTrackInfo,
     activity: NotificationActivityInfo?,
     diameter: Dp,
@@ -29,7 +30,7 @@ internal fun IslandCompactContent(
     wingGap: Dp = 0.dp,
     artworkSwipe: TrackArtworkSwipe? = null,
 ) {
-    when (model.type) {
+    when (type) {
         IslandType.CUSTOM -> if (customIsland != null) CustomIslandCompactContent(
             island = customIsland,
             thickness = diameter,
@@ -54,7 +55,7 @@ internal fun IslandCompactContent(
         )
         IslandType.FLASHLIGHT -> CompactFlashlightContent(
             cutoutDiameterDp = diameter, isLandscape = landscape,
-            trailingWingFraction = trailingWingFraction, status = model.presentation.status,
+            trailingWingFraction = trailingWingFraction, status = flashlightStatus,
             iconAnchor = iconAnchor, progressAnchor = progressAnchor,
             cutoutSpan = cutoutSpan,
             wingPlacement = wingPlacement,

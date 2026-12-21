@@ -338,6 +338,7 @@ internal fun builtInIslandSlots(
     activeNotifications: Map<String, CustomNotification> = emptyMap(),
     deviceLocked: Boolean = false,
     lockScreenPolicy: LockScreenNotificationPolicy = LockScreenNotificationPolicy(),
+    includeAllActivities: Boolean = false,
 ): IslandStack<IslandSlot> {
     val normalized = islandPriorityOrderWithCustom(priorityOrder, customIslands)
     val base = builtInIslandStack(
@@ -365,7 +366,8 @@ internal fun builtInIslandSlots(
         else -> providerScore(key) ?: fallback
     }
     val ongoingUpdates = eligibleActivities.filter { item ->
-        (item.kind == NotificationActivityKind.LIVE_UPDATE || (item.kind == NotificationActivityKind.GLANCE && (!deviceLocked || item.key == "glance:lock"))) &&
+        (if (item.kind == NotificationActivityKind.GLANCE) !deviceLocked || item.key == "glance:lock"
+         else includeAllActivities || item.kind == NotificationActivityKind.LIVE_UPDATE) &&
             item.key != activity?.key && shortTerms.none { it.key == item.key }
     }.distinctBy { it.key }.map { item ->
         val score = if (hasCompactStatusContent(item)) liveScore else minOf(liveScore, musicScore - 10)
@@ -373,6 +375,7 @@ internal fun builtInIslandSlots(
             id = "live-update|${item.key}",
             priority = when {
                 item.kind == NotificationActivityKind.GLANCE -> glanceScore(item.key, minOf(score, liveScore, musicScore) - 11)
+                item.kind == NotificationActivityKind.NAVIGATION -> islandPriorityScore(IslandPriorityItem.NAVIGATION, normalized)
                 primaryLiveScore != null -> minOf(score, primaryLiveScore - 1)
                 else -> score
             },

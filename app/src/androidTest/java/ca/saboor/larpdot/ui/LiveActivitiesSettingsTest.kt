@@ -1,14 +1,18 @@
 package ca.saboor.larpdot.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,6 +21,8 @@ import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandVisibility
+import ca.saboor.larpdot.service.CustomUpdateField
+import ca.saboor.larpdot.service.CustomUpdateFilter
 import ca.saboor.larpdot.service.IslandProviders
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.LiveActivitiesPreview
@@ -40,6 +46,8 @@ class LiveActivitiesSettingsTest {
             }
         }
         compose.onNodeWithText("Weak Wi-Fi signal").assertIsDisplayed()
+        compose.onNodeWithText("Wi-Fi").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Wi-Fi, 1 of 4 signal bars").assertCountEquals(2)
         compose.onNodeWithText("1 of 4 bars · -84 dBm").assertIsDisplayed()
         compose.onNodeWithText("Internet available").assertIsDisplayed()
         compose.onNodeWithText("Wi-Fi link speed · 12 Mbps").assertIsDisplayed()
@@ -81,7 +89,27 @@ class LiveActivitiesSettingsTest {
             compose.onNodeWithText("Behavior").performClick()
             compose.onNodeWithText("On show").assertExists()
             compose.onNodeWithText("On update").assertExists()
-            compose.onNodeWithContentDescription("Close Behavior settings").performClick()
+            fun island() = CustomIslandStore.settings.value.islands.single { it.id !in before }
+            fun choose(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+            compose.runOnIdle {
+                val created = island()
+                CustomIslandStore.setNotificationRule(created.id, created.notificationRule.copy(titleContains = "/(?<eta>[0-9]+)/"))
+            }
+            choose("Title")
+            compose.runOnIdle { assertEquals(setOf(CustomUpdateField.TITLE), island().updateFilter.fields) }
+            compose.onAllNodesWithText("Off")[1].performScrollTo().performClick()
+            compose.onNodeWithText("Any update").assertDoesNotExist()
+            compose.onAllNodesWithText("Announce")[1].performScrollTo().performClick()
+            compose.onNodeWithText("Only when the notification title changes.").assertExists()
+            choose("Content")
+            choose("Title")
+            choose("{eta}")
+            compose.runOnIdle {
+                assertEquals(CustomUpdateFilter(setOf(CustomUpdateField.CONTENT), setOf("eta")), island().updateFilter)
+            }
+            choose("Any update")
+            compose.runOnIdle { assertTrue(island().updateFilter.anyUpdate) }
+            compose.onNodeWithContentDescription("Close Behavior settings").performScrollTo().performClick()
             compose.onNodeWithText("Condition").assertExists()
         } finally {
             compose.runOnIdle {

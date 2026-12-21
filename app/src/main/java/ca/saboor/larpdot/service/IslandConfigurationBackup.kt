@@ -119,6 +119,9 @@ data class IslandBackupConfig(
     val animationSpeed: OverlayPreferences.AnimationSpeed = OverlayPreferences.AnimationSpeed.AUTOMATIC,
     val hideWhenScreenOff: Boolean = true,
     val hideOnLockScreen: Boolean = false,
+    val expandedIslandList: ExpandedIslandListMode = ExpandedIslandListMode.OFF,
+    val lockListLayout: ExpandedListLayout = ExpandedListLayout(),
+    val ambientListLayout: ExpandedListLayout = ExpandedListLayout(),
     val hideInFullscreen: Boolean = false,
     val hideInLandscape: Boolean = false,
     val hideInDnd: Boolean = false,
@@ -141,7 +144,8 @@ data class IslandBackupConfig(
     val expandedShowPlaybackSpeed: Boolean = true,
     val expandedShowSessionSwitcher: Boolean = true,
     val expandedShowUpNext: Boolean = true,
-    val visualizerMode: OverlayPreferences.VisualizerMode = OverlayPreferences.VisualizerMode.SIMULATED,
+    val visualizerPreviewFallback: Boolean = true,
+    val visualizerBpmFallback: Boolean = true,
     val previewAudioSource: OverlayPreferences.PreviewAudioSource = OverlayPreferences.PreviewAudioSource.AUTO,
     val activitiesEnabled: Boolean = true,
     val activityLiveUpdates: Boolean = true,
@@ -192,7 +196,6 @@ data class IslandBackupConfig(
     val activityWeakSignal: Boolean = false,
     val activityWifiAnnouncements: Boolean = false,
     val activityHotspotUsage: Boolean = false,
-    val activityNotificationHub: Boolean = false,
     val activityStillWhenIdle: Boolean = false,
     val activityProgressOutline: Boolean = true,
     val activityHideStatusBarLiveUpdates: Boolean = false,
@@ -223,8 +226,6 @@ data class IslandBackupConfig(
     val activityPinnedBattery: Boolean = false,
     val activityPinnedBatteryLowOnly: Boolean = false,
     val activityLockIndicator: Boolean = false,
-    val activityVerificationCodes: Boolean = false,
-    val activityCodeTimeoutSeconds: Int = 60,
 )
 
 data class BackupRestoreSummary(
@@ -341,6 +342,7 @@ object IslandConfigurationBackup {
 
     private val KNOWN_BACKUP_KEYS: Set<String> by lazy {
         parseBackupFields(toJson(IslandBackupConfig()))?.keys.orEmpty() + setOf(
+            "visualizerMode", // Older backups selected one source. Use the automatic defaults.
             "expandedPlayerLayout",
             "expandedPlayerWidth",
             "progressBarAccentColor",
@@ -466,6 +468,19 @@ object IslandConfigurationBackup {
             add("animationSpeed" to quote(config.animationSpeed.name))
             add("hideWhenScreenOff" to config.hideWhenScreenOff.toString())
             add("hideOnLockScreen" to config.hideOnLockScreen.toString())
+            add("expandedIslandList" to quote(config.expandedIslandList.name))
+            fun addLayout(prefix: String, layout: ExpandedListLayout) {
+                add("${prefix}MaxCards" to layout.maxCards.toString())
+                add("${prefix}TopPercent" to layout.topPercent.toString())
+                add("${prefix}HorizontalPercent" to layout.horizontalPercent.toString())
+                add("${prefix}WidthPercent" to layout.widthPercent.toString())
+                add("${prefix}HeightPercent" to layout.heightPercent.toString())
+                add("${prefix}AnchorBottom" to layout.anchorBottom.toString())
+                add("${prefix}BottomPercent" to layout.bottomPercent.toString())
+                add("${prefix}BlackWithOutline" to layout.blackWithOutline.toString())
+            }
+            addLayout("lockList", config.lockListLayout)
+            addLayout("ambientList", config.ambientListLayout)
             add("hideInFullscreen" to config.hideInFullscreen.toString())
             add("hideInLandscape" to config.hideInLandscape.toString())
             add("hideInDnd" to config.hideInDnd.toString())
@@ -490,7 +505,8 @@ object IslandConfigurationBackup {
             add("expandedShowSessionSwitcher" to config.expandedShowSessionSwitcher.toString())
             add("expandedShowUpNext" to config.expandedShowUpNext.toString())
             add("expandedShowSyncedLyrics" to config.expandedShowSyncedLyrics.toString())
-            add("visualizerMode" to quote(config.visualizerMode.name))
+            add("visualizerPreviewFallback" to config.visualizerPreviewFallback.toString())
+            add("visualizerBpmFallback" to config.visualizerBpmFallback.toString())
             add("previewAudioSource" to quote(config.previewAudioSource.name))
             add("activitiesEnabled" to config.activitiesEnabled.toString())
             add("activityLiveUpdates" to config.activityLiveUpdates.toString())
@@ -534,7 +550,6 @@ object IslandConfigurationBackup {
             add("activityAutoExpandAudioOutput" to quote(config.activityAutoExpandAudioOutput.name))
             add("activityAutoExpandSystemStatus" to quote(config.activityAutoExpandSystemStatus.name))
             add("activityTurnDistanceMeters" to config.activityTurnDistanceMeters.toString())
-            add("activityCodeTimeoutSeconds" to config.activityCodeTimeoutSeconds.toString())
             add("activityAlarmWindowHours" to config.activityAlarmWindowHours.toString())
             add("activityCalendarWindowMinutes" to config.activityCalendarWindowMinutes.toString())
             add("activityCalendarAllDay" to config.activityCalendarAllDay.toString())
@@ -545,9 +560,7 @@ object IslandConfigurationBackup {
             add("activityPinnedBattery" to config.activityPinnedBattery.toString())
             add("activityPinnedBatteryLowOnly" to config.activityPinnedBatteryLowOnly.toString())
             add("activityLockIndicator" to config.activityLockIndicator.toString())
-            add("activityVerificationCodes" to config.activityVerificationCodes.toString())
             add("activityHotspotUsage" to config.activityHotspotUsage.toString())
-            add("activityNotificationHub" to config.activityNotificationHub.toString())
             add("activityStillWhenIdle" to config.activityStillWhenIdle.toString())
             add("activityProgressOutline" to config.activityProgressOutline.toString())
             add("activityHideStatusBarLiveUpdates" to config.activityHideStatusBarLiveUpdates.toString())
@@ -616,6 +629,19 @@ object IslandConfigurationBackup {
         if (fields.keys.none { it in KNOWN_BACKUP_KEYS }) return null
         val r = BackupFieldReader(fields)
         val defaults = IslandBackupConfig()
+        fun layout(prefix: String): ExpandedListLayout {
+            val base = ExpandedListLayout()
+            return ExpandedListLayout(
+                r["${prefix}MaxCards"]?.toIntOrNull() ?: base.maxCards,
+                r["${prefix}TopPercent"]?.toIntOrNull() ?: base.topPercent,
+                r["${prefix}HorizontalPercent"]?.toIntOrNull() ?: base.horizontalPercent,
+                r["${prefix}WidthPercent"]?.toIntOrNull() ?: base.widthPercent,
+                r["${prefix}HeightPercent"]?.toIntOrNull() ?: base.heightPercent,
+                r.bool("${prefix}AnchorBottom", base.anchorBottom),
+                r["${prefix}BottomPercent"]?.toIntOrNull() ?: base.bottomPercent,
+                r.bool("${prefix}BlackWithOutline", base.blackWithOutline),
+            ).normalized()
+        }
         val legacyPlayerOptions = OverlayPreferences.legacyExpandedPlayerOptions(r["expandedPlayerLayout"])
         val parsedPriority = r["islandPriorityOrder"]?.takeIf(String::isNotBlank)?.let { rawPriority ->
             normalizeIslandPriorityOrder(rawPriority.split(",").mapNotNull(IslandPriorityItem::fromName))
@@ -767,6 +793,9 @@ object IslandConfigurationBackup {
             animationSpeed = enumOrDefault(r["animationSpeed"], defaults.animationSpeed),
             hideWhenScreenOff = r.bool("hideWhenScreenOff", defaults.hideWhenScreenOff),
             hideOnLockScreen = r.bool("hideOnLockScreen", defaults.hideOnLockScreen),
+            expandedIslandList = enumOrDefault(r["expandedIslandList"], defaults.expandedIslandList),
+            lockListLayout = layout("lockList"),
+            ambientListLayout = layout("ambientList"),
             hideInFullscreen = r.bool("hideInFullscreen", defaults.hideInFullscreen),
             hideInLandscape = r.bool("hideInLandscape", defaults.hideInLandscape),
             hideInDnd = r.bool("hideInDnd", defaults.hideInDnd),
@@ -791,7 +820,8 @@ object IslandConfigurationBackup {
             expandedShowSessionSwitcher = r.bool("expandedShowSessionSwitcher", defaults.expandedShowSessionSwitcher),
             expandedShowUpNext = r.bool("expandedShowUpNext", defaults.expandedShowUpNext),
             expandedShowSyncedLyrics = r.bool("expandedShowSyncedLyrics", defaults.expandedShowSyncedLyrics),
-            visualizerMode = enumOrDefault(r["visualizerMode"], defaults.visualizerMode),
+            visualizerPreviewFallback = r.bool("visualizerPreviewFallback", defaults.visualizerPreviewFallback),
+            visualizerBpmFallback = r.bool("visualizerBpmFallback", defaults.visualizerBpmFallback),
             previewAudioSource = enumOrDefault(r["previewAudioSource"], defaults.previewAudioSource),
             activitiesEnabled = r.bool("activitiesEnabled", defaults.activitiesEnabled),
             activityLiveUpdates = r.bool("activityLiveUpdates", defaults.activityLiveUpdates),
@@ -835,7 +865,6 @@ object IslandConfigurationBackup {
             activityAutoExpandAudioOutput = AutoAlertMode.fromName(r["activityAutoExpandAudioOutput"], defaults.activityAutoExpandAudioOutput),
             activityAutoExpandSystemStatus = AutoAlertMode.fromName(r["activityAutoExpandSystemStatus"], defaults.activityAutoExpandSystemStatus),
             activityTurnDistanceMeters = r.int("activityTurnDistanceMeters", defaults.activityTurnDistanceMeters, 0, 2000),
-            activityCodeTimeoutSeconds = r.int("activityCodeTimeoutSeconds", defaults.activityCodeTimeoutSeconds, 15, 120),
             activityAlarmWindowHours = r.int("activityAlarmWindowHours", defaults.activityAlarmWindowHours, 0, 24),
             activityCalendarWindowMinutes = r.int("activityCalendarWindowMinutes", defaults.activityCalendarWindowMinutes, 0, 1440),
             activityCalendarAllDay = r.bool("activityCalendarAllDay", defaults.activityCalendarAllDay),
@@ -846,9 +875,7 @@ object IslandConfigurationBackup {
             activityPinnedBattery = r.bool("activityPinnedBattery", defaults.activityPinnedBattery),
             activityPinnedBatteryLowOnly = r.bool("activityPinnedBatteryLowOnly", defaults.activityPinnedBatteryLowOnly),
             activityLockIndicator = r.bool("activityLockIndicator", defaults.activityLockIndicator),
-            activityVerificationCodes = r.bool("activityVerificationCodes", defaults.activityVerificationCodes),
             activityHotspotUsage = r.bool("activityHotspotUsage", defaults.activityHotspotUsage),
-            activityNotificationHub = r.bool("activityNotificationHub", defaults.activityNotificationHub),
             activityStillWhenIdle = r.bool("activityStillWhenIdle", defaults.activityStillWhenIdle),
             activityProgressOutline = r.bool("activityProgressOutline", defaults.activityProgressOutline),
             activityHideStatusBarLiveUpdates = r.bool("activityHideStatusBarLiveUpdates", defaults.activityHideStatusBarLiveUpdates),
@@ -1050,6 +1077,9 @@ object IslandConfigurationBackup {
             animationSpeed = OverlayPreferences.getAnimationSpeed(context),
             hideWhenScreenOff = OverlayPreferences.isHideWhenScreenOffEnabled(context),
             hideOnLockScreen = OverlayPreferences.isHideOnLockScreenEnabled(context),
+            expandedIslandList = OverlayPreferences.getExpandedIslandList(context),
+            lockListLayout = OverlayPreferences.getExpandedListLayout(context, ambient = false),
+            ambientListLayout = OverlayPreferences.getExpandedListLayout(context, ambient = true),
             hideInFullscreen = OverlayPreferences.isHideInFullscreenEnabled(context),
             hideInLandscape = OverlayPreferences.isHideInLandscapeEnabled(context),
             hideInDnd = OverlayPreferences.isHideInDndEnabled(context),
@@ -1073,7 +1103,8 @@ object IslandConfigurationBackup {
             expandedShowSessionSwitcher = expandedVisibility.sessionSwitcher,
             expandedShowUpNext = expandedVisibility.upNext,
             expandedShowSyncedLyrics = expandedVisibility.syncedLyrics,
-            visualizerMode = OverlayPreferences.getVisualizerMode(context),
+            visualizerPreviewFallback = OverlayPreferences.isVisualizerPreviewFallbackEnabled(context),
+            visualizerBpmFallback = OverlayPreferences.isVisualizerBpmFallbackEnabled(context),
             previewAudioSource = OverlayPreferences.getPreviewAudioSource(context),
             activitiesEnabled = activities.enabled,
             activityLiveUpdates = activities.liveUpdates,
@@ -1117,7 +1148,6 @@ object IslandConfigurationBackup {
             activityAutoExpandAudioOutput = activities.autoExpandAudioOutput,
             activityAutoExpandSystemStatus = activities.autoExpandSystemStatus,
             activityTurnDistanceMeters = activities.turnDistanceMeters,
-            activityCodeTimeoutSeconds = activities.codeTimeoutSeconds,
             activityAlarmWindowHours = activities.alarmWindowHours,
             activityCalendarWindowMinutes = activities.calendarWindowMinutes,
             activityCalendarAllDay = activities.calendarAllDay,
@@ -1128,9 +1158,7 @@ object IslandConfigurationBackup {
             activityPinnedBattery = activities.pinnedBattery,
             activityPinnedBatteryLowOnly = activities.pinnedBatteryLowOnly,
             activityLockIndicator = activities.lockIndicator,
-            activityVerificationCodes = activities.verificationCodes,
             activityHotspotUsage = activities.hotspotUsage,
-            activityNotificationHub = activities.notificationHub,
             activityStillWhenIdle = activities.stillWhenIdle,
             activityProgressOutline = activities.progressOutline,
             activityHideStatusBarLiveUpdates = activities.hideStatusBarLiveUpdates,
@@ -1188,6 +1216,9 @@ object IslandConfigurationBackup {
             OverlayPreferences.setAnimationSpeed(context, config.animationSpeed)
             OverlayPreferences.setHideWhenScreenOffEnabled(context, config.hideWhenScreenOff)
             OverlayPreferences.setHideOnLockScreenEnabled(context, config.hideOnLockScreen)
+            OverlayPreferences.setExpandedListLayout(context, ambient = false, config.lockListLayout)
+            OverlayPreferences.setExpandedListLayout(context, ambient = true, config.ambientListLayout)
+            OverlayPreferences.setExpandedIslandList(context, config.expandedIslandList)
             OverlayPreferences.setHideInFullscreenEnabled(context, config.hideInFullscreen)
             OverlayPreferences.setHideInLandscapeEnabled(context, config.hideInLandscape)
             OverlayPreferences.setHideInDndEnabled(context, config.hideInDnd)
@@ -1216,7 +1247,8 @@ object IslandConfigurationBackup {
                     syncedLyrics = config.expandedShowSyncedLyrics,
                 ),
             )
-            OverlayPreferences.setVisualizerMode(context, config.visualizerMode)
+            OverlayPreferences.setVisualizerPreviewFallbackEnabled(context, config.visualizerPreviewFallback)
+            OverlayPreferences.setVisualizerBpmFallbackEnabled(context, config.visualizerBpmFallback)
             OverlayPreferences.setPreviewAudioSource(context, config.previewAudioSource)
             OverlayPreferences.setNotificationActivitySettings(
                 context,
@@ -1263,7 +1295,6 @@ object IslandConfigurationBackup {
                     autoExpandAudioOutput = config.activityAutoExpandAudioOutput,
                     autoExpandSystemStatus = config.activityAutoExpandSystemStatus,
                     turnDistanceMeters = config.activityTurnDistanceMeters,
-                    codeTimeoutSeconds = config.activityCodeTimeoutSeconds,
                     alarmWindowHours = config.activityAlarmWindowHours,
                     calendarWindowMinutes = config.activityCalendarWindowMinutes,
                     calendarAllDay = config.activityCalendarAllDay,
@@ -1274,9 +1305,7 @@ object IslandConfigurationBackup {
                     pinnedBattery = config.activityPinnedBattery,
                     pinnedBatteryLowOnly = config.activityPinnedBatteryLowOnly,
                     lockIndicator = config.activityLockIndicator,
-                    verificationCodes = config.activityVerificationCodes,
                     hotspotUsage = config.activityHotspotUsage,
-                    notificationHub = config.activityNotificationHub,
                     stillWhenIdle = config.activityStillWhenIdle,
                     progressOutline = config.activityProgressOutline,
                     hideStatusBarLiveUpdates = config.activityHideStatusBarLiveUpdates,

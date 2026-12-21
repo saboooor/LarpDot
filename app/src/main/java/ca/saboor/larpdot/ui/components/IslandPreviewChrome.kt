@@ -62,10 +62,11 @@ import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
 import ca.saboor.larpdot.ui.overlay.islandOutlineColor
+import ca.saboor.larpdot.ui.overlay.rememberExpandedBackgroundOpacity
 import ca.saboor.larpdot.ui.overlay.rememberExpandedSquircleEnabled
 import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
-import ca.saboor.larpdot.ui.overlay.squircleShape
+import ca.saboor.larpdot.ui.overlay.expandedCardShape
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
 internal data class IslandPreviewChromeState(
@@ -113,7 +114,6 @@ internal fun rememberIslandPreviewChromeState(
     val compactCornerRadius by compactRadiusFlow.collectAsState()
     val cornerRadius by OverlayPreferences.islandCornerRadius.collectAsState()
     val squircleEnabled = rememberExpandedSquircleEnabled()
-    val backgroundOpacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
     val outline = previewIslandOutlineColor(
         cutoutMode = cutoutMode,
         backgroundArgb = MaterialTheme.colorScheme.background.toArgb(),
@@ -127,7 +127,7 @@ internal fun rememberIslandPreviewChromeState(
         compactCornerRadius = compactCornerRadius.dp,
         cornerRadius = cornerRadius,
         squircleEnabled = squircleEnabled,
-        backgroundOpacity = backgroundOpacity.coerceIn(0f, 1f),
+        backgroundOpacity = rememberExpandedBackgroundOpacity(),
         outline = outline,
     )
 }
@@ -348,9 +348,7 @@ internal fun previewCardShape(
             )
         }
     }
-    if (!squircleEnabled) {
-        return remember(cornerRadiusDp) { RoundedCornerShape(cornerRadiusDp) }
+    return remember(density, cornerRadiusDp, squircleEnabled) {
+        density.expandedCardShape(cornerRadiusDp, rounded = !squircleEnabled)
     }
-    val radiusPx = with(density) { cornerRadiusDp.toPx() }
-    return remember(radiusPx) { squircleShape(radiusPx, 0.80f) }
 }

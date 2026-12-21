@@ -1,10 +1,12 @@
 package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandIcon
+import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandPosition
 import ca.saboor.larpdot.service.CustomIslandSlot
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -73,12 +75,12 @@ class IslandModelTest {
 
     @Test
     fun swipeRevealFollowsTravelInEitherDirectionAndStopsAtTheEndpoints() {
-        assertEquals(0.25f, islandSwipeReveal(initiallyOpen = false, revealTravel = 20f, fullTravel = 80f), 0f)
-        assertEquals(0.10f, islandSwipeReveal(initiallyOpen = false, revealTravel = 8f, fullTravel = 80f), 0.0001f)
-        assertEquals(0f, islandSwipeReveal(initiallyOpen = false, revealTravel = -10f, fullTravel = 80f), 0f)
-        assertEquals(0.75f, islandSwipeReveal(initiallyOpen = true, revealTravel = -20f, fullTravel = 80f), 0f)
-        assertEquals(1f, islandSwipeReveal(initiallyOpen = true, revealTravel = 10f, fullTravel = 80f), 0f)
-        assertEquals(0f, islandSwipeReveal(initiallyOpen = true, revealTravel = -100f, fullTravel = 80f), 0f)
+        assertEquals(0.25f, islandSwipeReveal(start = 0f, revealTravel = 20f, fullTravel = 80f), 0f)
+        assertEquals(0.10f, islandSwipeReveal(start = 0f, revealTravel = 8f, fullTravel = 80f), 0.0001f)
+        assertEquals(0f, islandSwipeReveal(start = 0f, revealTravel = -10f, fullTravel = 80f), 0f)
+        assertEquals(0.75f, islandSwipeReveal(start = 1f, revealTravel = -20f, fullTravel = 80f), 0f)
+        assertEquals(1f, islandSwipeReveal(start = 1f, revealTravel = 10f, fullTravel = 80f), 0f)
+        assertEquals(0f, islandSwipeReveal(start = 1f, revealTravel = -100f, fullTravel = 80f), 0f)
     }
 
     @Test
@@ -171,6 +173,65 @@ class IslandModelTest {
     }
 
     @Test
+    fun secondaryDetailsUseMeasuredIconAndTextWidthsInEitherOrder() {
+        val icon = CustomIslandSlot(image = CustomIslandImage.NOTIFICATION_ICON, width = 24, height = 24)
+        val label = CustomIslandSlot(text = "Pick up in", width = 120, height = 24)
+        val island = CustomIsland(id = "ride", left = icon, right = label)
+        val wings = secondaryCustomWings(island, 28.dp, rightTextWidth = 80.dp, notificationIconWidth = 46.dp)
+        assertEquals(CompactMediaWings(46f, 80f), wings)
+        assertEquals(
+            CompactMediaWings(80f, 46f),
+            secondaryCustomWings(island.copy(left = label, right = icon), 28.dp,
+                leftTextWidth = 80.dp, notificationIconWidth = 46.dp),
+        )
+        for (type in listOf(IslandType.CUSTOM, IslandType.NOTIFICATION_ACTIVITY)) {
+            assertEquals(142f, secondaryItemWidthDp(type, 28f, true, measuredWings = wings), 0.01f)
+            assertEquals(28f, secondaryItemWidthDp(type, 28f, false, measuredWings = wings), 0.01f)
+        }
+    }
+
+    @Test
+    fun circularCustomImagesKeepTheirDiameterAsTheOtherWingOpens() {
+        val mic = CustomIslandSlot(icon = CustomIslandIcon.MIC, width = 24, height = 24)
+        for (image in listOf(CustomIslandImage.ALBUM_ART, CustomIslandImage.NOTIFICATION_IMAGE, CustomIslandImage.APP_ICON)) {
+            val photo = CustomIslandSlot(image = image, width = 24, height = 24)
+            val island = CustomIsland(id = "photo", left = photo, right = mic)
+            assertEquals(25.dp, customSlotWingWidth(photo, 28.dp))
+            assertEquals(22.dp, customSlotWingWidth(mic, 28.dp))
+            val insets = island.compactInsets(28.dp)
+            assertEquals(CompactInsets(3.dp, 6.dp), insets)
+            val wings = requireNotNull(secondaryCustomWings(island, 28.dp))
+            val width = secondaryItemWidthDp(IslandType.CUSTOM, 28f, true, measuredWings = wings, insets = insets)
+            assertEquals(51f, width, 0.001f)
+            for (step in 33..51) assertEquals(22.dp, wings.secondaryLeadingWidth(step.dp, 28.dp, insets))
+            val reversed = island.copy(left = mic, right = photo)
+            assertEquals(CompactInsets(6.dp, 3.dp), reversed.compactInsets(28.dp))
+            assertEquals(CompactMediaWings(16f, 22f), secondaryCustomWings(reversed, 28.dp))
+        }
+    }
+
+    @Test
+    fun secondaryDetailsMatchSideInsetsToTheSpaceAboveAndBelowTheIcon() {
+        for (thickness in listOf(18.dp, 24.dp, 28.dp, 32.dp, 40.dp)) {
+            val height = compactContentSize(thickness)
+            val wings = CompactMediaWings(height.value * 2.5f, 52f)
+            val width = secondaryItemWidthDp(
+                IslandType.NOTIFICATION_ACTIVITY, thickness.value, true, measuredWings = wings,
+            )
+            val horizontalInset = (width - wings.widthDp - compactContentGap.value) / 2f
+            assertEquals((thickness - height).value / 2f, horizontalInset, 0.01f)
+        }
+    }
+
+    @Test
+    fun narrowSecondaryPillSharesSpaceAndKeepsTheIconVisibleDuringReveal() {
+        val wings = CompactMediaWings(46f, 80f)
+        assertEquals(46f, wings.secondaryLeadingWidth(142.dp, 28.dp).value, 0.01f)
+        assertEquals(23f, wings.secondaryLeadingWidth(79.dp, 28.dp).value, 0.01f)
+        assertEquals(18f, wings.secondaryLeadingWidth(38.dp, 28.dp).value, 0.01f)
+    }
+
+    @Test
     fun customSecondaryMiniPillExpandsWhenBothWingsHaveContent() {
         val withBothWings = CustomIsland(
             id = "custom-both",
@@ -185,17 +246,15 @@ class IslandModelTest {
                 height = CustomIslandPosition.RIGHT.defaultHeight,
             ),
         )
-        val rightExtent = secondaryCustomRightInfoExtentDp(withBothWings, thicknessDp = 32f, rightTextWidthDp = 28f)
-        assertEquals(28f, rightExtent, 0.01f)
+        val wings = secondaryCustomWings(withBothWings, 32.dp, rightTextWidth = 28.dp)
+        assertEquals(CompactMediaWings(18f, 28f), wings)
         val miniPillWidth = secondaryItemWidthDp(
             type = IslandType.CUSTOM,
             thicknessDp = 32f,
             isMiniPill = true,
-            flashlightStatus = "",
-            activityStatus = null,
-            customRightInfoExtentDp = rightExtent,
+            measuredWings = wings,
         )
-        assertTrue(miniPillWidth > 32f + 0.5f)
+        assertEquals(64f, miniPillWidth, 0.01f)
 
         val leftOnly = withBothWings.copy(
             right = CustomIslandSlot(
@@ -203,17 +262,15 @@ class IslandModelTest {
                 height = CustomIslandPosition.RIGHT.defaultHeight,
             ),
         )
-        val leftOnlyExtent = secondaryCustomRightInfoExtentDp(leftOnly, thicknessDp = 32f)
-        assertEquals(0f, leftOnlyExtent, 0.01f)
+        val leftOnlyWings = secondaryCustomWings(leftOnly, 32.dp)
+        assertNull(leftOnlyWings)
         assertEquals(
             32f,
             secondaryItemWidthDp(
                 type = IslandType.CUSTOM,
                 thicknessDp = 32f,
                 isMiniPill = true,
-                flashlightStatus = "",
-                activityStatus = null,
-                customRightInfoExtentDp = leftOnlyExtent,
+                measuredWings = leftOnlyWings,
             ),
             0.01f,
         )
@@ -374,7 +431,9 @@ class IslandModelTest {
     }
 
     @Test
-    fun reconcileAnimatedSlotsRetainsExitingBubblesInPlaceUntilPruned() {
+    fun exitingBubblesStayInPlaceUntilPruned() {
+        fun displayed(previous: List<IslandSlot>, active: List<IslandSlot>) =
+            reconcileSecondaryShells(previous.map { SecondaryShell(it) }, active).map { it.slot }
         val media = IslandSlot(IslandType.MEDIA)
         val flashlight = IslandSlot(IslandType.FLASHLIGHT)
         val custom = IslandSlot(IslandType.CUSTOM, customIslandId = "custom-1")
@@ -382,12 +441,12 @@ class IslandModelTest {
         // Adding a second bubble preserves order
         assertEquals(
             listOf(media, flashlight),
-            reconcileAnimatedSlots(previous = listOf(media), active = listOf(media, flashlight)),
+            displayed(previous = listOf(media), active = listOf(media, flashlight)),
         )
         // Removing a middle bubble retains it at its relative position while animating out
         assertEquals(
             listOf(media, flashlight, custom),
-            reconcileAnimatedSlots(
+            displayed(
                 previous = listOf(media, flashlight, custom),
                 active = listOf(media, custom),
             ),
@@ -395,13 +454,45 @@ class IslandModelTest {
         // Removing the first bubble retains it at index 0 while the second remains active
         assertEquals(
             listOf(media, flashlight),
-            reconcileAnimatedSlots(previous = listOf(media, flashlight), active = listOf(flashlight)),
+            displayed(previous = listOf(media, flashlight), active = listOf(flashlight)),
         )
         // Removing the last bubble retains it while exiting
         assertEquals(
             listOf(flashlight),
-            reconcileAnimatedSlots(previous = listOf(flashlight), active = emptyList()),
+            displayed(previous = listOf(flashlight), active = emptyList()),
         )
+    }
+
+    @Test
+    fun secondaryReplacementsOnlyGrowTheExtraShell() {
+        val music = IslandSlot(IslandType.MEDIA)
+        val light = IslandSlot(IslandType.FLASHLIGHT)
+        val ride = IslandSlot(IslandType.NOTIFICATION_ACTIVITY, activityKey = "ride")
+        val flight = IslandSlot(IslandType.NOTIFICATION_ACTIVITY, activityKey = "flight")
+        val initial = listOf(SecondaryShell(music), SecondaryShell(light))
+        val next = reconcileSecondaryShells(initial, listOf(ride, light, flight))
+        assertEquals(listOf(ride, light, flight), next.map { it.slot })
+        assertEquals(initial.map { it.identity }, next.take(2).map { it.identity })
+        assertEquals(3, next.map { it.identity }.distinct().size)
+        val left = reconcileSecondaryShells(initial.asReversed(), listOf(flight, light, ride), leading = true)
+        assertEquals(listOf(flight, light, ride), left.map { it.slot })
+        assertEquals(initial.asReversed().map { it.identity }, left.takeLast(2).map { it.identity })
+    }
+
+    @Test
+    fun replacingANeighborDuringAMergeKeepsTheSameShellClosing() {
+        val music = IslandSlot(IslandType.MEDIA)
+        val light = IslandSlot(IslandType.FLASHLIGHT)
+        val ride = IslandSlot(IslandType.NOTIFICATION_ACTIVITY, activityKey = "ride")
+        val initial = listOf(SecondaryShell(music), SecondaryShell(light))
+        val merging = reconcileSecondaryShells(initial, listOf(light))
+        val replaced = reconcileSecondaryShells(merging, listOf(ride))
+        assertEquals(listOf(music, ride), replaced.map { it.slot })
+        assertEquals(listOf(false, true), replaced.map { it.active })
+        assertEquals(initial.map { it.identity }, replaced.map { it.identity })
+        val reversed = reconcileSecondaryShells(replaced, listOf(music, ride))
+        assertEquals(initial.map { it.identity }, reversed.map { it.identity })
+        assertTrue(reversed.all { it.active })
     }
 
     @Test

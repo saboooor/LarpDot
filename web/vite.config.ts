@@ -25,6 +25,7 @@ export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
     fmt,
     resolve: {
       tsconfigPaths: true,
+      noExternal: ['@auth/qwik'],
     },
     plugins: [
       qwikRouter({
@@ -38,6 +39,7 @@ export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
     },
     ssr: {
       noExternal: [
+        '@auth/qwik',
         'lucide-icons-qwik',
         'simple-icons-qwik',
         '@luminescent/ui-qwik',
