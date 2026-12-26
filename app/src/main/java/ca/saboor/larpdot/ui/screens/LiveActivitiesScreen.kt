@@ -37,7 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -45,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
@@ -110,7 +114,8 @@ fun LiveActivitiesScreen(
         OverlayPreferences.setNotificationActivitySettings(context, OverlayPreferences.notificationActivitySettingsFlow.value.transform())
     }
 
-    val ongoingItems = remember(settings) {
+    val resources = LocalResources.current
+    val ongoingItems = remember(settings, resources, LocalConfiguration.current) {
         listOf(
             ActivityListItem(
                 id = "live_updates",
@@ -178,8 +183,8 @@ fun LiveActivitiesScreen(
             ),
             ActivityListItem(
                 id = "screen_recording",
-                title = "Screen Recording & Cast",
-                subtitle = "Live timer & quick stop",
+                title = resources.getString(R.string.activity_screen_recording_title),
+                subtitle = resources.getString(R.string.activity_screen_recording_subtitle),
                 icon = LarpIcons.Videocam,
                 checked = settings.screenRecording,
                 onCheckedChange = { updateSettings { copy(screenRecording = it) } },
@@ -188,8 +193,8 @@ fun LiveActivitiesScreen(
             ),
             ActivityListItem(
                 id = "messages",
-                title = "Messages (Quick Reply)",
-                subtitle = "Inline reply & smart replies",
+                title = resources.getString(R.string.activity_messages_title),
+                subtitle = resources.getString(R.string.activity_messages_subtitle),
                 icon = LarpIcons.ChatBubble,
                 checked = settings.messages,
                 onCheckedChange = { updateSettings { copy(messages = it) } },
@@ -636,7 +641,7 @@ private fun MutedActivitiesCard() {
                     androidx.compose.material3.TextButton(
                         onClick = { ca.saboor.larpdot.service.ActivityMuteStore.clearAllSnoozes() },
                     ) {
-                        Text("Restore")
+                        Text(stringResource(R.string.action_restore))
                     }
                 }
             }
@@ -683,7 +688,7 @@ private fun MutedActivitiesCard() {
                     androidx.compose.material3.TextButton(
                         onClick = { ca.saboor.larpdot.service.ActivityMuteStore.unmuteChannel(context, entry) },
                     ) {
-                        Text("Unmute")
+                        Text(stringResource(R.string.action_unmute))
                     }
                 }
             }
