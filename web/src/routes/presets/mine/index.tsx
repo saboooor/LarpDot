@@ -11,7 +11,7 @@ import {
 } from '~/util/catalogAuth';
 import {
   parseCatalogQueryParams,
-  queryCatalogPresets,
+  queryOwnedPresetSummaries,
 } from '~/util/presetQueries';
 
 export const useMyPresets = routeLoader$(async (event) => {
@@ -32,15 +32,11 @@ export const useMyPresets = routeLoader$(async (event) => {
     }),
     { defaultPerPage: 20, minPerPage: 20, maxPerPage: 20 }
   );
-  const { items, total } = await queryCatalogPresets(params, user.id);
+  const { items, total } = await queryOwnedPresetSummaries(params, user.id);
   return {
     signedIn: true as const,
     login: user.login,
-    items: items.map(({ slug, name, description }) => ({
-      slug,
-      name,
-      description,
-    })),
+    items,
     page: params.page,
     hasMore: params.page * params.perPage < total,
   };

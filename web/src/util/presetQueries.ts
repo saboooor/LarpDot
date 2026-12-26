@@ -14,6 +14,8 @@ import { getDB, presets, type CatalogPreset } from './db';
 
 export type PublicCatalogPreset = Omit<CatalogPreset, 'ownerId'>;
 const { ownerId, ...publicPresetColumns } = getTableColumns(presets);
+// The Android importer reads the share code and never uses the decoded layout.
+const { payload: _payload, ...compactPresetColumns } = publicPresetColumns;
 export { publicPresetColumns };
 
 export interface CatalogQueryParams {
@@ -48,10 +50,30 @@ export function parseCatalogQueryParams(
   return { search, app, kind, sortBy, sortOrder, page, perPage };
 }
 
-export async function queryCatalogPresets(
+export function queryCatalogPresets(
   params: CatalogQueryParams,
   owner?: string
 ): Promise<{ items: PublicCatalogPreset[]; total: number }> {
+  return queryPresetPage(params, publicPresetColumns, owner);
+}
+
+export function queryCompactCatalogPresets(params: CatalogQueryParams) {
+  return queryPresetPage(params, compactPresetColumns);
+}
+
+export function queryOwnedPresetSummaries(
+  params: CatalogQueryParams,
+  owner: string
+) {
+  const { slug, name, description } = publicPresetColumns;
+  return queryPresetPage(params, { slug, name, description }, owner);
+}
+
+async function queryPresetPage<T extends keyof typeof publicPresetColumns>(
+  params: CatalogQueryParams,
+  columns: Pick<typeof publicPresetColumns, T>,
+  owner?: string
+) {
   const db = getDB();
   const conditions: SQL[] = [];
   if (owner !== undefined) conditions.push(eq(ownerId, owner));
@@ -91,7 +113,7 @@ export async function queryCatalogPresets(
 
   const [items, totalRow] = await Promise.all([
     db
-      .select(publicPresetColumns)
+      .select(columns)
       .from(presets)
       .where(whereClause)
       .orderBy(orderExpr, desc(presets.id))
