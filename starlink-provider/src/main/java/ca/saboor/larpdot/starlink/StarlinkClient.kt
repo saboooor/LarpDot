@@ -79,9 +79,13 @@ object StarlinkClient {
             if (length < 0 || length > body.size - start) return null
             val end = start + length
             when (flag) {
-                0 -> Proto.fields(body, start, end)
-                    .firstOrNull { it.number == 2004 && it.bytes != null }
-                    ?.bytes?.let { status = parseStatus(it) }
+                0 -> {
+                    // GetStatus is unary. A second response could hide a malformed status.
+                    if (status != null) return null
+                    val payload = Proto.fields(body, start, end)
+                        .singleOrNull { it.number == 2004 }?.bytes ?: return null
+                    status = parseStatus(payload)
+                }
                 0x80 -> {
                     if (end != body.size) return null
                     val code = body.decodeToString(start, end).lineSequence()

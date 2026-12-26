@@ -39,6 +39,14 @@ class DishResponseTest {
         assertNull(StarlinkClient.parseResponse(frame(payload) + failed))
     }
 
+    @Test fun rejectsAmbiguousUnaryResponses() {
+        val status = response(connected)
+        val truncated = response(byteArrayOf(8))
+        assertNull(StarlinkClient.parseResponse(frame(status + truncated)))
+        assertNull(StarlinkClient.parseResponse(frame(status) + frame(byteArrayOf())))
+        assertNull(StarlinkClient.parseResponse(frame(status) + frame(status)))
+    }
+
     @Test fun acceptsUnknownFieldsAndSuccessfulTrailers() {
         val unknown = byteArrayOf(89) + ByteArray(8) + byteArrayOf(98, 1, 0, 104, 1)
         val trailers = frame("Grpc-Status: 0\r\ngrpc-message: \r\n".encodeToByteArray(), flag = 0x80)
