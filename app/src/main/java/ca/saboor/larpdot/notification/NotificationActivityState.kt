@@ -35,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.ScreenStateTracker
 import ca.saboor.larpdot.service.getApplicationInfoCompat
 
 /** Keep the instance used by the icon transition when a repost renders the same pixels. */
@@ -473,6 +474,7 @@ object NotificationActivityState {
         OverlayPreferences.getMutedNotificationChannels(appContext!!)
         if (!isBlacklistObserverStarted) {
             isBlacklistObserverStarted = true
+            scope.launch { ActivityMuteStore.observeSnoozeExpiry(ScreenStateTracker.isScreenOn) }
             scope.launch {
                 combine(
                     OverlayPreferences.appBlacklistEnabledFlow,
