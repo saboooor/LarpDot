@@ -9,6 +9,7 @@ LarpDot is an Android app that adds a customizable Dynamic Island style overlay 
 - **Live activities:** Turn supported ongoing notifications, including progress, navigation, calls, and timers, into island activities.
 - **Flashlight island:** Control the torch and show its status in the island. Swipe right or left on the compact pill or dot, then hold to step through supported brightness levels. Moving farther makes the steps repeat faster and change more levels at once. Optional strength outlines show brightness around the compact island and expanded card. Built-in Camera2 boost uses extended brightness controls on supported Pixel devices; enable it in Flashlight settings and grant camera access. No external flashlight app is required.
 - **Display controls:** Configure tap behavior, lock screen and screen off visibility, and an app blacklist.
+- **Community Catalog** lets you browse custom islands and bundles. Use the share button beside **Add Island** or **Add Islands** to send a public link without importing the layout.
 
 The app is built with Kotlin, Jetpack Compose, and Material 3 Expressive. It supports Android 8.0 (API 26) and newer.
 
