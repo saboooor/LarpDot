@@ -66,19 +66,10 @@ class DishService : Service(), SharedPreferences.OnSharedPreferenceChangeListene
             }))
         }
         if (status != null) {
-            b.putString("campfireTitle", "Starlink dish")
-            b.putString("campfireSummary", status.outage ?: if (status.degraded) "Degraded connection" else when (status.state) {
-                StarlinkState.Unknown -> "Dish reachable"
-                else -> status.state.name
-            })
-            b.putString("campfireDetail", buildList {
-                status.downlinkBps?.let { add("Download  %.1f Mbps".format(it / 1e6)) }
-                status.uplinkBps?.let { add("Upload  %.1f Mbps".format(it / 1e6)) }
-                status.pingMs?.let { add("Latency  %.0f ms".format(it)) }
-                status.obstructionFraction?.let { add("Obstructed  %.1f%%".format(it * 100)) }
-                if (status.currentlyObstructed) add("Dish currently obstructed")
-                status.uptimeS?.let { add("Uptime  ${it / 3600}h ${it % 3600 / 60}m") }
-            }.joinToString("\n"))
+            val report = status.campfireReport()
+            b.putString("campfireTitle", getString(R.string.provider_name))
+            b.putString("campfireSummary", report.summary)
+            b.putString("campfireDetail", report.detail)
         }
         try { host?.send(Message.obtain(null, 3).apply { data = b }) }
         catch (_: RemoteException) { host = null }
