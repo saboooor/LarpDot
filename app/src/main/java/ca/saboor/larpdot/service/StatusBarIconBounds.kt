@@ -8,26 +8,45 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.unit.IntRect
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal object StatusBarIconBounds {
     val visible = MutableStateFlow<List<IntRect>>(emptyList())
+    private val _revision = MutableStateFlow(0L)
+    val revision = _revision.asStateFlow()
+    private val refreshSignal = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     private val icons = setOf("clock", "battery", "mobile_combo", "wifi_combo", "ongoing_activity_chip", "ongoing_call_chip")
     private val groups = setOf("notificationIcons", "statusIcons", "system_icons", "notification_icon_area_inner")
+
+    fun refreshNow() {
+        refreshSignal.tryEmit(Unit)
+    }
 
     suspend fun observe(service: AccessibilityService) {
         combine(visible.subscriptionCount, ScreenStateTracker.isScreenOn) { subscribers, screenOn ->
             subscribers > 0 && screenOn
         }.distinctUntilChanged().collectLatest { needed ->
-            if (!needed) { visible.value = emptyList(); return@collectLatest }
+            if (!needed) {
+                visible.value = emptyList()
+                _revision.value += 1L
+                return@collectLatest
+            }
             while (true) {
                 visible.value = withContext(Dispatchers.IO) { runCatching { read(service.windows.orEmpty()) }.getOrDefault(emptyList()) }
-                delay(1000)
+                _revision.value += 1L
+                withTimeoutOrNull(1000) { refreshSignal.first() }
             }
         }
     }

@@ -16,6 +16,7 @@ import ca.saboor.larpdot.service.ShizukuCompat
 import ca.saboor.larpdot.service.ProximityWakeController
 import ca.saboor.larpdot.service.ScreenStateTracker
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
+import ca.saboor.larpdot.service.ShizukuStatusBarIconController
 import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.visualizer.AudioPreviewExtractor
 import ca.saboor.larpdot.visualizer.BpmDetector
@@ -42,6 +43,7 @@ class LarpDotApplication : Application() {
         SystemEventManager.init(this)
         IslandGlances.start(this)
         ShizukuLiveUpdateSuppressor.initialize(this)
+        ShizukuStatusBarIconController.initialize(this)
         ProximityWakeController.init(this)
     }
 }

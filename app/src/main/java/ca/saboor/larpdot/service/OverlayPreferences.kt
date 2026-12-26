@@ -583,6 +583,32 @@ object OverlayPreferences {
     private val islandOutlineModePref = enumByNamePref(KEY_ISLAND_OUTLINE_MODE, IslandOutlineMode.DYNAMIC)
     private val islandSpacingDpPref = FloatPref(KEY_ISLAND_SPACING_DP, DEFAULT_ISLAND_SPACING_DP, 0f, 24f)
     private val dodgeStatusBarIconsPref = BooleanPref("dodge_status_bar_icons", true)
+    private val hideRightStatusBarIconsPref = BooleanPref("hide_right_status_bar_icons", false)
+    private val hideRightStatusBarIconOrderPref = PrefState(
+        default = DEFAULT_STATUS_BAR_ICON_ORDER,
+        read = { prefs ->
+            prefs.getString("hide_right_status_bar_icon_order", null)
+                ?.split(",")
+                ?.mapNotNull(StatusBarHideableIcon::fromId)
+                .orEmpty()
+        },
+        write = { editor, order ->
+            editor.putString("hide_right_status_bar_icon_order", order.joinToString(",") { it.id })
+        },
+        normalize = ::normalizeStatusBarIconOrder,
+    )
+    private val hideRightStatusBarIconEnabledIdsPref = PrefState(
+        default = DEFAULT_STATUS_BAR_ICON_ENABLED_IDS,
+        read = { prefs ->
+            val raw = prefs.getString("hide_right_status_bar_icon_enabled_ids", null)
+            if (raw == null) DEFAULT_STATUS_BAR_ICON_ENABLED_IDS
+            else raw.split(",").filter { it.isNotBlank() }.toSet()
+        },
+        write = { editor, ids ->
+            editor.putString("hide_right_status_bar_icon_enabled_ids", ids.joinToString(","))
+        },
+        normalize = ::normalizeStatusBarIconEnabledIds,
+    )
     private val smallerBubblesModePref = enumByNamePref(KEY_SMALLER_BUBBLES_MODE, SmallerBubblesMode.OFF)
     private val minimizedMusicLeftSidePref = enumByNamePref("minimized_music_left_side", MinimizedMusicSideContent.ALBUM_ART)
     private val minimizedMusicRightSidePref = enumByNamePref("minimized_music_right_side", MinimizedMusicSideContent.VISUALIZER)
@@ -810,6 +836,9 @@ object OverlayPreferences {
     val tintIslandOutlineFlow: StateFlow<Boolean> = tintIslandOutlinePref.flow
     val islandOutlineModeFlow: StateFlow<IslandOutlineMode> = islandOutlineModePref.flow
     val dodgeStatusBarIconsFlow: StateFlow<Boolean> = dodgeStatusBarIconsPref.flow
+    val hideRightStatusBarIconsFlow: StateFlow<Boolean> = hideRightStatusBarIconsPref.flow
+    val hideRightStatusBarIconOrderFlow: StateFlow<List<StatusBarHideableIcon>> = hideRightStatusBarIconOrderPref.flow
+    val hideRightStatusBarIconEnabledIdsFlow: StateFlow<Set<String>> = hideRightStatusBarIconEnabledIdsPref.flow
     val smallerBubblesModeFlow: StateFlow<SmallerBubblesMode> = smallerBubblesModePref.flow
     val islandSpacingDpFlow: StateFlow<Float> = islandSpacingDpPref.flow
     val minimizedMusicLeftSideFlow: StateFlow<MinimizedMusicSideContent> = minimizedMusicLeftSidePref.flow
@@ -1017,6 +1046,9 @@ object OverlayPreferences {
         isWideIdleSwipeEnabled(context)
         getAnimationSpeed(context)
         dodgeStatusBarIconsPref.reload(prefs)
+        hideRightStatusBarIconsPref.reload(prefs)
+        hideRightStatusBarIconOrderPref.reload(prefs)
+        hideRightStatusBarIconEnabledIdsPref.reload(prefs)
         getSmallerBubblesMode(context)
         islandSpacingDpPref.reload(prefs)
     }
@@ -1110,6 +1142,15 @@ object OverlayPreferences {
     fun setIslandOutlineMode(context: Context, mode: IslandOutlineMode) = islandOutlineModePref.set(getPrefs(context), mode)
 
     fun setDodgeStatusBarIcons(context: Context, enabled: Boolean) = dodgeStatusBarIconsPref.set(getPrefs(context), enabled)
+
+    fun setHideRightStatusBarIcons(context: Context, enabled: Boolean) =
+        hideRightStatusBarIconsPref.set(getPrefs(context), enabled)
+
+    fun setHideRightStatusBarIconOrder(context: Context, order: List<StatusBarHideableIcon>) =
+        hideRightStatusBarIconOrderPref.set(getPrefs(context), order)
+
+    fun setHideRightStatusBarIconEnabledIds(context: Context, ids: Set<String>) =
+        hideRightStatusBarIconEnabledIdsPref.set(getPrefs(context), ids)
 
     fun getSmallerBubblesMode(context: Context): SmallerBubblesMode = smallerBubblesModePref.get(getPrefs(context))
     fun setSmallerBubblesMode(context: Context, mode: SmallerBubblesMode) = smallerBubblesModePref.set(getPrefs(context), mode)

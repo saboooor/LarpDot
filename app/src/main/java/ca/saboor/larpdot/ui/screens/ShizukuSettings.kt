@@ -47,8 +47,10 @@ internal fun ShizukuSettings() {
             NotificationSettingsError()
         }
         SectionHeader("Optional features")
-        if (Build.VERSION.SDK_INT >= 28) {
-            LarpCard {
+        LarpCard {
+            HideRightStatusBarIconsSettings(showAccess = false)
+            if (Build.VERSION.SDK_INT >= 28) {
+                LarpDivider()
                 ProximityWakeSetting()
                 if (ShizukuLiveUpdateSuppressor.isSupportedApi()) {
                     LarpDivider()
@@ -108,6 +110,9 @@ private fun Feature(icon: ImageVector, title: String, description: String) {
         }
     }
 }
+
+@Composable
+internal fun ShizukuAccessDetails(showReady: Boolean = true) = AccessDetails(showReady)
 
 @Composable
 private fun AccessDetails(showReady: Boolean = true) {

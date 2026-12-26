@@ -20,6 +20,9 @@ data class IslandBackupConfig(
     val islandOutlineMode: OverlayPreferences.IslandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,
     val tintIslandOutline: Boolean = true,
     val dodgeStatusBarIcons: Boolean = true,
+    val hideRightStatusBarIcons: Boolean = false,
+    val hideRightStatusBarIconOrder: List<StatusBarHideableIcon> = DEFAULT_STATUS_BAR_ICON_ORDER,
+    val hideRightStatusBarIconEnabledIds: Set<String> = DEFAULT_STATUS_BAR_ICON_ENABLED_IDS,
     val smallerBubblesMode: OverlayPreferences.SmallerBubblesMode = OverlayPreferences.SmallerBubblesMode.OFF,
     val islandSpacingDp: Float = OverlayPreferences.DEFAULT_ISLAND_SPACING_DP,
     val minimizedMaxWidthPercent: Float = 72f,
@@ -244,6 +247,9 @@ object IslandConfigurationBackup {
         OverlayPreferences.setIslandOutlineMode(context, config.islandOutlineMode)
         OverlayPreferences.setTintIslandOutlineEnabled(context, config.tintIslandOutline)
         OverlayPreferences.setDodgeStatusBarIcons(context, config.dodgeStatusBarIcons)
+        OverlayPreferences.setHideRightStatusBarIcons(context, config.hideRightStatusBarIcons)
+        OverlayPreferences.setHideRightStatusBarIconOrder(context, config.hideRightStatusBarIconOrder)
+        OverlayPreferences.setHideRightStatusBarIconEnabledIds(context, config.hideRightStatusBarIconEnabledIds)
         OverlayPreferences.setSmallerBubblesMode(context, config.smallerBubblesMode)
         OverlayPreferences.setIslandSpacingDp(context, config.islandSpacingDp)
         OverlayPreferences.setTextSizePercent(context, config.textSizePercent)
@@ -374,6 +380,9 @@ object IslandConfigurationBackup {
             add("islandOutlineMode" to quote(config.islandOutlineMode.name))
             add("tintIslandOutline" to config.tintIslandOutline.toString())
             add("dodgeStatusBarIcons" to config.dodgeStatusBarIcons.toString())
+            add("hideRightStatusBarIcons" to config.hideRightStatusBarIcons.toString())
+            add("hideRightStatusBarIconOrder" to quote(config.hideRightStatusBarIconOrder.joinToString(",") { it.id }))
+            add("hideRightStatusBarIconEnabledIds" to quote(config.hideRightStatusBarIconEnabledIds.joinToString(",")))
             add("smallerBubblesMode" to quote(config.smallerBubblesMode.name))
             add("islandSpacingDp" to config.islandSpacingDp.toString())
             add("minimizedMaxWidthPercent" to config.minimizedMaxWidthPercent.toString())
@@ -661,6 +670,13 @@ object IslandConfigurationBackup {
             islandOutlineMode = enumOrDefault(r["islandOutlineMode"], defaults.islandOutlineMode),
             tintIslandOutline = r.bool("tintIslandOutline", defaults.tintIslandOutline),
             dodgeStatusBarIcons = r.bool("dodgeStatusBarIcons", defaults.dodgeStatusBarIcons),
+            hideRightStatusBarIcons = r.bool("hideRightStatusBarIcons", defaults.hideRightStatusBarIcons),
+            hideRightStatusBarIconOrder = r["hideRightStatusBarIconOrder"]?.takeIf(String::isNotBlank)?.let { raw ->
+                normalizeStatusBarIconOrder(raw.split(",").mapNotNull(StatusBarHideableIcon::fromId))
+            } ?: defaults.hideRightStatusBarIconOrder,
+            hideRightStatusBarIconEnabledIds = r["hideRightStatusBarIconEnabledIds"]?.let { raw ->
+                normalizeStatusBarIconEnabledIds(raw.split(",").filter { it.isNotBlank() }.toSet())
+            } ?: defaults.hideRightStatusBarIconEnabledIds,
             smallerBubblesMode = enumOrDefault(r["smallerBubblesMode"], defaults.smallerBubblesMode),
             islandSpacingDp = r.float("islandSpacingDp", defaults.islandSpacingDp, 0f, 24f),
             minimizedMaxWidthPercent = r.float("minimizedMaxWidthPercent", defaults.minimizedMaxWidthPercent, 40f, 100f),
@@ -1013,6 +1029,9 @@ object IslandConfigurationBackup {
             islandOutlineMode = OverlayPreferences.getIslandOutlineMode(context),
             tintIslandOutline = OverlayPreferences.isTintIslandOutlineEnabled(context),
             dodgeStatusBarIcons = OverlayPreferences.dodgeStatusBarIconsFlow.value,
+            hideRightStatusBarIcons = OverlayPreferences.hideRightStatusBarIconsFlow.value,
+            hideRightStatusBarIconOrder = OverlayPreferences.hideRightStatusBarIconOrderFlow.value,
+            hideRightStatusBarIconEnabledIds = OverlayPreferences.hideRightStatusBarIconEnabledIdsFlow.value,
             smallerBubblesMode = OverlayPreferences.getSmallerBubblesMode(context),
             islandSpacingDp = OverlayPreferences.getIslandSpacingDp(context),
             minimizedMaxWidthPercent = OverlayPreferences.minimizedMaxWidthPercent.value,
