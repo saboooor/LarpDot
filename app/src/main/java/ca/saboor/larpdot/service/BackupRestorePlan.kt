@@ -3,6 +3,9 @@ package ca.saboor.larpdot.service
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+// Zero restored islands can mean either a successful clear or a failed write.
+internal class BackupRestoreResult(val summary: BackupRestoreSummary, val islandsFailed: Boolean)
+
 /** The dialog and the actual restore use the same selection. Null keeps existing data, empty clears it. */
 internal class BackupRestorePlan(
     val config: IslandBackupConfig,

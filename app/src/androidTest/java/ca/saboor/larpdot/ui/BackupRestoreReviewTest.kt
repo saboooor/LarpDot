@@ -23,6 +23,7 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import ca.saboor.larpdot.service.BackupRestorePlan
+import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.IslandBackupConfig
 import ca.saboor.larpdot.service.IslandConfigurationBackup
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -30,6 +31,7 @@ import ca.saboor.larpdot.ui.screens.BackupRestoreDialog
 import ca.saboor.larpdot.ui.screens.BackupSettingsCard
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +39,31 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class BackupRestoreReviewTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun failedIslandClearIsReportedEvenWhenTheBackupHasNoIslands() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = checkNotNull(IslandConfigurationBackup.fromJson(
+            IslandConfigurationBackup.exportFromPreferences(context, includeCustomIslands = false,
+                includeBlacklist = false, includeCutout = false),
+        ))
+        val plan = BackupRestorePlan(
+            original.copy(customIslandsJson = """{"islands":[]}"""),
+            includeCutout = false, includeCustomIslands = true, includeBlacklist = false,
+        )
+        // The private test directory is a regular file, so AtomicFile cannot create a child.
+        val blocked = File.createTempFile("blocked", ".tmp", context.cacheDir)
+        try {
+            CustomIslandStore.initialize(object : android.content.ContextWrapper(context) {
+                override fun getNoBackupFilesDir() = blocked
+            })
+            val result = IslandConfigurationBackup.applyToPreferences(context, plan)
+            assertTrue(result.islandsFailed)
+            assertEquals(0, result.summary.restoredCustomIslands)
+        } finally {
+            CustomIslandStore.initialize(context)
+            blocked.delete()
+        }
+    }
 
     @Test fun fileImportWaitsForConfirmationAndAppliesOnlyTheReviewedDocument() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

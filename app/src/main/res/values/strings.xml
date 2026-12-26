@@ -44,6 +44,7 @@
     <string name="backup_include_cutout_subtitle">Includes saved manual cutout offsets per screen size</string>
     <string name="backup_reset_title">Reset settings?</string>
     <string name="backup_restore_title">Restore backup?</string>
+    <string name="backup_restore_islands_failed">Settings imported. Could not save custom islands.</string>
     <string name="backup_restore_message">This will replace your app settings, including appearance, gestures and island priorities. Only the optional data listed here will change.</string>
     <string name="backup_restore_automation">Automation intents will be enabled.</string>
     <string name="backup_restore_islands">Replace custom islands with %1$d from the backup.</string>

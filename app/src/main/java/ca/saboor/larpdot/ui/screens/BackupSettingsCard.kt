@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.service.BackupRestoreSummary
 import ca.saboor.larpdot.service.BackupRestorePlan
 import ca.saboor.larpdot.service.IslandBackupConfig
@@ -188,8 +189,12 @@ internal fun BackupSettingsCard() {
             onRestore = {
                 if (pendingRestore === plan) {
                     pendingRestore = null
-                    val summary = IslandConfigurationBackup.applyToPreferences(context, plan)
-                    Toast.makeText(context, formatRestoreMessage(summary), Toast.LENGTH_SHORT).show()
+                    val result = IslandConfigurationBackup.applyToPreferences(context, plan)
+                    if (result.islandsFailed) {
+                        Toast.makeText(context, R.string.backup_restore_islands_failed, Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(context, formatRestoreMessage(result.summary), Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
             onDismiss = { pendingRestore = null },

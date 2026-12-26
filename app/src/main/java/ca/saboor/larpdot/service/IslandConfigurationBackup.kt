@@ -1211,9 +1211,9 @@ object IslandConfigurationBackup {
         includeBlacklist: Boolean = true,
     ): BackupRestoreSummary = applyToPreferences(
         context, BackupRestorePlan(config, includeCutout, includeCustomIslands, includeBlacklist),
-    )
+    ).summary
 
-    internal fun applyToPreferences(context: Context, plan: BackupRestorePlan): BackupRestoreSummary {
+    internal fun applyToPreferences(context: Context, plan: BackupRestorePlan): BackupRestoreResult {
         val config = plan.config
         OverlayPreferences.withBatchEdit(context) {
             applyVisualAppearance(context, config)
@@ -1365,6 +1365,7 @@ object IslandConfigurationBackup {
         }
 
         var restoredCustomIslands = 0
+        var islandsFailed = false
         plan.customIslands?.let { decoded ->
             if (CustomIslandStore.replacePortableIslands(
                     islands = decoded.islands,
@@ -1373,15 +1374,18 @@ object IslandConfigurationBackup {
                 )
             ) {
                 restoredCustomIslands = decoded.islands.size
+            } else {
+                islandsFailed = true
             }
         }
 
-        return BackupRestoreSummary(
+        val summary = BackupRestoreSummary(
             restoredCustomIslands = restoredCustomIslands,
             restoredBlacklistedApps = plan.blacklistedPackages?.size ?: 0,
             restoredMutedChannels = plan.mutedChannels?.size ?: 0,
             restoredCutoutProfiles = plan.profiles?.size ?: if (plan.manualCutoutEnabled != null) 1 else 0,
         )
+        return BackupRestoreResult(summary, islandsFailed)
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
