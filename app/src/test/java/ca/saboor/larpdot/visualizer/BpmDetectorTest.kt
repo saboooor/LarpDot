@@ -1,9 +1,41 @@
 package ca.saboor.larpdot.visualizer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class BpmDetectorTest {
+
+    @Test
+    fun distinctUnicodeTitlesDoNotShareTempoOrFailureEntries() {
+        val keys = (0x4e00 until 0x5200).map { BpmDetector.cacheKey(it.toChar().toString(), "Demo") }
+        assertEquals(keys.size, keys.toSet().size)
+        assertNotEquals(BpmDetector.cacheKey("Sun", "東京"), BpmDetector.cacheKey("Sun", "大阪"))
+    }
+
+    @Test
+    fun trackKeysKeepPunctuationBoundariesAndTheEndOfLongTitles() {
+        assertNotEquals(BpmDetector.cacheKey("Song!", "Artist"), BpmDetector.cacheKey("Song?", "Artist"))
+        assertNotEquals(BpmDetector.cacheKey("Side A", "Blue"), BpmDetector.cacheKey("Side", "A Blue"))
+        val prefix = "Evening ".repeat(10)
+        assertNotEquals(BpmDetector.cacheKey(prefix + "I", "Duo"), BpmDetector.cacheKey(prefix + "II", "Duo"))
+        assertNotEquals(BpmDetector.cacheKey(prefix, "One"), BpmDetector.cacheKey(prefix, "Two"))
+    }
+
+    @Test
+    fun tempoStillFollowsTheCleanedLookup() {
+        assertEquals(
+            BpmDetector.cacheKey("Song", "Artist"),
+            BpmDetector.cacheKey("  SONG (feat. Guest) ", "ARTIST, Guest"),
+        )
+    }
+
+    @Test
+    fun previewFilenamesStayCompatibleWhileTempoKeysCannotMatchOldSlugs() {
+        assertEquals("city_lights_duo_076f029263d978de", previewTrackKey("  City Lights  ", "Duo"))
+        assertEquals("_______71cb3c58b625410a", previewTrackKey("夜明け", "東京"))
+        assertEquals("bpm:076f029263d978de", BpmDetector.cacheKey("City Lights", "Duo"))
+    }
 
     @Test
     fun cleanTitle_removesParentheticalFeaturesAndVersions() {

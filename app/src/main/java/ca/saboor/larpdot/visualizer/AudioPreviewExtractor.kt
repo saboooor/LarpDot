@@ -34,7 +34,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -157,7 +156,7 @@ object AudioPreviewExtractor {
             return ExtractionState.Failed(title, "Battery Saver is active")
         }
 
-        val trackKey = sanitizeKey(title, artist)
+        val trackKey = previewTrackKey(title, artist)
         val cacheKey = "${trackKey}_${source.key}_${bandCount}b"
         val cacheFolder = File(context.cacheDir, "visualizer_cache")
         val audioFile = File(cacheFolder, "audio_${trackKey}_${source.key}.m4a")
@@ -523,20 +522,5 @@ object AudioPreviewExtractor {
                 remainingCount--
             }
         }
-    }
-
-    private val hexChars = "0123456789abcdef".toCharArray()
-
-    private fun sanitizeKey(title: String, artist: String): String {
-        val identity = title.trim().lowercase() + "\u0000" + artist.trim().lowercase()
-        val digestBytes = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-        val hex = CharArray(16)
-        for (i in 0 until 8) {
-            val v = digestBytes[i].toInt() and 0xFF
-            hex[i * 2] = hexChars[v ushr 4]
-            hex[i * 2 + 1] = hexChars[v and 0x0F]
-        }
-        val readable = sanitizeTrackSlug(title, artist)
-        return "${readable}_${String(hex)}"
     }
 }
