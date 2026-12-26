@@ -18,5 +18,5 @@ data class StarlinkStatus(
     val softwareVersion: String? = null,
     val alerts: Set<StarlinkAlert> = emptySet(),
 ) {
-    val degraded: Boolean get() = currentlyObstructed || alerts.isNotEmpty() || (dropRate ?: 0f) >= 0.05f
+    val degraded: Boolean get() = currentlyObstructed || alerts.isNotEmpty() || (dropRate ?: 0f) in 0.05f..1f
 }

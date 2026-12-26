@@ -93,4 +93,6 @@ Check the caller and the active subscription before processing session messages.
 
 Build the optional companion with `./gradlew :starlink-provider:assembleDebug`. Install it, open **Starlink for LarpDot**, and enable dish status. Approve **Starlink dish** in LarpDot’s Island providers. While subscribed, the companion checks the dish at `192.168.100.1:9201` over the active Wi-Fi or Ethernet network every ten seconds. Its Campfire card disappears when the dish stops responding. On Android 17 or later, allow local network access in the companion.
 
+Campfire shows the outage reason first. Otherwise the card highlights a dish alert, a current obstruction or packet loss of at least 5%. Tap the card to see additional alerts and available measurements, including smaller amounts of packet loss, throughput, latency, obstruction percentage and uptime.
+
 For the opt-in integration test, run `python3 starlink-provider/src/test/fixtures/dish.py` on the host. On a disposable rootable emulator, redirect outbound TCP traffic for `192.168.100.1:9201` to the emulator host alias `10.0.2.2:9201`. Enable the companion and Wi-Fi, then run the app instrumentation suite with `-e dishFixture true`. This exercises the actual provider subscription, Campfire detail page, revocation and Wi-Fi transitions.

@@ -23,6 +23,8 @@ def fixed_float(field, value):
 status = (
     message(2, varint(8) + varint(3660))
     + varint(1006 * 8) + varint(1)
+    + message(1005, varint(6 * 8) + varint(1))  # Slow Ethernet link
+    + fixed_float(1003, 0.125)
     + fixed_float(1007, 6_400_000)
     + fixed_float(1008, 1_200_000)
     + message(1004, fixed_float(1, 0.03))
