@@ -126,7 +126,7 @@ object BpmDetector {
 
         val safeArtist = artist ?: ""
         val trackLabel = "$title • $safeArtist"
-        val key = sanitizeKey(title, safeArtist)
+        val key = cacheKey(title, safeArtist)
         if (key == lastKey && (_detectedTrack.value != null || activeJob?.isActive == true)) {
             return
         }
@@ -323,13 +323,8 @@ object BpmDetector {
         return if (!primary.isNullOrBlank()) primary else artist.trim()
     }
 
-    private fun sanitizeKey(title: String, artist: String): String =
-        sanitizeTrackSlug(cleanTitle(title), cleanArtist(artist))
+    // Legacy keys contained only letters, digits and underscores. Keep them out of new lookups
+    // even when the old slug looks like a track ID. They expire under the existing cache limit.
+    internal fun cacheKey(title: String, artist: String): String =
+        "bpm:" + trackCacheId(cleanTitle(title), cleanArtist(artist))
 }
-
-private val NON_SLUG_CHARS_REGEX = Regex("[^a-z0-9_]")
-
-internal fun sanitizeTrackSlug(title: String, artist: String): String =
-    (title.trim().lowercase() + "_" + artist.trim().lowercase())
-        .replace(NON_SLUG_CHARS_REGEX, "_")
-        .take(64)
