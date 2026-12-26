@@ -21,6 +21,9 @@ class BackupDocumentTest {
 
     @Test fun malformedOrAmbiguousIslandSectionsCannotPartiallyReplaceACollection() {
         for (section in listOf(
+            """{"islands":[{"id":"one","components":[{"kind":"TEXT"},{"kind":"UNKNOWN"}]}]}""",
+            """{"islands":[{"id":"one","components":{}}]}""",
+            """{"islands":[{"id":false}]}""",
             """{}""",
             """{"islands":[{"id":"one"},{}]}""",
             """{"islands":[{"id":"same"},{"id":"same"}]}""",
@@ -30,6 +33,9 @@ class BackupDocumentTest {
             ))
         }
         assertNotNull(IslandConfigurationBackup.fromJson("""{"customIslands":{"islands":[]}}"""))
+        assertNotNull(IslandConfigurationBackup.fromJson(
+            """{"customIslands":{"islands":[{"id":"old"},{"id":"two","components":[{"kind":"TEXT"}]}]}}""",
+        ))
     }
 
     @Test fun partialLegacyDocumentsStillRecognizeRealSettings() {

@@ -930,8 +930,16 @@ object IslandConfigurationBackup {
     // entire collection, so every entry must decode and have a distinct ID.
     private fun validIslandCollection(raw: String): Boolean = runCatching {
         val root = JsonParser.parseString(raw).asJsonObject
-        val decoded = CustomIslandJsonCodec.decodeSettings(root)
-        decoded.islands.mapTo(mutableSetOf()) { it.id }.size == root.getAsJsonArray("islands").size()
+        val islands = CustomIslandJsonCodec.decodeSettings(root).islands
+        val saved = root.getAsJsonArray("islands")
+        val ids = mutableSetOf<String>()
+        islands.size == saved.size() && islands.indices.all { index ->
+            val entry = saved[index].asJsonObject
+            val island = islands[index]
+            // The local decoder can skip unknown components or coerce numeric IDs to strings.
+            entry.getAsJsonPrimitive("id").isString && ids.add(island.id) &&
+                (entry.getAsJsonArray("components")?.size() ?: 0) == island.components.size
+        }
     }.getOrDefault(false)
 
     private fun parseStringArrayField(raw: String?): Set<String>? {
