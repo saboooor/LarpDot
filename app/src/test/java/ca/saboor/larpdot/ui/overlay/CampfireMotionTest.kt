@@ -29,6 +29,33 @@ class CampfireMotionTest {
         assertEquals(listOf("𐐀𐐁𐐂"), index.matches("𐐨𐐩"))
     }
 
+    @Test fun latinAccentMatchesFollowExistingResultsAndKeepBothProfiles() {
+        val names = listOf("Café", "Cafe", "Cafe Cloud", "My Café", "Café", "LaCafe")
+        val index = CampfireSearchIndex(names.indices.toList()) { names[it] }
+        assertEquals(listOf(1, 2, 5, 0, 4, 3), index.matches("cafe"))
+        assertEquals(listOf(0, 4, 3, 1, 2, 5), index.matches("CAFÉ"))
+        assertEquals(listOf(1, 2, 0, 4, 5, 3), index.matches("cafe\u0301"))
+    }
+
+    @Test fun joinedNamesWorkInEitherDirectionWithoutChangingTheFirstMatch() {
+        val names = listOf("Google Play Store", "Play Store", "PlayStore", "Play.Store", "Play‑Store")
+        val index = CampfireSearchIndex(names.indices.toList()) { names[it] }
+        assertEquals(listOf(2, 1, 3, 4, 0), index.matches("playstore"))
+        assertEquals(listOf(1, 0, 3, 2, 4), index.matches("PLAY STORE"))
+        assertEquals(listOf(1, 3, 2, 4, 0), index.matches("play_store"))
+    }
+
+    @Test fun separatorsAloneNeverMatchEverythingAndMeaningfulMarksStayDistinct() {
+        val names = listOf("C++", "C#", "My-App", "ピアノ", "ヒアノ", "Οδός", "Déjà Vu")
+        val index = CampfireSearchIndex(names) { it }
+        assertEquals(listOf("My-App"), index.matches("-"))
+        assertTrue(index.matches(" . ").isEmpty())
+        assertEquals(listOf("C++"), index.matches("c++"))
+        assertEquals(listOf("ヒアノ"), index.matches("ヒアノ"))
+        assertTrue(index.matches("οδοσ").isEmpty())
+        assertEquals(listOf("Déjà Vu"), index.matches("dejavu"))
+    }
+
     @Test fun fastShortSwipeOpensEvenWhenTheTrackerMissesTheRelease() {
         for (density in listOf(1f, 3f)) {
             val flick = SwipeDownFlick()

@@ -12,6 +12,7 @@ import ca.saboor.larpdot.notification.NotificationActionUnlock
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
+import java.text.Normalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -27,12 +28,35 @@ private fun String.searchKey(): String = buildString(length) {
     }
 }
 
+// Only strip accents from Latin letters. Removing every combining mark would
+// also collapse distinct labels such as ヒ and ピ.
+private fun String.joinedSearchKey(): String {
+    if (all { it in 'a'..'z' || it in '0'..'9' }) return this
+    val source = Normalizer.normalize(this, Normalizer.Form.NFD)
+    val joined = buildString(length) {
+        var latin = false
+        var index = 0
+        while (index < source.length) {
+            val point = source.codePointAt(index)
+            index += Character.charCount(point)
+            val type = Character.getType(point)
+            if (latin && type == Character.NON_SPACING_MARK.toInt()) continue
+            latin = Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN
+            if (point == '.'.code || point == '_'.code || type == Character.DASH_PUNCTUATION.toInt() ||
+                Character.isSpaceChar(point) || Character.isWhitespace(point)) continue
+            appendCodePoint(point)
+        }
+    }
+    return Normalizer.normalize(joined, Normalizer.Form.NFC)
+}
+
 /** Sort once per open overview. Each rank then retains alphabetical and profile order. */
 internal class CampfireSearchIndex<T>(items: List<T>, name: (T) -> String) {
     private class Entry<T>(val item: T, name: String) {
         val sortKey = name.lowercase()
         val label = name.searchKey()
         val words = label.split(' ', '-', '_').drop(1)
+        val joined = label.joinedSearchKey().takeIf { it != label }
     }
 
     private val entries = items.map { Entry(it, name(it)) }.sortedBy { it.sortKey }
@@ -40,18 +64,30 @@ internal class CampfireSearchIndex<T>(items: List<T>, name: (T) -> String) {
     fun matches(query: String): List<T> {
         val needle = query.trim().searchKey()
         if (needle.isEmpty()) return emptyList()
+        val joined = needle.joinedSearchKey()
+        val queryChanged = joined != needle
         val starts = ArrayList<T>()
         val words = ArrayList<T>()
         val contains = ArrayList<T>()
+        val joinedStarts = ArrayList<T>()
+        val joinedContains = ArrayList<T>()
         for (entry in entries) {
             when {
                 entry.label.startsWith(needle) -> starts.add(entry.item)
                 entry.words.any { it.startsWith(needle) } -> words.add(entry.item)
                 needle in entry.label -> contains.add(entry.item)
+                joined.isNotEmpty() && (queryChanged || entry.joined != null) -> {
+                    val label = entry.joined ?: entry.label
+                    if (label.startsWith(joined)) joinedStarts.add(entry.item)
+                    else if (joined in label) joinedContains.add(entry.item)
+                }
             }
         }
         starts.addAll(words)
         starts.addAll(contains)
+        // Go launches the first result. Preserve every existing match ahead of new ones.
+        starts.addAll(joinedStarts)
+        starts.addAll(joinedContains)
         return starts
     }
 }
