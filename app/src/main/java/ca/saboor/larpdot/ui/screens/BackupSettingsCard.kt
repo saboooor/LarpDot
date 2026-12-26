@@ -25,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.BackupRestoreSummary
+import ca.saboor.larpdot.service.BackupRestorePlan
 import ca.saboor.larpdot.service.IslandBackupConfig
 import ca.saboor.larpdot.service.IslandConfigurationBackup
+import ca.saboor.larpdot.service.prepareBackupRestore
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpIconOutlinedButton
@@ -44,6 +46,14 @@ internal fun BackupSettingsCard() {
     var includeCustomIslands by remember { mutableStateOf(true) }
     var includeBlacklist by remember { mutableStateOf(true) }
     var includeCutout by remember { mutableStateOf(true) }
+    var readingBackup by remember { mutableStateOf(false) }
+    var pendingRestore by remember { mutableStateOf<BackupRestorePlan?>(null) }
+
+    suspend fun reviewBackup(invalidMessage: String, readConfig: () -> IslandBackupConfig?) {
+        val plan = prepareBackupRestore(includeCutout, includeCustomIslands, includeBlacklist, readConfig)
+        if (plan != null) pendingRestore = plan
+        else Toast.makeText(context, invalidMessage, Toast.LENGTH_SHORT).show()
+    }
 
     fun formatRestoreMessage(summary: BackupRestoreSummary): String {
         val extras = buildList {
@@ -70,7 +80,8 @@ internal fun BackupSettingsCard() {
     val importBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || readingBackup) return@rememberLauncherForActivityResult
+        readingBackup = true
         scope.launch {
             val config = withContext(Dispatchers.IO) {
                 runCatching {
@@ -79,20 +90,8 @@ internal fun BackupSettingsCard() {
                     IslandConfigurationBackup.fromJson(json)
                 }.getOrNull()
             }
-            val message = if (config != null) {
-                val summary = IslandConfigurationBackup.applyToPreferences(
-                    context = context,
-                    config = config,
-                    includeCutout = includeCutout,
-                    includeCustomIslands = includeCustomIslands,
-                    includeBlacklist = includeBlacklist,
-                )
-                formatRestoreMessage(summary)
-            } else {
-                "Invalid backup file"
-            }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        }
+            reviewBackup("Invalid backup file") { config }
+        }.invokeOnCompletion { readingBackup = false }
     }
 
     LarpCard {
@@ -132,6 +131,7 @@ internal fun BackupSettingsCard() {
                     label = "Import",
                     onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     modifier = Modifier.weight(1f),
+                    enabled = !readingBackup,
                     iconSize = 16.dp,
                 )
             }
@@ -159,22 +159,15 @@ internal fun BackupSettingsCard() {
                     icon = LarpIcons.Download,
                     label = "Paste",
                     onClick = {
-                        val pasted = readTextFromClipboard(context)
-                        val config = IslandConfigurationBackup.fromJson(pasted)
-                        if (config != null) {
-                            val summary = IslandConfigurationBackup.applyToPreferences(
-                                context = context,
-                                config = config,
-                                includeCutout = includeCutout,
-                                includeCustomIslands = includeCustomIslands,
-                                includeBlacklist = includeBlacklist,
-                            )
-                            Toast.makeText(context, formatRestoreMessage(summary), Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Invalid backup data", Toast.LENGTH_SHORT).show()
-                        }
+                        if (readingBackup) return@LarpIconOutlinedButton
+                        val pasted = runCatching { readTextFromClipboard(context) }.getOrDefault("")
+                        readingBackup = true
+                        scope.launch {
+                            reviewBackup("Invalid backup data") { IslandConfigurationBackup.fromJson(pasted) }
+                        }.invokeOnCompletion { readingBackup = false }
                     },
                     modifier = Modifier.weight(1f),
+                    enabled = !readingBackup,
                     iconSize = 16.dp,
                 )
             }
@@ -183,9 +176,24 @@ internal fun BackupSettingsCard() {
                 label = "Reset to Defaults",
                 onClick = { showResetDialog = true },
                 modifier = Modifier.fillMaxWidth(),
+                enabled = !readingBackup,
                 iconSize = 16.dp,
             )
         }
+    }
+
+    pendingRestore?.let { plan ->
+        BackupRestoreDialog(
+            plan = plan,
+            onRestore = {
+                if (pendingRestore === plan) {
+                    pendingRestore = null
+                    val summary = IslandConfigurationBackup.applyToPreferences(context, plan)
+                    Toast.makeText(context, formatRestoreMessage(summary), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { pendingRestore = null },
+        )
     }
 
     if (showResetDialog) {

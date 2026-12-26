@@ -43,6 +43,20 @@
     <string name="backup_include_cutout">Include display cutout profiles</string>
     <string name="backup_include_cutout_subtitle">Includes saved manual cutout offsets per screen size</string>
     <string name="backup_reset_title">Reset settings?</string>
+    <string name="backup_restore_title">Restore backup?</string>
+    <string name="backup_restore_message">This will replace your app settings, including appearance, gestures and island priorities. Only the optional data listed here will change.</string>
+    <string name="backup_restore_automation">Automation intents will be enabled.</string>
+    <string name="backup_restore_islands">Replace custom islands with %1$d from the backup.</string>
+    <string name="backup_clear_islands">Clear current custom islands.</string>
+    <string name="backup_restore_widgets">Restoring custom islands removes their device widgets. You’ll need to add the widgets again.</string>
+    <string name="backup_restore_blacklist_on">Turn on the app blacklist.</string>
+    <string name="backup_restore_blacklist_off">Turn off the app blacklist.</string>
+    <string name="backup_restore_apps">Replace hidden apps with %1$d from the backup.</string>
+    <string name="backup_clear_apps">Clear the hidden apps list.</string>
+    <string name="backup_restore_channels">Replace muted channels with %1$d from the backup.</string>
+    <string name="backup_clear_channels">Clear the muted channels list.</string>
+    <string name="backup_restore_profiles">Replace display cutout profiles with %1$d from the backup.</string>
+    <string name="backup_restore_current_cutout">Update the cutout alignment for this display.</string>
     <string name="backup_reset_message">This restores default appearance, music, flashlight, and priority settings. Your camera cutout calibration and custom islands will be kept.</string>
 
     <!-- Activity Features & Automation -->

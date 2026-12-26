@@ -56,6 +56,8 @@ Use **Add page** in a custom island or Campfire to organize its expanded compone
 
 Enable Wi-Fi connection announcements in Live Activities to show when Wi-Fi connects or disconnects.
 
+Under **Settings → Backup**, choose which optional items to restore, then select **Import** or **Paste**. Review the changes before tapping **Restore**. Missing or unchecked lists stay as they are. An empty list in the backup clears the corresponding list on your device. Restoring custom islands removes their device widgets, which you can add again afterward.
+
 **Campfire** is on by default. Swipe down from the island or camera cutout to open it. Use the search field just below the camera to find personal and work apps. As you type, the fire gives way to the results. Press **Go** to open the first match, or clear the search to bring back the fire, agenda, connected accessories, and approved provider cards. You can restore hidden events from the agenda.
 
 To disable the gesture, switch off **Islands → Campfire**. Under **Islands → Campfire → Layout**, turn off **Campfire** to keep just your widgets or turn off **Full width** to set a custom width.

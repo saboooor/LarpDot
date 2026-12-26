@@ -1209,11 +1209,12 @@ object IslandConfigurationBackup {
         includeCutout: Boolean = true,
         includeCustomIslands: Boolean = true,
         includeBlacklist: Boolean = true,
-    ): BackupRestoreSummary {
-        var restoredCutoutProfiles = 0
-        var restoredBlacklistedApps = 0
-        var restoredMutedChannels = 0
+    ): BackupRestoreSummary = applyToPreferences(
+        context, BackupRestorePlan(config, includeCutout, includeCustomIslands, includeBlacklist),
+    )
 
+    internal fun applyToPreferences(context: Context, plan: BackupRestorePlan): BackupRestoreSummary {
+        val config = plan.config
         OverlayPreferences.withBatchEdit(context) {
             applyVisualAppearance(context, config)
             OverlayPreferences.setMinimizedMaxWidthPercent(context, config.minimizedMaxWidthPercent)
@@ -1344,43 +1345,28 @@ object IslandConfigurationBackup {
             OverlayPreferences.setExpandedListPriorityOrder(context, config.expandedListPriorityOrder)
             OverlayPreferences.setAutomationIntentsEnabled(context, config.automationIntentsEnabled)
 
-            if (includeCutout) {
-                val profiles = config.cutoutProfiles
-                if (!profiles.isNullOrEmpty()) {
-                    OverlayPreferences.setAllCutoutProfiles(context, profiles)
-                    restoredCutoutProfiles = profiles.size
-                } else if (config.cutoutManualEnabled != null) {
-                    val current = OverlayPreferences.getCutoutConfig(context)
-                    OverlayPreferences.setCutoutConfig(
-                        context,
-                        current.copy(
-                            isManualEnabled = config.cutoutManualEnabled,
-                            offsetX = config.cutoutOffsetX ?: current.offsetX,
-                            offsetY = config.cutoutOffsetY ?: current.offsetY,
-                            customDiameterDp = config.cutoutDiameterDp ?: current.customDiameterDp,
-                        ),
-                    )
-                    restoredCutoutProfiles = 1
-                }
+            plan.profiles?.let { OverlayPreferences.setAllCutoutProfiles(context, it) }
+            plan.manualCutoutEnabled?.let { enabled ->
+                val current = OverlayPreferences.getCutoutConfig(context)
+                OverlayPreferences.setCutoutConfig(
+                    context,
+                    current.copy(
+                        isManualEnabled = enabled,
+                        offsetX = config.cutoutOffsetX ?: current.offsetX,
+                        offsetY = config.cutoutOffsetY ?: current.offsetY,
+                        customDiameterDp = config.cutoutDiameterDp ?: current.customDiameterDp,
+                    ),
+                )
             }
 
-            if (includeBlacklist) {
-                config.appBlacklistEnabled?.let { OverlayPreferences.setAppBlacklistEnabled(context, it) }
-                config.blacklistedPackages?.let { pkgs ->
-                    OverlayPreferences.setBlacklistedPackages(context, pkgs)
-                    restoredBlacklistedApps = pkgs.size
-                }
-                config.mutedNotificationChannels?.let { channels ->
-                    OverlayPreferences.setMutedNotificationChannels(context, channels)
-                    restoredMutedChannels = channels.size
-                }
-            }
+            plan.blacklistEnabled?.let { OverlayPreferences.setAppBlacklistEnabled(context, it) }
+            plan.blacklistedPackages?.let { OverlayPreferences.setBlacklistedPackages(context, it) }
+            plan.mutedChannels?.let { OverlayPreferences.setMutedNotificationChannels(context, it) }
         }
 
         var restoredCustomIslands = 0
-        if (includeCustomIslands && !config.customIslandsJson.isNullOrBlank()) {
-            val decoded = runCatching { CustomIslandJsonCodec.decodeSettings(config.customIslandsJson) }.getOrNull()
-            if (decoded != null && CustomIslandStore.replacePortableIslands(
+        plan.customIslands?.let { decoded ->
+            if (CustomIslandStore.replacePortableIslands(
                     islands = decoded.islands,
                     activeIds = decoded.activeIds,
                     swipeDownId = decoded.swipeDownId,
@@ -1392,9 +1378,9 @@ object IslandConfigurationBackup {
 
         return BackupRestoreSummary(
             restoredCustomIslands = restoredCustomIslands,
-            restoredBlacklistedApps = restoredBlacklistedApps,
-            restoredMutedChannels = restoredMutedChannels,
-            restoredCutoutProfiles = restoredCutoutProfiles,
+            restoredBlacklistedApps = plan.blacklistedPackages?.size ?: 0,
+            restoredMutedChannels = plan.mutedChannels?.size ?: 0,
+            restoredCutoutProfiles = plan.profiles?.size ?: if (plan.manualCutoutEnabled != null) 1 else 0,
         )
     }
 
