@@ -68,6 +68,7 @@ internal object CustomIslandCatalogClient {
             add("sortOrder=${sort.sortOrder}")
             add("page=${page.coerceAtLeast(1)}")
             add("perPage=${perPage.coerceIn(1, 50)}")
+            add("compact=1")
         }
         return "$baseUrl/api/presets?${params.joinToString("&")}"
     }
