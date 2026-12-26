@@ -1,0 +1,134 @@
+package ca.saboor.larpdot.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import ca.saboor.larpdot.service.BackupRestorePlan
+import ca.saboor.larpdot.service.CustomIslandStore
+import ca.saboor.larpdot.service.IslandBackupConfig
+import ca.saboor.larpdot.service.IslandConfigurationBackup
+import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.screens.BackupRestoreDialog
+import ca.saboor.larpdot.ui.screens.BackupSettingsCard
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class BackupRestoreReviewTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun failedIslandClearIsReportedEvenWhenTheBackupHasNoIslands() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = checkNotNull(IslandConfigurationBackup.fromJson(
+            IslandConfigurationBackup.exportFromPreferences(context, includeCustomIslands = false,
+                includeBlacklist = false, includeCutout = false),
+        ))
+        val plan = BackupRestorePlan(
+            original.copy(customIslandsJson = """{"islands":[]}"""),
+            includeCutout = false, includeCustomIslands = true, includeBlacklist = false,
+        )
+        // The private test directory is a regular file, so AtomicFile cannot create a child.
+        val blocked = File.createTempFile("blocked", ".tmp", context.cacheDir)
+        try {
+            CustomIslandStore.initialize(object : android.content.ContextWrapper(context) {
+                override fun getNoBackupFilesDir() = blocked
+            })
+            val result = IslandConfigurationBackup.applyToPreferences(context, plan)
+            assertTrue(result.islandsFailed)
+            assertEquals(0, result.summary.restoredCustomIslands)
+        } finally {
+            CustomIslandStore.initialize(context)
+            blocked.delete()
+        }
+    }
+
+    @Test fun fileImportWaitsForConfirmationAndAppliesOnlyTheReviewedDocument() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = checkNotNull(IslandConfigurationBackup.fromJson(
+            IslandConfigurationBackup.exportFromPreferences(context, includeCustomIslands = false,
+                includeBlacklist = false, includeCutout = false),
+        ))
+        val file = File.createTempFile("review", ".json", context.cacheDir)
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+                ) {
+                    dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+                }
+            }
+        }
+        try {
+            val changed = original.copy(dodgeStatusBarIcons = !original.dodgeStatusBarIcons)
+            file.writeText(IslandConfigurationBackup.toJson(changed))
+            compose.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    MaterialTheme {
+                        Column(Modifier.verticalScroll(rememberScrollState())) { BackupSettingsCard() }
+                    }
+                }
+            }
+            fun selectBackup() {
+                compose.onNodeWithText("Import").performScrollTo().performClick()
+                compose.waitUntil(5000) {
+                    compose.onAllNodesWithText("Restore backup?").fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            selectBackup()
+            assertEquals(original.dodgeStatusBarIcons, OverlayPreferences.dodgeStatusBarIconsFlow.value)
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Restore backup?").assertDoesNotExist()
+            assertEquals(original.dodgeStatusBarIcons, OverlayPreferences.dodgeStatusBarIconsFlow.value)
+            selectBackup()
+            file.writeText(IslandConfigurationBackup.toJson(original))
+            compose.onNodeWithText("Restore").performClick()
+            compose.onNodeWithText("Restore backup?").assertDoesNotExist()
+            assertEquals(changed.dodgeStatusBarIcons, OverlayPreferences.dodgeStatusBarIconsFlow.value)
+        } finally {
+            file.delete()
+            OverlayPreferences.setDodgeStatusBarIcons(context, original.dodgeStatusBarIcons)
+        }
+    }
+
+    @Test fun reviewWarnsAboutClearedListsAndWidgetsAndOmitsExcludedProfiles() {
+        val config = IslandBackupConfig(
+            automationIntentsEnabled = true,
+            customIslandsJson = """{"islands":[]}""",
+            blacklistedPackages = emptySet(),
+            mutedNotificationChannels = setOf("app|messages", "app|alerts"),
+            cutoutManualEnabled = true,
+        )
+        val plan = BackupRestorePlan(config, includeCutout = false, includeCustomIslands = true, includeBlacklist = true)
+        compose.setContent {
+            MaterialTheme { BackupRestoreDialog(plan, onRestore = {}, onDismiss = {}) }
+        }
+        for (message in listOf("Automation intents will be enabled.", "Clear current custom islands.",
+            "removes their device widgets", "Clear the hidden apps list.", "Replace muted channels with 2")) {
+            compose.onNodeWithText(message, substring = true).performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithText("cutout alignment", substring = true).assertDoesNotExist()
+    }
+}

@@ -33,6 +33,8 @@ The app is built with Kotlin, Jetpack Compose, and Material 3 Expressive. It sup
 
 The overlay works best on a device with a front camera cutout. Use **Settings → Larp configuration → Cutout alignment** if the automatic position needs adjustment.
 
+Under **Settings → Backup**, choose which optional items to restore, then select **Import** or **Paste**. Review the changes before tapping **Restore**. Missing or unchecked lists stay as they are. An empty list in the backup clears the corresponding list on your device. Restoring custom islands removes their device widgets, which you can add again afterward.
+
 ### Testing animation performance
 
 Use `./gradlew assembleGithubPerformance` or `./gradlew assemblePlayPerformance` to test frame pacing on a phone. These builds use release optimizations with debugging disabled. They use your local debug key and can update a debug install signed with that key. The APKs are in `app/build/outputs/apk/<flavor>/performance/`.
