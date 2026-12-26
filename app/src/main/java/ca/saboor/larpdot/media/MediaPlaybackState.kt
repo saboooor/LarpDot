@@ -15,9 +15,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
+import android.util.Size
 import androidx.compose.ui.graphics.Color
 import androidx.core.graphics.scale
 import ca.saboor.larpdot.notification.NotificationActivityState
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -531,26 +534,21 @@ object MediaPlaybackState {
         }
     }
 
+    private const val UP_NEXT_ART_SIZE = 160
+    private const val ARTWORK_HEADER_LIMIT = 1024 * 1024
+
     private fun loadUpNextArtworkBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
-        val maxSize = 160
         when (uri.scheme?.lowercase()) {
             "content", "file", "android.resource" -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     val source = ImageDecoder.createSource(context.contentResolver, uri)
                     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                        val w = info.size.width.coerceAtLeast(1)
-                        val h = info.size.height.coerceAtLeast(1)
-                        val scale = minOf(1f, maxSize.toFloat() / maxOf(w, h))
-                        decoder.setTargetSize(
-                            (w * scale).toInt().coerceAtLeast(1),
-                            (h * scale).toInt().coerceAtLeast(1),
-                        )
+                        val size = upNextThumbnailSize(info.size.width, info.size.height)
+                        decoder.setTargetSize(size.width, size.height)
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     }
                 } else {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.let { downscaleThumbnail(it, maxSize) }
-                    }
+                    context.contentResolver.openInputStream(uri)?.use(::decodeUpNextThumbnail)
                 }
             }
             "http", "https" -> {
@@ -560,9 +558,7 @@ object MediaPlaybackState {
                 connection.instanceFollowRedirects = true
                 try {
                     if (connection.responseCode !in 200..299) return@runCatching null
-                    connection.inputStream.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.let { downscaleThumbnail(it, maxSize) }
-                    }
+                    connection.inputStream.use(::decodeUpNextThumbnail)
                 } finally {
                     connection.disconnect()
                 }
@@ -571,14 +567,38 @@ object MediaPlaybackState {
         }
     }.getOrNull()
 
-    private fun downscaleThumbnail(bitmap: Bitmap, maxSize: Int): Bitmap {
-        val largest = maxOf(bitmap.width, bitmap.height)
-        if (largest <= maxSize || largest <= 0) return bitmap
-        val scale = maxSize.toFloat() / largest
-        return bitmap.scale(
-            (bitmap.width * scale).toInt().coerceAtLeast(1),
-            (bitmap.height * scale).toInt().coerceAtLeast(1),
-        )
+    private fun upNextThumbnailSize(width: Int, height: Int): Size {
+        val longest = maxOf(width, height).coerceAtLeast(UP_NEXT_ART_SIZE)
+        fun side(pixels: Int) = (pixels.toLong() * UP_NEXT_ART_SIZE / longest).toInt().coerceAtLeast(1)
+        return Size(side(width), side(height))
+    }
+
+    internal fun decodeUpNextThumbnail(input: InputStream): Bitmap? {
+        // HTTP and content providers can be one-shot streams. Rewind the
+        // header for the second pass without keeping the whole file in memory.
+        val stream = input.buffered()
+        stream.mark(ARTWORK_HEADER_LIMIT)
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeStream(stream, null, options)
+        val width = options.outWidth
+        val height = options.outHeight
+        if (width <= 0 || height <= 0) return null
+        try {
+            stream.reset()
+        } catch (_: IOException) {
+            // A header beyond the rewind limit cannot be safely replayed.
+            return null
+        }
+
+        // Decode near the target size, then use the original aspect ratio
+        // so rounding during sampling does not stretch narrow covers.
+        val longest = maxOf(width, height)
+        options.inJustDecodeBounds = false
+        options.inSampleSize = Integer.highestOneBit(longest / UP_NEXT_ART_SIZE).coerceAtLeast(1)
+        val bitmap = BitmapFactory.decodeStream(stream, null, options) ?: return null
+        val size = upNextThumbnailSize(width, height)
+        if (bitmap.width == size.width && bitmap.height == size.height) return bitmap
+        return bitmap.scale(size.width, size.height)
     }
 
     private const val PENDING_ARTWORK_CLEAR_MS = 1_500L
