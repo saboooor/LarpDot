@@ -33,6 +33,8 @@ The app is built with Kotlin, Jetpack Compose, and Material 3 Expressive. It sup
 
 The overlay works best on a device with a front camera cutout. Use **Settings → Larp configuration → Cutout alignment** if the automatic position needs adjustment.
 
+Under **Settings → Backup**, choose which optional items to restore, then select **Import** or **Paste**. Review the changes before tapping **Restore**. Missing or unchecked lists stay as they are. An empty list in the backup clears the corresponding list on your device. Restoring custom islands removes their device widgets, which you can add again afterward.
+
 ### Testing animation performance
 
 Use `./gradlew assembleGithubPerformance` or `./gradlew assemblePlayPerformance` to test frame pacing on a phone. These builds use release optimizations with debugging disabled. They use your local debug key and can update a debug install signed with that key. The APKs are in `app/build/outputs/apk/<flavor>/performance/`.
@@ -55,8 +57,6 @@ In **Islands → Live Activities → Activities**, enable individual cards for u
 Use **Add page** in a custom island or Campfire to organize its expanded components. Swipe horizontally or tap a page dot to navigate. A further left swipe on the last page reveals Dismiss. Removing a page moves its contents to the preceding page.
 
 Enable Wi-Fi connection announcements in Live Activities to show when Wi-Fi connects or disconnects.
-
-Under **Settings → Backup**, choose which optional items to restore, then select **Import** or **Paste**. Review the changes before tapping **Restore**. Missing or unchecked lists stay as they are. An empty list in the backup clears the corresponding list on your device. Restoring custom islands removes their device widgets, which you can add again afterward.
 
 **Campfire** is on by default. Swipe down from the island or camera cutout to open it. Use the search field just below the camera to find personal and work apps. As you type, the fire gives way to the results. Press **Go** to open the first match, or clear the search to bring back the fire, agenda, connected accessories, and approved provider cards. You can restore hidden events from the agenda.
 
