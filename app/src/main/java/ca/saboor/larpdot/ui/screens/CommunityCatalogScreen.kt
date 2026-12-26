@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,8 +45,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.service.CatalogFilterKind
 import ca.saboor.larpdot.service.CatalogPage
 import ca.saboor.larpdot.service.CatalogPresetEntry
@@ -216,7 +219,9 @@ internal fun CommunityCatalogScreen(
 }
 
 @Composable
-private fun CatalogEntryCard(entry: CatalogPresetEntry, onAdd: () -> Unit) {
+internal fun CatalogEntryCard(entry: CatalogPresetEntry, onAdd: () -> Unit) {
+    val context = LocalContext.current
+    val shareTitle = stringResource(R.string.action_share_link)
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -264,10 +269,28 @@ private fun CatalogEntryCard(entry: CatalogPresetEntry, onAdd: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Button(shapes = ButtonDefaults.shapes(), onClick = onAdd) {
-                Icon(LarpIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (entry.isBundle) "Add Islands" else "Add Island")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(shapes = ButtonDefaults.shapes(), onClick = onAdd) {
+                    Icon(LarpIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (entry.isBundle) "Add Islands" else "Add Island")
+                }
+                IconButton(
+                    shapes = IconButtonDefaults.shapes(),
+                    onClick = {
+                        sharePlainText(
+                            context = context,
+                            subject = entry.name,
+                            chooserTitle = shareTitle,
+                            text = CustomIslandCatalogClient.buildPresetWebUrl(entry.slug),
+                        )
+                    },
+                ) {
+                    Icon(LarpIcons.Share, contentDescription = stringResource(R.string.catalog_share_link, entry.name))
+                }
             }
         }
     }

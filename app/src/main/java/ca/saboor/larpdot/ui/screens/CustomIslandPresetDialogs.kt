@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCatalogClient
 import ca.saboor.larpdot.service.CustomIslandPreset
@@ -519,13 +520,19 @@ private fun shareTextViaIntent(
         append("\n\n")
         append(code)
     }
+    sharePlainText(context, subject, chooserTitle, shareText)
+}
+
+internal fun sharePlainText(context: Context, subject: String, chooserTitle: String, text: String) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, shareText)
+        putExtra(Intent.EXTRA_TEXT, text)
     }
     runCatching {
         context.startActivity(Intent.createChooser(intent, chooserTitle))
+    }.onFailure {
+        Toast.makeText(context, R.string.error_open_sharing, Toast.LENGTH_SHORT).show()
     }
 }
 

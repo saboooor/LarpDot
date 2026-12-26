@@ -9,6 +9,14 @@ import org.junit.Test
 
 class CustomIslandCatalogClientTest {
     @Test
+    fun publicLinkKeepsTheSlugInOnePathSegment() {
+        assertEquals(
+            "https://larpdot.luminescent.dev/presets/Caf%C3%A9%20%2F%20A%2BB%3Fx%23y",
+            CustomIslandCatalogClient.buildPresetWebUrl("Café / A+B?x#y"),
+        )
+    }
+
+    @Test
     fun parsesCatalogPageAndSkipsIncompleteEntries() {
         val json = """
             {
