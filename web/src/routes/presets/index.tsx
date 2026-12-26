@@ -1,4 +1,4 @@
-import { $, component$, useSignal, useVisibleTask$ } from '@qwik.dev/core';
+import { $, component$, useSignal, useTask$ } from '@qwik.dev/core';
 import {
   Link,
   routeLoader$,
@@ -16,6 +16,7 @@ import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import { PresetCard } from '~/components/PresetCard';
 import { getCatalogUser } from '~/util/catalogAuth';
+import { catalogPath, type CatalogChanges } from '~/util/catalogNavigation';
 import { getDB, presets } from '~/util/db';
 import {
   parseCatalogQueryParams,
@@ -87,37 +88,30 @@ export const useCatalogData = routeLoader$(async (event) => {
 export default component$(() => {
   const nav = useNavigate();
   const data = useCatalogData().value;
-  const searchTimer = useSignal<number | undefined>(undefined);
-
-  useVisibleTask$(({ cleanup }) => {
-    cleanup(() => {
-      if (searchTimer.value) window.clearTimeout(searchTimer.value);
-    });
-  });
-
+  const search = useSignal<{ text: string; queued: boolean }>();
   const totalPages = Math.max(1, Math.ceil(data.totalCount / data.perPage));
 
-  const updateURL = $((updates: Record<string, string | number>) => {
-    const url = new URL(window.location.href);
-    Object.entries(updates).forEach(([key, value]) => {
-      if (
-        value === '' ||
-        (key === 'kind' && value === 'all') ||
-        (key === 'page' && Number(value) <= 1)
-      ) {
-        url.searchParams.delete(key);
-      } else {
-        url.searchParams.set(key, String(value));
-      }
-    });
-    void nav(url.pathname + url.search);
+  const updateURL = $(async (updates: CatalogChanges) => {
+    const current = new URL(window.location.href);
+    const text = updates.search ?? search.value?.text;
+    const target = catalogPath(current, updates, text);
+    // Hold the input steady during navigation without scheduling a second search.
+    if (text !== undefined) search.value = { text, queued: false };
+    const submitted = search.value;
+    try {
+      if (target !== current.pathname + current.search) await nav(target);
+    } finally {
+      if (search.value === submitted) search.value = undefined;
+    }
   });
 
-  const onSearchInput = $((value: string) => {
-    if (searchTimer.value) window.clearTimeout(searchTimer.value);
-    searchTimer.value = window.setTimeout(() => {
-      void updateURL({ search: value, page: 1 });
+  useTask$(({ track, cleanup }) => {
+    const draft = track(() => search.value);
+    if (!draft?.queued) return;
+    const timer = window.setTimeout(() => {
+      if (search.value === draft) void updateURL({});
     }, 280);
+    cleanup(() => window.clearTimeout(timer));
   });
 
   return (
@@ -171,8 +165,10 @@ export default component$(() => {
               type="search"
               class="lum-input w-full py-2 pr-3 pl-9 text-sm"
               placeholder="Search presets, apps, package names, or authors..."
-              value={data.search}
-              onInput$={(_, el) => void onSearchInput(el.value)}
+              value={search.value?.text ?? data.search}
+              onInput$={(_, el) => {
+                search.value = { text: el.value, queued: true };
+              }}
             />
           </div>
 
