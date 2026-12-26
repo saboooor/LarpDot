@@ -427,6 +427,7 @@ object NotificationActivityState {
         "thumbs up", "thumbs down", "favorite",
     )
     private val MEDIA_PACKAGE_HINTS = listOf("music", "youtube", "audio", "podcast", "spotify", "player")
+    private val TRANSFER_ACTIONS = setOf("pause", "resume", "stop")
     private val ACTIVITY_COMPARATOR = compareBy<NotificationActivityInfo> {
         if (it.isPinnedShortTerm) 0 else priority(it.kind)
     }.thenBy { if (it.kind == NotificationActivityKind.LIVE_UPDATE) it.startedAtMillis else it.postedAtMillis }
@@ -771,23 +772,27 @@ object NotificationActivityState {
             }
         }
 
-        val activeMediaPackage = MediaPlaybackState.currentTrack.value.playerPackageName
-        if (!activeMediaPackage.isNullOrEmpty() && packageName == activeMediaPackage) {
-            return true
+        // A player can also host a call, directions, messages or a download.
+        when (notification.category) {
+            Notification.CATEGORY_CALL, Notification.CATEGORY_NAVIGATION, Notification.CATEGORY_MESSAGE -> return false
         }
-
         val actions = notification.actions
-        if (!actions.isNullOrEmpty() && MEDIA_PACKAGE_HINTS.any { packageName.contains(it, ignoreCase = true) }) {
-            val hasMediaAction = actions.any { action ->
-                val title = action.title?.toString()?.lowercase()?.trim().orEmpty()
-                title.isNotEmpty() && MEDIA_ACTION_KEYWORDS.any { keyword ->
-                    title.startsWith(keyword) && (title.length == keyword.length || title[keyword.length] == ' ')
-                }
-            }
-            if (hasMediaAction) return true
+        if (actions.isNullOrEmpty()) return false
+        val activeMediaPackage = MediaPlaybackState.currentTrack.value.playerPackageName
+        if (packageName != activeMediaPackage && MEDIA_PACKAGE_HINTS.none { packageName.contains(it, ignoreCase = true) }) {
+            return false
         }
 
-        return false
+        val hasProgress = notification.category == Notification.CATEGORY_PROGRESS ||
+            (extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0) > 0 ||
+            extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) == true
+        return actions.any { action ->
+            val title = action.title?.toString()?.lowercase()?.trim().orEmpty()
+            MEDIA_ACTION_KEYWORDS.any { keyword ->
+                title.startsWith(keyword) && (title.length == keyword.length || title[keyword.length] == ' ') &&
+                    (!hasProgress || keyword !in TRANSFER_ACTIONS)
+            }
+        }
     }
 
     private fun parse(context: Context, sbn: StatusBarNotification): NotificationActivityInfo? {
