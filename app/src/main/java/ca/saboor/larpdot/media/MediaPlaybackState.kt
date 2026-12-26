@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class MediaSessionAction(
     val id: String,
@@ -1067,6 +1068,7 @@ object MediaPlaybackState {
             it.sessionToken != controller.sessionToken && it.playbackState.isActivelyPlayingOrBuffering()
         }
         val graceDelayMs = resolvePauseGraceDelayMs(OverlayPreferences.musicPauseTimeoutSecondsFlow.value)
+        val now = SystemClock.elapsedRealtime()
         when (
             resolveMusicActiveAction(
                 isPlayingOrBuffering = isPlaying || isBuffering,
@@ -1076,7 +1078,7 @@ object MediaPlaybackState {
                 title = title,
                 graceDelayMs = graceDelayMs,
                 lastPauseTimeMs = lastPauseTime,
-                nowMs = SystemClock.uptimeMillis(),
+                nowMs = now,
             )
         ) {
             MusicActiveAction.ACTIVATE -> {
@@ -1090,13 +1092,16 @@ object MediaPlaybackState {
                 }
             }
             MusicActiveAction.START_PAUSE_GRACE -> {
-                lastPauseTime = SystemClock.uptimeMillis()
+                lastPauseTime = now
                 _isMusicActive.value = true
-                schedulePauseGrace()
+                schedulePauseGrace(now)
             }
             MusicActiveAction.KEEP_ACTIVE -> {
-                musicGraceJob?.cancel()
-                musicGraceJob = null
+                // A session can already be paused when attached with Always selected.
+                if (musicGraceJob?.isActive != true) {
+                    if (lastPauseTime == 0L) lastPauseTime = now
+                    schedulePauseGrace(lastPauseTime)
+                }
                 _isMusicActive.value = true
             }
             MusicActiveAction.DEACTIVATE -> {
@@ -1319,12 +1324,39 @@ object MediaPlaybackState {
     internal fun resolvePauseGraceDelayMs(timeoutSeconds: Int): Long? =
         if (timeoutSeconds <= 0) null else timeoutSeconds.toLong() * 1000L
 
-    private fun schedulePauseGrace() {
+    internal suspend fun awaitPauseTimeout(
+        pausedAt: Long,
+        timeoutSeconds: StateFlow<Int>,
+        screenOn: StateFlow<Boolean>,
+        elapsedRealtime: () -> Long,
+    ) {
+        while (true) {
+            val seconds = timeoutSeconds.value
+            val grace = resolvePauseGraceDelayMs(seconds)
+            if (grace == null) {
+                timeoutSeconds.first { it > 0 }
+                continue
+            }
+            val wasOn = screenOn.value
+            val remaining = grace - (elapsedRealtime() - pausedAt)
+            if (remaining <= 0L) return
+            // Coroutine timers pause in deep sleep. Recheck the original deadline on wake or edit.
+            withTimeoutOrNull(remaining) {
+                combine(timeoutSeconds, screenOn) { next, on -> next != seconds || on != wasOn }
+                    .first { it }
+            }
+        }
+    }
+
+    private fun schedulePauseGrace(pausedAt: Long) {
         musicGraceJob?.cancel()
-        musicGraceJob = null
-        val graceDelayMs = resolvePauseGraceDelayMs(OverlayPreferences.musicPauseTimeoutSecondsFlow.value) ?: return
         musicGraceJob = playbackScope.launch {
-            delay(graceDelayMs)
+            awaitPauseTimeout(
+                pausedAt,
+                OverlayPreferences.musicPauseTimeoutSecondsFlow,
+                ScreenStateTracker.isScreenOn,
+                SystemClock::elapsedRealtime,
+            )
             val anyPlaying = _currentTrack.value.isPlaying ||
                 availableControllers.any { it.playbackState.isActivelyPlayingOrBuffering() }
             if (!anyPlaying) {
