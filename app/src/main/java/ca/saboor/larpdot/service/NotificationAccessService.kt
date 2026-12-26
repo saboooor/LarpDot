@@ -18,10 +18,15 @@ import androidx.core.os.BundleCompat
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.notification.NotificationActivityState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -30,6 +35,8 @@ import kotlinx.coroutines.withContext
  */
 class NotificationAccessService : NotificationListenerService() {
     private var mediaSessionManager: MediaSessionManager? = null
+    private val listenerScope = MainScope()
+    private var blacklistObserver: Job? = null
 
     private fun isMediaNotification(notification: Notification): Boolean {
         val extras = notification.extras ?: return false
@@ -55,9 +62,12 @@ class NotificationAccessService : NotificationListenerService() {
 
     private val listenerComponent by lazy { ComponentName(this, NotificationAccessService::class.java) }
 
-    private fun refreshMediaSessions() {
+    private fun refreshMediaSessions(restoring: Set<String>? = null) {
         val manager = mediaSessionManager ?: return
-        MediaPlaybackState.updateFromControllers(manager.getActiveSessions(listenerComponent))
+        val sessions = manager.getActiveSessions(listenerComponent)
+        if (restoring == null || sessions.any { it.packageName in restoring }) {
+            MediaPlaybackState.updateFromControllers(sessions)
+        }
     }
 
     override fun onListenerConnected() {
@@ -67,23 +77,54 @@ class NotificationAccessService : NotificationListenerService() {
         activeService = this
         _isListenerConnected.value = true
         mediaSessionManager = getSystemService(MediaSessionManager::class.java)
+        observeBlacklist()
         runCatching {
             mediaSessionManager?.addOnActiveSessionsChangedListener(sessionsChangedListener, listenerComponent)
             refreshMediaSessions()
         }.onFailure { Log.w(TAG, "Could not connect to media sessions", it) }
+        restoreNotifications()
+    }
 
+    private fun observeBlacklist() {
+        blacklistObserver?.cancel()
+        val enabled = OverlayPreferences.appBlacklistEnabledFlow
+        val packages = OverlayPreferences.blacklistedPackagesFlow
+        var previous = if (enabled.value) packages.value else emptySet()
+        blacklistObserver = listenerScope.launch {
+            combine(enabled, packages) { on, apps -> if (on) apps else emptySet() }.collect { blocked ->
+                if (activeService !== this@NotificationAccessService || previous == blocked) return@collect
+                val allowedAgain = previous - blocked
+                previous = blocked
+                CustomIslandNotifications.removeBlocked(blocked)
+                NotificationActivityState.refreshVisibility()
+                // Android does not repost notifications or sessions when a local filter changes.
+                if (allowedAgain.isNotEmpty()) {
+                    runCatching { refreshMediaSessions(allowedAgain) }
+                        .onFailure { Log.w(TAG, "Could not refresh media sessions", it) }
+                    restoreNotifications(allowedAgain)
+                } else if (ShizukuCompat.status.value == ShizukuAccessState.READY) {
+                    reconcileLiveUpdates()
+                }
+            }
+        }
+    }
+
+    private fun restoreNotifications(packages: Set<String>? = null) {
         runCatching { activeNotifications }.onSuccess { notifications ->
             val ranking = runCatching { currentRanking }.getOrNull()
             notifications?.forEach { sbn ->
+                if (packages != null && sbn.packageName !in packages) return@forEach
                 updateNotificationActivities(sbn, allowAnnouncement = false, rankingMap = ranking)
-                val notif = sbn.notification
-                if (notif != null && isMediaNotification(notif) && !MediaPlaybackState.isPackageBlacklisted(sbn.packageName)) {
+                if (MediaPlaybackState.isPackageBlacklisted(sbn.packageName)) return@forEach
+                runCatching {
+                    val notif = sbn.notification ?: return@forEach
+                    if (!isMediaNotification(notif)) return@forEach
                     MediaPlaybackState.updateNotificationContentIntent(
                         packageName = sbn.packageName,
                         sessionToken = extractMediaSessionToken(notif.extras),
                         contentIntent = notif.contentIntent,
                     )
-                }
+                }.onFailure { Log.w(TAG, "Could not restore media notification", it) }
             }
             ShizukuLiveUpdateSuppressor.reconcileActiveNotifications(this, notifications)
         }.onFailure { Log.w(TAG, "Could not read active notifications", it) }
@@ -230,10 +271,13 @@ class NotificationAccessService : NotificationListenerService() {
 
     override fun onDestroy() {
         stopListening()
+        listenerScope.cancel()
         super.onDestroy()
     }
 
     private fun stopListening() {
+        blacklistObserver?.cancel()
+        blacklistObserver = null
         runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener) }
         mediaSessionManager = null
         if (activeService !== this) return
