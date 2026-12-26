@@ -23,7 +23,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.service.BackupRestoreSummary
 import ca.saboor.larpdot.service.IslandBackupConfig
 import ca.saboor.larpdot.service.IslandConfigurationBackup
@@ -98,20 +100,20 @@ internal fun BackupSettingsCard() {
     LarpCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             LarpSwitchRow(
-                title = "Include custom islands",
-                subtitle = "Backs up portable custom islands (device widgets excluded)",
+                title = stringResource(R.string.backup_include_custom_islands),
+                subtitle = stringResource(R.string.backup_include_custom_islands_subtitle),
                 checked = includeCustomIslands,
                 onCheckedChange = { includeCustomIslands = it },
             )
             LarpSwitchRow(
-                title = "Include blacklist & muted channels",
-                subtitle = "Includes hidden apps and muted notification channels",
+                title = stringResource(R.string.backup_include_blacklist),
+                subtitle = stringResource(R.string.backup_include_blacklist_subtitle),
                 checked = includeBlacklist,
                 onCheckedChange = { includeBlacklist = it },
             )
             LarpSwitchRow(
-                title = "Include display cutout profiles",
-                subtitle = "Includes saved manual cutout offsets per screen size",
+                title = stringResource(R.string.backup_include_cutout),
+                subtitle = stringResource(R.string.backup_include_cutout_subtitle),
                 checked = includeCutout,
                 onCheckedChange = { includeCutout = it },
             )
@@ -122,14 +124,14 @@ internal fun BackupSettingsCard() {
             ) {
                 LarpIconOutlinedButton(
                     icon = LarpIcons.Upload,
-                    label = "Export",
+                    label = stringResource(R.string.action_export),
                     onClick = { exportBackupLauncher.launch("larpdot-backup.json") },
                     modifier = Modifier.weight(1f),
                     iconSize = 16.dp,
                 )
                 LarpIconOutlinedButton(
                     icon = LarpIcons.Download,
-                    label = "Import",
+                    label = stringResource(R.string.action_import),
                     onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     modifier = Modifier.weight(1f),
                     iconSize = 16.dp,
@@ -141,7 +143,7 @@ internal fun BackupSettingsCard() {
             ) {
                 LarpIconOutlinedButton(
                     icon = LarpIcons.ContentCopy,
-                    label = "Copy",
+                    label = stringResource(R.string.action_copy),
                     onClick = {
                         val json = IslandConfigurationBackup.exportFromPreferences(
                             context = context,
@@ -157,7 +159,7 @@ internal fun BackupSettingsCard() {
                 )
                 LarpIconOutlinedButton(
                     icon = LarpIcons.Download,
-                    label = "Paste",
+                    label = stringResource(R.string.action_paste),
                     onClick = {
                         val pasted = readTextFromClipboard(context)
                         val config = IslandConfigurationBackup.fromJson(pasted)
@@ -180,7 +182,7 @@ internal fun BackupSettingsCard() {
             }
             LarpIconOutlinedButton(
                 icon = LarpIcons.RestartAlt,
-                label = "Reset to Defaults",
+                label = stringResource(R.string.action_reset_to_defaults),
                 onClick = { showResetDialog = true },
                 modifier = Modifier.fillMaxWidth(),
                 iconSize = 16.dp,
@@ -192,12 +194,8 @@ internal fun BackupSettingsCard() {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             icon = { Icon(LarpIcons.RestartAlt, contentDescription = null) },
-            title = { Text("Reset settings?") },
-            text = {
-                Text(
-                    "This restores default appearance, music, flashlight, and priority settings. Your camera cutout calibration and custom islands will be kept.",
-                )
-            },
+            title = { Text(stringResource(R.string.backup_reset_title)) },
+            text = { Text(stringResource(R.string.backup_reset_message)) },
             confirmButton = {
                 TextButton(
                     shapes = ButtonDefaults.shapes(),
@@ -213,12 +211,12 @@ internal fun BackupSettingsCard() {
                         Toast.makeText(context, "Reset to defaults", Toast.LENGTH_SHORT).show()
                     },
                 ) {
-                    Text("Reset")
+                    Text(stringResource(R.string.action_reset))
                 }
             },
             dismissButton = {
                 TextButton(shapes = ButtonDefaults.shapes(), onClick = { showResetDialog = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )

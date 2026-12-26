@@ -38,9 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.service.BreadcrumbTracker
 import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.ExpandedIslandListMode
@@ -248,7 +250,7 @@ private fun AdditionalFeaturesCard() {
                         ) {
                             Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Reset")
+                            Text(stringResource(R.string.action_reset))
                         }
                     }
                 }
@@ -273,8 +275,8 @@ private fun AdditionalFeaturesCard() {
 
         val automationEnabled by OverlayPreferences.automationIntentsEnabledFlow.collectAsState()
         LarpSwitchRow(
-            title = "Automation & Tasker Intents",
-            subtitle = "Allow Tasker, MacroDroid, or ADB broadcasts to show, update, or dismiss islands",
+            title = stringResource(R.string.automation_intents_title),
+            subtitle = stringResource(R.string.automation_intents_subtitle),
             icon = LarpIcons.Settings,
             checked = automationEnabled,
             onCheckedChange = { OverlayPreferences.setAutomationIntentsEnabled(context, it) },
