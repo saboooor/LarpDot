@@ -58,9 +58,7 @@ import ca.saboor.larpdot.service.availableWidgetPresets
 import ca.saboor.larpdot.service.modeLabel
 import ca.saboor.larpdot.ui.components.LarpAppIcon
 import ca.saboor.larpdot.ui.theme.LarpIcons
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun AppCategoryHeader(
@@ -317,6 +315,10 @@ internal fun ImportPresetDialog(
     var inputRevision by remember { mutableIntStateOf(0) }
     fun replaceInput(value: String) {
         inputRevision++
+        if (value.length > CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS) {
+            Toast.makeText(context, "Preset or bundle is too large", Toast.LENGTH_SHORT).show()
+            return
+        }
         rawInput = value
     }
     val parsed = remember(rawInput) { CustomIslandPresetCodec.fromAnyShareInput(rawInput) }
@@ -330,16 +332,15 @@ internal fun ImportPresetDialog(
         if (uri != null) {
             val revision = ++inputRevision
             scope.launch {
-                val loaded = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                }
+                val result = readImportDocument(context, uri, CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS) { it }
                 if (inputRevision != revision) return@launch
+                val loaded = result.getOrNull()
                 if (loaded != null) {
                     rawInput = loaded
                 } else {
-                    Toast.makeText(context, "Could not read file", Toast.LENGTH_SHORT).show()
+                    val reason = if (result.exceptionOrNull() is ImportTooLarge) "Preset or bundle is too large"
+                    else "Could not read file"
+                    Toast.makeText(context, reason, Toast.LENGTH_SHORT).show()
                 }
             }
         }
