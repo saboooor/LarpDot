@@ -35,6 +35,23 @@ internal fun publishGlance(key: String, value: NotificationActivityInfo?) {
     else NotificationActivityState.postSystemActivity(value)
 }
 
+/** All-day rows arrive in UTC order, but their local midnight can precede or
+ * follow a timed event. Limit by local start and keep every tie at the cutoff. */
+internal class CalendarAgenda(private val limit: Int = Int.MAX_VALUE) {
+    private val items = mutableListOf<NotificationActivityInfo>()
+    val events: List<NotificationActivityInfo> get() = items
+
+    fun add(start: Long, create: () -> NotificationActivityInfo) {
+        if (limit <= 0 || items.size >= limit && start > items.last().postedAtMillis) return
+        val index = items.indexOfLast { it.postedAtMillis <= start } + 1
+        items.add(index, create())
+        if (items.size > limit && index < limit) {
+            val cutoff = items[limit - 1].postedAtMillis
+            while (items.last().postedAtMillis > cutoff) items.removeAt(items.lastIndex)
+        }
+    }
+}
+
 internal object IslandGlances {
     const val ALARM = "glance:alarm"
     const val CALENDAR = "glance:calendar"
@@ -171,8 +188,8 @@ internal object IslandGlances {
         val hidden = hiddenPrefs.all
         hiddenPrefs.edit { hidden.forEach { (id, expiry) -> if ((expiry as? Long ?: 0L) <= now) remove(id) } }
         return runCatching {
-            val result = mutableListOf<NotificationActivityInfo>()
-            val dismissed = mutableListOf<NotificationActivityInfo>()
+            val result = CalendarAgenda(limit = 10)
+            val dismissed = CalendarAgenda()
             val format = DateFormat.getTimeFormat(c)
             c.contentResolver.query(uri, arrayOf("event_id", "calendar_id", "title", "begin", "end", "eventLocation", "allDay", "calendar_displayName", "calendar_color", "description"),
                 "visible=1 AND (eventStatus!=2 OR eventStatus IS NULL)", null, "begin ASC, event_id ASC")?.use { rows ->
@@ -184,20 +201,21 @@ internal object IslandGlances {
                     if (allDay && !s.calendarAllDay || start > end || finish <= now) continue
                     val instance = "${rows.getLong(0)}:${rows.getLong(3)}"
                     val target = if (instance in hidden) dismissed else result
-                    if (target === result && target.size >= 10 && target.last().postedAtMillis != start) continue
-                    val event = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, rows.getLong(0))
-                    val open = PendingIntent.getActivity(c, 0, Intent(Intent.ACTION_VIEW, event), PendingIntent.FLAG_IMMUTABLE)
-                    val time = if (allDay) "All day" else "${format.format(Date(start))} – ${format.format(Date(finish))}"
-                    target += glance(CALENDAR, "Calendar", rows.getString(2).orEmpty().ifBlank { "Calendar event" },
-                        listOfNotNull(time, rows.getString(5)?.takeIf(String::isNotBlank)).joinToString(" · "),
-                        if (allDay) time else if (start <= now) "Now" else "in ${relativeMinutes(start - now)}", start, open).copy(
-                            calendarInstance = instance, calendarEnd = finish, calendarName = rows.getString(7),
-                            notificationColor = if (rows.isNull(8)) null else rows.getInt(8),
-                            calendarDescription = rows.getString(9)?.take(2000),
-                        )
+                    target.add(start) {
+                        val event = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, rows.getLong(0))
+                        val open = PendingIntent.getActivity(c, 0, Intent(Intent.ACTION_VIEW, event), PendingIntent.FLAG_IMMUTABLE)
+                        val time = if (allDay) "All day" else "${format.format(Date(start))} – ${format.format(Date(finish))}"
+                        glance(CALENDAR, "Calendar", rows.getString(2).orEmpty().ifBlank { "Calendar event" },
+                            listOfNotNull(time, rows.getString(5)?.takeIf(String::isNotBlank)).joinToString(" · "),
+                            if (allDay) time else if (start <= now) "Now" else "in ${relativeMinutes(start - now)}", start, open).copy(
+                                calendarInstance = instance, calendarEnd = finish, calendarName = rows.getString(7),
+                                notificationColor = if (rows.isNull(8)) null else rows.getInt(8),
+                                calendarDescription = rows.getString(9)?.take(2000),
+                            )
+                    }
                 }
             }
-            result to dismissed
+            result.events to dismissed.events
         }.getOrDefault(emptyList<NotificationActivityInfo>() to emptyList())
     }
 
