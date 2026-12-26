@@ -140,34 +140,30 @@ internal class LiveUpdateSuppressionTracker(
             packageByKey[key] = packageName
             if (channelId.isNotBlank()) {
                 val ck = ChannelKey(packageName, channelId)
-                trackedKeysByChannel.getOrPut(ck) { mutableSetOf() }.add(key)
-                channelByKey[key] = ck
-                channelReasonsByKey.getOrPut(key) { mutableSetOf() }.add(ChannelMinimizeReason.LIVE_UPDATE)
+                // Leave a previous channel in place until the worker can restore it.
+                val previous = channelByKey[key]
+                if (previous == null || previous == ck) {
+                    trackChannelKeyLocked(key, ck).add(ChannelMinimizeReason.LIVE_UPDATE)
+                }
             }
         }
     }
 
-    private fun removeChannelReasonLocked(
-        key: String,
-        reason: ChannelMinimizeReason,
-    ): Triple<ChannelKey, Int, MinimizedChannelRestoreToken>? {
-        val reasons = channelReasonsByKey[key] ?: return null
-        if (!reasons.remove(reason)) return null
-        if (reasons.isNotEmpty()) return null
-        return untrackChannelKeyLocked(key)?.let { ck ->
-            minimizedChannels[ck]?.let { Triple(ck, it.uid, it.restoreToken) }
-        }
+    private fun trackChannelKeyLocked(key: String, ck: ChannelKey): MutableSet<ChannelMinimizeReason> {
+        trackedKeysByChannel.getOrPut(ck) { mutableSetOf() }.add(key)
+        channelByKey[key] = ck
+        return channelReasonsByKey.getOrPut(key) { mutableSetOf() }
     }
 
-    /** Returns the channel when its last tracked notification is removed. */
-    private fun untrackChannelKeyLocked(key: String): ChannelKey? {
+    /** Only the last notification to leave a channel releases its restore token. */
+    private fun untrackChannelKeyLocked(key: String): Triple<ChannelKey, Int, MinimizedChannelRestoreToken>? {
         channelReasonsByKey.remove(key)
         val ck = channelByKey.remove(key) ?: return null
         val keys = trackedKeysByChannel[ck]
         keys?.remove(key)
         if (keys.isNullOrEmpty()) {
             trackedKeysByChannel.remove(ck)
-            return ck
+            return minimizedChannels[ck]?.let { Triple(ck, it.uid, it.restoreToken) }
         }
         return null
     }
@@ -185,7 +181,7 @@ internal class LiveUpdateSuppressionTracker(
         if (packageName.isBlank() || packageName == ownPackageName) return
         if (!enabled && !minimizeForCustomIsland) {
             val (channelToRestore, hasSuppressedPackages) = synchronized(lock) {
-                removeChannelReasonLocked(key, ChannelMinimizeReason.CUSTOM_ISLAND) to suppressedPackages.isNotEmpty()
+                untrackChannelKeyLocked(key) to suppressedPackages.isNotEmpty()
             }
             if (channelToRestore != null) {
                 restoreChannelsAndPersist(listOf(channelToRestore))
@@ -208,29 +204,18 @@ internal class LiveUpdateSuppressionTracker(
             val wantsLiveUpdateChannel = trackForLiveUpdate && minimizeChannel && channelId.isNotBlank()
             val wantsCustomChannel = minimizeForCustomIsland && channelId.isNotBlank()
 
-            if (!wantsLiveUpdateChannel) {
-                channelToRestore = removeChannelReasonLocked(key, ChannelMinimizeReason.LIVE_UPDATE) ?: channelToRestore
-            }
-            if (!wantsCustomChannel) {
-                channelToRestore = removeChannelReasonLocked(key, ChannelMinimizeReason.CUSTOM_ISLAND) ?: channelToRestore
-            }
-
             val ck = if (wantsLiveUpdateChannel || wantsCustomChannel) {
-                ChannelKey(packageName, channelId).also {
-                    val previousCk = channelByKey[key]
-                    if (previousCk != null && previousCk != it) {
-                        trackedKeysByChannel[previousCk]?.remove(key)
-                        if (trackedKeysByChannel[previousCk].isNullOrEmpty()) {
-                            trackedKeysByChannel.remove(previousCk)
-                        }
-                    }
-                    trackedKeysByChannel.getOrPut(it) { mutableSetOf() }.add(key)
-                    channelByKey[key] = it
-                    val reasons = channelReasonsByKey.getOrPut(key) { mutableSetOf() }
-                    if (wantsLiveUpdateChannel) reasons.add(ChannelMinimizeReason.LIVE_UPDATE)
-                    if (wantsCustomChannel) reasons.add(ChannelMinimizeReason.CUSTOM_ISLAND)
-                }
+                ChannelKey(packageName, channelId)
             } else null
+            if (channelByKey[key] != ck) channelToRestore = untrackChannelKeyLocked(key)
+            if (ck != null) {
+                // Update both reasons together. Switching between them keeps the channel silent.
+                val reasons = trackChannelKeyLocked(key, ck)
+                if (wantsLiveUpdateChannel) reasons.add(ChannelMinimizeReason.LIVE_UPDATE)
+                else reasons.remove(ChannelMinimizeReason.LIVE_UPDATE)
+                if (wantsCustomChannel) reasons.add(ChannelMinimizeReason.CUSTOM_ISLAND)
+                else reasons.remove(ChannelMinimizeReason.CUSTOM_ISLAND)
+            }
 
             val revoke = trackForLiveUpdate && packageName !in suppressedPackages
             val minimize = ck != null && ck !in minimizedChannels
@@ -287,11 +272,7 @@ internal class LiveUpdateSuppressionTracker(
                 } else null
             } else null
 
-            val chRestore = untrackChannelKeyLocked(key)?.let { ck ->
-                minimizedChannels[ck]?.let { Triple(ck, it.uid, it.restoreToken) }
-            }
-
-            pkgRestore to chRestore
+            pkgRestore to untrackChannelKeyLocked(key)
         }
 
         if (channelToRestore != null) {

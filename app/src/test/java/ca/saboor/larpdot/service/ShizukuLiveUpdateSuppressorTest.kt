@@ -51,6 +51,7 @@ class ShizukuLiveUpdateSuppressorTest {
             channelId: String,
             token: MinimizedChannelRestoreToken,
         ): Boolean {
+            if (!ready) return false
             restoredChannels += (packageName to channelId) to token
             return true
         }
@@ -226,6 +227,94 @@ class ShizukuLiveUpdateSuppressorTest {
             enabled = true,
         )
         assertEquals(listOf("com.google.android.apps.maps" to 10400), backend.revoked)
+    }
+
+    @Test
+    fun promotedRepostRestoresTheOldChannelEvenWhenMarkedBeforeAsyncProcessing() {
+        val backend = FakeBackend()
+        val store = MemoryStore()
+        val tracker = LiveUpdateSuppressionTracker("own", backend, store)
+        fun post(channel: String) {
+            tracker.markPromotedKey("id", "rides", channel)
+            tracker.onNotificationPosted("id", "rides", 10100, isPromoted = true, enabled = true,
+                channelId = channel, minimizeChannel = true)
+        }
+
+        post("pickup")
+        post("trip")
+        assertEquals(listOf("rides" to "pickup"), backend.restoredChannels.map { it.first })
+        assertEquals(listOf("trip"), store.channels.map { it.channelId })
+        assertTrue(backend.restored.isEmpty())
+        tracker.onNotificationRemoved("id")
+        assertEquals(listOf("pickup", "trip"), backend.restoredChannels.map { it.first.second })
+        assertTrue(store.channels.isEmpty())
+        assertEquals(1, backend.restored.size)
+    }
+
+    @Test
+    fun customIslandRepostReleasesItsPreviousChannelWithoutWaitingForReconciliation() {
+        val backend = FakeBackend()
+        val tracker = LiveUpdateSuppressionTracker("own", backend)
+        for (channel in listOf("pickup", "trip")) {
+            tracker.onNotificationPosted("id", "rides", 10100, isPromoted = false, enabled = false,
+                channelId = channel, minimizeForCustomIsland = true)
+        }
+        assertEquals(listOf("rides" to "pickup"), backend.restoredChannels.map { it.first })
+        assertEquals(setOf("rides" to "trip"), tracker.minimizedChannelIds())
+        assertTrue(backend.revoked.isEmpty())
+    }
+
+    @Test
+    fun movingOneNotificationKeepsItsPreviousChannelSilentUntilTheLastKeyLeaves() {
+        val backend = FakeBackend()
+        val tracker = LiveUpdateSuppressionTracker("own", backend)
+        fun post(key: String, channel: String) {
+            tracker.markPromotedKey(key, "rides", channel)
+            tracker.onNotificationPosted(key, "rides", 10100, isPromoted = true, enabled = true,
+                channelId = channel, minimizeChannel = true)
+        }
+
+        post("one", "pickup")
+        post("two", "pickup")
+        post("one", "trip")
+        assertTrue(backend.restoredChannels.isEmpty())
+        tracker.onNotificationRemoved("two")
+        assertEquals(listOf("rides" to "pickup"), backend.restoredChannels.map { it.first })
+        assertEquals(setOf("rides" to "trip"), tracker.minimizedChannelIds())
+    }
+
+    @Test
+    fun unavailableBackendLeavesThePreviousChannelPendingForRetry() {
+        val backend = FakeBackend()
+        val store = MemoryStore()
+        val tracker = LiveUpdateSuppressionTracker("own", backend, store)
+        tracker.onNotificationPosted("id", "rides", 10100, isPromoted = true, enabled = true,
+            channelId = "pickup", minimizeChannel = true)
+        backend.ready = false
+        tracker.markPromotedKey("id", "rides", "trip")
+        tracker.onNotificationPosted("id", "rides", 10100, isPromoted = true, enabled = true,
+            channelId = "trip", minimizeChannel = true)
+        assertTrue(tracker.hasPendingChannel("rides", "pickup", 10100))
+        assertEquals("pickup", store.channels.single().channelId)
+
+        backend.ready = true
+        tracker.retryPendingChannel("rides", "pickup", 10100)
+        assertEquals(listOf("rides" to "pickup"), backend.restoredChannels.map { it.first })
+        assertTrue(store.channels.isEmpty())
+    }
+
+    @Test
+    fun changingTheReasonOnTheSameChannelDoesNotBrieflyRestoreIt() {
+        val backend = FakeBackend()
+        val tracker = LiveUpdateSuppressionTracker("own", backend)
+        for (live in listOf(true, false, true)) {
+            tracker.onNotificationPosted("id", "rides", 10100, isPromoted = true, enabled = true,
+                channelId = "trip", minimizeChannel = live, minimizeForCustomIsland = !live)
+        }
+        assertTrue(backend.restoredChannels.isEmpty())
+        assertEquals(1, backend.minimizedChannels.size)
+        tracker.onNotificationRemoved("id")
+        assertEquals(listOf("rides" to "trip"), backend.restoredChannels.map { it.first })
     }
 
     @Test
