@@ -121,11 +121,17 @@ object MediaPlaybackState {
                     OverlayPreferences.appBlacklistEnabledFlow,
                     OverlayPreferences.blacklistedPackagesFlow,
                 ) { enabled, blacklisted ->
-                    enabled to blacklisted
-                }.collectLatest { (enabled, blacklisted) ->
-                    val currentPkg = _currentTrack.value.playerPackageName ?: activeController?.packageName
-                    if (enabled && currentPkg != null && blacklisted.contains(currentPkg)) {
-                        clear()
+                    if (enabled) blacklisted else emptySet()
+                }.collectLatest { blocked ->
+                    if (blocked.isEmpty()) return@collectLatest
+                    synchronized(sessionPreviewCache) {
+                        packageContentIntents.keys.removeAll(blocked)
+                    }
+                    if (_currentTrack.value.playerPackageName in blocked ||
+                        availableControllers.any { it.packageName in blocked }
+                    ) {
+                        // Rebuild the switcher and keep any other eligible player attached.
+                        updateFromControllers(availableControllers)
                     }
                 }
             }
@@ -973,7 +979,7 @@ object MediaPlaybackState {
     ) {
         val controller = activeController ?: return
         if (isPackageBlacklisted(controller.packageName)) {
-            clear()
+            updateFromControllers(availableControllers)
             return
         }
         val metadata = sessionMetadata

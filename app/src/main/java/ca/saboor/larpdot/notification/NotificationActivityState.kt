@@ -455,6 +455,7 @@ object NotificationActivityState {
 
     private var settings: NotificationActivitySettings = NotificationActivitySettings()
     private val suppressedInitialAlertKeys = mutableSetOf<String>()
+    private var previouslyBlocked = emptySet<String>()
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var isBlacklistObserverStarted = false
 
@@ -662,17 +663,25 @@ object NotificationActivityState {
     fun removeSystemActivity(key: String) = remove(key)
 
     private fun publishBestLocked() {
+        val blocked = if (OverlayPreferences.appBlacklistEnabledFlow.value) {
+            OverlayPreferences.blacklistedPackagesFlow.value
+        } else emptySet()
         val eligible = ArrayList<NotificationActivityInfo>(activities.size)
         val shortTerm = ArrayList<NotificationActivityInfo>()
         for (info in activities.values) {
             if (settings.allows(info.kind) &&
-                !isPackageBlacklisted(info.packageName) &&
+                info.packageName !in blocked &&
                 !ActivityMuteStore.isMutedOrSnoozed(info.key, info.packageName, info.channelId)
             ) {
+                // Re-exposing an existing notification is not a new post.
+                if (info.hasBackingNotification && info.packageName in previouslyBlocked) {
+                    suppressedInitialAlertKeys.add(info.key)
+                }
                 eligible.add(info)
                 if (info.isSystemActivity) shortTerm.add(info)
             }
         }
+        previouslyBlocked = blocked
         shortTerm.sortBy { it.key }
         _eligibleActivities.value = eligible
         _shortTermActivities.value = shortTerm
