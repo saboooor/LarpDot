@@ -43,7 +43,7 @@ export const PresetCard = component$<PresetCardProps>(({ preset }) => {
           <div class="min-w-0 flex-1">
             <Link
               href={`/presets/${preset.slug}`}
-              class="block truncate text-base font-bold transition-colors hover:text-lum-accent"
+              class="hover:text-lum-accent block truncate text-base font-bold transition-colors"
             >
               {preset.name}
             </Link>
@@ -58,7 +58,7 @@ export const PresetCard = component$<PresetCardProps>(({ preset }) => {
         </div>
 
         {primaryIsland && (
-          <div class="flex min-h-24 items-center justify-center rounded-2xl bg-lum-card-bg px-3 py-4">
+          <div class="bg-lum-card-bg flex min-h-24 items-center justify-center rounded-2xl px-3 py-4">
             <IslandPreview island={primaryIsland} mode="compact" />
           </div>
         )}
@@ -70,11 +70,11 @@ export const PresetCard = component$<PresetCardProps>(({ preset }) => {
         )}
 
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
-          <span class="inline-flex items-center gap-1 rounded-full bg-lum-input-bg px-2.5 py-1 font-medium text-lum-text-secondary">
+          <span class="bg-lum-input-bg text-lum-text-secondary inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium">
             <Layers size={11} class="text-lum-accent" />
             {appLabel}
           </span>
-          <span class="text-lum-text-secondary rounded-full bg-lum-input-bg px-2.5 py-1">
+          <span class="text-lum-text-secondary bg-lum-input-bg rounded-full px-2.5 py-1">
             {triggerLabel}
           </span>
           <span class="text-lum-text-secondary ml-auto font-mono">
@@ -106,7 +106,7 @@ export const PresetCard = component$<PresetCardProps>(({ preset }) => {
 
         <button
           type="button"
-          class="lum-btn px-3 py-2 text-xs text-lum-text-secondary"
+          class="lum-btn text-lum-text-secondary px-3 py-2 text-xs"
           title="Download JSON preset file"
           onClick$={async () => {
             await downloadPresetJson(preset, copyCount);
@@ -117,7 +117,7 @@ export const PresetCard = component$<PresetCardProps>(({ preset }) => {
 
         <Link
           href={`/presets/${preset.slug}`}
-          class="lum-btn px-3 py-2 text-xs font-medium text-lum-text-secondary"
+          class="lum-btn text-lum-text-secondary px-3 py-2 text-xs font-medium"
         >
           Details
         </Link>

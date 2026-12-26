@@ -40,7 +40,7 @@ export const BackToCatalogLink = component$<{ class?: string }>(
     <Link
       href="/presets"
       class={[
-        'lum-btn lum-bg-transparent text-lum-text-secondary -ml-2 text-xs hover:text-lum-text',
+        'lum-btn lum-bg-transparent text-lum-text-secondary hover:text-lum-text -ml-2 text-xs',
         className,
       ]}
     >

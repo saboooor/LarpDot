@@ -31,7 +31,12 @@ const sampleIsland: PortableCustomIsland = {
     text: '',
     matchChannel: false,
     conditions: [
-      { field: 'TITLE', operator: 'CONTAINS', pattern: 'Now Playing', join: 'AND' },
+      {
+        field: 'TITLE',
+        operator: 'CONTAINS',
+        pattern: 'Now Playing',
+        join: 'AND',
+      },
       { field: 'TITLE', operator: 'CONTAINS', pattern: 'Podcast', join: 'OR' },
     ],
   },
@@ -137,31 +142,33 @@ describe('LarpDot preset codec', () => {
     expect(decoded?.islands[0].island.backgroundColor).toBe('custom:123abc');
     expect(decoded?.islands[0].island.RIGHT.icon).toBe('WAVEFORM');
     expect(decoded?.islands[0].island.RIGHT.iconColor?.rgb).toBe(0x1db954);
-    expect(decoded?.islands[0].island.notificationRule.additionalPackages).toEqual([
-      'com.example.music',
-    ]);
+    expect(
+      decoded?.islands[0].island.notificationRule.additionalPackages
+    ).toEqual(['com.example.music']);
     expect(decoded?.islands[0].island.notificationRule.conditions).toHaveLength(
       2
     );
-    expect(decoded?.islands[0].island.notificationRule.conditions?.[1].join).toBe(
-      'OR'
-    );
+    expect(
+      decoded?.islands[0].island.notificationRule.conditions?.[1].join
+    ).toBe('OR');
   });
 
   it('keeps Android component text and action colors when previewing an export', async () => {
     const text = 'A'.repeat(1500);
-    const decoded = await decodeShareInput(JSON.stringify({
-      type: PRESET_TYPE,
-      version: PRESET_VERSION,
-      name: 'Notification preview',
-      island: {
-        ...sampleIsland,
-        components: [
-          { kind: 'TEXT', text: text + '!' },
-          { kind: 'BUTTONS', buttonStyle: { colorMode: 'APP_COLOR' } },
-        ],
-      },
-    }));
+    const decoded = await decodeShareInput(
+      JSON.stringify({
+        type: PRESET_TYPE,
+        version: PRESET_VERSION,
+        name: 'Notification preview',
+        island: {
+          ...sampleIsland,
+          components: [
+            { kind: 'TEXT', text: text + '!' },
+            { kind: 'BUTTONS', buttonStyle: { colorMode: 'APP_COLOR' } },
+          ],
+        },
+      })
+    );
     const components = decoded?.islands[0].island.components;
     expect(components?.[0].text).toBe(text);
     expect(components?.[1].buttonStyle?.colorMode).toBe('APP_COLOR');

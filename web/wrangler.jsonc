@@ -7,23 +7,23 @@
   "main": "./dist/_worker.js",
   "assets": {
     "binding": "ASSET",
-    "directory": "./dist"
+    "directory": "./dist",
   },
   "routes": [
     {
       "pattern": "larpdot.luminescent.dev",
-      "custom_domain": true
-    }
+      "custom_domain": true,
+    },
   ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "larpdot",
       "database_id": "373785fb-21af-4d80-85ae-2b19d8ae775f",
-      "migrations_dir": "./drizzle/migrations"
-    }
+      "migrations_dir": "./drizzle/migrations",
+    },
   ],
   "observability": {
-    "enabled": true
-  }
+    "enabled": true,
+  },
 }

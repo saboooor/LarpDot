@@ -67,7 +67,9 @@ export default component$(() => {
           Share Code Inspector
         </h1>
         <p class="text-lum-text-secondary mt-1.5 text-sm">
-          Decode and preview any <code class="text-lum-accent">LARPDOT1:</code>{' '}
+          Decode and preview any <code class="text-lum-accent">
+            LARPDOT1:
+          </code>{' '}
           share code or exported <code class="text-lum-accent">.json</code>{' '}
           locally in your browser before importing or publishing.
         </p>
@@ -78,7 +80,7 @@ export default component$(() => {
           <label for="inspect-input" class="text-sm font-semibold">
             Paste share code or preset JSON
           </label>
-          <label class="lum-btn cursor-pointer px-3 py-1.5 text-xs font-medium text-lum-text-secondary">
+          <label class="lum-btn text-lum-text-secondary cursor-pointer px-3 py-1.5 text-xs font-medium">
             <FileUp size={14} />
             Open .json
             <input
@@ -129,7 +131,7 @@ export default component$(() => {
                   {decoded.value.islands.length}{' '}
                   {decoded.value.islands.length === 1 ? 'island' : 'islands'})
                 </span>
-                <span class="inline-flex items-center gap-1 rounded-full bg-lum-input-bg px-2.5 py-0.5 text-xs text-lum-text-secondary">
+                <span class="bg-lum-input-bg text-lum-text-secondary inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs">
                   {decoded.value.isBundle ? (
                     <Package size={12} />
                   ) : (
@@ -177,10 +179,7 @@ export default component$(() => {
 
           <div class="grid gap-4 md:grid-cols-2">
             {decoded.value.islands.map((item, idx) => (
-              <div
-                key={idx}
-                class="lum-card gap-4 p-5"
-              >
+              <div key={idx} class="lum-card gap-4 p-5">
                 <div class="flex items-start justify-between gap-2">
                   <div>
                     <h3 class="text-base font-bold">{item.name}</h3>
@@ -190,7 +189,7 @@ export default component$(() => {
                       </p>
                     )}
                   </div>
-                  <span class="rounded-full bg-lum-input-bg px-2.5 py-0.5 text-xs font-medium text-lum-accent">
+                  <span class="bg-lum-input-bg text-lum-accent rounded-full px-2.5 py-0.5 text-xs font-medium">
                     {formatVisibilityLabel(
                       item.island.visibility,
                       item.island.condition
@@ -198,32 +197,37 @@ export default component$(() => {
                   </span>
                 </div>
 
-                <div class="flex items-center justify-center rounded-2xl bg-lum-card-bg p-5">
+                <div class="bg-lum-card-bg flex items-center justify-center rounded-2xl p-5">
                   <IslandPreview island={item.island} mode="interactive" />
                 </div>
 
-                <div class="flex flex-wrap gap-2 text-xs text-lum-text-secondary">
-                  <span class="rounded-lg bg-lum-input-bg px-2.5 py-1">
+                <div class="text-lum-text-secondary flex flex-wrap gap-2 text-xs">
+                  <span class="bg-lum-input-bg rounded-lg px-2.5 py-1">
                     Tap: {formatTapActionLabel(item.island.tapAction)}
                   </span>
-                  <span class="rounded-lg bg-lum-input-bg px-2.5 py-1 font-mono">
+                  <span class="bg-lum-input-bg rounded-lg px-2.5 py-1 font-mono">
                     {item.island.MAIN.width}×{item.island.MAIN.height} dp
                   </span>
-                  {notificationRulePackages(item.island.notificationRule).map((pkg) => (
-                    <span key={pkg} class="rounded-lg bg-lum-input-bg px-2.5 py-1 font-mono">
-                      {pkg}
-                    </span>
-                  ))}
+                  {notificationRulePackages(item.island.notificationRule).map(
+                    (pkg) => (
+                      <span
+                        key={pkg}
+                        class="bg-lum-input-bg rounded-lg px-2.5 py-1 font-mono"
+                      >
+                        {pkg}
+                      </span>
+                    )
+                  )}
                 </div>
               </div>
             ))}
           </div>
 
           <details class="lum-card p-5">
-            <summary class="cursor-pointer text-xs font-semibold tracking-wide text-lum-text-secondary uppercase">
+            <summary class="text-lum-text-secondary cursor-pointer text-xs font-semibold tracking-wide uppercase">
               Decoded Canonical JSON
             </summary>
-            <pre class="mt-3 max-h-96 overflow-auto rounded-xl bg-black/50 p-3.5 font-mono text-xs leading-relaxed text-lum-accent/90">
+            <pre class="text-lum-accent/90 mt-3 max-h-96 overflow-auto rounded-xl bg-black/50 p-3.5 font-mono text-xs leading-relaxed">
               {formatShareJson(decoded.value.envelope)}
             </pre>
           </details>

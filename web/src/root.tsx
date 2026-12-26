@@ -16,7 +16,7 @@ export default component$(() => {
         )}
         <RouterHead />
       </head>
-      <body class="bg-gray-950 text-lum-text min-h-svh antialiased">
+      <body class="text-lum-text min-h-svh bg-gray-950 antialiased">
         <RouterOutlet />
       </body>
     </QwikRouterProvider>

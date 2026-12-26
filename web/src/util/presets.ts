@@ -288,7 +288,9 @@ export interface LarpDotBundleEnvelope {
   presets: LarpDotBundlePresetItem[];
 }
 
-export type LarpDotShareEnvelope = LarpDotPresetEnvelope | LarpDotBundleEnvelope;
+export type LarpDotShareEnvelope =
+  | LarpDotPresetEnvelope
+  | LarpDotBundleEnvelope;
 
 export interface DecodedLarpDotShare {
   isBundle: boolean;
@@ -365,7 +367,9 @@ const SLOT_IMAGE_SET: ReadonlySet<string> = new Set(SLOT_IMAGES);
 const BACKGROUND_STYLE_SET: ReadonlySet<string> = new Set(BACKGROUND_STYLES);
 const COMPONENT_KIND_SET: ReadonlySet<string> = new Set(COMPONENT_KINDS);
 const ISLAND_ICON_SET: ReadonlySet<string> = new Set(ISLAND_ICONS);
-const NOTIFICATION_FIELD_SET: ReadonlySet<string> = new Set(NOTIFICATION_FIELDS);
+const NOTIFICATION_FIELD_SET: ReadonlySet<string> = new Set(
+  NOTIFICATION_FIELDS
+);
 const NOTIFICATION_OPERATOR_SET: ReadonlySet<string> = new Set(
   NOTIFICATION_OPERATORS
 );
@@ -406,7 +410,9 @@ export function extractIslandAppPackage(
   return widgetProvider?.split('/')[0] ?? null;
 }
 
-export function notificationRulePackages(rule: CustomNotificationRule): string[] {
+export function notificationRulePackages(
+  rule: CustomNotificationRule
+): string[] {
   return [rule.package, ...(rule.additionalPackages ?? [])].filter(Boolean);
 }
 
@@ -416,7 +422,9 @@ export function slotHasContent(slot: CustomIslandSlot): boolean {
   );
 }
 
-export function islandHasExpandedContent(island: PortableCustomIsland): boolean {
+export function islandHasExpandedContent(
+  island: PortableCustomIsland
+): boolean {
   return (
     Boolean(island.pages?.length) ||
     island.components.length > 0 ||
@@ -437,7 +445,9 @@ export function formatVisibilityLabel(
     case 'SWIPE_DOWN':
       return 'Swipe down';
     case 'CONDITIONAL':
-      return condition ? `On ${formatConditionLabel(condition)}` : 'Conditional';
+      return condition
+        ? `On ${formatConditionLabel(condition)}`
+        : 'Conditional';
     case 'MIXED':
       return 'Mixed triggers';
     default:
@@ -857,8 +867,11 @@ function normalizeIsland(
 
   const pages = new Set<string>(
     Array.isArray(raw.pages)
-      ? raw.pages.filter((id): id is string => typeof id === 'string' && id.trim().length > 0 && id.length <= 64)
-      : [],
+      ? raw.pages.filter(
+          (id): id is string =>
+            typeof id === 'string' && id.trim().length > 0 && id.length <= 64
+        )
+      : []
   );
   const components: CustomIslandComponent[] = [];
   if (Array.isArray(raw.components)) {
@@ -872,7 +885,9 @@ function normalizeIsland(
       const comp: CustomIslandComponent = {
         kind,
         height: clampInt(item.height, 24, 300, 150),
-        ...(typeof item.page === 'string' && pages.has(item.page) ? { page: item.page } : {}),
+        ...(typeof item.page === 'string' && pages.has(item.page)
+          ? { page: item.page }
+          : {}),
       };
       if (kind === 'WIDGET') {
         const widgetProvider = normalizeWidgetProvider(item.widgetProvider);
@@ -960,7 +975,9 @@ function normalizeIsland(
     ...(updateAlert ? { updateAlertMode: updateAlert } : {}),
     ...(updateAlertFields.length ? { updateAlertFields } : {}),
     ...(updateAlertCaptures.length ? { updateAlertCaptures } : {}),
-    ...(/^(default|black|dominant|custom|material_you):[0-9a-f]{6}$/i.test(backgroundColor)
+    ...(/^(default|black|dominant|custom|material_you):[0-9a-f]{6}$/i.test(
+      backgroundColor
+    )
       ? { backgroundColor }
       : {}),
     ...(backgroundStyle && backgroundStyle !== 'NONE'
@@ -968,7 +985,9 @@ function normalizeIsland(
       : {}),
     ...(backgroundImage ? { backgroundImage } : {}),
     notificationRule,
-    ...(visibility === 'SWIPE_DOWN' && raw.showBrief === true ? { showBrief: true } : {}),
+    ...(visibility === 'SWIPE_DOWN' && raw.showBrief === true
+      ? { showBrief: true }
+      : {}),
     ...(pages.size ? { pages: [...pages] } : {}),
     components,
     LEFT: normalizeSlot('LEFT', raw.LEFT, leftWidget),
