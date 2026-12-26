@@ -64,11 +64,13 @@ In **Live Activities**, you can pin the clock and battery or enable the lock ind
 
 ## Development
 
-Run local unit tests with:
+Run the debug unit tests for both app flavors and the Starlink provider from the repository root.
 
 ```bash
 ./gradlew testDebugUnitTest
 ```
+
+For a single suite, use `./gradlew :app:testPlayDebugUnitTest`, `./gradlew :app:testGithubDebugUnitTest`, or `./gradlew :starlink-provider:testDebugUnitTest`.
 
 The main code is in `app/src/main/java/ca/saboor/larpdot/`: `ui/screens/` contains the settings screens, `ui/overlay/` renders the island, and `service/` handles overlay, notification, accessibility, and audio capture services. Build configuration is in `app/build.gradle.kts`.
 
