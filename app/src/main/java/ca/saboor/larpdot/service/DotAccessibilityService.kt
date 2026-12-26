@@ -353,6 +353,7 @@ class DotAccessibilityService : AccessibilityService() {
         if (instance === this) {
             instance = null
             StatusBarIconBounds.visible.value = emptyList()
+            ShizukuStatusBarIconController.clearDemandImmediately()
             _isServiceConnected.value = false
             FullscreenStateTracker.reset()
             IslandBackdropLuminanceTracker.reset()

@@ -692,8 +692,12 @@ internal fun CompactIslandOverlay(
     // Temporary announcements can cover status icons. Keep the physical screen
     // bounds, camera alignment and configured announcement width in force.
     val dodgeStatusBarIcons by OverlayPreferences.dodgeStatusBarIconsFlow.collectAsState()
-    val avoidStatusIcons = dodgeStatusBarIcons && !preview && !isLandscape && !isPrimaryAnnouncing && announcingSlot == null
-    val iconBounds = if (avoidStatusIcons && (hasPrimarySlot || secondaryTypes.isNotEmpty())) {
+    val hideRightStatusBarIcons by OverlayPreferences.hideRightStatusBarIconsFlow.collectAsState()
+    val canObserveStatusIcons = !preview && !isLandscape && !isPrimaryAnnouncing && announcingSlot == null
+    val avoidStatusIcons = dodgeStatusBarIcons && canObserveStatusIcons
+    val iconBounds = if ((avoidStatusIcons || (hideRightStatusBarIcons && canObserveStatusIcons)) &&
+        (hasPrimarySlot || secondaryTypes.isNotEmpty())
+    ) {
         ca.saboor.larpdot.service.StatusBarIconBounds.visible.collectAsState().value
     } else emptyList()
     // Plan placement at the resting size. Using the animated diameter here can
@@ -753,11 +757,12 @@ internal fun CompactIslandOverlay(
         compactSplitRequest(requestedWings(CompactWingPlacement.SPLIT), splitMinimum, cutoutDiameterDp.value)
     } else null
     val preferredWidth = splitRequest?.let { maxOf(it.leadingDp, it.trailingDp) } ?: 0f
-    val iconRoom = if (iconBounds.isEmpty()) null else ca.saboor.larpdot.service.statusBarWingRoom(
+    val rawIconRoom = if (iconBounds.isEmpty()) null else ca.saboor.larpdot.service.statusBarWingRoom(
         iconBounds, cutoutInfo.centerX, cutoutInfo.centerY, cutoutSpan.value * density.density,
         mainThickness.value * density.density, axisLength * density.density, 3f * density.density,
         preferredWidth * density.density,
     )
+    val iconRoom = if (avoidStatusIcons) rawIconRoom else null
     val leadingRoom = iconRoom?.first?.div(density.density) ?: physicalLeading
     val trailingRoom = iconRoom?.second?.div(density.density) ?: physicalTrailing
     fun placementForRoom(left: Float, right: Float): CompactWingPlacement {
@@ -1104,6 +1109,72 @@ internal fun CompactIslandOverlay(
                 minOf(right, maxOf(shared, splitRequest.trailingDp)),
             )
         } else CompactMediaWings(left, right)
+    }
+    if (!preview) {
+        val trackRightIcons = hideRightStatusBarIcons && canObserveStatusIcons
+        val unshrunkSecondarySplit = if (configuredPlacement == stackPlacement) {
+            preferredSecondarySplit
+        } else {
+            splitSecondarySlots(
+                secondary = secondaryTypes,
+                primaryLeftContent = primaryLeftContent,
+                primaryRightContentWithRightBubble = primaryRightContentWithRightBubble,
+                primaryRightContentWithoutRightBubble = primaryRightContentWithoutRightBubble,
+                wingPlacement = configuredPlacement,
+                contentCount = { slot ->
+                    val extent = secondaryExtents[slot] ?: secondaryDotSize
+                    if (isSlotMiniPill(slot) && extent.value > secondaryDotSize.value + 0.5f) 2 else 1
+                },
+            )
+        }
+        fun unshrunkReserve(slots: List<IslandSlot>): Float = slots.sumOf { slot ->
+            val requested = if (isSlotMiniPill(slot)) {
+                secondaryDetails.getValue(slot).extent.value
+            } else {
+                normalDot.value
+            }
+            (requested + gapDp.value).toDouble()
+        }.toFloat()
+        val unshrunkRightWingDp = when {
+            !hasPrimarySlot || configuredPlacement != CompactWingPlacement.SPLIT -> 0f
+            !effectiveHasRightWingContent && unshrunkSecondarySplit.right.isNotEmpty() -> 0f
+            !oneSided -> maxOf(fittedWings.trailingDp, splitRequest?.trailingDp ?: 0f)
+            else -> maxOf(splitRequest?.trailingDp ?: 0f, activeExtraDp.value / 2f)
+        }
+        val unshrunkOneSidedPrimaryDp = if (hasPrimarySlot && configuredPlacement == CompactWingPlacement.TRAILING) {
+            val req = requestedWings(CompactWingPlacement.TRAILING)
+            val gap = if (req.leadingDp > 0f && req.trailingDp > 0f) compactContentGap.value else 0f
+            (req.widthDp + gap + outerInset.value).coerceAtLeast(minWing)
+        } else 0f
+        val desiredRightDp = ca.saboor.larpdot.service.desiredRightStatusBarExtentDp(
+            configuredPlacement = configuredPlacement,
+            hasPrimarySlot = hasPrimarySlot,
+            unshrunkRightWingDp = unshrunkRightWingDp,
+            unshrunkOneSidedPrimaryDp = unshrunkOneSidedPrimaryDp,
+            rightBubbleReserveDp = unshrunkReserve(unshrunkSecondarySplit.right),
+            allBubbleReserveDp = unshrunkReserve(secondaryTypes),
+            physicalTrailingDp = physicalTrailing,
+        )
+        val actualTrailingRoomDp = rawIconRoom?.second?.div(density.density) ?: physicalTrailing
+        val demandActive = trackRightIcons && iconBounds.isNotEmpty() && desiredRightDp > 0f
+        LaunchedEffect(demandActive, desiredRightDp, actualTrailingRoomDp, isExpanded) {
+            if (!isExpanded) {
+                ca.saboor.larpdot.service.ShizukuStatusBarIconController.updateDemand(
+                    desiredRightDp = desiredRightDp,
+                    availableRightDp = actualTrailingRoomDp,
+                    active = demandActive,
+                )
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose {
+                ca.saboor.larpdot.service.ShizukuStatusBarIconController.updateDemand(
+                    desiredRightDp = 0f,
+                    availableRightDp = 0f,
+                    active = false,
+                )
+            }
+        }
     }
     val currentCornerRadius by animateDpAsState(
         targetValue = compactCornerRadius,

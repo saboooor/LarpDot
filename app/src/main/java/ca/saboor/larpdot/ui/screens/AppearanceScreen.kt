@@ -2,6 +2,7 @@
 
 package ca.saboor.larpdot.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -104,54 +105,73 @@ fun AppearanceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(AppearanceTab.MINIMIZED) }
+    var iconPriorityOpen by rememberSaveable { mutableStateOf(false) }
     val tabState = rememberSaveableStateHolder()
+    val slideTravel = with(LocalDensity.current) { 20.dp.roundToPx() }
 
-    Column(modifier.fillMaxSize()) {
-        SecondaryTabRow(selectedTabIndex = selectedTab.ordinal) {
-            AppearanceTab.entries.forEach { tab ->
-                Tab(
-                    selected = tab == selectedTab,
-                    onClick = { selectedTab = tab },
-                    text = { Text(tab.label) },
-                )
-            }
-        }
-
-        tabState.SaveableStateProvider(selectedTab.name) {
-            IslandPreviewSettingsList(
-                modifier = Modifier.weight(1f),
-                preview = {
-                    when (selectedTab) {
-                        AppearanceTab.MINIMIZED -> LarpConfigurationPreview(cutout)
-                        AppearanceTab.EXPANDED -> ExpandedAppearancePreview(cutout)
-                    }
-                },
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                when (selectedTab) {
-                    AppearanceTab.MINIMIZED -> {
-                        item(key = "minimized_island") {
-                            SectionHeader(title = "Minimized Island")
-                            MinimizedIslandAppearanceCard(floatingIsland)
-                        }
-                        item(key = "larp_configuration") {
-                            SectionHeader(title = LARP_CONFIGURATION_TITLE)
-                            LarpConfigurationCard(includeExpandedCornerRadius = false)
-                        }
-                    }
-                    AppearanceTab.EXPANDED -> {
-                        item(key = "expanded_island") {
-                            SectionHeader(title = "Expanded Island")
-                            ExpandedBackgroundAppearanceCard(cutout, floatingIsland)
-                            CameraCoverAppearanceCard()
-                        }
+    AnimatedContent(
+        targetState = iconPriorityOpen,
+        modifier = modifier.fillMaxSize().clipToBounds(),
+        transitionSpec = { LarpMotion.horizontalSlideTransition(if (targetState) 1 else -1, slideTravel) },
+        label = "appearance_page",
+    ) { showIconPriority ->
+        if (showIconPriority) {
+            StatusBarIconPriorityScreen(
+                active = iconPriorityOpen,
+                onBack = { iconPriorityOpen = false },
+            )
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                SecondaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+                    AppearanceTab.entries.forEach { tab ->
+                        Tab(
+                            selected = tab == selectedTab,
+                            onClick = { selectedTab = tab },
+                            text = { Text(tab.label) },
+                        )
                     }
                 }
-                if (selectedTab == AppearanceTab.MINIMIZED) {
-                    item(key = "motion") {
-                        SectionHeader(title = "Motion")
-                        IslandIdleMotionCard()
+
+                tabState.SaveableStateProvider(selectedTab.name) {
+                    IslandPreviewSettingsList(
+                        modifier = Modifier.weight(1f),
+                        preview = {
+                            when (selectedTab) {
+                                AppearanceTab.MINIMIZED -> LarpConfigurationPreview(cutout)
+                                AppearanceTab.EXPANDED -> ExpandedAppearancePreview(cutout)
+                            }
+                        },
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        when (selectedTab) {
+                            AppearanceTab.MINIMIZED -> {
+                                item(key = "minimized_island") {
+                                    SectionHeader(title = "Minimized Island")
+                                    MinimizedIslandAppearanceCard(
+                                        floatingIsland = floatingIsland,
+                                        onOpenStatusBarIconPriority = { iconPriorityOpen = true },
+                                    )
+                                }
+                                item(key = "larp_configuration") {
+                                    SectionHeader(title = LARP_CONFIGURATION_TITLE)
+                                    LarpConfigurationCard(includeExpandedCornerRadius = false)
+                                }
+                            }
+                            AppearanceTab.EXPANDED -> {
+                                item(key = "expanded_island") {
+                                    SectionHeader(title = "Expanded Island")
+                                    ExpandedBackgroundAppearanceCard(cutout, floatingIsland)
+                                    CameraCoverAppearanceCard()
+                                }
+                            }
+                        }
+                        if (selectedTab == AppearanceTab.MINIMIZED) {
+                            item(key = "motion") {
+                                SectionHeader(title = "Motion")
+                                IslandIdleMotionCard()
+                            }
+                        }
                     }
                 }
             }
@@ -288,7 +308,10 @@ private fun BackdropBlurOptions(selected: BackdropBlurMode, available: Boolean, 
 }
 
 @Composable
-private fun MinimizedIslandAppearanceCard(floatingIsland: Boolean) {
+private fun MinimizedIslandAppearanceCard(
+    floatingIsland: Boolean,
+    onOpenStatusBarIconPriority: () -> Unit,
+) {
     val context = LocalContext.current
     val dodgeStatusBarIcons by OverlayPreferences.dodgeStatusBarIconsFlow.collectAsState()
     val smallerBubblesMode by OverlayPreferences.smallerBubblesModeFlow.collectAsState()
@@ -304,6 +327,11 @@ private fun MinimizedIslandAppearanceCard(floatingIsland: Boolean) {
             subtitle = "Adjust islands and bubbles to avoid icons. Announcements can still cover them.",
             checked = dodgeStatusBarIcons,
             onCheckedChange = { OverlayPreferences.setDodgeStatusBarIcons(context, it) },
+        )
+        LarpDivider()
+        HideRightStatusBarIconsSettings(
+            showAccess = true,
+            onOpenPriority = onOpenStatusBarIconPriority,
         )
         LarpDivider()
         Column(
