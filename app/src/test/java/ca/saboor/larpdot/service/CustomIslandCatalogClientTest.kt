@@ -79,6 +79,19 @@ class CustomIslandCatalogClientTest {
     }
 
     @Test
+    fun compactAndFullCatalogResponsesProvideTheSameImport() {
+        val fields = """
+            "slug":"maps","name":"Maps","shareCode":"LARPDOT1:maps"
+        """
+        val compact = CustomIslandCatalogClient.parseCatalogPage("""{"items":[{$fields}]}""")
+        val full = CustomIslandCatalogClient.parseCatalogPage(
+            """{"items":[{$fields,"payload":{"name":"Maps"}}]}""",
+        )
+        assertEquals("LARPDOT1:maps", compact?.items?.single()?.shareCode)
+        assertEquals(compact, full)
+    }
+
+    @Test
     fun buildsApiAndSubmitUrlsSafely() {
         val apiUrl = CustomIslandCatalogClient.buildCatalogApiUrl(
             search = "google maps",
@@ -88,7 +101,7 @@ class CustomIslandCatalogClientTest {
             perPage = 24,
         )
         assertEquals(
-            "https://larpdot.luminescent.dev/api/presets?search=google%20maps&kind=bundle&sortBy=createdAt&sortOrder=desc&page=2&perPage=24",
+            "https://larpdot.luminescent.dev/api/presets?search=google%20maps&kind=bundle&sortBy=createdAt&sortOrder=desc&page=2&perPage=24&compact=1",
             apiUrl,
         )
 
