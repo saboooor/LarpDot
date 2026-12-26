@@ -61,22 +61,43 @@ object StarlinkClient {
         }
     }
 
-    internal fun parseResponse(body: ByteArray): StarlinkStatus? {
+    internal fun parseResponse(body: ByteArray): StarlinkStatus? = try {
+        parseFrames(body)
+    } catch (_: IllegalArgumentException) {
+        // A malformed field invalidates the entire response, including any earlier state.
+        null
+    }
+
+    private fun parseFrames(body: ByteArray): StarlinkStatus? {
         var offset = 0
-        while (offset + 5 <= body.size) {
+        var status: StarlinkStatus? = null
+        while (offset < body.size) {
+            if (body.size - offset < 5) return null
             val flag = body[offset].toInt() and 0xFF
             val length = readInt32(body, offset + 1)
             val start = offset + 5
             if (length < 0 || length > body.size - start) return null
-            if (flag and 0x80 == 0) {
-                val status = Proto.fields(body, start, start + length)
-                    .firstOrNull { it.number == 2004 && it.bytes != null }
-                    ?.let { parseStatus(it.bytes!!) }
-                if (status != null) return status
+            val end = start + length
+            when (flag) {
+                0 -> {
+                    // GetStatus is unary. A second response could hide a malformed status.
+                    if (status != null) return null
+                    val payload = Proto.fields(body, start, end)
+                        .singleOrNull { it.number == 2004 }?.bytes ?: return null
+                    status = parseStatus(payload)
+                }
+                0x80 -> {
+                    if (end != body.size) return null
+                    val code = body.decodeToString(start, end).lineSequence()
+                        .singleOrNull { it.startsWith("grpc-status:", ignoreCase = true) }
+                        ?.substringAfter(':')?.trim()
+                    if (code != "0") return null
+                }
+                else -> return null // Compressed or unsupported frame.
             }
-            offset = start + length
+            offset = end
         }
-        return null
+        return status
     }
 
     private fun parseStatus(bytes: ByteArray): StarlinkStatus {
@@ -173,38 +194,40 @@ internal object Proto {
             var result = 0L
             var shift = 0
             while (pos < to) {
-                val b = data[pos++].toInt()
+                val b = data[pos++].toInt() and 0xFF
+                require(shift < 63 || b <= 1) { "Varint exceeds 64 bits" }
                 result = result or ((b and 0x7F).toLong() shl shift)
                 if (b and 0x80 == 0) return result
                 shift += 7
-                if (shift > 63) break
             }
-            throw IllegalStateException("bad varint")
+            throw IllegalArgumentException("Incomplete varint")
         }
-        try {
-            while (pos < to) {
-                val tag = varint()
-                val number = (tag ushr 3).toInt()
-                when ((tag and 7).toInt()) {
-                    0 -> out += Field(number, varint = varint())
-                    1 -> pos += 8
-                    2 -> {
-                        val len = varint().toInt()
-                        if (len < 0 || len > to - pos) return out
-                        out += Field(number, bytes = data.copyOfRange(pos, pos + len))
-                        pos += len
-                    }
-                    5 -> {
-                        if (pos + 4 > to) return out
-                        val v = (data[pos].toInt() and 0xFF) or ((data[pos + 1].toInt() and 0xFF) shl 8) or
-                            ((data[pos + 2].toInt() and 0xFF) shl 16) or ((data[pos + 3].toInt() and 0xFF) shl 24)
-                        out += Field(number, fixed32 = v)
-                        pos += 4
-                    }
-                    else -> return out
+        while (pos < to) {
+            val tag = varint()
+            require(tag ushr 3 in 1L..0x1fffffffL) { "Invalid field number" }
+            val number = (tag ushr 3).toInt()
+            when ((tag and 7).toInt()) {
+                0 -> out += Field(number, varint = varint())
+                1 -> {
+                    require(to - pos >= 8)
+                    pos += 8
                 }
+                2 -> {
+                    val length = varint()
+                    require(length in 0L..(to - pos).toLong())
+                    val end = pos + length.toInt()
+                    out += Field(number, bytes = data.copyOfRange(pos, end))
+                    pos = end
+                }
+                5 -> {
+                    require(to - pos >= 4)
+                    val v = (data[pos].toInt() and 0xFF) or ((data[pos + 1].toInt() and 0xFF) shl 8) or
+                        ((data[pos + 2].toInt() and 0xFF) shl 16) or ((data[pos + 3].toInt() and 0xFF) shl 24)
+                    out += Field(number, fixed32 = v)
+                    pos += 4
+                }
+                else -> throw IllegalArgumentException("Unsupported wire type")
             }
-        } catch (_: IllegalStateException) {
         }
         return out
     }
