@@ -670,7 +670,10 @@ internal object CustomIslandNotifications {
         rankingMap: NotificationListenerService.RankingMap? = null,
     ) {
         val notification = sbn.notification
-        if (notification.visibility == Notification.VISIBILITY_SECRET || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
+        if (OverlayPreferences.isPackageBlacklisted(sbn.packageName) ||
+            notification.visibility == Notification.VISIBILITY_SECRET ||
+            notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        ) {
             remove(sbn.key)
             recentItems.update { it.filterNot { item -> item.key == sbn.key } }
             return
@@ -894,6 +897,12 @@ internal object CustomIslandNotifications {
     private fun readLegacyCustomRemoteViews(notification: Notification): RemoteViews? {
         @Suppress("DEPRECATION")
         return notification.bigContentView ?: notification.contentView ?: notification.headsUpContentView
+    }
+
+    fun removeBlocked(packages: Set<String>) {
+        if (packages.isEmpty()) return
+        activeItems.value.values.forEach { if (it.packageName in packages) remove(it.key) }
+        recentItems.update { items -> items.filterNot { it.packageName in packages } }
     }
 
     fun remove(key: String) {
