@@ -32,9 +32,7 @@ import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpIconOutlinedButton
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.theme.LarpIcons
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun BackupSettingsCard() {
@@ -72,12 +70,12 @@ internal fun BackupSettingsCard() {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val config = withContext(Dispatchers.IO) {
-                runCatching {
-                    val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: return@runCatching null
-                    IslandConfigurationBackup.fromJson(json)
-                }.getOrNull()
+            val config = readImportDocument(
+                context, uri, MAX_BACKUP_FILE_CHARS, IslandConfigurationBackup::fromJson,
+            ).getOrElse { error ->
+                val reason = if (error is ImportTooLarge) "Backup file is too large" else "Could not read backup file"
+                Toast.makeText(context, reason, Toast.LENGTH_SHORT).show()
+                return@launch
             }
             val message = if (config != null) {
                 val summary = IslandConfigurationBackup.applyToPreferences(

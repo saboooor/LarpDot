@@ -53,6 +53,9 @@ internal object CustomIslandPresetCodec {
     private const val WIDGET_PRESET_VERSION = 2
     private const val SHARE_CODE_PREFIX = "LARPDOT1:"
     private const val MAX_IMPORT_BYTES = 256 * 1024
+    private const val MAX_ENCODED_CHARS = ((MAX_IMPORT_BYTES + 2) / 3) * 4
+    // Allow the share code prefix and the human-readable name and description.
+    const val MAX_SHARE_INPUT_CHARS = MAX_ENCODED_CHARS + 1024
 
     private val prettyGson = GsonBuilder().setPrettyPrinting().create()
     private val compactGson = GsonBuilder().create()
@@ -232,6 +235,7 @@ internal object CustomIslandPresetCodec {
         val end = text.indexOfAny(charArrayOf(' ', '\n', '\r', '\t'), startIndex = start).let {
             if (it < 0) text.length else it
         }
+        if (end - start > MAX_ENCODED_CHARS) return null
         return text.substring(start, end).takeIf { it.isNotBlank() }
     }
 
