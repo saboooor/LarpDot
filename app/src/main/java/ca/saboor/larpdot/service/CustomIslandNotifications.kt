@@ -651,6 +651,34 @@ internal data class CustomNotificationArtwork(
     }.getOrNull()
 }
 
+private const val RECENT_NOTIFICATION_LIMIT = 40
+
+internal fun List<CustomNotification>.withRecentNotification(item: CustomNotification): List<CustomNotification> {
+    val oldIndex = indexOfFirst { it.key == item.key }
+    if (oldIndex < 0 && size == RECENT_NOTIFICATION_LIMIT && last().postedAt >= item.postedAt) return this
+
+    val entry = item.copy(
+        actions = emptyList(),
+        contentIntent = null,
+        artwork = null,
+        contentView = null,
+        customContentView = null,
+        smallIcon = null,
+        replyAction = null,
+        smartActions = emptyList(),
+    )
+    // The original stable sort placed a repost after every existing timestamp tie.
+    if (oldIndex >= 0 && this[oldIndex] == entry && getOrNull(oldIndex + 1)?.postedAt != entry.postedAt) {
+        return this
+    }
+    val updated = ArrayList(this)
+    if (oldIndex >= 0) updated.removeAt(oldIndex)
+    else if (updated.size == RECENT_NOTIFICATION_LIMIT) updated.removeAt(updated.lastIndex)
+    val index = updated.indexOfFirst { it.postedAt < entry.postedAt }
+    if (index < 0) updated.add(entry) else updated.add(index, entry)
+    return updated
+}
+
 internal object CustomIslandNotifications {
     private val activeItems = MutableStateFlow<Map<String, CustomNotification>>(emptyMap())
     val active = activeItems.asStateFlow()
@@ -727,19 +755,7 @@ internal object CustomIslandNotifications {
             synchronized(suppressedInitialAlertKeys) { suppressedInitialAlertKeys.add(item.key) }
         }
         activeItems.update { it + (item.key to item) }
-        recentItems.update { items ->
-            (items.filterNot { it.key == item.key } + item.copy(
-                actions = emptyList(),
-                contentIntent = null,
-                artwork = null,
-                contentView = null,
-                customContentView = null,
-                smallIcon = null,
-                replyAction = null,
-                smartActions = emptyList(),
-            ))
-                .sortedByDescending { it.postedAt }.take(40)
-        }
+        recentItems.update { it.withRecentNotification(item) }
     }
 
     fun sendQuickReply(
