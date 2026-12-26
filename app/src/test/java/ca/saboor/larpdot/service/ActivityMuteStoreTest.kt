@@ -8,12 +8,22 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
 class ActivityMuteStoreTest {
     @Before @After fun reset() = ActivityMuteStore.resetForTest()
+
+    @Test fun overflowingTimedSnoozeStaysDistinctFromUntilDismissed() {
+        val store = ActivityMuteStore
+        store.snoozeActivity("timed", Long.MAX_VALUE - 1, nowElapsedMs = 100)
+        store.snoozeActivity("dismissed", store.UNTIL_DISMISSED_EXPIRY, nowElapsedMs = 100)
+        store.pruneRemovedKeys(emptySet(), nowElapsedMs = 101)
+        assertEquals(setOf("timed"), store.activeSnoozedKeysFlow.value)
+        assertFalse(store.isSnoozed("timed", nowElapsedMs = Long.MAX_VALUE - 1))
+    }
 
     @Test fun timedSnoozeExpiresWithoutAnotherNotificationOrLookup() = runBlocking {
         val store = ActivityMuteStore

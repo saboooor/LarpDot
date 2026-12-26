@@ -51,7 +51,8 @@ object ActivityMuteStore {
         val expiresAt = if (durationMs == UNTIL_DISMISSED_EXPIRY || durationMs <= 0L) {
             UNTIL_DISMISSED_EXPIRY
         } else {
-            nowElapsedMs + minOf(durationMs, Long.MAX_VALUE - nowElapsedMs)
+            // Keep the until-dismissed sentinel reserved even if a timed deadline overflows.
+            nowElapsedMs + minOf(durationMs, UNTIL_DISMISSED_EXPIRY - 1 - nowElapsedMs)
         }
         snoozedKeys[key] = expiresAt
         publishSnoozeChange(nowElapsedMs)
