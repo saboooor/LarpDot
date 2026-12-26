@@ -23,6 +23,9 @@
     <string name="notification_dismiss_unavailable">Android kept this notification in the notification shade</string>
     <string name="action_open_github">Open LarpDot on GitHub</string>
     <string name="error_open_github">Unable to open GitHub</string>
+    <string name="action_share_link">Share link</string>
+    <string name="catalog_share_link">Share link to %1$s</string>
+    <string name="error_open_sharing">Could not open the share menu</string>
 
     <!-- Common Actions & Dialogs -->
     <string name="action_export">Export</string>
