@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,12 +49,12 @@ import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
 @Composable
-internal fun secondaryStatusStyle(status: String): androidx.compose.ui.text.TextStyle {
+internal fun secondaryStatusStyle(status: String, thickness: Dp): androidx.compose.ui.text.TextStyle {
     return MaterialTheme.typography.labelMedium.copy(
         fontSize = if (status.contains('%')) 13.5.sp else 14.5.sp,
         lineHeight = 16.sp,
         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-    )
+    ).forCompactLabel(status, thickness, LocalDensity.current)
 }
 
 @Composable
@@ -75,15 +74,8 @@ internal fun rememberSecondaryStatusWings(
 ): CompactMediaWings? {
     if (gauge) return CompactMediaWings(iconWidth.value, compactCircleDiameter(thickness).value)
     if (status.isNullOrBlank()) return null
-    val style = secondaryStatusStyle(status)
-    val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current.density
-    val labelWidth = remember(status, style, textMeasurer, density) {
-        val sample = formatCompactStatus(status.map { if (it.isDigit()) '8' else it }.joinToString(""))
-        val width = textMeasurer.measure(sample, style, maxLines = 1, softWrap = false).size.width
-        width / density + 2f
-    }
-    return CompactMediaWings(iconWidth.value, labelWidth)
+    val width = rememberStatusWidth(status, secondaryStatusStyle(status, thickness))
+    return CompactMediaWings(iconWidth.value, width.value + 2f)
 }
 
 @Composable
@@ -330,7 +322,9 @@ internal fun SecondaryDotContent(
                         // The centered icon supplies the vertical inset. Give text its full line height.
                         .padding(start = insets.leading, end = insets.trailing),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(compactContentGap),
+                    // Keep the gap fixed when the two insets and icon sizes
+                    // round to fewer pixels than the shell's total width.
+                    horizontalArrangement = Arrangement.spacedBy(compactContentGap, Alignment.CenterHorizontally),
                 ) {
                     Box(
                         modifier = Modifier.width(leadingWidth).swipeAnchoredWing(trailing = false),
@@ -339,7 +333,7 @@ internal fun SecondaryDotContent(
                         BubbleWing(customIsland.left, iconAnchor)
                     }
                     Box(
-                        modifier = Modifier.weight(1f).swipeAnchoredWing(trailing = true),
+                        modifier = Modifier.width(wings.trailingDp.dp).swipeAnchoredWing(trailing = true),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         BubbleWing(customIsland.right, progressAnchor)
@@ -494,7 +488,7 @@ private fun SecondaryFlashlightDotContent(
                     rawText = flashlightStatus,
                     annotatedText = formatCompactStatus(flashlightStatus),
                     color = FlashlightWhite,
-                    style = secondaryStatusStyle(flashlightStatus),
+                    style = secondaryStatusStyle(flashlightStatus, bubbleThickness),
                     fadeWidth = 4.dp,
                     fillWidth = false,
                     minFontSize = 10.5.sp,
@@ -612,7 +606,7 @@ private fun SecondaryActivityDotContent(
                     rawText = actStatus,
                     annotatedText = formatCompactStatus(actStatus),
                     color = Color.White,
-                    style = secondaryStatusStyle(actStatus),
+                    style = secondaryStatusStyle(actStatus, bubbleThickness),
                     fadeWidth = 4.dp,
                     fillWidth = false,
                     minFontSize = 10.5.sp,

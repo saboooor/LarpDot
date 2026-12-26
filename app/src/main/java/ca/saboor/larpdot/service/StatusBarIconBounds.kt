@@ -34,7 +34,7 @@ internal object StatusBarIconBounds {
 
     @Suppress("DEPRECATION")
     internal fun read(windows: List<AccessibilityWindowInfo>): List<IntRect> {
-        val result = mutableListOf<IntRect>()
+        val result = linkedSetOf<IntRect>()
         val rect = Rect()
         try {
             for (window in windows) {
@@ -45,39 +45,57 @@ internal object StatusBarIconBounds {
                 val root = window.root ?: continue
                 try {
                     if (root.packageName != "com.android.systemui") continue
-                    var visited = 0
-                    fun walk(node: AccessibilityNodeInfo, insideIcons: Boolean) {
-                        if (++visited > 256 || !node.isVisibleToUser) return
-                        val id = node.viewIdResourceName?.substringAfterLast('/')
-                        val children = node.childCount
-                        if (id in icons || (insideIcons && children == 0)) {
-                            node.getBoundsInScreen(rect)
-                            if (!rect.isEmpty) result += IntRect(rect.left, rect.top, rect.right, rect.bottom)
-                        } else {
-                            for (index in 0 until children) {
-                                if (visited >= 256) break
-                                val child = node.getChild(index) ?: continue
-                                try { walk(child, insideIcons || id in groups) } finally { child.recycle() }
-                            }
-                        }
-                    }
-                    walk(root, false)
+                    collectIcons(root, result)
                 } finally { root.recycle() }
             }
         } finally { windows.forEach { it.recycle() } }
-        return result
+        return result.toList()
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun collectIcons(root: AccessibilityNodeInfo, result: MutableSet<IntRect>) {
+        var visited = 0
+        val rect = Rect()
+        fun walk(node: AccessibilityNodeInfo, insideIcons: Boolean, insideStart: Boolean) {
+            if (++visited > 256) return
+            val id = node.viewIdResourceName?.substringAfterLast('/')
+            val children = node.childCount
+            // Pixel SystemUI wraps the visible status bar in an invisible
+            // AndroidViewHolder. Visibility applies to the icon, not its ancestors.
+            val clock = insideStart && id == null && node.className == "android.widget.TextView"
+            if (node.isVisibleToUser && (id in icons || (children == 0 && (insideIcons || clock)))) {
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty) result += IntRect(rect.left, rect.top, rect.right, rect.bottom)
+                return
+            }
+            val iconGroup = insideIcons || id in groups
+            val startSide = insideStart || id == "status_bar_start_side_content"
+            for (index in 0 until children) {
+                if (visited >= 256) break
+                val child = node.getChild(index) ?: continue
+                try { walk(child, iconGroup, startSide) } finally { child.recycle() }
+            }
+        }
+        walk(root, false, false)
     }
 }
 
 /** Physical space from each edge of the camera to the nearest icon in the same horizontal strip. */
-internal fun statusBarWingRoom(icons: List<IntRect>, centerX: Float, centerY: Float,
-    span: Float, height: Float, screenWidth: Float, margin: Float): Pair<Float, Float> {
-    var left = 0f
-    var right = screenWidth
+internal fun statusBarWingRoom(
+    icons: List<IntRect>, centerX: Float, centerY: Float, span: Float, height: Float,
+    screenWidth: Float, margin: Float, preferredWidth: Float = 0f,
+): Pair<Float, Float> {
+    val start = centerX - span / 2
+    val end = centerX + span / 2
+    var left = start
+    var right = screenWidth - end
+    // SystemUI includes the icon's transparent padding in its bounds. Give up the
+    // extra gap before shrinking a padded wing, without crossing the icon slot.
+    fun available(gap: Float) = maxOf(gap - margin, minOf(gap, preferredWidth))
     for (icon in icons) {
         if (icon.bottom <= centerY - height / 2 || icon.top >= centerY + height / 2) continue
-        if (icon.left < centerX) left = maxOf(left, icon.right + margin)
-        if (icon.right > centerX) right = minOf(right, icon.left - margin)
+        if (icon.left < centerX) left = minOf(left, available(start - icon.right))
+        if (icon.right > centerX) right = minOf(right, available(icon.left - end))
     }
-    return (centerX - span / 2 - left).coerceAtLeast(0f) to (right - centerX - span / 2).coerceAtLeast(0f)
+    return left.coerceAtLeast(0f) to right.coerceAtLeast(0f)
 }

@@ -2,6 +2,10 @@ package ca.saboor.larpdot.service
 
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -27,6 +31,42 @@ class MediaAppVisibilityTest {
         contentIntent = null,
         actions = emptyList(),
     )
+
+    @Test fun pendingLaunchFiltersBothSlotsWithoutReplacingTheRealForeground() {
+        val maps = activity("maps", "maps.app")
+        val player = activity("music", "player.app")
+        val other = activity("other", "other.app")
+        val eligible = listOf(maps, player, other)
+        assertEquals(other, selectBestVisibleActivity(maps, eligible, true, "player.app", "maps.app"))
+        assertEquals(listOf(other), filterActivitiesForForeground(eligible, true, "maps.app", "player.app"))
+        assertEquals(eligible, filterActivitiesForForeground(eligible, false, "maps.app", "player.app"))
+        assertTrue(shouldHideForForegroundApp(true, null, "player.app", "player.app"))
+        assertFalse(shouldHideForForegroundApp(true, null, "android", "android"))
+        val music = CustomIsland("music", visibility = CustomIslandVisibility.CONDITIONAL, condition = CustomIslandCondition.MUSIC)
+        assertTrue(filterCustomIslandsForForeground(listOf(music), true, null,
+            activeMediaPackage = "player.app", launchingPackage = "player.app").isEmpty())
+    }
+
+    @Test fun launchTimeoutRestoresVisibilityAndConfirmationHandsOffToActualApp() = runBlocking {
+        val foreground = MutableStateFlow<String?>("home")
+        val pending = PendingIslandLaunch(timeoutMs = 30)
+        val changes = mutableListOf<String?>()
+        fun launch(pkg: String) = pending.start(pkg, this, foreground) { changes.add(pending.packageName) }
+        launch("maps")
+        assertEquals("maps", pending.packageName)
+        withTimeout(2000) { while (pending.packageName != null) kotlinx.coroutines.delay(5) }
+        assertEquals(listOf("maps", null), changes)
+        launch("maps")
+        yield()
+        launch("player")
+        foreground.value = "maps"
+        yield()
+        assertEquals("player", pending.packageName)
+        foreground.value = "player"
+        withTimeout(2000) { while (pending.packageName != null) kotlinx.coroutines.delay(5) }
+        assertTrue(shouldHideForForegroundApp(true, foreground.value, "player", pending.packageName))
+        assertEquals(listOf("maps", null, "maps", "player", null), changes)
+    }
 
     @Test fun onlyTheCurrentSessionOwnerHidesMedia() {
         assertTrue(shouldHideMediaApp(true, "com.spotify.music", "com.spotify.music"))

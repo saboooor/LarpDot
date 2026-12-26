@@ -21,7 +21,7 @@ data class ExpandedListLayout(
     internal fun normalized() = copy(
         maxCards = maxCards.coerceIn(0, MAX_CARDS),
         topPercent = topPercent.coerceIn(4, 80),
-        bottomPercent = bottomPercent.coerceIn(7, 80),
+        bottomPercent = bottomPercent.coerceIn(0, 80),
         horizontalPercent = horizontalPercent.coerceIn(0, 100),
         widthPercent = widthPercent.coerceIn(60, 100),
         heightPercent = heightPercent.coerceIn(15, 80),
@@ -35,11 +35,11 @@ data class ExpandedListLayout(
             .coerceIn(minOf(widest, (260 * density).roundToInt()), widest)
         val travel = available - width
         val left = side + (travel * horizontalPercent / 100f).roundToInt()
-        // Keep the unlock gesture clear and leave room for a compact card.
+        // Top-anchored lists keep their unlock margin. Bottom anchors set their own inset.
         val bottom = (screenHeight - maxOf(40 * density, screenHeight * .07f)).roundToInt().coerceAtLeast(1)
         val minimum = minOf(bottom, (84 * density).roundToInt())
         val safeTop = minOf((screenHeight * .04f).roundToInt(), bottom - minimum)
-        val nearInset = if (anchorBottom) screenHeight - bottom else safeTop
+        val nearInset = if (anchorBottom) 0 else safeTop
         val farLimit = if (anchorBottom) screenHeight - safeTop else bottom
         val offset = (screenHeight * distancePercent / 100f).roundToInt().coerceIn(nearInset, farLimit - minimum)
         val height = (screenHeight * heightPercent / 100f).roundToInt().coerceIn(minimum, farLimit - offset)

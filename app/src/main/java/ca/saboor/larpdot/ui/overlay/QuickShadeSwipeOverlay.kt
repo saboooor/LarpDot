@@ -19,6 +19,7 @@ import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.FullscreenStateTracker
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ScreenStateTracker
+import ca.saboor.larpdot.service.performIslandHaptic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -332,9 +333,7 @@ class QuickShadeSwipeController(
 
         fun fireQuickSettings(v: View) {
             triggered = true
-            if (OverlayPreferences.hapticsEnabledFlow.value) {
-                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            }
+            v.performIslandHaptic(HapticFeedbackConstants.CLOCK_TICK)
             DotAccessibilityService.openQuickSettings(context)
             startTriggerCooldown()
         }

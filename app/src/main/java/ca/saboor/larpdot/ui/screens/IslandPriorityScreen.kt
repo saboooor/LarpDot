@@ -87,35 +87,46 @@ internal fun IslandPriorityListItem(
 }
 
 @Composable
-internal fun IslandPriorityScreen(active: Boolean, onBack: () -> Unit) {
+internal fun IslandPriorityScreen(active: Boolean, onBack: () -> Unit, expandedList: Boolean = false) {
     val context = LocalContext.current
-    val islandPriorityOrder by OverlayPreferences.islandPriorityOrderFlow.collectAsState()
+    val priority by if (expandedList) OverlayPreferences.expandedListPriorityOrderFlow.collectAsState()
+        else OverlayPreferences.islandPriorityOrderFlow.collectAsState()
+    fun saveOrder(order: List<IslandPriorityItem>) {
+        if (expandedList) OverlayPreferences.setExpandedListPriorityOrder(context, order)
+        else OverlayPreferences.setIslandPriorityOrder(context, order)
+    }
     val customIslandSettings by CustomIslandStore.settings.collectAsState()
-    val installed = rememberInstalledIslandProviders()
+    val islands = remember(customIslandSettings.islands, expandedList) {
+        if (expandedList) customIslandSettings.islands.filter { it.hasExpandedContent }
+        else customIslandSettings.islands
+    }
+    // Third-party providers only run while unlocked.
+    val installed = if (expandedList) null else rememberInstalledIslandProviders()
     val revision by ca.saboor.larpdot.service.IslandProviders.revision.collectAsState()
     val providers = remember(installed, revision) {
         installed.orEmpty().filter { ca.saboor.larpdot.service.IslandProviders.approved(context, it) }
             .associate { IslandPriorityItem.Provider(it.component.flattenToString()) to it.label }
     }
-    val order = remember(islandPriorityOrder, customIslandSettings.islands, providers) {
-        (islandPriorityOrderWithCustom(islandPriorityOrder, customIslandSettings.islands) + providers.keys).distinct()
+    val order = remember(priority, islands, providers) {
+        (islandPriorityOrderWithCustom(priority, islands) + providers.keys).distinct()
             .filter { it !is IslandPriorityItem.Provider || it in providers }
     }
-    val defaultOrder = remember(customIslandSettings.islands, providers) {
-        islandPriorityOrderWithCustom(emptyList(), customIslandSettings.islands) + providers.keys
+    val defaultOrder = remember(islands, providers) {
+        islandPriorityOrderWithCustom(emptyList(), islands) + providers.keys
     }
     if (active) {
         BackHandler(onBack = onBack)
         BindSubPageTopBar(
-            key = "island_priority",
-            title = "Island Priority",
-            subtitle = "Higher entries take the main island first",
+            key = if (expandedList) "expanded_list_priority" else "island_priority",
+            title = if (expandedList) "List priority" else "Island Priority",
+            subtitle = if (expandedList) "Top cards appear first on the lock screen and AOD"
+                else "Higher entries take the main island first",
             onBack = onBack,
             actions = if (order != defaultOrder) {
                 {
                     TextButton(
                         shapes = ButtonDefaults.shapes(),
-                        onClick = { OverlayPreferences.setIslandPriorityOrder(context, defaultOrder) },
+                        onClick = { saveOrder(defaultOrder) },
                     ) {
                         Icon(LarpIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -137,9 +148,9 @@ internal fun IslandPriorityScreen(active: Boolean, onBack: () -> Unit) {
                 scroll = scroll,
                 order = order,
                 providerLabels = providers,
-                customIslands = customIslandSettings.islands,
+                customIslands = islands,
                 activeCustomIslandIds = customIslandSettings.activeIds,
-                onOrderChange = { OverlayPreferences.setIslandPriorityOrder(context, it) },
+                onOrderChange = ::saveOrder,
             )
         }
     }

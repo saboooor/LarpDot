@@ -77,6 +77,10 @@ class DotAccessibilityService : AccessibilityService() {
     // Keep watching while hidden so closing the shade restores the requested presentation.
     private suspend fun observeSystemUi(request: OverlayRequest) {
         val changes = Channel<Unit>(Channel.CONFLATED)
+        var volumeWindow: LockVolumeWindow? = null
+        val accessChanges = if (request.onLockScreen) serviceScope.launch {
+            ShizukuCompat.status.collect { changes.trySend(Unit) }
+        } else null
         windowChanges = changes
         try {
             // Pulling down the shade on a locked phone changes the layout inside the keyguard window.
@@ -96,7 +100,14 @@ class DotAccessibilityService : AccessibilityService() {
                         outlineWindowIds = snapshot.outlineWindowIds
                         if (outlineWindowIds != null) IslandBackdropLuminanceTracker.requestSample()
                     }
-                    emit(snapshot.visibility)
+                    if (ShizukuCompat.status.value != ShizukuAccessState.READY) {
+                        volumeWindow?.close()
+                        volumeWindow = null
+                    } else if (snapshot.keyguardCovered && volumeWindow == null) {
+                        volumeWindow = LockVolumeWindow(this@DotAccessibilityService) { changes.trySend(Unit) }
+                            .also { it.start() }
+                    }
+                    emit(snapshot.visibility.withVolumeWindow(volumeWindow?.visible == true))
                     // System UI can report a scene change before its new nodes are visible.
                     delay(60)
                     recheck = if (recheck) {
@@ -109,12 +120,14 @@ class DotAccessibilityService : AccessibilityService() {
             }.distinctUntilChanged().collectLatest { visibility ->
                 // Keep observing during the exit so a reversal or credential prompt wins immediately.
                 when (visibility) {
-                    SystemUiVisibility.ALLOWED -> overlayHost.show(request.presentation)
-                    SystemUiVisibility.SHADE -> overlayHost.onShadeOpening()
+                    SystemUiVisibility.ALLOWED -> overlayHost.show(request.presentation, request.hideCompact)
+                    SystemUiVisibility.SHADE, SystemUiVisibility.VOLUME -> overlayHost.onSystemPanelOpening()
                     SystemUiVisibility.BLOCKED -> overlayHost.hide(immediate = true)
                 }
             }
         } finally {
+            accessChanges?.cancel()
+            volumeWindow?.close()
             windowChanges = null
             outlineWindowIds = null
             changes.close()
@@ -129,7 +142,11 @@ class DotAccessibilityService : AccessibilityService() {
         serviceInfo = info
     }
 
-    private class SystemUiSnapshot(val visibility: SystemUiVisibility, val outlineWindowIds: List<Int>? = null)
+    private class SystemUiSnapshot(
+        val visibility: SystemUiVisibility,
+        val outlineWindowIds: List<Int>? = null,
+        val keyguardCovered: Boolean = false,
+    )
 
     @Suppress("DEPRECATION")
     private fun readSystemUi(onLockScreen: Boolean, sample: OutlineSampleRegion?): SystemUiSnapshot {
@@ -142,10 +159,25 @@ class DotAccessibilityService : AccessibilityService() {
                 val root = keyguard.root ?: return SystemUiSnapshot(SystemUiVisibility.BLOCKED)
                 try {
                     if (root.packageName != SYSTEM_UI) return SystemUiSnapshot(SystemUiVisibility.BLOCKED)
-                    return SystemUiSnapshot(KeyguardLayout.visibility(root))
+                    val visibility = KeyguardLayout.visibility(root)
+                    if (visibility != SystemUiVisibility.ALLOWED) return SystemUiSnapshot(visibility)
                 } finally {
                     root.recycle()
                 }
+                // On some Pixels a full-screen fingerprint window above the keyguard
+                // excludes the volume dialog from the interactive window list.
+                val lockBounds = android.graphics.Rect()
+                keyguard.getBoundsInScreen(lockBounds)
+                val bounds = android.graphics.Rect()
+                var covered = false
+                for (window in currentWindows) {
+                    if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM || window.isFocused ||
+                        window.layer <= keyguard.layer) continue
+                    if (isVolumeDialog(window)) return SystemUiSnapshot(SystemUiVisibility.VOLUME)
+                    window.getBoundsInScreen(bounds)
+                    if (bounds.contains(lockBounds)) covered = true
+                }
+                return SystemUiSnapshot(SystemUiVisibility.ALLOWED, keyguardCovered = covered)
             }
 
             val (screenWidth, screenHeight) = FullscreenStateTracker.screenDimensions(this)
@@ -181,6 +213,19 @@ class DotAccessibilityService : AccessibilityService() {
             return SystemUiSnapshot(SystemUiVisibility.ALLOWED, backdrop)
         } finally {
             currentWindows.forEach { it.recycle() }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isVolumeDialog(window: AccessibilityWindowInfo): Boolean {
+        val root = window.root
+        return try {
+            if (root != null && root.packageName != SYSTEM_UI) return false
+            // The root may be unavailable during entry. Localized titles are
+            // backed up by the volume dialog's SystemUI view IDs.
+            isVolumeTitle(window.title?.toString()) || (root != null && KeyguardLayout.hasVolumeDialog(root))
+        } finally {
+            root?.recycle()
         }
     }
 
@@ -262,10 +307,10 @@ class DotAccessibilityService : AccessibilityService() {
 
         // Apply the master toggle and device visibility settings.
         serviceScope.launch {
-            OverlayVisibilityPolicy.requestFlow().distinctUntilChanged().collectLatest { request ->
+            overlayHost.requests().distinctUntilChanged().collectLatest { request ->
                 when (request.presentation) {
                     OverlayPresentation.HIDDEN -> overlayHost.hide(pendingDisplayState = request.pendingDisplayState)
-                    OverlayPresentation.AMBIENT_LIST -> overlayHost.show(request.presentation)
+                    OverlayPresentation.AMBIENT_LIST -> overlayHost.show(request.presentation, request.hideCompact)
                     else -> observeSystemUi(request)
                 }
             }
@@ -344,6 +389,11 @@ class DotAccessibilityService : AccessibilityService() {
         internal const val FULLSCREEN_CHECK_MIN_INTERVAL_MS = 120L
         private const val FULLSCREEN_CONFIRMATION_MS = 300L
 
+        internal fun isVolumeTitle(title: String?): Boolean =
+            title != null && (title.endsWith("volume controls", ignoreCase = true) ||
+                title.equals("Volume", ignoreCase = true) || title.equals("VolumeDialog", ignoreCase = true) ||
+                title.equals("Volume panel", ignoreCase = true))
+
         internal fun isNotificationShadeWindow(
             type: Int,
             packageName: String?,
@@ -357,6 +407,7 @@ class DotAccessibilityService : AccessibilityService() {
         ): Boolean {
             if (type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return false
             if (packageName != null && packageName != SYSTEM_UI) return false
+            if (isVolumeTitle(title)) return false
             if (screenWidth <= 0 || screenHeight <= 0) return false
             val width = right - left
             val height = bottom - top

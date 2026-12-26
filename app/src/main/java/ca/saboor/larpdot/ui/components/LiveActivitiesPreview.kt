@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -48,14 +48,15 @@ import ca.saboor.larpdot.ui.overlay.CameraCover
 import ca.saboor.larpdot.ui.overlay.CompactMediaWings
 import ca.saboor.larpdot.ui.overlay.CompactNotificationActivityContent
 import ca.saboor.larpdot.ui.overlay.ExpandedActivityAmbientGlow
-import ca.saboor.larpdot.ui.overlay.ExpandedActivityPanel
-import ca.saboor.larpdot.ui.overlay.ExpandedIslandDismissPanel
+import ca.saboor.larpdot.ui.overlay.islandSideActions
+import ca.saboor.larpdot.ui.overlay.ExpandedIslandSideActions
 import ca.saboor.larpdot.ui.overlay.islandDismissGap
 import ca.saboor.larpdot.ui.overlay.islandDismissWidth
 import ca.saboor.larpdot.ui.overlay.islandSideSwipe
 import ca.saboor.larpdot.ui.overlay.rememberIslandPanelReveal
 import ca.saboor.larpdot.ui.overlay.ExpandedNotificationActivityContent
 import ca.saboor.larpdot.ui.overlay.expandedActivitySize
+import ca.saboor.larpdot.ui.overlay.hasExpandableActions
 import ca.saboor.larpdot.ui.overlay.expandedIslandVerticalGestures
 import ca.saboor.larpdot.ui.overlay.rememberCompactActivityExtraDp
 import ca.saboor.larpdot.ui.overlay.rememberActivityAccentColor
@@ -99,6 +100,7 @@ internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSa
             ))
             LiveActivityPreviewSample.LIVE_UPDATE -> NotificationActivityInfo(
                 key = "preview_live_update",
+                channelId = "preview",
                 packageName = "com.ubercab",
                 appName = "Uber",
                 title = "Driver arriving",
@@ -117,6 +119,7 @@ internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSa
             )
             LiveActivityPreviewSample.NAVIGATION -> NotificationActivityInfo(
                 key = "preview_nav",
+                channelId = "preview",
                 packageName = "com.google.android.apps.maps",
                 appName = "Maps",
                 title = "Turn right on Main St",
@@ -173,6 +176,7 @@ internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSa
             )
             LiveActivityPreviewSample.PROGRESS -> NotificationActivityInfo(
                 key = "preview_progress",
+                channelId = "preview",
                 packageName = "com.android.providers.downloads",
                 appName = "Downloads",
                 title = "Downloading update",
@@ -189,6 +193,7 @@ internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSa
             )
             LiveActivityPreviewSample.TIMER -> NotificationActivityInfo(
                 key = "preview_timer",
+                channelId = "preview",
                 packageName = "com.google.android.deskclock",
                 appName = "Clock",
                 title = "Pasta Timer",
@@ -209,6 +214,7 @@ internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSa
             )
             LiveActivityPreviewSample.CALL -> NotificationActivityInfo(
                 key = "preview_call",
+                channelId = "preview",
                 packageName = "com.google.android.dialer",
                 appName = "Phone",
                 title = "Alex Rivera",
@@ -280,16 +286,10 @@ internal fun LiveActivitiesPreview(
         label = "activity_preview_compact_width",
     )
 
-    var panel by remember(sampleActivity.key) { mutableStateOf(ExpandedActivityPanel.NONE) }
-    val revealActions: (() -> Unit)? = if (panel == ExpandedActivityPanel.NONE && sampleActivity.actions.isNotEmpty()) {
-        { panel = ExpandedActivityPanel.ACTIONS }
-    } else null
-    val showActions = panel == ExpandedActivityPanel.ACTIONS
+    var actionsOpen by remember(sampleActivity.key) { mutableStateOf(false) }
     val reducedMotion = LocalIslandReducedMotion.current
     val verticalPull = rememberIslandPull(sampleActivity.key)
     var actionsHeight by remember(sampleActivity.key) { mutableIntStateOf(0) }
-    val actionsPull = verticalPull.distance.takeIf { revealActions != null && it > 0f }
-    val inlineReveal = rememberActivityActionsReveal(showActions, actionsPull, actionsHeight, verticalPull.releaseVelocity)
     var showDismiss by remember(sampleActivity.key) { mutableStateOf(false) }
     var sideDrag by remember(sampleActivity.key) { mutableStateOf<Float?>(null) }
     var sideVelocity by remember(sampleActivity.key) { mutableStateOf(0f) }
@@ -356,6 +356,13 @@ internal fun LiveActivitiesPreview(
                 spanIconLeftOfCutout = true,
                 preview = true,
             )
+            val canReveal = sampleActivity.hasExpandableActions(expandedSize.actionsInHeader)
+            val showActions = canReveal && actionsOpen
+            val revealActions: (() -> Unit)? = if (canReveal && !showActions) {
+                { actionsOpen = true }
+            } else null
+            val actionsPull = verticalPull.distance.takeIf { revealActions != null && it > 0f }
+            val inlineReveal = rememberActivityActionsReveal(showActions, actionsPull, actionsHeight, verticalPull.releaseVelocity)
             val animatedCardWidth by animateDpAsState(
                 targetValue = expandedSize.width,
                 animationSpec = LarpMotion.resize(),
@@ -420,9 +427,10 @@ internal fun LiveActivitiesPreview(
                         onRevealActions = revealActions,
                         actionPull = verticalPull,
                         actionsReveal = inlineReveal,
-                        actionsEnabled = showActions,
+                        actionsInHeader = expandedSize.actionsInHeader,
+                        actionsEnabled = expandedSize.actionsInHeader || showActions,
                         onActionsHeightChanged = { actionsHeight = it },
-                        onNotificationAction = { panel = ExpandedActivityPanel.NONE },
+                        onNotificationAction = { actionsOpen = false },
                         preview = true,
                     )
                     PreviewCameraCutout(
@@ -436,22 +444,23 @@ internal fun LiveActivitiesPreview(
             }
             if (reveal > 0.01f) {
                 val visibleWidth = sideWidth * reveal
-                ExpandedIslandDismissPanel(
-                    backgroundColor = backgroundColor.copy(alpha = chrome.backgroundOpacity),
-                    enabled = showDismiss,
-                    onDismiss = {
-                        showDismiss = false
-                        panel = ExpandedActivityPanel.NONE
-                    },
-                    modifier = Modifier
-                        .absoluteOffset(x = (cardWidth - visibleWidth) / 2f, y = 8.dp)
-                        .width(visibleWidth)
-                        .clipToBounds()
-                        .graphicsLayer { alpha = reveal }
-                        .wrapContentWidth(Alignment.Start, unbounded = true)
-                        .width(sideWidth)
-                        .heightIn(max = 260.dp),
-                )
+                val close = { showDismiss = false; actionsOpen = false }
+                Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopCenter) {
+                    ExpandedIslandSideActions(
+                        actions = islandSideActions(
+                            sampleActivity.takeIf { it.channelId != null }, close, close, preview = true,
+                        ),
+                        enabled = showDismiss,
+                        modifier = Modifier
+                            .absoluteOffset(x = (cardWidth - visibleWidth) / 2f)
+                            .width(visibleWidth)
+                            .clipToBounds()
+                            .graphicsLayer { alpha = reveal }
+                            .wrapContentWidth(Alignment.Start, unbounded = true)
+                            .width(sideWidth)
+                            .fillMaxHeight(),
+                    )
+                }
             }
         }
     }

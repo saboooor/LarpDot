@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,10 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlinx.coroutines.launch
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -261,7 +265,6 @@ internal fun Modifier.islandTapGestures(
     holdDurationMs: Int = OverlayPreferences.DEFAULT_HOLD_TO_EXPAND_DURATION_MS,
     model: IslandModel,
     onExpand: () -> Unit,
-    onFeedback: () -> Unit,
     onHoldExpand: () -> Unit = onExpand,
     onPress: () -> Unit = {},
     activateLabel: String = when (model.type) {
@@ -272,10 +275,12 @@ internal fun Modifier.islandTapGestures(
     },
     expandLabel: String = "Expand island",
 ): Modifier {
+    val view = LocalView.current
+    val hapticMode by OverlayPreferences.hapticModeFlow.collectAsState()
     val currentModel by rememberUpdatedState(model)
     val currentExpand by rememberUpdatedState(onExpand)
     val currentHoldExpand by rememberUpdatedState(onHoldExpand)
-    val currentFeedback by rememberUpdatedState(onFeedback)
+    val feedback by rememberUpdatedState(LocalHapticFeedback.current)
     val currentPress by rememberUpdatedState(onPress)
     val currentHoldDurationMs by rememberUpdatedState(holdDurationMs)
     val accessible = if (enabled) semantics(mergeDescendants = true) {
@@ -288,22 +293,33 @@ internal fun Modifier.islandTapGestures(
             true
         }
     } else this
-    return accessible.pointerInput(identity, enabled, tapToExpand) {
+    return accessible.pointerInput(identity, enabled, tapToExpand, hapticMode) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = true)
             down.consume()
-            currentPress()
             val holdTimeoutMs = currentHoldDurationMs.toLong().coerceAtLeast(1L)
+            val deadline = SystemClock.uptimeMillis() + holdTimeoutMs
+            currentPress()
             var timedOut = false
             var cancelled = false
+            val stopRamp = if (hapticMode == OverlayPreferences.HapticMode.PLAYFUL) {
+                view.startPlayfulHold(deadline)
+            } else null
+            fun tick() {
+                if (stopRamp == null) feedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+            }
             val up = try {
-                withTimeout(holdTimeoutMs) {
+                // Motor setup and the gesture share the same hold budget.
+                val remaining = if (stopRamp == null) holdTimeoutMs else (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1L)
+                withTimeout(remaining) {
                     waitForUpOrCancellation().also { if (it == null) cancelled = true }
                 }
             } catch (_: PointerEventTimeoutCancellationException) {
                 timedOut = true
                 null
+            } finally {
+                stopRamp?.invoke()
             }
             val pressDurationMs = if (up != null) {
                 (up.uptimeMillis - down.uptimeMillis).coerceAtLeast(0L)
@@ -320,7 +336,7 @@ internal fun Modifier.islandTapGestures(
             ) {
                 IslandPressOutcome.HOLD -> {
                     up?.consume()
-                    if (!tapToExpand || currentModel.type != IslandType.FLASHLIGHT) currentFeedback()
+                    if (!tapToExpand || currentModel.type != IslandType.FLASHLIGHT) tick()
                     currentModel.hold(tapToExpand, currentHoldExpand)
                     if (timedOut) {
                         waitForUpOrCancellation()?.consume()
@@ -328,7 +344,7 @@ internal fun Modifier.islandTapGestures(
                 }
                 IslandPressOutcome.TAP -> {
                     up?.consume()
-                    if (tapToExpand || currentModel.type != IslandType.FLASHLIGHT) currentFeedback()
+                    if (tapToExpand || currentModel.type != IslandType.FLASHLIGHT) tick()
                     currentModel.tap(tapToExpand, currentExpand)
                 }
                 IslandPressOutcome.NONE -> Unit

@@ -39,7 +39,7 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
     - Do not restore a separate Teardrop cutout mode. Notch uses upper and lower corner radius controls.
 
 14. **Live Update actions in the swipe-left panel**
-    - Do not put notification action buttons in the side panel or reveal them with a left swipe. Swipe down reveals the buttons inside the expanded island. Swipe left moves the card to reveal Dismiss.
+    - Do not put notification action buttons in the side panel or reveal them with a left swipe. Swipe down reveals the buttons inside the expanded island. Swipe left reveals the full-height group of island controls (Dismiss, Snooze and Mute channel where available) without a separate panel background.
 
 15. **Expanded island stretch and tap scale**
     - Keep swipe stretch and tap-to-scale feedback on minimized islands and secondary dots only. Expanded islands use their normal swipe actions and transitions.
@@ -126,11 +126,11 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 42. **Horizontal scaling in the Yaris Easter egg**
     - The “Why’s This Dealer?” bounce changes only the music island’s height. Keep its width fixed on each beat, including in previews and secondary bubbles.
 
-43. **Secondary bubbles sliding out from behind the island**
-    - With liquid bubble motion enabled, grow secondary bubbles from the neighboring shell and merge them back on dismissal. Keep the icon outside the main island.
+43. **Legacy secondary bubble motion and its toggle**
+    - Keep liquid motion as the only secondary bubble animation. Grow bubbles from the neighboring shell and merge them back on dismissal. Keep the icon outside the main island. Do not restore the old slide animation or a switch to disable liquid motion.
 
-44. **Translucent islands with blur enabled in Battery Saver**
-    - Keep expanded islands opaque during Battery Saver when Lite or Full backdrop blur is selected. With blur set to Off, respect the saved opacity in either power mode.
+44. **Translucent islands when requested blur is missing**
+    - With Lite or Full selected, keep each island opaque unless it has its own active blur. This includes Battery Saver, unavailable blur and cards crossing the fingerprint opening. With blur off, respect the saved opacity in either power mode.
 
 45. **Square notification icon slots and equal-width secondary details**
     - Size notification icons from their visible aspect ratio and let each side of a revealed secondary bubble use its measured width. Match side padding to the top and bottom padding. Keep the closed bubble round.
@@ -140,6 +140,30 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 
 47. **Campfire fade-in or independent content zoom**
     - Grow Campfire from the live island or camera dot, retaining the live foreground and outline color through the handoff. Size search, fire, widgets and page dots together from the island's current width, including during reversal and spring settling. Do not fade in the panel or its contents during opening. Keep the search text just below the camera and blur the artwork away while a query is present.
+
+48. **Session switcher cards for custom island pages**
+    - Keep custom island pagination on horizontal swipes and page dots. Do not add music-style side cards or their slide-and-fade transition to custom islands or the editor preview.
+
+49. **Artificial app launch animation**
+    - Leave app opening to Android. Native launch bounds are fine. Do not draw a substitute expansion, fade or blur from the island when an app opens.
+
+50. **Volume popup layering and unlocked island overrides**
+    - Hide islands and their touch targets while the system volume panel is open on the lock screen. Restore them when it closes. Use actual window visibility and never a fixed delay after a volume change. Leave unlocked islands and outside taps alone. Do not create underlay windows or cutouts for volume controls.
+
+51. **Hiding secondary bubbles to make room**
+    - Keep active secondary bubbles visible when status icons or announcements crowd them. Dynamic sizing also shrinks them when more than three activities are active. Keep closed bubbles round even when the available gap is smaller than a bubble.
+
+52. **Status bar icon avoidance during announcements**
+    - Let temporary main and secondary announcements cover status bar icons. Keep an announcing bubble on its own side and resume icon avoidance when the announcement ends.
+
+53. **Fading between lock screen and AOD lists**
+    - Morph the same scrolling list and its cards between the two layouts. Move buttons, spacing and backgrounds with the cards. Keep AOD read-only and preserve positions when reversing direction or resizing the window.
+
+54. **Dismiss menu taking over horizontal card gestures**
+    - Give expanded list cards their normal horizontal gestures first, including music track changes and custom pages. Only open the dismiss menu on an otherwise unused swipe.
+
+55. **Separate Shizuku switch for duplicate Live Updates**
+    - With Shizuku access, automatically hide duplicate status bar Live Updates for eligible islands. Keep silencing notification channels and waking the screen during proximity blackouts optional.
 
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

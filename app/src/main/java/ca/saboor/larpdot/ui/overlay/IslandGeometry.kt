@@ -8,6 +8,7 @@ import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.CutoutEdge
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.sqrt
 
 /** Physical screen pixels, rounded outward so no part of an island loses touch input. */
 data class IslandTouchRegion(val left: Int, val top: Int, val width: Int, val height: Int)
@@ -209,6 +210,7 @@ internal fun cameraDotSwipeBounds(
     isLandscape: Boolean,
     sensitivity: SwipeDownSensitivity = SwipeDownSensitivity.BALANCED,
     statusBarBottomPx: Float = 0f,
+    wideIdleSwipe: Boolean = false,
 ): Rect {
     val safeRadius = cameraRadiusPx.coerceAtLeast(12f * density)
     val alongEdgeHalf = maxOf(safeRadius + sensitivity.edgeHalfExtraDp * density, sensitivity.minEdgeHalfDp * density)
@@ -221,8 +223,10 @@ internal fun cameraDotSwipeBounds(
         val bottom = cameraCenterY + alongEdgeHalf
         Rect(left, top, right, bottom)
     } else {
-        val left = (cameraCenterX - alongEdgeHalf).coerceAtLeast(0f)
-        val right = (cameraCenterX + alongEdgeHalf).coerceAtMost(screenWidthPx)
+        // Add a finger-width on each side without intercepting touches farther down.
+        val halfWidth = alongEdgeHalf + if (wideIdleSwipe) 48f * density else 0f
+        val left = (cameraCenterX - halfWidth).coerceAtLeast(0f)
+        val right = (cameraCenterX + halfWidth).coerceAtMost(screenWidthPx)
         val cameraBottom = cameraCenterY + inwardReach
         val belowStatusBarBottom = if (statusBarBottomPx > 0f) {
             statusBarBottomPx + sensitivity.belowStatusBarExtraDp * density
@@ -266,7 +270,6 @@ internal fun expandedHeaderArtworkLayout(
     baseArtworkSizeDp: Float,
     infoHeightDp: Float,
     maxWidthForArtworkDp: Float,
-    minInfoTopOverrideDp: Float = 0f,
     topPaddingDp: Float = startPaddingDp,
 ): ExpandedHeaderArtworkLayout {
     val overlapsCamera = topContentInsetDp > topPaddingDp
@@ -276,7 +279,7 @@ internal fun expandedHeaderArtworkLayout(
     val cameraWidthCap = if (overlapsCamera && canSitBesideCamera) widthBesideCamera else Float.POSITIVE_INFINITY
     val maxArtworkSize = minOf(cameraWidthCap, maxWidthForArtworkDp).coerceAtLeast(32f)
     val minArtworkSize = minOf(baseArtworkSizeDp, maxArtworkSize)
-    val minInfoTop = maxOf(artworkTopDp, topContentInsetDp, minInfoTopOverrideDp)
+    val minInfoTop = maxOf(artworkTopDp, topContentInsetDp)
     val topGap = (minInfoTop - artworkTopDp).coerceAtLeast(0f)
     val desiredSize = if (infoHeightDp > 0f) {
         maxOf(baseArtworkSizeDp, infoHeightDp + 2f * topGap)
@@ -316,21 +319,102 @@ internal fun compactWingPlacement(
         }
     }
 
-internal fun fitWingsOnOneSide(requested: CompactMediaWings, available: Float): CompactMediaWings {
+/** Keep the split if putting both items on the open side would squeeze them even more. */
+internal fun compactPairPlacement(
+    leadingRoom: Float,
+    trailingRoom: Float,
+    wings: CompactMediaWings,
+    minimum: Float,
+    halfPixel: Float,
+): CompactWingPlacement {
+    val leadingFits = leadingRoom + halfPixel >= wings.leadingDp
+    val trailingFits = trailingRoom + halfPixel >= wings.trailingDp
+    if (leadingFits == trailingFits) return CompactWingPlacement.SPLIT
+
+    val open = if (leadingFits) leadingRoom else trailingRoom
+    val tight = if (leadingFits) trailingRoom else leadingRoom
+    val needed = if (leadingFits) wings.trailingDp else wings.leadingDp
+    val pairedScale = (open / wings.widthDp).coerceAtMost(1f)
+    if (tight >= minimum && tight + halfPixel >= needed * pairedScale) return CompactWingPlacement.SPLIT
+    return if (leadingFits) CompactWingPlacement.LEADING else CompactWingPlacement.TRAILING
+}
+
+internal fun compactSplitRequest(
+    measured: CompactMediaWings, textMinimum: CompactMediaWings?, diameter: Float,
+): CompactMediaWings {
+    fun needed(width: Float, text: Float?): Float = when {
+        text != null && text > 0f -> text
+        width <= 0f -> 0f
+        // fitWingsOnOneSide preserves the full graphic beside a readable label.
+        // A wide logo can take more than the camera diameter in that layout.
+        textMinimum != null && textMinimum.widthDp > 0f -> width.coerceAtLeast(diameter / 2f)
+        else -> width.coerceIn(diameter / 2f, diameter)
+    }
+    return CompactMediaWings(
+        needed(measured.leadingDp, textMinimum?.leadingDp),
+        needed(measured.trailingDp, textMinimum?.trailingDp),
+    )
+}
+
+/** Only commit the whole stack to one side when the other side is unusable.
+ * Otherwise place the bubbles first and fit the primary into the remaining space. */
+internal fun compactStackPlacement(
+    configured: CompactWingPlacement,
+    leadingRoom: Float,
+    trailingRoom: Float,
+    minimumWing: Float,
+): CompactWingPlacement = if (configured == CompactWingPlacement.SPLIT) {
+    compactWingPlacement(leadingRoom, trailingRoom, minimumWing)
+} else configured
+
+/** Prefer the normal split. If a label must cover icons, minimize how much it covers. */
+internal fun readableWingPlacement(
+    left: Float, right: Float, split: CompactMediaWings, halfPixel: Float,
+    labelInsets: CompactMediaWings? = null,
+): CompactWingPlacement {
+    // The shell may touch a status icon's slot if the label itself still clears it.
+    if (labelInsets != null && split.leadingDp > 0f && split.trailingDp > 0f &&
+        left + labelInsets.leadingDp + halfPixel >= split.leadingDp &&
+        right + labelInsets.trailingDp + halfPixel >= split.trailingDp
+    ) return CompactWingPlacement.SPLIT
+    val splitCost = (split.leadingDp - left).coerceAtLeast(0f) + (split.trailingDp - right).coerceAtLeast(0f)
+    if (splitCost <= halfPixel) return CompactWingPlacement.SPLIT
+    val togetherCost = (split.widthDp - maxOf(left, right)).coerceAtLeast(0f)
+    if (togetherCost + halfPixel >= splitCost) return CompactWingPlacement.SPLIT
+    return if (left > right) CompactWingPlacement.LEADING else CompactWingPlacement.TRAILING
+}
+
+internal fun fitWingsOnOneSide(
+    requested: CompactMediaWings, available: Float,
+    textMinimum: CompactMediaWings? = null, physicalLimit: Float = Float.POSITIVE_INFINITY,
+): CompactMediaWings {
     val requestedWidth = requested.widthDp
     if (requestedWidth <= 0f) return requested
+    if (textMinimum != null && textMinimum.widthDp > 0f) {
+        // Shrink the scrollable part of a label before squeezing the adjacent icon.
+        val left = textMinimum.leadingDp.takeIf { it > 0f } ?: requested.leadingDp
+        val right = textMinimum.trailingDp.takeIf { it > 0f } ?: requested.trailingDp
+        val floor = left + right
+        if (floor > physicalLimit) return fitWingsOnOneSide(CompactMediaWings(left, right), physicalLimit)
+        val extraLeft = (requested.leadingDp - left).coerceAtLeast(0f)
+        val extraRight = (requested.trailingDp - right).coerceAtLeast(0f)
+        val extra = extraLeft + extraRight
+        val share = if (extra > 0f) ((minOf(available, physicalLimit) - floor) / extra).coerceIn(0f, 1f) else 0f
+        return CompactMediaWings(left + share * extraLeft, right + share * extraRight)
+    }
     val scale = (available / requestedWidth).coerceIn(0f, 1f)
     return CompactMediaWings(requested.leadingDp * scale, requested.trailingDp * scale)
 }
 
 internal fun fitSecondaryExtentsOnOneSide(requested: List<Float>, dotExtent: Float, available: Float): List<Float> {
-    if (available <= 0f) return List(requested.size) { 0f }
     val total = requested.sum()
     if (total <= available) return requested
 
     val dots = requested.map { minOf(it, dotExtent) }
     val dotsTotal = dots.sum()
-    if (dotsTotal >= available) return dots.map { it * (available / dotsTotal) }
+    // Only the extra space for details can collapse. A closed bubble stays round
+    // even when that means overlapping a status icon.
+    if (dotsTotal >= available) return dots
 
     val extraFraction = (available - dotsTotal) / (total - dotsTotal)
     return requested.mapIndexed { index, extent -> lerp(dots[index], extent, extraFraction) }
@@ -393,9 +477,22 @@ fun islandPanelPlacement(
     return IslandPanelPlacement(flushOffset ?: if (cameraX < screenWidth / 2f) -offset else offset, top)
 }
 
-internal fun expandedIslandCornerRadius(preferredRadius: Float, displayRadius: Float): Float =
-    if (preferredRadius >= 0f) preferredRadius
-    else (displayRadius - MIN_EXPANDED_SIDE_PADDING_DP).coerceAtLeast(0f)
+internal const val EXPANDED_SQUIRCLE_CURVATURE = 0.8f
+
+// At 45°, the cubic's midpoint is (1/2 - 3k/8) radii from each edge.
+// Match the circular corner's inset there, where the difference is most visible.
+private val squircleRadiusScale = (1f - sqrt(0.5f)) / (0.5f - 0.375f * EXPANDED_SQUIRCLE_CURVATURE)
+
+internal fun expandedIslandCornerRadius(
+    preferredRadius: Float,
+    displayRadius: Float,
+    squircle: Boolean = false,
+    topInset: Float = expandedTopEdgePanelTop(null, 0f),
+): Float {
+    if (preferredRadius >= 0f) return preferredRadius
+    val radius = (displayRadius - topInset).coerceAtLeast(0f)
+    return if (squircle) radius * squircleRadiusScale else radius
+}
 
 /** Only expansion reveals transparency; spring overshoot must never change the alpha range. */
 internal fun islandBackgroundAlpha(expandedOpacity: Float, expansion: Float): Float =
@@ -440,11 +537,8 @@ internal fun secondaryAnnouncementExtentDp(
     return minOf(wingExtentDp + textExtentDp.coerceAtLeast(32f), maxExtentDp)
 }
 
-/**
- * Returns true when a song announcement's natural title/artist wings cannot fit at full size
- * alongside secondary bubbles, allowing the bubbles to hide first before text shrinks or scrolls.
- */
-internal fun shouldHideSecondaryBubblesForAnnouncement(
+/** Test the natural announcement against the space beside normal-size bubbles. */
+internal fun announcementCrowdsSecondaryBubbles(
     requested: CompactMediaWings,
     diameter: Float,
     screenWidth: Float,

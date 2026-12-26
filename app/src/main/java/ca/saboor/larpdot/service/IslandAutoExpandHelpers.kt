@@ -12,7 +12,7 @@ internal const val AUTO_EXPAND_MUSIC_KEY = "__auto_expand_music__"
 internal const val AUTO_EXPAND_CUSTOM_PREFIX = "__auto_expand_custom__:"
 
 internal fun View.performIslandHaptic(feedbackConstant: Int) {
-    if (OverlayPreferences.hapticsEnabledFlow.value) {
+    if (OverlayPreferences.hapticsEnabled) {
         performHapticFeedback(feedbackConstant)
     }
 }
@@ -57,7 +57,8 @@ internal fun WindowManager.LayoutParams.geometryDiffersFrom(other: WindowManager
         x != other.x ||
         y != other.y ||
         flags != other.flags ||
-        gravity != other.gravity
+        gravity != other.gravity ||
+        preferredRefreshRate != other.preferredRefreshRate
 
 internal class AutoExpandAlertQueue {
     private val queued = ArrayDeque<NotificationActivityInfo>()

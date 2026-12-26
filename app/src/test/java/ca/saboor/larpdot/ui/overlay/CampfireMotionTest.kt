@@ -1,6 +1,7 @@
 package ca.saboor.larpdot.ui.overlay
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,6 +27,40 @@ class CampfireMotionTest {
         assertEquals(listOf("Daily-İzmir"), index.matches("ız"))
         assertEquals(listOf("ΟΔΟΣ"), index.matches("οσ"))
         assertEquals(listOf("𐐀𐐁𐐂"), index.matches("𐐨𐐩"))
+    }
+
+    @Test fun fastShortSwipeOpensEvenWhenTheTrackerMissesTheRelease() {
+        for (density in listOf(1f, 3f)) {
+            val flick = SwipeDownFlick()
+            flick.start(1000L)
+            val dy = 12f * density
+            flick.move(1050L, dy)
+            val velocity = flick.releaseVelocity(1050L, dy, 0f, density)
+            assertEquals(240f * density, velocity, .01f)
+            assertTrue(shouldCommitSwipeDownPull(.09f, velocity, density))
+            assertFalse(shouldCommitSwipeDownPull(.09f, velocity, density, SwipeDownSensitivity.TIGHT))
+            assertEquals(800f, flick.releaseVelocity(1050L, dy, 800f, density), .01f)
+            assertEquals(0f, flick.releaseVelocity(1200L, dy, 0f, density), 0f)
+        }
+    }
+
+    @Test fun delayedFingerUpKeepsRecentFlickSpeedUntilTheUserPauses() {
+        val flick = SwipeDownFlick()
+        flick.start(0L)
+        flick.move(34L, 27f)
+        assertTrue(shouldCommitSwipeDownPull(.10f, flick.releaseVelocity(85L, 39f, 0f, 3f), 3f))
+        assertFalse(shouldCommitSwipeDownPull(.10f, flick.releaseVelocity(118L, 39f, 0f, 3f), 3f))
+    }
+
+    @Test fun tapsReversalsAndFingerChangesDoNotInheritFlickSpeed() {
+        val flick = SwipeDownFlick()
+        flick.start(0L)
+        assertEquals(0f, flick.releaseVelocity(10L, 3f, 0f, 1f), 0f)
+        flick.move(36L, 21f)
+        assertEquals(0f, flick.releaseVelocity(48L, 14f, 0f, 1f), 0f)
+        assertEquals(-350f, flick.releaseVelocity(48L, 20f, -350f, 1f), 0f)
+        flick.start(50L, 21f)
+        assertEquals(0f, flick.releaseVelocity(62L, 22f, 0f, 1f), 0f)
     }
 
     @Test fun newPullCatchesTheClosingFrameThenTracksOnlyFreshPixels() {

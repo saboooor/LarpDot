@@ -38,10 +38,8 @@ import java.util.function.Consumer
 import kotlin.math.roundToInt
 
 internal class BackdropBlurRegion(val name: String) {
-    companion object {
-        val EXPANDED = BackdropBlurRegion("EXPANDED")
-        val UP_NEXT = BackdropBlurRegion("UP_NEXT")
-    }
+    // A host can be available even when this particular card has no blur window.
+    var applied by mutableStateOf(false)
 }
 
 internal data class BackdropBlurCorners(val topLeft: Float, val topRight: Float, val bottomLeft: Float, val bottomRight: Float) {
@@ -74,9 +72,21 @@ internal class IslandBackdropBlurHost private constructor(
     } else context
     private val windows = mutableListOf<BackdropWindow>()
     var clipBounds: IntRect? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            drawView.invalidate()
+        }
+    var fingerprintBounds: IntRect? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            drawView.invalidate()
+        }
     private val fadeDepth = (expandedListFadeDepth.value * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
     private val frames = mutableMapOf<BackdropBlurRegion, BlurFrame>()
     private var overlayAlpha = 1f
+    private var ambientProgress = 0f
     private var exiting = false
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         drawBackdrops()
@@ -92,7 +102,7 @@ internal class IslandBackdropBlurHost private constructor(
                 host = IslandBackdropBlurHost(context, windowType, drawView)
                 // Blur windows must be attached before the content window. Reuse them as cards scroll.
                 val names = if (listCapacity > 0) List(listCapacity) { "LIST_$it" }
-                    else listOf(BackdropBlurRegion.EXPANDED.name, BackdropBlurRegion.UP_NEXT.name)
+                    else listOf("EXPANDED", "UP_NEXT")
                 for (name in names) host.windows.add(host.BackdropWindow(name, keepSize = listCapacity == 0))
                 drawView.viewTreeObserver.addOnPreDrawListener(host.preDrawListener)
                 host.available = true
@@ -117,7 +127,14 @@ internal class IslandBackdropBlurHost private constructor(
 
     fun clear(region: BackdropBlurRegion) {
         if (frames.remove(region) == null) return
+        region.applied = false
         if (drawView.isShown) drawView.invalidate() else drawBackdrops()
+    }
+
+    fun setAmbientProgress(progress: Float) {
+        if (ambientProgress == progress) return
+        ambientProgress = progress
+        drawView.invalidate()
     }
 
     fun setOverlayAlpha(alpha: Float) {
@@ -136,23 +153,10 @@ internal class IslandBackdropBlurHost private constructor(
         try {
             val clip = clipBounds
             var used = 0
-            for (frame in frames.values) {
-                if (used == windows.size) break
-                val bounds = clip?.let { frame.bounds.intersect(it) } ?: frame.bounds
-                if (bounds.isEmpty) continue
-                if (bounds == frame.bounds) {
-                    windows[used++].update(frame)
-                    continue
-                }
-                // System blur lives in a separate window, outside the list's Compose alpha mask.
-                // Inset clipped edges and taper the radius as the last sliver scrolls away.
-                val inset = IntRect(
-                    bounds.left, bounds.top + minOf(fadeDepth, bounds.top - frame.bounds.top),
-                    bounds.right, bounds.bottom - minOf(fadeDepth, frame.bounds.bottom - bounds.bottom),
-                )
-                if (inset.isEmpty) continue
-                val fraction = minOf(1f, inset.height.toFloat() / fadeDepth)
-                windows[used++].update(frame.copy(bounds = inset, radius = frame.radius * fraction))
+            for ((region, frame) in frames) {
+                val visible = if (used < windows.size) frame.visibleWithin(clip) else null
+                region.applied = visible != null && windows[used].update(visible)
+                if (region.applied) used++
             }
             for (index in used until windows.size) windows[index].hide()
         } catch (error: RuntimeException) {
@@ -161,14 +165,23 @@ internal class IslandBackdropBlurHost private constructor(
         }
     }
 
-    fun hideAll() {
-        frames.clear()
-        clipBounds = null
-        drawBackdrops()
+    private fun BlurFrame.visibleWithin(clip: IntRect?): BlurFrame? {
+        val visible = clip?.let { bounds.intersect(it) } ?: bounds
+        // A separate blur window would cover the opening and could receive the touch.
+        if (visible.isEmpty || fingerprintBounds?.overlaps(visible) == true) return null
+        if (visible == bounds) return this
+        // The blur window sits outside the list's alpha mask. Taper clipped edges.
+        val inset = IntRect(
+            visible.left, visible.top + minOf(fadeDepth, visible.top - bounds.top),
+            visible.right, visible.bottom - minOf(fadeDepth, bounds.bottom - visible.bottom),
+        )
+        if (inset.isEmpty) return null
+        return copy(bounds = inset, radius = radius * minOf(1f, inset.height.toFloat() / fadeDepth))
     }
 
     fun close() {
         available = false
+        frames.keys.forEach { it.applied = false }
         drawView.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
         windows.forEach { runCatching { it.dialog.dismiss() } }
         windows.clear()
@@ -208,18 +221,18 @@ internal class IslandBackdropBlurHost private constructor(
             dialog.show()
         }
 
-        fun update(frame: BlurFrame) {
-            val newRadius = (frame.radius * overlayAlpha).roundToInt()
+        fun update(frame: BlurFrame): Boolean {
+            val newRadius = (frame.radius * overlayAlpha * (1f - ambientProgress)).roundToInt()
             if (newRadius <= 0) {
                 hide()
-                return
+                return false
             }
             val newCorner = frame.corner.roundToInt()
             val newBounds = frame.bounds
             val touchFlag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            val touchable = !exiting && windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            val touchable = !exiting && ambientProgress == 0f && windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             val touchChanged = touchable != (window.attributes.flags and touchFlag == 0)
-            if (newBounds == bounds && newCorner == corner && newRadius == radius && !touchChanged) return
+            if (newBounds == bounds && newCorner == corner && newRadius == radius && !touchChanged) return true
             if (newCorner != corner) {
                 corner = newCorner
                 background.cornerRadius = corner.toFloat()
@@ -240,6 +253,7 @@ internal class IslandBackdropBlurHost private constructor(
                 window.setBackgroundBlurRadius(radius)
             }
             window.decorView.invalidate()
+            return true
         }
 
         fun hide() {
@@ -283,29 +297,46 @@ internal fun rememberBackdropBlurAvailable(): Boolean {
     return enabled
 }
 
-// Battery Saver can make the active blur mode OFF even when the user selected Lite or Full.
-internal fun expandedBackgroundOpacity(opacity: Float, requestedBlur: BackdropBlurMode, batterySaver: Boolean): Float =
-    if (batterySaver && requestedBlur != BackdropBlurMode.OFF) 1f else opacity.coerceIn(0f, 1f)
+// Keep the target separate from what can be drawn now. An opaque first frame
+// must still request a blur window so that the card can become translucent.
+internal data class ExpandedBackdrop(val targetOpacity: Float, val mode: BackdropBlurMode) {
+    fun opacityFor(region: BackdropBlurRegion? = null): Float =
+        if (mode != BackdropBlurMode.OFF && region?.applied != true) 1f else targetOpacity
+}
+
+internal fun expandedBackdrop(
+    opacity: Float,
+    requested: BackdropBlurMode,
+    batterySaver: Boolean,
+    available: BackdropBlurMode,
+): ExpandedBackdrop {
+    val saved = opacity.coerceIn(0f, 1f)
+    return when {
+        requested == BackdropBlurMode.OFF -> ExpandedBackdrop(saved, BackdropBlurMode.OFF)
+        batterySaver || saved >= 1f || available == BackdropBlurMode.OFF -> ExpandedBackdrop(1f, BackdropBlurMode.OFF)
+        else -> ExpandedBackdrop(saved, available)
+    }
+}
 
 @Composable
-internal fun rememberExpandedBackgroundOpacity(): Float {
+internal fun rememberExpandedBackdrop(allowBlur: Boolean = true, requireWindow: Boolean = false): ExpandedBackdrop {
     val opacity by OverlayPreferences.expandedBackgroundOpacity.collectAsState()
-    if (opacity >= 1f) return 1f
     val requested by OverlayPreferences.backdropBlurMode.collectAsState()
     val batterySaver by SystemEventManager.isBatterySaverActive.collectAsState()
-    return expandedBackgroundOpacity(opacity, requested, batterySaver)
+    val available = when {
+        !allowBlur || opacity >= 1f || requested == BackdropBlurMode.OFF || batterySaver -> BackdropBlurMode.OFF
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !rememberBackdropBlurAvailable() -> BackdropBlurMode.OFF
+        !requireWindow && requested == BackdropBlurMode.FULL && hasFullBackdropBlur && isFullBackdropBlurAvailable() ->
+            BackdropBlurMode.FULL
+        LocalIslandBackdropBlurHost.current?.available == true -> BackdropBlurMode.LITE
+        else -> BackdropBlurMode.OFF
+    }
+    return expandedBackdrop(opacity, requested, batterySaver, available)
 }
 
+// Previews and standalone content have no backdrop of their own.
 @Composable
-internal fun rememberActiveBackdropBlurMode(): BackdropBlurMode {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return BackdropBlurMode.OFF
-    val requested by OverlayPreferences.backdropBlurMode.collectAsState()
-    if (requested == BackdropBlurMode.OFF || !rememberBackdropBlurAvailable()) return BackdropBlurMode.OFF
-    if (requested == BackdropBlurMode.FULL && hasFullBackdropBlur && isFullBackdropBlurAvailable()) {
-        return BackdropBlurMode.FULL
-    }
-    return if (LocalIslandBackdropBlurHost.current?.available == true) BackdropBlurMode.LITE else BackdropBlurMode.OFF
-}
+internal fun rememberExpandedBackgroundOpacity(): Float = rememberExpandedBackdrop(allowBlur = false).targetOpacity
 
 @Composable
 internal fun rememberExpandedSquircleEnabled(): Boolean {
@@ -326,7 +357,11 @@ internal fun IslandBackdropBlur(
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || mode == BackdropBlurMode.OFF) return
     var fullUnavailable by remember(region, mode) { mutableStateOf(false) }
     if (mode == BackdropBlurMode.FULL && !fullUnavailable) {
-        FullBackdropBlur(radiusPx, corners, modifier, onUnavailable = { fullUnavailable = true })
+        FullBackdropBlur(
+            radiusPx, corners, modifier,
+            onApplied = { region.applied = it },
+            onUnavailable = { fullUnavailable = true },
+        )
         return
     }
     val host = LocalIslandBackdropBlurHost.current ?: return

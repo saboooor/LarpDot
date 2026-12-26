@@ -4,6 +4,46 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 
+/**
+ * Android's velocity estimate can miss a flick with only one MOVE, or none at all.
+ * Use the stroke's speed as a floor only for a short, uninterrupted downward motion.
+ */
+internal class SwipeDownFlick {
+    private var startMs = 0L
+    private var startY = 0f
+    private var furthestY = 0f
+    private var furthestMs = 0L
+
+    fun start(timeMs: Long, y: Float = 0f) {
+        startMs = timeMs
+        startY = y
+        furthestY = y
+        furthestMs = timeMs
+    }
+
+    fun move(timeMs: Long, y: Float) {
+        if (y > furthestY) {
+            furthestY = y
+            furthestMs = timeMs
+        }
+    }
+
+    fun releaseVelocity(timeMs: Long, y: Float, tracked: Float, density: Float): Float {
+        val duration = timeMs - startMs
+        val distance = y - startY
+        if (duration !in 1L..120L || distance < 6f * density ||
+            furthestY - y > 2f * density || tracked < -100f * density
+        ) return tracked
+        // The top-edge window can delay UP by several frames. Keep the speed
+        // at the last downward MOVE for a brief lift, never for a held drag.
+        val movingMs = furthestMs - startMs
+        val beforeLift = if (movingMs > 0L && timeMs - furthestMs in 0L..70L && furthestY - startY >= 6f * density) {
+            (furthestY - startY) * 1000f / movingMs
+        } else 0f
+        return maxOf(tracked, distance * 1000f / duration, beforeLift)
+    }
+}
+
 /** One pull, from recognition until the forwarding window receives UP or CANCEL. */
 internal class SwipeDownPull(
     initialDyPx: Float,

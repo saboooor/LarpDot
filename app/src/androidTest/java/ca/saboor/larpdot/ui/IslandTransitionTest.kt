@@ -298,6 +298,27 @@ class IslandTransitionTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 31)
+    fun nativeBlurTracksTheDrawableLifetime() {
+        assumeTrue(hasFullBackdropBlur && isFullBackdropBlurAvailable())
+        val region = BackdropBlurRegion("native")
+        val mode = OverlayPreferences.BackdropBlurMode.FULL
+        val backdrop = expandedBackdrop(.4f, mode, false, mode)
+        var radius by mutableFloatStateOf(24f)
+        compose.setContent {
+            if (radius >= 0f) IslandBackdropBlur(
+                region, mode, radius, backdropBlurCorners(12f, null), Modifier.size(100.dp, 64.dp),
+            )
+        }
+        compose.waitUntil(3000) { backdrop.opacityFor(region) == .4f }
+        compose.runOnIdle { radius = 0f }
+        compose.waitUntil(3000) { backdrop.opacityFor(region) == 1f }
+        compose.runOnIdle { radius = 20f }
+        compose.waitUntil(3000) { backdrop.opacityFor(region) == .4f }
+        compose.runOnIdle { radius = -1f }
+        compose.waitUntil(3000) { backdrop.opacityFor(region) == 1f }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 31)
     fun musicBlurWindowsStaySizedThroughOvershootAndHideAsCollapseStarts() {
         lateinit var activity: Activity
         var host by mutableStateOf<IslandBackdropBlurHost?>(null)

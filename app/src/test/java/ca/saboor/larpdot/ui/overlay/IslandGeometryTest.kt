@@ -2,7 +2,10 @@ package ca.saboor.larpdot.ui.overlay
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.service.CustomIsland
@@ -114,11 +117,28 @@ class IslandGeometryTest {
         assertEquals(ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, supportedExpandedArtworkStyle(ExpandedBackgroundStyle.BLURRED_FULL_BACKGROUND, sdk = 31))
     }
 
-    @Test fun automaticExpandedRadiusSubtractsTheFixedMinimumSidePadding() {
+    @Test fun automaticExpandedRadiusSubtractsTheDefaultTopInset() {
         val automatic = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS
         assertEquals(24f, expandedIslandCornerRadius(automatic, 38f), 0f)
         assertEquals(0f, expandedIslandCornerRadius(automatic, 12f), 0f)
         assertEquals(42f, expandedIslandCornerRadius(42f, 38f), 0f)
+    }
+
+    @Test fun automaticSquircleMatchesTheInsetCircularCornerAt45Degrees() {
+        val automatic = OverlayPreferences.AUTO_ISLAND_CORNER_RADIUS
+        for (offset in listOf(-20f, 0f, 6f, 30f)) {
+            val placement = islandPanelPlacement(
+                400f, 800f, 200f, 20f, 12f, 300f, 200f, false, manualOffsetY = offset,
+            )
+            val radius = expandedIslandCornerRadius(automatic, 38f, squircle = false, topInset = placement.top)
+            assertEquals((38f - placement.top).coerceAtLeast(0f), radius, 0f)
+            val squircle = expandedIslandCornerRadius(automatic, 38f, squircle = true, topInset = placement.top)
+            // Evaluate one coordinate of the cubic at t = 1/2 using its four control points.
+            val midpoint = (squircle + 3f * (squircle - squircle * EXPANDED_SQUIRCLE_CURVATURE)) / 8f
+            assertEquals(radius - radius / kotlin.math.sqrt(2f), midpoint, 0.001f)
+        }
+        assertEquals(42f, expandedIslandCornerRadius(42f, 38f, squircle = true, topInset = 20f), 0f)
+        assertEquals(0f, expandedIslandCornerRadius(automatic, 0f, squircle = true), 0f)
     }
 
     @Test fun attachedExpandedPanelsUseTheDisplayEdgeAndClearAnUpsideDownCutout() {
@@ -491,11 +511,11 @@ class IslandGeometryTest {
         assertEquals(natural.trailingDp, fitted.trailingDp, 0.001f)
     }
 
-    @Test fun longAnnouncementHidesSecondaryBubblesBeforeShrinkingText() {
+    @Test fun longAnnouncementRequestsSmallerSecondaryBubbles() {
         // Short announcement fits alongside secondary bubbles -> keep bubbles visible.
         val shortAnnouncement = compactTextMediaWings(60f, 35f, 40f, true, 6f, 21f)
         assertFalse(
-            shouldHideSecondaryBubblesForAnnouncement(
+            announcementCrowdsSecondaryBubbles(
                 requested = shortAnnouncement,
                 diameter = 24f,
                 screenWidth = 400f,
@@ -505,10 +525,10 @@ class IslandGeometryTest {
                 rightBubbleExtentDp = 34f,
             ),
         )
-        // Long announcement gets squeezed by secondary bubbles -> hide bubbles first.
+        // Long announcement gets squeezed by secondary bubbles -> shrink bubbles.
         val longAnnouncement = compactTextMediaWings(60f, 120f, 95f, true, 6f, 21f)
         assertTrue(
-            shouldHideSecondaryBubblesForAnnouncement(
+            announcementCrowdsSecondaryBubbles(
                 requested = longAnnouncement,
                 diameter = 24f,
                 screenWidth = 400f,
@@ -520,7 +540,7 @@ class IslandGeometryTest {
         )
         // No bubbles present -> false.
         assertFalse(
-            shouldHideSecondaryBubblesForAnnouncement(
+            announcementCrowdsSecondaryBubbles(
                 requested = longAnnouncement,
                 diameter = 24f,
                 screenWidth = 400f,
@@ -629,14 +649,25 @@ class IslandGeometryTest {
         assertEquals(1f, islandBackgroundAlpha(0.4f, -0.1f), 0f)
     }
 
-    @Test fun batterySaverOnlyOverridesOpacityWhenBlurWasRequested() {
+    @Test fun translucencyRequiresBlurOnTheSpecificCardUnlessBlurIsOff() {
+        val off = BackdropBlurMode.OFF
         for (opacity in listOf(0f, 0.4f, 1f)) {
-            assertEquals(opacity, expandedBackgroundOpacity(opacity, BackdropBlurMode.OFF, batterySaver = true), 0f)
-            for (mode in listOf(BackdropBlurMode.LITE, BackdropBlurMode.FULL)) {
-                assertEquals(1f, expandedBackgroundOpacity(opacity, mode, batterySaver = true), 0f)
+            for (powerSaver in listOf(true, false)) {
+                assertEquals(opacity, expandedBackdrop(opacity, off, powerSaver, off).opacityFor(), 0f)
             }
-            for (mode in BackdropBlurMode.entries) {
-                assertEquals(opacity, expandedBackgroundOpacity(opacity, mode, batterySaver = false), 0f)
+            for (mode in listOf(BackdropBlurMode.LITE, BackdropBlurMode.FULL)) {
+                val first = BackdropBlurRegion("first")
+                val second = BackdropBlurRegion("second")
+                val backdrop = expandedBackdrop(opacity, mode, false, mode)
+                assertEquals(1f, backdrop.opacityFor(), 0f)
+                assertEquals(1f, backdrop.opacityFor(first), 0f)
+                first.applied = true
+                assertEquals(opacity, backdrop.opacityFor(first), 0f)
+                assertEquals(1f, backdrop.opacityFor(second), 0f)
+                assertEquals(1f, expandedBackdrop(opacity, mode, true, mode).opacityFor(first), 0f)
+                assertEquals(1f, expandedBackdrop(opacity, mode, false, off).opacityFor(first), 0f)
+                first.applied = false
+                assertEquals(1f, backdrop.opacityFor(first), 0f)
             }
         }
     }
@@ -731,12 +762,124 @@ class IslandGeometryTest {
         assertEquals(CompactMediaWings(20f, 40f), fitWingsOnOneSide(CompactMediaWings(40f, 80f), 60f))
     }
 
+    @Test fun splitWingsUseTheirOwnPaddedWidthsAndAvoidUnnecessaryShrinking() {
+        fun place(left: Float, right: Float) =
+            compactPairPlacement(left, right, CompactMediaWings(25f, 20f), minimum = 14f, halfPixel = .15f)
+        assertEquals(CompactWingPlacement.SPLIT, place(25f, 20f))
+        assertEquals(CompactWingPlacement.SPLIT, place(24.9f, 90f))
+        assertEquals(CompactWingPlacement.SPLIT, place(90f, 20f))
+        // With 40 dp for a 45 dp pair, keeping a 23 dp left wing preserves more of both items.
+        assertEquals(CompactWingPlacement.SPLIT, place(23f, 40f))
+        assertEquals(CompactWingPlacement.SPLIT, place(40f, 18f))
+        assertEquals(CompactWingPlacement.TRAILING, place(23f, 60f))
+        assertEquals(CompactWingPlacement.LEADING, place(60f, 18f))
+        assertEquals(CompactWingPlacement.TRAILING, place(0f, 40f))
+        assertEquals(CompactWingPlacement.LEADING, place(40f, 0f))
+        assertEquals(CompactWingPlacement.SPLIT, place(0f, 0f))
+    }
+
+    @Test fun compactLabelSizeRespectsShellHeightAndKeepsCounterTransitionsStable() {
+        val base = TextStyle(fontSize = 14.sp, lineHeight = 16.sp)
+        fun size(text: String, height: Int = 28, scale: Float = 1f) =
+            base.forCompactLabel(text, height.dp, Density(3f, scale)).fontSize
+        assertEquals(19.sp, size("OK"))
+        assertEquals(size("9%"), size("100%"))
+        assertEquals(size("9:59"), size("10:00"))
+        assertEquals(17.5.sp, size("-10:00"))
+        assertEquals(14.sp, size("Pickup"))
+        assertEquals(14.sp, size("Longer text"))
+        assertEquals(14.sp, size("7", height = 16))
+        assertEquals(14.sp, size("7", scale = 1.5f))
+        val custom = base.copy(fontSize = 22.sp)
+        assertEquals(custom, custom.forCompactLabel("42", 32.dp, Density(3f)))
+    }
+
+    @Test fun minimumTextSamplesCountCharactersWithoutSplittingEmojiOrAccents() {
+        assertEquals("OK", compactTextSample("OK"))
+        assertEquals("Pickup", compactTextSample("Pickup in 3 minutes"))
+        assertEquals("Start📍", compactTextSample("Start📍 here"))
+        assertEquals("Cafe\u0301 2", compactTextSample("Cafe\u0301 24h"))
+    }
+
+    @Test fun readableLabelsPreferRoomBeforeOverlappingStatusIcons() {
+        val needs = CompactMediaWings(20f, 52f)
+        fun place(left: Float, right: Float) = readableWingPlacement(left, right, needs, .1f)
+        assertEquals(CompactWingPlacement.SPLIT, place(20f, 52f))
+        assertEquals(CompactWingPlacement.LEADING, place(80f, 6f))
+        assertEquals(CompactWingPlacement.TRAILING, place(2f, 62f))
+        assertEquals(CompactWingPlacement.SPLIT, place(20f, 30f))
+        assertEquals(CompactWingPlacement.SPLIT, place(0f, 0f))
+        assertEquals(CompactWingPlacement.TRAILING,
+            readableWingPlacement(4f, 40f, CompactMediaWings(52f, 0f), .1f))
+    }
+
+    @Test fun bubbleFootprintCanMakeSplittingTheLabelCheaperThanStackingEverything() {
+        val split = CompactWingPlacement.SPLIT
+        val needs = CompactMediaWings(28f, 48f)
+        val mirrored = CompactMediaWings(48f, 28f)
+        // The pair fits on the clock side alone. Adding even a closed bubble
+        // would cover more of the clock than the label covers on the other side.
+        assertEquals(CompactWingPlacement.LEADING, readableWingPlacement(88f, 37f, needs, .1f))
+        assertEquals(CompactWingPlacement.TRAILING, readableWingPlacement(37f, 88f, mirrored, .1f))
+        assertEquals(split, compactStackPlacement(split, 88f, 37f, 14f))
+        assertEquals(split, compactStackPlacement(split, 37f, 88f, 14f))
+        for (reserve in listOf(31f, 42f, 62f)) {
+            assertEquals(split, readableWingPlacement(88f - reserve, 37f, needs, .1f))
+            assertEquals(split, readableWingPlacement(37f, 88f - reserve, mirrored, .1f))
+        }
+        assertEquals(CompactWingPlacement.LEADING, readableWingPlacement(130f - 42f, 37f, needs, .1f))
+    }
+
+    @Test fun wideLogoCountsAtItsMeasuredWidthBesideReadableText() {
+        val measured = CompactMediaWings(34f, 55f)
+        val minimum = CompactMediaWings(0f, 48f)
+        val needs = compactSplitRequest(measured, minimum, 28f)
+        assertEquals(CompactMediaWings(34f, 48f), needs)
+        assertEquals(CompactWingPlacement.SPLIT, readableWingPlacement(69f, 37f, needs, .1f))
+        assertEquals(CompactMediaWings(48f, 34f),
+            compactSplitRequest(CompactMediaWings(55f, 34f), CompactMediaWings(48f, 0f), 28f))
+        assertEquals(CompactMediaWings(28f, 28f), compactSplitRequest(measured, null, 28f))
+    }
+
+    @Test fun bubbleStackStillRespectsFixedSidesAndUnusableGaps() {
+        val left = CompactWingPlacement.LEADING
+        val right = CompactWingPlacement.TRAILING
+        val split = CompactWingPlacement.SPLIT
+        assertEquals(left, compactStackPlacement(left, 5f, 90f, 14f))
+        assertEquals(right, compactStackPlacement(right, 90f, 5f, 14f))
+        assertEquals(left, compactStackPlacement(split, 90f, 5f, 14f))
+        assertEquals(right, compactStackPlacement(split, 5f, 90f, 14f))
+        assertEquals(split, compactStackPlacement(split, 5f, 5f, 14f))
+    }
+
+    @Test fun onlyLabelPaddingMayOverlapBeforeMovingThePair() {
+        val needs = CompactMediaWings(28f, 48f)
+        val insets = CompactMediaWings(0f, 5f)
+        assertEquals(CompactWingPlacement.SPLIT, readableWingPlacement(100f, 43f, needs, .1f, insets))
+        assertEquals(CompactWingPlacement.LEADING, readableWingPlacement(100f, 42f, needs, .1f, insets))
+        assertEquals(CompactWingPlacement.TRAILING, readableWingPlacement(25f, 100f, needs, .1f, insets))
+        assertEquals(CompactWingPlacement.SPLIT, readableWingPlacement(
+            43f, 100f, CompactMediaWings(48f, 28f), .1f, CompactMediaWings(5f, 0f),
+        ))
+    }
+
+    @Test fun oneSidedMarqueeShrinksBeforeTheIconAndStopsAtItsReadableWidth() {
+        val requested = CompactMediaWings(20f, 200f)
+        val floor = CompactMediaWings(0f, 52f)
+        assertEquals(CompactMediaWings(20f, 60f), fitWingsOnOneSide(requested, 80f, floor))
+        assertEquals(CompactMediaWings(20f, 52f), fitWingsOnOneSide(requested, 3f, floor))
+        assertEquals(36f, fitWingsOnOneSide(requested, 3f, floor, 36f).widthDp, .01f)
+        val pair = CompactMediaWings(55f, 52f)
+        assertEquals(pair, fitWingsOnOneSide(CompactMediaWings(120f, 210f), 4f, pair))
+    }
+
     @Test fun allSecondaryBubblesStayOnTheAvailableSideInPriorityOrder() {
         val bubbles = listOf("first", "second", "third")
         assertEquals(SecondarySideSplit(emptyList(), bubbles), splitSecondarySlots(bubbles, wingPlacement = CompactWingPlacement.TRAILING))
         assertEquals(SecondarySideSplit(bubbles.reversed(), emptyList()), splitSecondarySlots(bubbles, wingPlacement = CompactWingPlacement.LEADING))
         assertArrayEquals(floatArrayOf(30f, 50f, 30f), fitSecondaryExtentsOnOneSide(listOf(30f, 90f, 30f), 30f, 110f).toFloatArray(), 0.001f)
-        assertArrayEquals(floatArrayOf(20f, 20f, 20f), fitSecondaryExtentsOnOneSide(listOf(30f, 90f, 30f), 30f, 60f).toFloatArray(), 0.001f)
+        assertArrayEquals(floatArrayOf(30f, 30f, 30f), fitSecondaryExtentsOnOneSide(listOf(30f, 90f, 30f), 30f, 60f).toFloatArray(), 0.001f)
+        assertEquals(listOf(30f, 30f), fitSecondaryExtentsOnOneSide(listOf(30f, 90f), 30f, 0f))
     }
 
     @Test fun expandedPanelStaysInsideVerticalEdges() {
@@ -827,6 +970,22 @@ class IslandGeometryTest {
         assertEquals(0f, compactSwipeWingOffset(100f, -1f, 0.18f, rightEdge = true), 0.001f)
         assertEquals(0f, compactSwipeWingOffset(100f, 1f, 0.18f, rightEdge = false), 0.001f)
         assertEquals(18f, compactSwipeWingOffset(100f, 1f, 0.18f, rightEdge = true), 0.001f)
+    }
+
+    @Test fun wideIdleSwipeOnlyEnlargesTheTopTargetHorizontally() {
+        for (sensitivity in SwipeDownSensitivity.entries) {
+            fun zone(wide: Boolean, x: Float = 540f, landscape: Boolean = false) = cameraDotSwipeBounds(
+                cameraCenterX = x, cameraCenterY = 66f, cameraRadiusPx = 36f,
+                screenWidthPx = 1080f, density = 3f, isLandscape = landscape,
+                sensitivity = sensitivity, statusBarBottomPx = 132f, wideIdleSwipe = wide,
+            )
+            val normal = zone(false)
+            val wide = zone(true)
+            assertEquals(Rect(normal.left - 144f, 0f, normal.right + 144f, normal.bottom), wide)
+            assertEquals(0f, zone(true, x = 40f).left, 0f)
+            assertEquals(1080f, zone(true, x = 1040f).right, 0f)
+            assertEquals(zone(false, 66f, landscape = true), zone(true, 66f, landscape = true))
+        }
     }
 
     @Test fun cameraDotSwipeBoundsAnchorFlushToEdgeWithGenerousWidth() {

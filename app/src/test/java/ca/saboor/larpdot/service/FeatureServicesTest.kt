@@ -104,6 +104,8 @@ class FeatureServicesTest {
         assertEquals(defaults.islandCornerRadius, requireNotNull(withoutRadius).islandCornerRadius, 0f)
         assertEquals(OverlayPreferences.IslandOutlineMode.DYNAMIC, withoutRadius.islandOutlineMode)
         assertTrue(withoutRadius.tintIslandOutline)
+        assertTrue(withoutRadius.dodgeStatusBarIcons)
+        assertFalse(withoutRadius.wideIdleSwipe)
     }
 
     @Test fun automaticPositionsUseThePlaybackRowOnNarrowScreens() {
@@ -122,6 +124,25 @@ class FeatureServicesTest {
             OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS,
             OverlayPreferences.ExpandedSkipPosition.BESIDE_PROGRESS.resolve(360),
         )
+    }
+
+    @Test fun legacyBubbleMotionPreferenceIsIgnoredOnImportAndOmittedFromBackups() {
+        val imported = requireNotNull(IslandConfigurationBackup.fromJson(
+            """{"liquidBubbleMotion":false,"islandSpacingDp":4}""",
+        ))
+        assertEquals(4f, imported.islandSpacingDp, 0f)
+        assertFalse(IslandConfigurationBackup.toJson(imported).contains("liquidBubbleMotion"))
+    }
+
+    @Test fun existingHapticsChoicesAndPlayfulModeSurviveBackups() {
+        fun restore(json: String) = requireNotNull(IslandConfigurationBackup.fromJson(json)).hapticMode
+        assertEquals(OverlayPreferences.HapticMode.OFF, restore("""{"hapticsEnabled":false}"""))
+        assertEquals(OverlayPreferences.HapticMode.ON, restore("""{"hapticsEnabled":true}"""))
+        assertEquals(OverlayPreferences.HapticMode.ON, IslandBackupConfig().hapticMode)
+        for (mode in OverlayPreferences.HapticMode.entries) {
+            val json = IslandConfigurationBackup.toJson(IslandBackupConfig(hapticMode = mode))
+            assertEquals(mode, restore(json))
+        }
     }
 
     @Test fun globalTextSizeSurvivesBackupAndDefaultsToSystemScale() {
@@ -267,6 +288,7 @@ class FeatureServicesTest {
             expandedVisualizerStyle = OverlayPreferences.ExpandedVisualizerStyle.SLIM,
             expandedVisualizerPosition = OverlayPreferences.ExpandedVisualizerPosition.BESIDE_PLAYBACK,
             compactCornerRadius = 54f,
+            dodgeStatusBarIcons = false,
             smallerBubblesMode = OverlayPreferences.SmallerBubblesMode.MORE_THAN_THREE,
             islandSpacingDp = 12f,
             minimizedMaxWidthPercent = 84f,
@@ -320,9 +342,10 @@ class FeatureServicesTest {
             flashlightAlwaysShowSecondaryInfo = true,
             flashlightCollapseRightWing = true,
             tapToExpand = true,
-            hapticsEnabled = false,
+            hapticMode = OverlayPreferences.HapticMode.PLAYFUL,
             expandedAutoCollapseSeconds = 15,
             holdToExpandDurationMs = 550,
+            wideIdleSwipe = true,
             swipeDownSensitivity = ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity.EASY,
             animationSpeed = OverlayPreferences.AnimationSpeed.SNAPPY,
             hideWhenScreenOff = false,

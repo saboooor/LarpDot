@@ -11,10 +11,11 @@ fun shouldHideForForegroundApp(
     enabled: Boolean,
     foregroundPackage: String?,
     relatedPackage: String?,
+    launchingPackage: String? = null,
 ): Boolean {
-    if (!enabled || foregroundPackage.isNullOrBlank() || relatedPackage.isNullOrBlank()) return false
+    if (!enabled || relatedPackage.isNullOrBlank()) return false
     if (relatedPackage == "android") return false
-    return foregroundPackage == relatedPackage
+    return foregroundPackage == relatedPackage || launchingPackage == relatedPackage
 }
 
 fun shouldHideMediaApp(enabled: Boolean, foregroundPackage: String?, playerPackage: String?): Boolean =
@@ -24,16 +25,18 @@ fun filterActivityForForeground(
     activity: NotificationActivityInfo?,
     hideInRelatedApp: Boolean,
     foregroundPackage: String?,
+    launchingPackage: String? = null,
 ): NotificationActivityInfo? =
-    activity?.takeUnless { shouldHideForForegroundApp(hideInRelatedApp, foregroundPackage, it.packageName) }
+    activity?.takeUnless { shouldHideForForegroundApp(hideInRelatedApp, foregroundPackage, it.packageName, launchingPackage) }
 
 fun filterActivitiesForForeground(
     activities: List<NotificationActivityInfo>,
     hideInRelatedApp: Boolean,
     foregroundPackage: String?,
+    launchingPackage: String? = null,
 ): List<NotificationActivityInfo> {
-    if (!hideInRelatedApp || foregroundPackage.isNullOrBlank() || activities.isEmpty()) return activities
-    return activities.filterNot { shouldHideForForegroundApp(true, foregroundPackage, it.packageName) }
+    if (!hideInRelatedApp || (foregroundPackage.isNullOrBlank() && launchingPackage == null) || activities.isEmpty()) return activities
+    return activities.filterNot { shouldHideForForegroundApp(true, foregroundPackage, it.packageName, launchingPackage) }
 }
 
 fun selectBestVisibleActivity(
@@ -41,10 +44,11 @@ fun selectBestVisibleActivity(
     eligibleActivities: List<NotificationActivityInfo>,
     hideInRelatedApp: Boolean,
     foregroundPackage: String?,
+    launchingPackage: String? = null,
 ): NotificationActivityInfo? {
-    val visiblePrimary = filterActivityForForeground(primaryActivity, hideInRelatedApp, foregroundPackage)
+    val visiblePrimary = filterActivityForForeground(primaryActivity, hideInRelatedApp, foregroundPackage, launchingPackage)
     if (visiblePrimary != null || primaryActivity == null) return visiblePrimary
-    val filteredEligible = filterActivitiesForForeground(eligibleActivities, hideInRelatedApp, foregroundPackage)
+    val filteredEligible = filterActivitiesForForeground(eligibleActivities, hideInRelatedApp, foregroundPackage, launchingPackage)
     return NotificationActivityState.selectBestActivity(filteredEligible)
 }
 
@@ -82,8 +86,9 @@ internal fun filterCustomIslandsForForeground(
     eligibleActivities: List<NotificationActivityInfo> = emptyList(),
     activeNotifications: Collection<CustomNotification> = emptyList(),
     resolveWidgetPackage: (Int) -> String? = { null },
+    launchingPackage: String? = null,
 ): List<CustomIsland> {
-    if (!hideInRelatedApp || foregroundPackage.isNullOrBlank() || customIslands.isEmpty()) return customIslands
+    if (!hideInRelatedApp || (foregroundPackage.isNullOrBlank() && launchingPackage == null) || customIslands.isEmpty()) return customIslands
     return customIslands.filterNot { island ->
         val related = island.relatedForegroundPackage(
             activeMediaPackage = activeMediaPackage,
@@ -91,6 +96,6 @@ internal fun filterCustomIslandsForForeground(
             activeNotifications = activeNotifications,
             resolveWidgetPackage = resolveWidgetPackage,
         )
-        shouldHideForForegroundApp(true, foregroundPackage, related)
+        shouldHideForForegroundApp(true, foregroundPackage, related, launchingPackage)
     }
 }

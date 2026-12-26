@@ -2,7 +2,7 @@ package ca.saboor.larpdot.service
 
 import android.view.accessibility.AccessibilityNodeInfo
 
-internal enum class SystemUiVisibility { ALLOWED, SHADE, BLOCKED }
+internal enum class SystemUiVisibility { ALLOWED, SHADE, VOLUME, BLOCKED }
 
 /** Check only public System UI containers, never field values or keypad buttons. */
 internal object KeyguardLayout {
@@ -15,6 +15,10 @@ internal object KeyguardLayout {
         "keyguard_header", "keyguard_status_view", "keyguard_status_bar",
         "keyguard_clock_container",
     )
+
+    fun hasVolumeDialog(root: AccessibilityNodeInfo): Boolean =
+        root.hasVisible("volume_dialog") || root.hasVisible("volume_dialog_container") ||
+            root.hasVisible("volume_dialog_slider") || root.hasVisible("volume_row_slider")
 
     fun visibility(root: AccessibilityNodeInfo): SystemUiVisibility {
         val rootId = root.viewIdResourceName
@@ -73,3 +77,6 @@ internal object KeyguardLayout {
         return if (shade) SystemUiVisibility.SHADE else SystemUiVisibility.ALLOWED
     }
 }
+
+internal fun SystemUiVisibility.withVolumeWindow(visible: Boolean): SystemUiVisibility =
+    if (visible && this == SystemUiVisibility.ALLOWED) SystemUiVisibility.VOLUME else this

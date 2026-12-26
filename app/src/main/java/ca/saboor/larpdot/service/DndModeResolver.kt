@@ -480,7 +480,12 @@ private fun selectPrimaryActiveMode(rules: List<ParsedZenRule>): ActiveDndMode? 
     )
 }
 
-internal fun readServiceDump(service: String, args: Array<String>): String? {
+internal fun readServiceDump(
+    service: String,
+    args: Array<String>,
+    maxBytes: Int = 128 * 1024,
+    timeoutMs: Long = 1500L,
+): String? {
     val wrapped = ShizukuCompat.wrapSystemService(service) ?: return null
     val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: return null
     val readPfd = pipe[0]
@@ -507,13 +512,13 @@ internal fun readServiceDump(service: String, args: Array<String>): String? {
                 fd = readPfd.fileDescriptor
                 events = android.system.OsConstants.POLLIN.toShort()
             }
-            val deadline = android.os.SystemClock.elapsedRealtime() + 1500L
+            val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
             val output = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(4096)
-            while (output.size() < 128 * 1024) {
+            while (output.size() < maxBytes) {
                 val remaining = deadline - android.os.SystemClock.elapsedRealtime()
                 if (remaining <= 0 || android.system.Os.poll(arrayOf(poll), remaining.toInt()) == 0) return@use null
-                val count = input.read(buffer, 0, minOf(buffer.size, 128 * 1024 - output.size()))
+                val count = input.read(buffer, 0, minOf(buffer.size, maxBytes - output.size()))
                 if (count < 0) break
                 output.write(buffer, 0, count)
             }

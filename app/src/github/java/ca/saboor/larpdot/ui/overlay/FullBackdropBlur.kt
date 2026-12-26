@@ -59,6 +59,7 @@ private class IslandBlurView(context: Context) : View(context) {
     private var radius = 0
     private var corners = backdropBlurCorners(0f, null)
     private var appliedRadius = -1
+    var onApplied: (Boolean) -> Unit = {}
     var onUnavailable: () -> Unit = {}
     private var appliedCorners: BackdropBlurCorners? = null
 
@@ -99,6 +100,7 @@ private class IslandBlurView(context: Context) : View(context) {
                 appliedCorners = corners
             }
             d.setBounds(0, 0, width, height)
+            onApplied(radius > 0 && width > 0 && height > 0 && isHardwareAccelerated)
             invalidate()
         } catch (error: ReflectiveOperationException) {
             Log.w("IslandBackdropBlur", "Backdrop blur invocation failed", error)
@@ -114,6 +116,7 @@ private class IslandBlurView(context: Context) : View(context) {
     }
 
     fun clearBlur() {
+        onApplied(false)
         drawable?.let { d ->
             runCatching { BackdropBlurApi.methods?.get(2)?.invoke(d, 0) }
             d.callback = null
@@ -143,12 +146,14 @@ internal fun FullBackdropBlur(
     radiusPx: Float,
     corners: BackdropBlurCorners,
     modifier: Modifier,
+    onApplied: (Boolean) -> Unit,
     onUnavailable: () -> Unit,
 ) {
     AndroidView(
-        factory = { IslandBlurView(it).apply { this.onUnavailable = onUnavailable } },
+        factory = { IslandBlurView(it) },
         modifier = modifier,
         update = {
+            it.onApplied = onApplied
             it.onUnavailable = onUnavailable
             it.update(radiusPx, corners)
         },

@@ -110,8 +110,8 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
             event.calendarDescription?.takeIf { it.isNotBlank() }?.let { item { Text(it, Modifier.islandSpread(), color = Color.LightGray) } }
         }
         item {
-            if (LocalAmbientTime.current != null) return@item
-            Row(Modifier.islandSpread(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!listControlsVisible) return@item
+            Row(Modifier.listControlMotion().islandSpread(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (event.contentIntent != null) TextButton(enabled = !preview, onClick = {
                     NotificationActionUnlock.run(c) {
                         val current = if (event.key == IslandGlances.CALENDAR)

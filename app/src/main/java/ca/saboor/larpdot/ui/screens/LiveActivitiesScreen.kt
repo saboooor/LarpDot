@@ -48,9 +48,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
-import ca.saboor.larpdot.service.NotificationAccessService
 import ca.saboor.larpdot.service.OverlayPreferences
-import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.ui.components.LarpCard
@@ -106,10 +104,6 @@ fun LiveActivitiesScreen(
 
     LaunchedEffect(Unit) {
         OverlayPreferences.getNotificationActivitySettings(context)
-        if (ShizukuLiveUpdateSuppressor.isSupportedApi()) {
-            ShizukuLiveUpdateSuppressor.initialize(context)
-            ShizukuLiveUpdateSuppressor.refreshStatus()
-        }
     }
 
     fun updateSettings(transform: NotificationActivitySettings.() -> NotificationActivitySettings) {
@@ -129,7 +123,7 @@ fun LiveActivitiesScreen(
                 autoExpand = settings.autoExpandLiveUpdates,
                 onAutoExpandChange = { updateSettings { copy(autoExpandLiveUpdates = it) } },
                 extraContent = if (ShizukuLiveUpdateSuppressor.isSupportedApi()) {
-                    { ShizukuLiveUpdateSuppressionSection(settings, ::updateSettings) }
+                    { LiveUpdateShizukuSettings(showAccess = true) }
                 } else null,
                 announceUpdates = settings.announceLiveUpdateChanges,
                 onAnnounceUpdatesChange = { announce ->
@@ -609,93 +603,6 @@ private fun ActivityListRow(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ShizukuLiveUpdateSuppressionSection(
-    settings: NotificationActivitySettings,
-    onUpdateSettings: (NotificationActivitySettings.() -> NotificationActivitySettings) -> Unit,
-) {
-    val context = LocalContext.current
-    val shizukuLiveUpdateStatus by ShizukuLiveUpdateSuppressor.status.collectAsState()
-    val shizukuSuppressedCount by ShizukuLiveUpdateSuppressor.suppressedCount.collectAsState()
-    val shizukuLastError by ShizukuLiveUpdateSuppressor.lastError.collectAsState()
-    val needsShizuku = settings.hideStatusBarLiveUpdates &&
-        shizukuLiveUpdateStatus != ShizukuLiveUpdateStatus.READY
-
-    LarpSwitchRow(
-        title = "Hide Status Bar Live Updates",
-        subtitle = when {
-            !settings.hideStatusBarLiveUpdates ->
-                "Temporarily revoke Android Live Updates via Shizuku while active"
-            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY && !shizukuLastError.isNullOrBlank() ->
-                "Shizuku error: $shizukuLastError"
-            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY && shizukuSuppressedCount > 0 ->
-                "Suppressing $shizukuSuppressedCount active Live Update app${if (shizukuSuppressedCount == 1) "" else "s"}"
-            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY ->
-                "Revokes promotion on live update and restores it when dismissed"
-            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION ->
-                "Allow LarpDot in Shizuku to manage Live Updates"
-            shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.PERMISSION_DENIED ->
-                "Shizuku permission denied — enable LarpDot in Shizuku"
-            else -> "Start Shizuku to manage Android Live Updates"
-        },
-        icon = LarpIcons.Block,
-        checked = settings.hideStatusBarLiveUpdates,
-        onCheckedChange = { enabled ->
-            onUpdateSettings { copy(hideStatusBarLiveUpdates = enabled) }
-            if (!enabled) {
-                ShizukuLiveUpdateSuppressor.restoreAll(context)
-            } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION) {
-                ShizukuLiveUpdateSuppressor.requestPermission()
-            } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
-                NotificationAccessService.reconcileLiveUpdates()
-            }
-        },
-    )
-    AnimatedVisibility(
-        visible = settings.hideStatusBarLiveUpdates,
-        enter = LarpMotion.reveal,
-        exit = LarpMotion.conceal,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LarpSwitchRow(
-                title = "Silence Notification",
-                subtitle = "Set the notification channel to silent until the live update ends so its status bar icon stays hidden without collapsing it",
-                icon = LarpIcons.VolumeOff,
-                checked = settings.minimizeStatusBarLiveUpdates,
-                onCheckedChange = { minimize ->
-                    onUpdateSettings { copy(minimizeStatusBarLiveUpdates = minimize) }
-                    if (!minimize) {
-                        ShizukuLiveUpdateSuppressor.restoreMinimizedChannels(context)
-                    } else if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
-                        NotificationAccessService.reconcileLiveUpdates()
-                    }
-                },
-            )
-            AnimatedVisibility(
-                visible = settings.minimizeStatusBarLiveUpdates,
-                enter = LarpMotion.reveal,
-                exit = LarpMotion.conceal,
-            ) {
-                LarpSwitchRow(
-                    title = "Only When Unlocked",
-                    subtitle = "Restore while locked so it still shows on the lock screen while hiding the status bar icon",
-                    icon = LarpIcons.Lock,
-                    checked = settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
-                    onCheckedChange = { onlyWhenUnlocked ->
-                        onUpdateSettings { copy(minimizeStatusBarLiveUpdatesOnlyWhenUnlocked = onlyWhenUnlocked) }
-                        if (shizukuLiveUpdateStatus == ShizukuLiveUpdateStatus.READY) {
-                            NotificationAccessService.reconcileLiveUpdates()
-                        }
-                    },
-                )
-            }
-        }
-    }
-    if (needsShizuku) {
-        ShizukuLiveUpdateActionButton(status = shizukuLiveUpdateStatus)
     }
 }
 

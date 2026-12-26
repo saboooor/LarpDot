@@ -69,7 +69,7 @@ internal fun ExpandedImageBackground(
 ) {
     val supportedStyle = supportedExpandedArtworkStyle(style)
     if (supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.PARTICLES) {
-        ParticleBackground(modifier.graphicsLayer { alpha = backgroundOpacity }, particleColor)
+        ParticleBackground(modifier.listDecorationMotion(backgroundOpacity), particleColor)
         return
     }
     if (bitmap == null || supportedStyle == OverlayPreferences.ExpandedBackgroundStyle.NONE) return
@@ -77,7 +77,7 @@ internal fun ExpandedImageBackground(
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val colorFilter = remember(tint) { tint?.let(ColorFilter::tint) }
 
-    Box(modifier.graphicsLayer { alpha = backgroundOpacity }) {
+    Box(modifier.listDecorationMotion(backgroundOpacity)) {
         when (supportedStyle) {
             OverlayPreferences.ExpandedBackgroundStyle.PARTICLES, OverlayPreferences.ExpandedBackgroundStyle.NONE -> Unit
             OverlayPreferences.ExpandedBackgroundStyle.FULL_BACKGROUND,

@@ -3,7 +3,6 @@ package ca.saboor.larpdot.ui.overlay
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.util.LruCache
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -301,7 +300,7 @@ internal fun CustomIslandImageContent(
     if (bitmap == null && !preview && !compact) return
     val hasNotificationIcon = !preview && source == CustomIslandImage.NOTIFICATION_ICON && sources.notificationIcon != null
 
-    AnimatedContent(
+    IslandAnimatedContent(
         targetState = bitmap,
         transitionSpec = { islandIconSwapTransition(200) },
         contentAlignment = Alignment.Center,

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.requiredWidth
@@ -94,7 +95,6 @@ import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandTapAction
-import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.ExpandedBackgroundStyle
 import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
@@ -115,7 +115,7 @@ private const val LITE_BACKGROUND_REVEAL_MS = 340
 internal fun Density.expandedCardShape(radius: Dp, rounded: Boolean, expansion: Float = 1f): Shape =
     if (rounded) RoundedCornerShape(radius) else squircleShape(
         radiusPx = radius.toPx(),
-        curvatureFactor = 0.5522848f + 0.2477152f * expansion,
+        curvatureFactor = lerp(0.5522848f, EXPANDED_SQUIRCLE_CURVATURE, expansion),
     )
 
 @Composable
@@ -204,7 +204,7 @@ internal fun IslandSurfaceOverlay(
     interactiveProgress: Float? = null,
     interactiveReleaseVelocity: Float = 0f,
     onPullTravelMeasured: ((Float) -> Unit)? = null,
-    onAppLaunch: (IslandLaunchRequest) -> Unit = {},
+    onAppLaunched: (String?) -> Unit = { onCollapse() },
     onRequestKeyboardFocus: (Boolean) -> Unit = {},
     onDismissIsland: (() -> Unit)? = null,
 ) {
@@ -216,9 +216,11 @@ internal fun IslandSurfaceOverlay(
     var sideActionsReleaseVelocity by remember(sideActionsOwner) { mutableStateOf(0f) }
     val swipeDownOnly = expandedType == IslandType.CUSTOM && customIsland?.isSwipeDownOnly == true
     var measuredCustomHeight by remember(customIsland?.id) { mutableStateOf<Dp?>(null) }
-    val backgroundOpacity = rememberExpandedBackgroundOpacity()
-    val hasTranslucentBackground = backgroundOpacity < 1f
-    val blurMode = if (hasTranslucentBackground) rememberActiveBackdropBlurMode() else BackdropBlurMode.OFF
+    val backdrop = rememberExpandedBackdrop()
+    val blurMode = backdrop.mode
+    val expandedRegion = remember { BackdropBlurRegion("EXPANDED") }
+    val backgroundOpacity = backdrop.opacityFor(expandedRegion)
+    val hasTranslucentBackground = backdrop.targetOpacity < 1f
     val useBackdropBlur = blurMode != BackdropBlurMode.OFF
     val cutoutMode = islandCutoutMode(cutoutInfo)
     val attachedEdge = cutoutInfo.edge.takeIf { cutoutMode.attachesToEdge }
@@ -323,12 +325,35 @@ internal fun IslandSurfaceOverlay(
         cutoutCenterXDp = cutoutCenterXDp.value,
         cutoutDiameterDp = expandedCutoutSpan.value,
     )
-    var activityPanel by remember(sideActionsOwner) { mutableStateOf(ExpandedActivityPanel.NONE) }
+    var showActivityActions by remember(sideActionsOwner) { mutableStateOf(false) }
+    val activityMaxWidth = (
+        if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp
+        else portraitPanelSpace - 16.dp * portraitMargins
+    ).coerceAtLeast(80.dp)
+    val activityArtwork = rememberActivityArtwork(
+        notification = rememberActivityNotification(notificationActivity),
+        includeLargeIcon = notificationActivity?.kind == NotificationActivityKind.LIVE_UPDATE,
+    )
+    val activityMaxHeight = (minOf(screenHeightDp, with(density) {
+        drawView.height.takeIf { it > 0 }?.toDp() ?: 460.dp
+    }) - 24.dp).coerceAtLeast(80.dp)
+    val activitySize = if (expandedType == IslandType.NOTIFICATION_ACTIVITY) {
+        expandedActivitySize(
+            notificationActivity,
+            maxWidth = activityMaxWidth,
+            maxHeight = activityMaxHeight,
+            topInset = expandedCutoutClearanceDp,
+            cutoutDiameterDp = cutoutDiameterDp,
+            spanIconLeftOfCutout = spanActivityIconLeftOfCutout,
+            artwork = activityArtwork,
+        )
+    } else null
+    val actionsInHeader = activitySize?.actionsInHeader == true
     val hasActivityActions = expandedType == IslandType.NOTIFICATION_ACTIVITY &&
-        notificationActivity?.hasExpandableActions == true
-    val activityActionsOpen = hasActivityActions && activityPanel == ExpandedActivityPanel.ACTIONS
+        notificationActivity?.hasExpandableActions(actionsInHeader) == true
+    val activityActionsOpen = hasActivityActions && showActivityActions
     val revealActivityActions: (() -> Unit)? = if (isExpanded && hasActivityActions && !activityActionsOpen) {
-        { activityPanel = ExpandedActivityPanel.ACTIONS }
+        { showActivityActions = true }
     } else null
     var measuredInlineActionsHeight by remember(sideActionsOwner) { mutableStateOf(0) }
     val inlineActionsPull = verticalPull.distance.takeIf { revealActivityActions != null && it > 0f }
@@ -365,10 +390,6 @@ internal fun IslandSurfaceOverlay(
     ) {
         { dismissPanelOpen = true }
     } else null
-    val activityMaxWidth = (
-        if (isLandscape) drawWindowWidthDp - horizontalMarginDp - 14.dp
-        else portraitPanelSpace - 16.dp * portraitMargins
-    ).coerceAtLeast(80.dp)
     val actionCardWidth = islandDismissWidth(activityMaxWidth)
     val actionCardGap = islandDismissGap
     val fullActionSlot = actionCardWidth + actionCardGap
@@ -412,13 +433,6 @@ internal fun IslandSurfaceOverlay(
             transparency.animateTo(1f, LarpMotion.fade(backgroundRevealMs))
         }
     }
-    val activityArtwork = rememberActivityArtwork(
-        notification = rememberActivityNotification(notificationActivity),
-        includeLargeIcon = notificationActivity?.kind == NotificationActivityKind.LIVE_UPDATE,
-    )
-    val activityMaxHeight = (minOf(screenHeightDp, with(density) {
-        drawView.height.takeIf { it > 0 }?.toDp() ?: 460.dp
-    }) - 24.dp).coerceAtLeast(80.dp)
     val resizeKey = notificationActivity?.takeIf { expandedType == IslandType.NOTIFICATION_ACTIVITY }?.let {
         when {
             it.key == ca.saboor.larpdot.service.IslandGlances.CALENDAR -> "calendar"
@@ -430,18 +444,6 @@ internal fun IslandSurfaceOverlay(
     var savedHeight by remember(resizeKey) { mutableStateOf(resizeKey?.let { heightPrefs.getFloat(it, 0f) } ?: 0f) }
     var resizing by remember(resizeKey) { mutableStateOf(false) }
     val handleHeight = if (resizeKey != null) 22.dp else 0.dp
-    val activitySize = if (expandedType == IslandType.NOTIFICATION_ACTIVITY) {
-        expandedActivitySize(
-            notificationActivity,
-            maxWidth = activityMaxWidth,
-            maxHeight = activityMaxHeight,
-            topInset = expandedCutoutClearanceDp,
-            cutoutDiameterDp = cutoutDiameterDp,
-            spanIconLeftOfCutout = spanActivityIconLeftOfCutout,
-            panel = activityPanel,
-            artwork = activityArtwork,
-        )
-    } else null
     val mediaCardWidth = expandedMediaCardWidth(
         widthFraction = expandedPlayerWidthFraction,
         screenWidthDp = portraitPanelSpace,
@@ -614,6 +616,9 @@ internal fun IslandSurfaceOverlay(
         expandedIslandCornerRadius(
             preferredRadius = cornerRadius,
             displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
+            squircle = !useRoundedCorners,
+            // Side-mounted panels are vertically centered, so their top isn't a screen inset.
+            topInset = if (isLandscape) MIN_EXPANDED_SIDE_PADDING_DP else panelPlacement.top,
         )
     }
     val expandedCornerRadiusDp =
@@ -664,11 +669,9 @@ internal fun IslandSurfaceOverlay(
     val targetColor = rememberExpandedIslandColor(expandedType, mediaInfo, notificationActivity, customIsland)
     val expandedColor = if (reducedMotion) targetColor else animateIslandColor(targetColor, label = "island_background").value
     val targetBoundsWidth = if (expandedType == IslandType.MEDIA) mediaCardWidth else cardWidth
-    var measuredActionHeight by remember(sideActionsOwner) { mutableStateOf(0.dp) }
-    val targetBoundsHeight = maxOf(cardHeight, if (dismissOffset > 0.dp) measuredActionHeight + 8.dp else 0.dp)
     val targetExpandedBounds = remember(
         drawWindowWidthPx, placementHeight, cutoutCenterXDp, cutoutCenterYDp,
-        placementRadius, targetBoundsWidth, cardHeight, targetBoundsHeight, isLandscape, density, attachedEdge, flushSide,
+        placementRadius, targetBoundsWidth, cardHeight, isLandscape, density, attachedEdge, flushSide,
         cutoutInfo.manualOffsetY, dismissOffset,
     ) {
         val placement = islandPanelPlacement(
@@ -678,7 +681,7 @@ internal fun IslandSurfaceOverlay(
         )
         with(density) {
             val wPx = targetBoundsWidth.toPx()
-            val hPx = targetBoundsHeight.toPx()
+            val hPx = cardHeight.toPx()
             val left = (drawWindowWidthPx - wPx) / 2f + placement.offsetX.dp.toPx()
             val top = placement.top.dp.toPx()
             Rect((left - dismissOffset.toPx()).coerceAtLeast(0f), top, left + wPx, top + hPx)
@@ -711,14 +714,16 @@ internal fun IslandSurfaceOverlay(
     val allowVerticalSwipeCollapse = isExpanded && !(expandedType == IslandType.FLASHLIGHT && !horizontalFlashlight)
     val context = LocalContext.current
     val controlActions = LocalIslandControlFeedback.current
-    val openActivityMuteOptions: (() -> Unit)? = if (isExpanded && notificationActivity?.isSystemActivity == false) {
-        { activityPanel = ExpandedActivityPanel.MUTE }
-    } else null
+    val sideActions = islandSideActions(
+        activity = notificationActivity.takeIf { expandedType == IslandType.NOTIFICATION_ACTIVITY },
+        onDismiss = dismissIsland,
+        onSilenced = onCollapse,
+    )
     if (isExpanded && LocalIslandAccessibility.current != null) {
         ExpandedIslandActions(
             expandedType, customIsland?.name, mediaInfo.isPlaying, notificationActivity,
-            activityPanel, activityActionsOpen, onCollapse, dismissIsland, revealActivityActions,
-            openActivityMuteOptions, onClosePanel = { activityPanel = ExpandedActivityPanel.NONE },
+            activityActionsOpen, actionsInHeader, onCollapse, sideActions, revealActivityActions,
+            onClosePanel = { showActivityActions = false },
         )
     }
     val expandedTapIsland = customIsland?.takeIf {
@@ -726,25 +731,6 @@ internal fun IslandSurfaceOverlay(
             it.tapAction != CustomIslandTapAction.EXPAND && it.tapAction != CustomIslandTapAction.NONE &&
             (!it.isSwipeDownOnly || it.tapAction == CustomIslandTapAction.OPEN_APP)
     }
-    fun launchFromExpanded(
-        accent: Color,
-        iconBitmap: android.graphics.Bitmap? = null,
-        packageName: String? = null,
-    ) {
-        onAppLaunch(
-            IslandLaunchRequest(
-                sourceBounds = targetExpandedBounds,
-                startCornerRadiusPx = with(density) { expandedCornerRadiusDp.toPx() },
-                accentColor = accent,
-                iconBitmap = iconBitmap,
-                packageName = packageName,
-                fromExpanded = true,
-                attachedEdge = attachedEdge,
-                startUpperCornerRadiusPx = with(density) { notchUpperCornerRadius.dp.toPx() },
-            ),
-        )
-    }
-
     val mediaSessionTransitionSpec: AnimatedContentTransitionScope<MediaTrackInfo>.() -> ContentTransform = {
         val dir = when {
             targetState.sessionSwitchDirection > 0 -> 1
@@ -850,7 +836,7 @@ internal fun IslandSurfaceOverlay(
         val compactGather = if (reducedMotion) 0f else motionFraction(contentExpansion, 0f, 0.58f)
         val expandedGather = if (reducedMotion || projectCampfire) 0f else 1f - minOf(expansion, motionFraction(contentExpansion, 0f, 1f))
         val backgroundReveal = motionFraction(expansion, 0.08f, 0.94f)
-        val glassReveal = if (useBackdropBlur && (!stationary || isInteractive || (isExpanded && !readyForTransparency))) {
+        val glassReveal = if (useBackdropBlur && !showBackdrop) {
             0f
         } else transparency.value * backgroundReveal
         val backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, glassReveal)
@@ -937,7 +923,8 @@ internal fun IslandSurfaceOverlay(
                 session = session,
                 shape = peekShape,
                 backgroundColor = backgroundColor,
-                backgroundAlpha = backgroundAlpha,
+                // Session peeks have no blur window of their own.
+                backgroundAlpha = islandBackgroundAlpha(backdrop.opacityFor(), glassReveal),
                 onClick = {
                     hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                     MediaPlaybackState.switchToSession(session.sessionIndex)
@@ -970,19 +957,16 @@ internal fun IslandSurfaceOverlay(
                 currentOffsetX + currentWidth / 2 + panelGap + visiblePanelWidth / 2
             } else currentLeft + currentWidth + panelGap
             val panelModifier = Modifier
-                .absoluteOffset(x = panelX, y = currentOffsetY + 8.dp)
+                .absoluteOffset(x = panelX, y = currentOffsetY)
                 .width(visiblePanelWidth)
                 .clipToBounds()
                 .graphicsLayer { alpha = expandedAlpha * reveal }
                 .wrapContentWidth(Alignment.Start, unbounded = true)
                 .width(actionCardWidth)
-                .heightIn(max = minOf(304.dp, (placementHeight - currentOffsetY - 12.dp).coerceAtLeast(44.dp)))
-                .onSizeChanged { measuredActionHeight = with(density) { it.height.toDp() } }
-            val panelColor = backgroundColor.copy(alpha = backgroundAlpha)
-            ExpandedIslandDismissPanel(
-                backgroundColor = panelColor,
+                .height(currentHeight)
+            ExpandedIslandSideActions(
+                actions = sideActions,
                 enabled = dismissPanelOpen,
-                onDismiss = dismissIsland,
                 modifier = panelModifier,
             )
         }
@@ -1042,7 +1026,9 @@ internal fun IslandSurfaceOverlay(
         // before it starts to appear halfway through expansion.
         if (expandedType == IslandType.MEDIA && !awaitingHeightMeasurement && upNextPresence > 0f && renderedUpNext != null) {
             val placeUpNext = upNextAlpha > 0f
-            val detachedGlassReveal = minOf(glassReveal, upNextGlassReveal)
+            val upNextRegion = remember { BackdropBlurRegion("UP_NEXT") }
+            val detachedGlassReveal = if (useBackdropBlur && !upNextReadyForTransparency) 0f
+                else minOf(glassReveal, upNextGlassReveal)
             val upNextOffsetY = if (aboveCard) {
                 currentOffsetY - queueOffset - UP_NEXT_ISLAND_GAP_DP - measuredUpNextHeight
             } else {
@@ -1053,7 +1039,7 @@ internal fun IslandSurfaceOverlay(
                 contentWidth = attachmentContentWidth,
                 shape = upNextShape,
                 backgroundColor = backgroundColor,
-                backgroundAlpha = islandBackgroundAlpha(backgroundOpacity, detachedGlassReveal),
+                backgroundAlpha = islandBackgroundAlpha(backdrop.opacityFor(upNextRegion), detachedGlassReveal),
                 onClick = {
                     hapticFeedback.performIslandHaptic(HapticFeedbackType.TextHandleMove)
                     MediaPlaybackState.playUpNext()
@@ -1062,7 +1048,7 @@ internal fun IslandSurfaceOverlay(
                     {
                         val upNextBlurCornerRadius = upNextCornerRadius.coerceAtMost(minOf(attachmentWidth, measuredUpNextHeight) / 2f)
                         IslandBackdropBlur(
-                            region = BackdropBlurRegion.UP_NEXT,
+                            region = upNextRegion,
                             mode = blurMode,
                             radiusPx = backdropRadiusPx,
                             corners = backdropBlurCorners(with(density) { upNextBlurCornerRadius.toPx() }, null),
@@ -1101,6 +1087,14 @@ internal fun IslandSurfaceOverlay(
 
     @Composable
     fun SurfaceFrame.Shell() {
+        // Use the current shell, excluding adjacent sessions and the dismiss panel.
+        fun launchOptions() = with(density) {
+            drawView.islandLaunchOptions(
+                Rect(currentLeft.toPx(), currentOffsetY.toPx(),
+                    (currentLeft + currentWidth).toPx(), (currentOffsetY + currentHeight).toPx()),
+                reducedMotion,
+            )
+        }
         val placement = Modifier
             .absoluteOffset(x = if (flushSide == null) currentOffsetX else currentLeft, y = currentOffsetY)
             .size(width = currentWidth, height = currentHeight)
@@ -1109,7 +1103,7 @@ internal fun IslandSurfaceOverlay(
         // layer so a few pixels of scale don't resize the window on every frame.
         if (useStationaryBlur) {
             IslandBackdropBlur(
-                region = BackdropBlurRegion.EXPANDED,
+                region = expandedRegion,
                 mode = BackdropBlurMode.LITE,
                 radiusPx = backdropRadiusPx,
                 corners = backdropBlurCorners(with(density) { blurCorner.toPx() }, surfaceEdge, attachment),
@@ -1222,7 +1216,7 @@ internal fun IslandSurfaceOverlay(
         ) {
             ExpandedIslandBackdrop(
                 shape = containerShape, color = backgroundColor.copy(alpha = backgroundAlpha),
-                region = BackdropBlurRegion.EXPANDED,
+                region = expandedRegion,
                 mode = if (showBackdrop && !useStationaryBlur) blurMode else BackdropBlurMode.OFF,
                 radiusPx = backdropRadiusPx,
                 cornerRadius = blurCorner,
@@ -1340,12 +1334,8 @@ internal fun IslandSurfaceOverlay(
                         expandedTapIsland.runTapAction(
                             context = context,
                             expand = {},
-                            onAppLaunched = { pkg ->
-                                launchFromExpanded(
-                                    accent = Color.White,
-                                    packageName = pkg,
-                                )
-                            },
+                            launchOptions = launchOptions(),
+                            onAppLaunched = onAppLaunched,
                         )
                     } else Modifier,
                 ),
@@ -1474,6 +1464,7 @@ internal fun IslandSurfaceOverlay(
                                     leftWingWidth = customWidths?.leftWing ?: Dp.Unspecified,
                                     rightWingWidth = customWidths?.rightWing ?: Dp.Unspecified,
                                     contentBelowWings = customWidths?.contentBelowWings == true,
+                                    backgroundOpacity = backgroundOpacity,
                                     backgroundShape = expandedBackgroundShape,
                                 )
                             }
@@ -1487,29 +1478,23 @@ internal fun IslandSurfaceOverlay(
                                             bottom = if (attachedEdge != CutoutEdge.BOTTOM) handleHeight else 0.dp),
                                         cardWidth = cardWidth,
                                         onCollapse = onCollapse,
-                                        onAppLaunched = { pkg ->
-                                            launchFromExpanded(
-                                                accent = slotAccent,
-                                                iconBitmap = notificationActivity.appIcon,
-                                                packageName = pkg,
-                                            )
-                                        },
+                                        launchOptions = ::launchOptions,
+                                        onAppLaunched = onAppLaunched,
                                         topContentInset = expandedCutoutClearanceDp,
                                         spanIconLeftOfCutout = spanActivityIconLeftOfCutout,
                                         iconAnchor = iconMotion?.expanded,
                                         progressAnchor = progressMotion?.expanded,
                                         drawAmbientGlow = false,
-                                        panel = activityPanel,
                                         artwork = activityArtwork,
                                         onRevealActions = revealActivityActions,
                                         actionPull = verticalPull,
                                         actionsReveal = inlineActionsReveal,
-                                        actionsEnabled = isExpanded && activityActionsOpen,
+                                        actionsInHeader = actionsInHeader,
+                                        actionsEnabled = isExpanded && !dismissPanelOpen && (activityActionsOpen || actionsInHeader),
                                         onActionsHeightChanged = { measuredInlineActionsHeight = it },
                                         onRequestKeyboardFocus = onRequestKeyboardFocus,
                                         onNotificationAction = { controlActions.performNotificationAction(context, notificationActivity.key, it) },
-                                        onOpenMuteOptions = openActivityMuteOptions,
-                                        onCloseMuteOptions = { activityPanel = ExpandedActivityPanel.NONE },
+                                        onShowIslandControls = revealDismiss.takeIf { sideActions.size > 1 },
                                     )
                                     if (resizeKey != null) {
                                         val fromBottom = attachedEdge == CutoutEdge.BOTTOM
@@ -1550,15 +1535,9 @@ internal fun IslandSurfaceOverlay(
                                     // Changing shell bounds should update the launch origin without
                                     // invalidating all of the player's controls.
                                     val launchMusic by rememberUpdatedState {
-                                        launchFromExpanded(
-                                            accent = slotAccent,
-                                            iconBitmap = sessionMedia.albumArt,
-                                            packageName = sessionMedia.playerPackageName ?: sessionMedia.controller?.packageName,
-                                        )
+                                        if (openPlayerApp(context, sessionMedia, launchOptions())) onAppLaunched(sessionMedia.playerPackageName)
                                     }
-                                    val openMusicFromExpanded = remember(context, sessionMedia) {
-                                        { if (openPlayerApp(context, sessionMedia)) launchMusic() }
-                                    }
+                                    val openMusicFromExpanded = remember { { launchMusic() } }
                                     Column(Modifier.onSizeChanged { size ->
                                         if (isCurrentTarget) measuredMediaHeight = with(density) { size.height.toDp() }
                                     }) {
@@ -1640,12 +1619,11 @@ private fun ExpandedIslandActions(
     customName: String?,
     isPlaying: Boolean,
     notificationActivity: NotificationActivityInfo?,
-    activityPanel: ExpandedActivityPanel,
     activityActionsOpen: Boolean,
+    actionsInHeader: Boolean,
     onCollapse: () -> Unit,
-    dismissIsland: (() -> Unit)?,
+    sideActions: List<IslandSideAction>,
     revealActivityActions: (() -> Unit)?,
-    openActivityMuteOptions: (() -> Unit)?,
     onClosePanel: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1654,33 +1632,9 @@ private fun ExpandedIslandActions(
     val maxStrength = if (flashlightControlsAvailable) FlashlightController.maxStrength.collectAsState().value else 1
     val accessibilityActions = buildList {
         add(CustomAccessibilityAction("Collapse island") { onCollapse(); true })
-        if (dismissIsland != null) {
-            add(CustomAccessibilityAction("Dismiss") { dismissIsland(); true })
-        }
+        sideActions.mapTo(this) { it.accessibilityAction() }
         if (revealActivityActions != null) {
             add(CustomAccessibilityAction("Show actions") { revealActivityActions(); true })
-        }
-        if (openActivityMuteOptions != null && activityPanel != ExpandedActivityPanel.MUTE) {
-            add(CustomAccessibilityAction("Mute options") { openActivityMuteOptions(); true })
-        }
-        if (activityPanel == ExpandedActivityPanel.MUTE && notificationActivity != null) {
-            add(CustomAccessibilityAction("Snooze 1h") {
-                ActivityMuteStore.snoozeActivity(notificationActivity.key)
-                onCollapse()
-                true
-            })
-            val channel = notificationActivity.channelId
-            if (!channel.isNullOrBlank()) {
-                add(CustomAccessibilityAction("Mute channel") {
-                    ActivityMuteStore.muteChannel(context, notificationActivity.packageName, channel)
-                    onCollapse()
-                    true
-                })
-            }
-            add(CustomAccessibilityAction("Cancel mute options") {
-                onClosePanel()
-                true
-            })
         }
         if (activityActionsOpen) {
             add(CustomAccessibilityAction("Hide actions") {
@@ -1688,7 +1642,7 @@ private fun ExpandedIslandActions(
                 true
             })
         }
-        if (activityActionsOpen && notificationActivity != null) {
+        if ((actionsInHeader || activityActionsOpen) && notificationActivity != null) {
             notificationActivity.actions.distinctBy { it.title }.take(4).forEach { action ->
                 add(CustomAccessibilityAction(action.title) {
                     controlActions.performNotificationAction(context, notificationActivity.key, action)

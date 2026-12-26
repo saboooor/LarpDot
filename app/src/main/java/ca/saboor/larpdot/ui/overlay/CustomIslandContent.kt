@@ -47,7 +47,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import kotlin.math.ceil
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -67,6 +66,7 @@ import ca.saboor.larpdot.service.CustomTextAlignment
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.WidgetColorKey
 import ca.saboor.larpdot.ui.components.RollingMarqueeText
+import ca.saboor.larpdot.ui.components.isRollingCounterCandidate
 import ca.saboor.larpdot.ui.components.RollingText
 import ca.saboor.larpdot.ui.rememberWidgetCrop
 import ca.saboor.larpdot.ui.components.WidgetPreviewSampler
@@ -138,30 +138,37 @@ internal fun customWingTextStyle(
 }
 
 @Composable
+internal fun compactCustomLabelStyle(slot: CustomIslandSlot, text: String, thickness: Dp): TextStyle =
+    customWingTextStyle(slot, MaterialTheme.typography.labelMedium).forCompactLabel(text, thickness, LocalDensity.current)
+
+@Composable
 internal fun rememberMeasuredCustomWingTextWidth(
     slot: CustomIslandSlot?,
     placeholderValues: Map<String, String>,
+    thickness: Dp,
 ): Dp? {
     if (slot == null || slot.widgetId != null || slot.text == null) return null
     val resolved = remember(slot.text, placeholderValues) {
         resolveCustomWingText(slot, placeholderValues)
     }
     if (resolved.isBlank()) return null
-    return rememberCustomTextWidth(resolved, customWingTextStyle(slot, MaterialTheme.typography.labelMedium))
+    return rememberCustomTextWidth(resolved, compactCustomLabelStyle(slot, resolved, thickness), autoCounter = true)
 }
 
 @Composable
-private fun rememberCustomTextWidth(resolved: String, style: TextStyle): Dp {
+private fun rememberCustomTextWidth(resolved: String, style: TextStyle, autoCounter: Boolean = false): Dp {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    return remember(resolved, style, density, textMeasurer) {
-        val measuredPx = textMeasurer.measure(
+    return remember(resolved, style, density, textMeasurer, autoCounter) {
+        val measuredPx = if (autoCounter && isRollingCounterCandidate(resolved)) {
+            textMeasurer.compactCounterWidthPx(resolved, style)
+        } else textMeasurer.measure(
             text = resolved,
             style = style,
             softWrap = false,
             maxLines = 1,
         ).size.width
-        with(density) { ceil(measuredPx.toFloat()).toDp() + 1.dp }
+        with(density) { measuredPx.toDp() + 1.dp }
     }
 }
 
@@ -253,8 +260,8 @@ internal fun rememberCustomIslandCompactExtra(
     } else {
         emptyMap()
     }
-    val leftTextWidth = rememberMeasuredCustomWingTextWidth(island.left, resolvedPlaceholders)
-    val rightTextWidth = rememberMeasuredCustomWingTextWidth(island.right, resolvedPlaceholders)
+    val leftTextWidth = rememberMeasuredCustomWingTextWidth(island.left, resolvedPlaceholders, thickness)
+    val rightTextWidth = rememberMeasuredCustomWingTextWidth(island.right, resolvedPlaceholders, thickness)
     return customIslandCompactExtra(island, thickness, leftTextWidth, rightTextWidth, rememberNotificationIconWidth(island, thickness))
 }
 
@@ -267,8 +274,8 @@ internal fun rememberCustomCornerWings(
     val placeholders = if (island.left.text != null || island.right.text != null) {
         rememberCustomIslandPlaceholderValues(island, customIslandSources(island), preview = false)
     } else emptyMap()
-    val leftText = rememberMeasuredCustomWingTextWidth(island.left, placeholders)
-    val rightText = rememberMeasuredCustomWingTextWidth(island.right, placeholders)
+    val leftText = rememberMeasuredCustomWingTextWidth(island.left, placeholders, thickness)
+    val rightText = rememberMeasuredCustomWingTextWidth(island.right, placeholders, thickness)
     val iconWidth = rememberNotificationIconWidth(island, thickness)
     val left = customSlotWingWidth(
         island.left, thickness, leftText, notificationIconWidth = iconWidth,
@@ -325,7 +332,7 @@ internal fun rememberCustomIslandCompactLeadingWing(
     } else {
         emptyMap()
     }
-    val leftTextWidth = rememberMeasuredCustomWingTextWidth(island.left, resolvedPlaceholders)
+    val leftTextWidth = rememberMeasuredCustomWingTextWidth(island.left, resolvedPlaceholders, thickness)
     return customSlotWingWidth(island.left, thickness, leftTextWidth,
         notificationIconWidth = rememberNotificationIconWidth(island, thickness))
 }
@@ -362,8 +369,8 @@ internal fun rememberSecondaryCustomWings(island: CustomIsland?, thickness: Dp):
     } else emptyMap()
     return secondaryCustomWings(
         island, thickness,
-        rememberMeasuredCustomWingTextWidth(island.left, placeholders),
-        rememberMeasuredCustomWingTextWidth(island.right, placeholders),
+        rememberMeasuredCustomWingTextWidth(island.left, placeholders, thickness),
+        rememberMeasuredCustomWingTextWidth(island.right, placeholders, thickness),
         rememberNotificationIconWidth(island, thickness),
     )
 }
@@ -490,12 +497,13 @@ internal fun CustomWingText(
     maxLines: Int,
     modifier: Modifier = Modifier,
     dominantColor: Color? = null,
-    compact: Boolean = true,
+    compactThickness: Dp? = null,
 ) {
     val resolved = remember(slot.text, placeholderValues) { resolveCustomWingText(slot, placeholderValues) }
     if (resolved.isBlank()) return
     val textColor = resolveCustomIslandColor(slot.textStyle.colorChoice, MaterialTheme.colorScheme.primary, dominantColor)
-    val resolvedStyle = customWingTextStyle(slot, MaterialTheme.typography.labelMedium, compact = compact)
+    val resolvedStyle = if (compactThickness != null) compactCustomLabelStyle(slot, resolved, compactThickness)
+        else customWingTextStyle(slot, MaterialTheme.typography.labelMedium, compact = false)
     if (maxLines == 1) {
         RollingMarqueeText(
             text = resolved,
@@ -725,6 +733,7 @@ internal fun CustomIslandWing(
         }
     } else if (!slot.text.isNullOrBlank()) {
         CustomWingText(
+            compactThickness = thickness,
             slot = slot,
             placeholderValues = placeholderValues,
             maxLines = 1,
@@ -770,7 +779,6 @@ internal fun CustomExpandedWingIcon(
             placeholderValues = placeholderValues,
             maxLines = 2,
             dominantColor = dominantColor,
-            compact = false,
             modifier = modifier.padding(horizontal = 2.dp)
                 .morphingElement(anchor.takeIf { LocalIslandTextMotion.current == null }),
         )

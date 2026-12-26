@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,6 +30,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -56,6 +58,7 @@ internal data class IslandDragActions(
     val onSwipePull: ((Float) -> Unit)? = null,
     val onSwipeRelease: ((Float) -> Unit)? = null,
     val stretchOnSwipe: Boolean = onSwipePull == null,
+    val canSwipeLeft: Boolean = true,
     val onDown: (() -> Unit)? = null,
     val onUp: (() -> Unit)? = null,
     val onFinish: () -> Unit = {},
@@ -152,6 +155,7 @@ internal fun Modifier.islandDragGestures(
     actions: IslandDragActions,
 ): Modifier {
     val currentActions by rememberUpdatedState(actions)
+    val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalIslandReducedMotion.current
     val scope = rememberCoroutineScope()
     val accessible = if (enabled && actions.accessibilityActions.isNotEmpty()) {
@@ -165,7 +169,13 @@ internal fun Modifier.islandDragGestures(
         var direction = Offset.Zero
         var axis: IslandSwipeAxis? = null
         var dragging = false
+        var ticked = false
         val tracker = VelocityTracker()
+        fun canSwipe() = axis == IslandSwipeAxis.HORIZONTAL && session.onSwipe != null &&
+            (x > 0f || session.canSwipeLeft) && abs(x) > COMPACT_SIDE_SWIPE_THRESHOLD_DP * density
+        fun canSwipeDown() = axis == IslandSwipeAxis.VERTICAL && session.onDown != null &&
+            isCameraDotSwipeDown(0f, y, density, OverlayPreferences.swipeDownSensitivityFlow.value)
+        fun canDismiss() = axis == IslandSwipeAxis.VERTICAL && session.onUp != null && y < -20f * density
         fun finish(velocity: Velocity = Velocity.Zero) {
             if (!dragging) return
             dragging = false
@@ -189,18 +199,17 @@ internal fun Modifier.islandDragGestures(
                     direction = slopChange.position - down.position - overSlop
                     axis = null
                     dragging = true
+                    ticked = false
                     session.onStart()
                 },
                 onDragEnd = { up ->
                     tracker.addPointerInputChange(up)
                     val velocity = tracker.calculateVelocity()
                     when {
-                        axis == IslandSwipeAxis.HORIZONTAL && abs(x) > COMPACT_SIDE_SWIPE_THRESHOLD_DP * density ->
+                        canSwipe() ->
                             session.onSwipe?.invoke(x > 0f, velocity.x)
-                        axis == IslandSwipeAxis.VERTICAL && isCameraDotSwipeDown(
-                            0f, y, density, OverlayPreferences.swipeDownSensitivityFlow.value,
-                        ) -> session.onDown?.invoke()
-                        axis == IslandSwipeAxis.VERTICAL && y < -20f * density -> session.onUp?.invoke()
+                        canSwipeDown() -> session.onDown?.invoke()
+                        canDismiss() -> session.onUp?.invoke()
                     }
                     finish(velocity)
                 },
@@ -217,6 +226,12 @@ internal fun Modifier.islandDragGestures(
                         )
                     }
                     val horizontal = axis == IslandSwipeAxis.HORIZONTAL
+                    if (!ticked && OverlayPreferences.hapticModeFlow.value == OverlayPreferences.HapticMode.PLAYFUL &&
+                        (canSwipe() || canSwipeDown() || canDismiss())
+                    ) {
+                        ticked = true
+                        haptic.performIslandHaptic(HapticFeedbackType.TextHandleMove)
+                    }
                     if (!reducedMotion) {
                         val stretchPx = if (horizontal && session.stretchOnSwipe) {
                             (x * 0.24f).coerceIn(-maxStretchPx, maxStretchPx)

@@ -10,8 +10,6 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.AttributionSource
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import android.os.IInterface
@@ -24,19 +22,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
 
-internal enum class ShizukuBatteryStatus {
-    NOT_RUNNING, NEEDS_PERMISSION, PERMISSION_DENIED, UNSUPPORTED, READY,
-}
-
 internal object ShizukuEarbudBattery {
-    private const val PERMISSION_REQUEST = 110
     private const val LEFT_BATTERY = 10
     private const val RIGHT_BATTERY = 11
     private const val CASE_BATTERY = 12
@@ -46,55 +36,30 @@ internal object ShizukuEarbudBattery {
     private const val BLUETOOTH_PRIVILEGED = "android.permission.BLUETOOTH_PRIVILEGED"
     private const val SHELL_UID = 2000
 
-    private val _status = MutableStateFlow(ShizukuBatteryStatus.NOT_RUNNING)
-    val status = _status.asStateFlow()
+    @Volatile private var remotePermissionsGranted = false
 
-    fun initialize() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        Shizuku.addBinderReceivedListenerSticky(::refreshStatus)
-        Shizuku.addBinderDeadListener { _status.value = ShizukuBatteryStatus.NOT_RUNNING }
-        Shizuku.addRequestPermissionResultListener { requestCode, _ ->
-            if (requestCode == PERMISSION_REQUEST) refreshStatus()
-        }
+    suspend fun refreshAccess(): Boolean {
+        remotePermissionsGranted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ShizukuCompat.status.value == ShizukuAccessState.READY && withContext(Dispatchers.IO) {
+                val required = listOf(BLUETOOTH_PRIVILEGED, Manifest.permission.BLUETOOTH_CONNECT)
+                ShizukuCompat.checkState(required) == ShizukuAccessState.READY
+            }
+        return available()
     }
 
-    fun refreshStatus() {
-        _status.value = when (
-            ShizukuCompat.checkState(
-                listOf(BLUETOOTH_PRIVILEGED, Manifest.permission.BLUETOOTH_CONNECT),
-            )
-        ) {
-            ShizukuAccessState.NOT_RUNNING -> ShizukuBatteryStatus.NOT_RUNNING
-            ShizukuAccessState.UNSUPPORTED -> ShizukuBatteryStatus.UNSUPPORTED
-            ShizukuAccessState.NEEDS_PERMISSION -> ShizukuBatteryStatus.NEEDS_PERMISSION
-            ShizukuAccessState.PERMISSION_DENIED -> ShizukuBatteryStatus.PERMISSION_DENIED
-            ShizukuAccessState.READY -> ShizukuBatteryStatus.READY
-        }
-    }
-
-    fun requestPermission() {
-        refreshStatus()
-        if (_status.value == ShizukuBatteryStatus.NEEDS_PERMISSION) {
-            runCatching { Shizuku.requestPermission(PERMISSION_REQUEST) }.onFailure { refreshStatus() }
-        }
-    }
-
-    fun managerLaunchIntent(context: Context): Intent? = ShizukuCompat.managerLaunchIntent(context)
+    fun available(): Boolean = remotePermissionsGranted && ShizukuCompat.status.value == ShizukuAccessState.READY
 
     suspend fun readMissingLevels(
         context: Context,
         device: BluetoothDevice,
         standardLevels: EarbudBatteryLevels? = null,
     ): EarbudBatteryLevels? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || status.value != ShizukuBatteryStatus.READY ||
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !available() ||
             (standardLevels?.left != null && standardLevels.right != null && standardLevels.case != null)
         ) return standardLevels
 
         return withContext(Dispatchers.IO) {
             runCatching {
-                if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                    return@runCatching standardLevels
-                }
                 val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
                     ?: return@runCatching standardLevels
                 readMetadata(adapter, device, standardLevels)

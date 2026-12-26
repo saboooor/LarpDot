@@ -59,7 +59,6 @@ internal object LiveAudioVisualizer {
     }
 
     private const val TAG = "LiveAudioVisualizer"
-    private const val REQUEST_SHIZUKU_AUDIO = 8312
     private val demoVisible = MutableStateFlow(false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -71,11 +70,14 @@ internal object LiveAudioVisualizer {
 
     fun initialize(context: Context) {
         val appContext = context.applicationContext
-        Shizuku.addRequestPermissionResultListener { request, _ ->
-            if (request == REQUEST_SHIZUKU_AUDIO) retryCapture()
-        }
-        Shizuku.addBinderReceivedListenerSticky {
-            if (status.value == Status.SHIZUKU_STOPPED) retryCapture()
+        scope.launch {
+            ShizukuCompat.status.collect { access ->
+                when (status.value) {
+                    Status.SHIZUKU -> if (access != ShizukuAccessState.READY) retryCapture()
+                    Status.SHIZUKU_PERMISSION, Status.SHIZUKU_STOPPED, Status.UNAVAILABLE -> retryCapture()
+                    else -> Unit
+                }
+            }
         }
 
         scope.launch {
@@ -131,11 +133,6 @@ internal object LiveAudioVisualizer {
 
     fun retryCapture() {
         retry.update { it + 1 }
-    }
-
-    fun requestShizukuPermission() {
-        runCatching { Shizuku.requestPermission(REQUEST_SHIZUKU_AUDIO) }
-            .onFailure { retryCapture() }
     }
 
     private suspend fun runSession(context: Context, bandCount: Int) {

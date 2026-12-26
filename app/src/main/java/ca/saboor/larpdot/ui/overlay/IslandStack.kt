@@ -348,7 +348,8 @@ internal fun builtInIslandSlots(
         music = music,
         flashlight = flashlight,
         activity = activity != null,
-        activityHasRightWing = hasCompactStatusContent(activity),
+        // Full cards never need the compact fallback that puts icon-only updates below music.
+        activityHasRightWing = includeAllActivities || hasCompactStatusContent(activity),
         activityKind = activity?.kind,
         activityIsPinnedShortTerm = activity?.isPinnedShortTerm == true,
         priorityOrder = normalized,
@@ -373,7 +374,7 @@ internal fun builtInIslandSlots(
          else includeAllActivities || item.kind == NotificationActivityKind.LIVE_UPDATE) &&
             item.key != activity?.key && shortTerms.none { it.key == item.key }
     }.distinctBy { it.key }.map { item ->
-        val score = if (hasCompactStatusContent(item)) liveScore else minOf(liveScore, musicScore - 10)
+        val score = if (includeAllActivities || hasCompactStatusContent(item)) liveScore else minOf(liveScore, musicScore - 10)
         IslandCandidate(
             id = "live-update|${item.key}",
             priority = when {

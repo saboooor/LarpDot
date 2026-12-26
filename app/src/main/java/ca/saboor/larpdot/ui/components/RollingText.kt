@@ -110,7 +110,8 @@ internal fun rollingDurationMs(baseMs: Int, speedMultiplier: Float): Int =
     (baseMs * speedMultiplier.coerceIn(0.45f, 2.0f)).roundToInt().coerceAtLeast(80)
 
 @Composable
-private fun rememberRollDirection(text: String, forcedDirection: Int?): IntState {
+internal fun rememberRollDirection(text: String, forcedDirection: Int? = null): IntState {
+    if (LocalIslandStill.current) return remember { mutableIntStateOf(1) }
     var previousText by remember { mutableStateOf(text) }
     val direction = remember { mutableIntStateOf(forcedDirection ?: 1) }
     if (text != previousText) {
@@ -122,8 +123,8 @@ private fun rememberRollDirection(text: String, forcedDirection: Int?): IntState
 
 @Composable
 private fun currentRollingDurationMs(baseMs: Int): Int {
-    val animationDurationMultiplier = islandAnimationDurationMultiplier()
-    return if (LocalIslandStill.current) 0 else rollingDurationMs(baseMs, animationDurationMultiplier)
+    if (LocalIslandStill.current) return 0
+    return rollingDurationMs(baseMs, islandAnimationDurationMultiplier())
 }
 
 private fun TextAlign?.counterArrangement(): Arrangement.Horizontal = when (this) {
@@ -182,8 +183,13 @@ private fun <T : Any> RollingContent(
     transitionSpec: () -> ContentTransform,
     modifier: Modifier = Modifier,
     contentAlignment: Alignment = Alignment.TopStart,
+    contentKey: (T) -> Any? = { it },
     content: @Composable (T) -> Unit,
 ) {
+    if (LocalIslandStill.current) {
+        Box(modifier, contentAlignment = contentAlignment) { content(targetState) }
+        return
+    }
     var initial by remember { mutableStateOf<T?>(targetState) }
     if (initial == targetState) {
         Box(modifier, contentAlignment = contentAlignment) { content(targetState) }
@@ -196,9 +202,16 @@ private fun <T : Any> RollingContent(
     rememberTransition(state, label).AnimatedContent(
         modifier = modifier,
         contentAlignment = contentAlignment,
+        contentKey = contentKey,
         transitionSpec = { transitionSpec() },
     ) { content(it) }
 }
+
+internal fun TextStyle.rollingCounterStyle(): TextStyle =
+    if (fontFeatureSettings.isNullOrEmpty()) copy(fontFeatureSettings = "tnum") else this
+
+internal fun TextStyle.rollingPercentStyle(): TextStyle =
+    copy(fontSize = if (fontSize != TextUnit.Unspecified) fontSize * 0.78f else 0.78.em)
 
 /**
  * Per-character vertical odometer text for timers, chronometers, timestamps, percentages,
@@ -222,11 +235,7 @@ fun RollingCounterText(
 
     val effectiveStyle = remember(style, fontWeight) {
         val base = if (fontWeight != null) style.copy(fontWeight = fontWeight) else style
-        if (base.fontFeatureSettings.isNullOrEmpty()) {
-            base.copy(fontFeatureSettings = "tnum")
-        } else {
-            base
-        }
+        base.rollingCounterStyle()
     }
     val durationMs = currentRollingDurationMs(220)
 
@@ -241,13 +250,7 @@ fun RollingCounterText(
             val slotKey = len - 1 - i
             key(slotKey) {
                 val charStyle = if (shrinkPercentSymbol && ch == '%') {
-                    effectiveStyle.copy(
-                        fontSize = if (effectiveStyle.fontSize != TextUnit.Unspecified) {
-                            effectiveStyle.fontSize * 0.78f
-                        } else {
-                            0.78.em
-                        },
-                    )
+                    effectiveStyle.rollingPercentStyle()
                 } else {
                     effectiveStyle
                 }
@@ -441,7 +444,7 @@ fun RollingAnnotatedMarqueeText(
 
     val durationMs = currentRollingDurationMs(230)
 
-    AnimatedContent(
+    RollingContent(
         targetState = rawText to annotatedText,
         contentKey = { it.first },
         modifier = modifier.clipToBounds(),

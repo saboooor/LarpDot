@@ -86,12 +86,30 @@ internal fun EqualizerWaveform(
 
     val colorMode by OverlayPreferences.visualizerColorModeFlow.collectAsState()
     val colors = musicArtworkColors(mediaInfo).forMusicElement(colorMode)
-    val gradientStart by animateColorAsState(colors.primary, LarpMotion.fade(260), label = "waveform_start")
-    val gradientEnd by animateColorAsState(colors.secondary, LarpMotion.fade(260), label = "waveform_end")
     val totalWidth = barWidth * barCount + barSpacing * (barCount - 1)
     val maxHeight = maxHeightDp.dp
     val waveformModifier = modifier.width(totalWidth).height(maxHeight).morphingElement(visualizerAnchor)
 
+    if (isAmbientListAtRest) {
+        // Keep the resting bars without subscribing to audio sources or creating a clock per bar.
+        val width = with(LocalDensity.current) { totalWidth.toPx() }
+        WaveformCanvas(waveformModifier, colors.primary, colors.secondary, width) { gradient ->
+            val bar = Size(barWidth.toPx(), minHeight.toPx())
+            val step = bar.width + barSpacing.toPx()
+            val top = (size.height - bar.height) / 2f
+            val left = (size.width - width) / 2f
+            repeat(barCount) { index ->
+                drawRoundRect(
+                    brush = gradient, alpha = 0.5f, topLeft = Offset(left + index * step, top),
+                    size = bar, cornerRadius = CornerRadius(barCornerRadius.toPx()),
+                )
+            }
+        }
+        return
+    }
+
+    val gradientStart by animateColorAsState(colors.primary, LarpMotion.fade(260), label = "waveform_start")
+    val gradientEnd by animateColorAsState(colors.secondary, LarpMotion.fade(260), label = "waveform_end")
     // Observe source changes only. Live frequency samples are read in the draw phase.
     val capture by LiveAudioVisualizer.status.collectAsState()
     val previewEnabled by OverlayPreferences.visualizerPreviewFallbackFlow.collectAsState()

@@ -278,7 +278,7 @@ private fun BackdropBlurOptions(selected: BackdropBlurMode, available: Boolean, 
             val batterySaver by SystemEventManager.isBatterySaverActive.collectAsState()
             val note = when {
                 batterySaver -> "Battery Saver keeps the island opaque while backdrop blur is on."
-                !available -> "Android backdrop blur is currently unavailable."
+                !available -> "Islands stay opaque while Android backdrop blur is unavailable."
                 backgroundOpacity >= 0.99f -> "Lower background opacity to see the blur."
                 else -> null
             }
@@ -290,6 +290,7 @@ private fun BackdropBlurOptions(selected: BackdropBlurMode, available: Boolean, 
 @Composable
 private fun MinimizedIslandAppearanceCard(floatingIsland: Boolean) {
     val context = LocalContext.current
+    val dodgeStatusBarIcons by OverlayPreferences.dodgeStatusBarIconsFlow.collectAsState()
     val smallerBubblesMode by OverlayPreferences.smallerBubblesModeFlow.collectAsState()
     val islandSpacingDp by OverlayPreferences.islandSpacingDpFlow.collectAsState()
     LarpCard {
@@ -297,6 +298,14 @@ private fun MinimizedIslandAppearanceCard(floatingIsland: Boolean) {
             IslandOutlineAppearanceSettings()
             LarpDivider()
         }
+        LarpSwitchRow(
+            title = "Dodge status bar icons",
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+            subtitle = "Adjust islands and bubbles to avoid icons. Announcements can still cover them.",
+            checked = dodgeStatusBarIcons,
+            onCheckedChange = { OverlayPreferences.setDodgeStatusBarIcons(context, it) },
+        )
+        LarpDivider()
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),

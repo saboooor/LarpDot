@@ -1,6 +1,7 @@
 package ca.saboor.larpdot.service
 
 import android.content.ComponentName
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -125,7 +126,7 @@ object AudioOutputTracker {
     }
 
     /** Opens the playback app's native route picker, with Bluetooth settings as a fallback. */
-    fun openOutputSwitcher(context: Context, playerPackage: String? = null) {
+    fun openOutputSwitcher(context: Context, playerPackage: String? = null, launchOptions: ActivityOptions? = null) {
         val packageName = playerPackage?.takeIf(String::isNotBlank)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // The public MediaRouter2 entry point targets the foreground caller, while the island
@@ -142,11 +143,11 @@ object AudioOutputTracker {
                 .firstOrNull { it.activityInfo.canLaunchSystemComponent(context) }
                 ?.activityInfo
             if (activity != null && runCatching {
-                    context.startActivity(panel.setComponent(ComponentName(activity.packageName, activity.name)))
+                    context.startActivity(panel.setComponent(ComponentName(activity.packageName, activity.name)), launchOptions?.toBundle())
                 }.isSuccess
             ) return
         }
-        runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), launchOptions?.toBundle()) }
     }
 
     private fun showSystemUiOutputDialog(context: Context, intent: Intent): Boolean {

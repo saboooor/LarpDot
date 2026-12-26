@@ -37,7 +37,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,9 +70,6 @@ import ca.saboor.larpdot.service.CustomTextStyle
 import ca.saboor.larpdot.service.CustomTextAlignment
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandVisibility
-import ca.saboor.larpdot.service.NotificationAccessService
-import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
-import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.isValidNotificationPattern
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpColorPickerButton
@@ -442,8 +438,6 @@ internal fun CustomLiveActivitySelector(island: CustomIsland) {
 @Composable
 internal fun CustomNotificationSettings(island: CustomIsland) {
     val context = LocalContext.current
-    val shizukuStatus by ShizukuLiveUpdateSuppressor.status.collectAsState()
-    val shizukuLastError by ShizukuLiveUpdateSuppressor.lastError.collectAsState()
     var picking by rememberSaveable { mutableStateOf(false) }
     var choosingApps by rememberSaveable { mutableStateOf(false) }
     val rule = island.notificationRule
@@ -455,11 +449,6 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
             if (idx == 0) condition.copy(join = CustomConditionJoin.AND) else condition
         }
         save(rule.copy(titleContains = "", textContains = "", conditions = normalized))
-    }
-
-    LaunchedEffect(Unit) {
-        ShizukuLiveUpdateSuppressor.initialize(context)
-        ShizukuLiveUpdateSuppressor.refreshStatus()
     }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -494,54 +483,7 @@ internal fun CustomNotificationSettings(island: CustomIsland) {
                 onCheckedChange = { save(rule.copy(matchChannel = it)) },
             )
         }
-        val needsShizuku = rule.minimizeNotification && shizukuStatus != ShizukuLiveUpdateStatus.READY
-        LarpSwitchRow(
-            title = "Silence notification",
-            subtitle = when {
-                !rule.minimizeNotification ->
-                    "Temporarily set the notification channel to silent via Shizuku while active to hide its status bar icon without collapsing it"
-                shizukuStatus == ShizukuLiveUpdateStatus.READY && !shizukuLastError.isNullOrBlank() ->
-                    "Shizuku error: $shizukuLastError"
-                shizukuStatus == ShizukuLiveUpdateStatus.READY ->
-                    "Sets the notification channel to silent and restores it when dismissed"
-                shizukuStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION ->
-                    "Allow LarpDot in Shizuku to silence notifications"
-                shizukuStatus == ShizukuLiveUpdateStatus.PERMISSION_DENIED ->
-                    "Shizuku permission denied — enable LarpDot in Shizuku"
-                else -> "Start Shizuku to silence notifications"
-            },
-            icon = LarpIcons.VolumeOff,
-            checked = rule.minimizeNotification,
-            onCheckedChange = { minimize ->
-                save(rule.copy(minimizeNotification = minimize))
-                if (minimize && shizukuStatus == ShizukuLiveUpdateStatus.NEEDS_PERMISSION) {
-                    ShizukuLiveUpdateSuppressor.requestPermission()
-                } else if (shizukuStatus == ShizukuLiveUpdateStatus.READY) {
-                    NotificationAccessService.reconcileLiveUpdates()
-                }
-            },
-        )
-        AnimatedVisibility(
-            visible = rule.minimizeNotification,
-            enter = LarpMotion.reveal,
-            exit = LarpMotion.conceal,
-        ) {
-            LarpSwitchRow(
-                title = "Only when unlocked",
-                subtitle = "Restore while locked so it still shows on the lock screen while hiding the status bar icon",
-                icon = LarpIcons.Lock,
-                checked = rule.minimizeOnlyWhenUnlocked,
-                onCheckedChange = { onlyWhenUnlocked ->
-                    save(rule.copy(minimizeOnlyWhenUnlocked = onlyWhenUnlocked))
-                    if (shizukuStatus == ShizukuLiveUpdateStatus.READY) {
-                        NotificationAccessService.reconcileLiveUpdates()
-                    }
-                },
-            )
-        }
-        if (needsShizuku) {
-            ShizukuLiveUpdateActionButton(status = shizukuStatus)
-        }
+        CustomIslandSilenceSetting(island, showAccess = true)
 
         Column(
             modifier = Modifier.fillMaxWidth(),

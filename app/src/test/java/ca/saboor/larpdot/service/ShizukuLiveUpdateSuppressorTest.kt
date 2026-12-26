@@ -2,7 +2,9 @@ package ca.saboor.larpdot.service
 
 import android.app.AppOpsManager
 import android.app.NotificationManager
+import ca.saboor.larpdot.notification.NotificationActivitySettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,6 +70,66 @@ class ShizukuLiveUpdateSuppressorTest {
         override fun saveMinimizedChannels(entries: List<PersistedMinimizedChannel>) {
             this.channels = entries
         }
+    }
+
+    @Test
+    fun retryRestoresOnlyTheMatchingPendingChannelAndNeverAnActiveOne() {
+        val backend = FakeBackend()
+        val token = MinimizedChannelRestoreToken(NotificationManager.IMPORTANCE_HIGH, true)
+        val store = MemoryStore(initialChannels = listOf(PersistedMinimizedChannel("rides", 10100, "trip", token)))
+        val tracker = LiveUpdateSuppressionTracker("own", backend, store)
+        assertTrue(tracker.hasPendingChannel("rides", "trip", 10100))
+        tracker.retryPendingChannel("rides", "trip", 10101)
+        tracker.retryPendingChannel("rides", "other", 10100)
+        assertTrue(backend.restoredChannels.isEmpty())
+        tracker.retryPendingChannel("rides", "trip", 10100)
+        assertEquals(("rides" to "trip") to token, backend.restoredChannels.single())
+        assertTrue(store.channels.isEmpty())
+
+        tracker.onNotificationPosted("id", "rides", 10100, isPromoted = true, enabled = true,
+            channelId = "trip", minimizeChannel = true)
+        tracker.retryPendingChannel("rides", "trip", 10100)
+        assertEquals(1, backend.restoredChannels.size)
+    }
+
+    @Test
+    fun duplicateHidingRequiresAccessAndEnabledLiveUpdatesButNotSilencing() {
+        val settings = NotificationActivitySettings(enabled = true, liveUpdates = true)
+        val ready = ShizukuAccessState.READY
+        val suppressor = ShizukuLiveUpdateSuppressor
+        assertFalse(settings.minimizeStatusBarLiveUpdates)
+        for (access in ShizukuAccessState.entries) {
+            assertEquals(access == ready, suppressor.isSuppressionEnabled(true, settings, access, supported = true))
+        }
+        assertFalse(suppressor.isSuppressionEnabled(false, settings, ready, supported = true))
+        assertFalse(suppressor.isSuppressionEnabled(true, settings.copy(enabled = false), ready, supported = true))
+        assertFalse(suppressor.isSuppressionEnabled(true, settings.copy(liveUpdates = false), ready, supported = true))
+        assertFalse(suppressor.isSuppressionEnabled(true, settings, ready, supported = false))
+    }
+
+    @Test
+    fun losingEligibilityRestoresPromotionWhileNotificationIsStillPosted() {
+        val backend = FakeBackend()
+        val tracker = LiveUpdateSuppressionTracker("own", backend, MemoryStore())
+        tracker.onNotificationPosted("trip", "rides", 10100, isPromoted = true, enabled = true, channelId = "channel")
+        tracker.reconcileActiveKeys(setOf("trip"), enabled = true, eligibleKeys = emptySet())
+        assertEquals("rides", backend.restored.single().first)
+        assertFalse(tracker.isTrackedKey("trip"))
+        assertTrue(backend.minimizedChannels.isEmpty())
+    }
+
+    @Test
+    fun losingEligibilityPreservesIndependentCustomIslandSilencing() {
+        val backend = FakeBackend()
+        val tracker = LiveUpdateSuppressionTracker("own", backend, MemoryStore())
+        tracker.onNotificationPosted("trip", "rides", 10100, isPromoted = true, enabled = true,
+            channelId = "channel", minimizeChannel = true, minimizeForCustomIsland = true)
+        tracker.reconcileActiveKeys(setOf("trip"), enabled = true,
+            customIslandMinimizedKeys = setOf("trip"), eligibleKeys = emptySet())
+        assertEquals("rides", backend.restored.single().first)
+        assertTrue(backend.restoredChannels.isEmpty())
+        tracker.reconcileActiveKeys(setOf("trip"), enabled = true, eligibleKeys = emptySet())
+        assertEquals("rides" to "channel", backend.restoredChannels.single().first)
     }
 
     @Test

@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -238,19 +239,21 @@ fun MarqueeText(
     BoxWithConstraints(modifier, contentAlignment = textAlign.contentAlignment()) {
         val widthSettled = if (minFontSize.isSpecified) rememberIslandTextWidthSettled(constraints)
         else LocalIslandTextWidthAnimating.current != true
-        var previousFit by remember(text, mergedStyle, minFontSize) { mutableStateOf<Float?>(null) }
+        // Start with an unscaled label. Once it overflows (null), keep its scrolling
+        // layout mounted through each resize until the label actually fits again.
+        var previousFit by remember(text.text) { mutableStateOf<Float?>(-1f) }
         val fittedSizeSp = if (widthSettled) {
             rememberFittedFontSizeSp(text, mergedStyle, constraints, minFontSize).also { fit ->
                 SideEffect { previousFit = fit }
             }
         } else previousFit
 
-        if (fittedSizeSp != null || !widthSettled) {
+        if (fittedSizeSp != null) {
             val baseSp = if (mergedStyle.fontSize.isSp) mergedStyle.fontSize.value else -1f
-            val scale = if (fittedSizeSp != null && fittedSizeSp > 0f && baseSp > 0f) (fittedSizeSp / baseSp).coerceIn(0.1f, 1f) else 1f
+            val scale = if (fittedSizeSp > 0f && baseSp > 0f) (fittedSizeSp / baseSp).coerceIn(0.1f, 1f) else 1f
             val resolvedStyle = if (scale < 0.999f) {
                 mergedStyle.copy(
-                    fontSize = requireNotNull(fittedSizeSp).sp,
+                    fontSize = fittedSizeSp.sp,
                     lineHeight = if (mergedStyle.lineHeight.isSp) {
                         (mergedStyle.lineHeight.value * scale).sp
                     } else mergedStyle.lineHeight,
@@ -321,17 +324,18 @@ private fun ScrollingText(
     val spacingPx = with(density) { spacing.roundToPx().coerceAtLeast(0) }
     val velocityPx = with(density) { velocity.toPx() }
     var textWidth by remember { mutableIntStateOf(0) }
-    val offset = remember(text, viewportWidth, isRtl) { Animatable(0f) }
+    val offset = remember(text.text, isRtl) { Animatable(0f) }
+    // The loop distance depends only on the text and gap. A changing viewport
+    // affects when an announcement has been read, without restarting its loop.
+    val endFadePx = if (fadeEnd) with(density) { fadeWidth.toPx() }.coerceIn(0f, viewportWidth * 0.35f) else 0f
+    val readableOffset by rememberUpdatedState(textWidth - viewportWidth + endFadePx)
 
     val reading = LocalAnnouncementMarquee.current?.takeIf { text.text in it.lines }?.reading
     LaunchedEffect(offset, textWidth, spacingPx, velocityPx, initialDelayMillis, repeatDelayMillis, reading) {
         offset.snapTo(0f)
-        if (viewportWidth <= 0 || textWidth <= viewportWidth || velocityPx <= 0f) return@LaunchedEffect
+        if (textWidth <= 0 || velocityPx <= 0f) return@LaunchedEffect
         val period = (textWidth + spacingPx).toFloat()
         val duration = (period / velocityPx * 1000f).roundToInt().coerceAtLeast(1)
-        val readableOffset = textWidth - viewportWidth + if (fadeEnd) {
-            with(density) { fadeWidth.toPx() }.coerceIn(0f, viewportWidth * 0.35f)
-        } else 0f
         var waiting = reading != null
         reading?.begin()
         try {

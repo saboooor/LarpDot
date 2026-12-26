@@ -32,7 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +49,7 @@ import ca.saboor.larpdot.ui.theme.LarpIcons
 
 private enum class SetupStep(val title: String, val description: String) {
     PERMISSIONS("Permissions", "LarpDot needs certain permissions to work as intended"),
+    SHIZUKU("Shizuku", "Grant access once. LarpDot uses Shizuku whenever it’s running and a supported feature needs it."),
     CONFIGURATION(
         LARP_CONFIGURATION_TITLE,
         "Usually this doesnt need to be changed but some devices dont tell us what the proper cutout type or position is, so if the island doesn't match your cutout, use the controls below",
@@ -59,6 +60,7 @@ private enum class SetupStep(val title: String, val description: String) {
 @Composable
 internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit, onStartTour: () -> Unit) {
     var step by rememberSaveable { mutableStateOf(SetupStep.PERMISSIONS) }
+    val pages = rememberSaveableStateHolder()
     val permissionsStep = step == SetupStep.PERMISSIONS
     val uriHandler = LocalUriHandler.current
     val onBack: () -> Unit = {
@@ -101,19 +103,29 @@ internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit, onStartTou
                         Spacer(Modifier.weight(1f))
                         Button(
                             shapes = ButtonDefaults.shapes(),
-                            onClick = { if (permissionsStep) step = SetupStep.CONFIGURATION else onStartTour() },
+                            onClick = {
+                                when (step) {
+                                    SetupStep.PERMISSIONS -> step = SetupStep.CONFIGURATION
+                                    SetupStep.SHIZUKU -> onBack()
+                                    SetupStep.CONFIGURATION -> onStartTour()
+                                }
+                            },
                         ) {
-                            Text(if (permissionsStep) "Next" else "Take a tour")
+                            Text(when (step) {
+                                SetupStep.PERMISSIONS -> "Next"
+                                SetupStep.SHIZUKU -> "Done"
+                                SetupStep.CONFIGURATION -> "Take a tour"
+                            })
                         }
                     }
                 }
             },
         ) { innerPadding ->
             Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.TopCenter) {
-                key(step) {
+                pages.SaveableStateProvider(step.name) {
                     IslandPreviewSettingsList(
                         modifier = Modifier.widthIn(max = 640.dp),
-                        preview = if (permissionsStep) null else ({ LarpConfigurationSettingsPreview() }),
+                        preview = if (step == SetupStep.CONFIGURATION) ({ LarpConfigurationSettingsPreview() }) else null,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                     ) {
                         item {
@@ -123,14 +135,16 @@ internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit, onStartTou
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        item {
-                            if (permissionsStep) SetupPermissions() else LarpConfigurationCard()
+                        when (step) {
+                            SetupStep.PERMISSIONS -> item { SetupPermissions { step = SetupStep.SHIZUKU } }
+                            SetupStep.SHIZUKU -> item { ShizukuSettings() }
+                            SetupStep.CONFIGURATION -> item { LarpConfigurationCard() }
                         }
                     }
                 }
             }
         }
-        if (!permissionsStep) {
+        if (step == SetupStep.CONFIGURATION) {
             val mode = islandCutoutMode(cutoutInfo)
             val color = MaterialTheme.colorScheme.primary
             Canvas(Modifier.matchParentSize()) { drawCameraCutoutOutline(cutoutInfo, mode, color) }

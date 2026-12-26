@@ -7,13 +7,18 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.os.UserHandle
 import android.service.notification.StatusBarNotification
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performSemanticsAction
@@ -31,6 +36,7 @@ import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivityState
+import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.CustomIslandImage
 import ca.saboor.larpdot.service.CustomIslandSources
 import ca.saboor.larpdot.service.CustomNotification
@@ -39,8 +45,10 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.ExpandedIslandPreview
 import ca.saboor.larpdot.ui.components.MusicPreviewElement
 import ca.saboor.larpdot.ui.components.RollingCounterText
-import ca.saboor.larpdot.ui.overlay.ExpandedActivityPanel
-import ca.saboor.larpdot.ui.overlay.ExpandedNotificationActivityContent
+import ca.saboor.larpdot.ui.overlay.CompactIslandFrame
+import ca.saboor.larpdot.ui.overlay.ExpandedIslandContent
+import ca.saboor.larpdot.ui.overlay.IslandSurfaceOverlay
+import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.MusicLyricLine
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.overlay.ExpandedPlaybackControlsRow
@@ -84,6 +92,99 @@ class OverlayComponentsInstrumentedTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithText("Two").assertDoesNotExist()
         composeRule.onNodeWithText("Three").assertIsDisplayed()
+    }
+
+    @Test
+    fun rightCornerLeavesArtworkInPlaceAndOnlyClearsTheAffectedColumns() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = OverlayPreferences
+        val originalAudio = prefs.getExpandedAudioOutputPosition(context)
+        val originalStyle = prefs.getAudioOutputStyle(context)
+        val originalBpm = prefs.getExpandedBpmPosition(context)
+        val originalArt = prefs.getExpandedArtworkPosition(context)
+        val originalPlay = prefs.getExpandedPlayPausePosition(context)
+        val originalBars = prefs.getExpandedVisualizerPosition(context)
+        var width by mutableStateOf(252.dp)
+        var inset by mutableStateOf(0.dp)
+        val song = MediaTrackInfo(title = "Track name", artist = "Artist",
+            albumArt = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888))
+        fun art() = composeRule.onNodeWithContentDescription("Album art").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        fun text(label: String) = composeRule.onNodeWithText(label, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        try {
+            prefs.setExpandedArtworkPosition(context, OverlayPreferences.ExpandedArtworkPosition.BESIDE)
+            prefs.setExpandedAudioOutputPosition(context, OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_APP_ACTIONS)
+            prefs.setAudioOutputStyle(context, OverlayPreferences.AudioOutputStyle.CHIP)
+            prefs.setExpandedBpmPosition(context, OverlayPreferences.ExpandedBpmPosition.BESIDE_APP_ACTIONS)
+            prefs.setExpandedPlayPausePosition(context, OverlayPreferences.ExpandedPlayPausePosition.PLAYBACK_ROW)
+            prefs.setExpandedVisualizerPosition(context, OverlayPreferences.ExpandedVisualizerPosition.BESIDE_APP_ACTIONS)
+            composeRule.setContent {
+                MaterialTheme {
+                    Box(Modifier.width(width)) {
+                        ExpandedIslandContent(
+                            mediaInfo = song, cutoutDiameterDp = 22.dp, cutoutCenterX = width - 32.dp,
+                            cutoutCenterY = 18.dp, topContentInset = inset, cardWidth = width,
+                            isExpanded = true, onCollapse = {}, showAlbumArt = true, progressProvider = { .3f },
+                            showHiddenElements = true, drawBackground = false, drawCameraCover = false, showProgressSquiggles = false,
+                            bpmPulseEnabled = false, elementVisibility = OverlayPreferences.ExpandedElementVisibility(bpm = false),
+                        )
+                    }
+                }
+            }
+            val initialArt = art()
+            val initialTitle = text(song.title)
+            composeRule.runOnIdle {
+                prefs.setExpandedAudioOutputPosition(context, OverlayPreferences.ExpandedAudioOutputPosition.TOP_RIGHT)
+                prefs.setExpandedBpmPosition(context, OverlayPreferences.ExpandedBpmPosition.TOP_RIGHT)
+            }
+            assertEquals(initialArt, art())
+            val title = text(song.title)
+            val output = text(AudioOutputTracker.activeOutput.value.name)
+            val bpm = text("B")
+            assertTrue(title.top > initialTitle.top)
+            assertTrue(title.top > maxOf(output.bottom, bpm.bottom))
+            assertTrue(minOf(output.left, bpm.left) > initialArt.right)
+
+            // A cutout at the end forces the chips below it, leaving the start edge free.
+            composeRule.runOnIdle { inset = 36.dp }
+            val cornerArt = art()
+            val cornerOutput = text(AudioOutputTracker.activeOutput.value.name)
+            assertTrue(cornerArt.top < cornerOutput.top)
+            assertTrue(text(song.title).top > cornerOutput.bottom)
+
+            // A small button fits over the playback controls without changing the title position.
+            composeRule.runOnIdle {
+                width = 350.dp
+                inset = 0.dp
+                prefs.setExpandedPlayPausePosition(context, OverlayPreferences.ExpandedPlayPausePosition.HEADER)
+                prefs.setExpandedBpmPosition(context, OverlayPreferences.ExpandedBpmPosition.BESIDE_APP_ACTIONS)
+                prefs.setAudioOutputStyle(context, OverlayPreferences.AudioOutputStyle.BUTTON)
+                prefs.setExpandedAudioOutputPosition(context, OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_APP_ACTIONS)
+            }
+            val besidePlay = text(song.title)
+            composeRule.runOnIdle {
+                prefs.setExpandedAudioOutputPosition(context, OverlayPreferences.ExpandedAudioOutputPosition.TOP_RIGHT)
+            }
+            assertEquals(besidePlay, text(song.title))
+
+            // The same button can also share the top edge with a centered cover.
+            composeRule.runOnIdle {
+                prefs.setExpandedArtworkPosition(context, OverlayPreferences.ExpandedArtworkPosition.ABOVE)
+                prefs.setExpandedAudioOutputPosition(context, OverlayPreferences.ExpandedAudioOutputPosition.BESIDE_APP_ACTIONS)
+            }
+            val centered = art()
+            composeRule.runOnIdle {
+                prefs.setExpandedAudioOutputPosition(context, OverlayPreferences.ExpandedAudioOutputPosition.TOP_RIGHT)
+            }
+            assertEquals(centered, art())
+        } finally {
+            prefs.setExpandedAudioOutputPosition(context, originalAudio)
+            prefs.setAudioOutputStyle(context, originalStyle)
+            prefs.setExpandedBpmPosition(context, originalBpm)
+            prefs.setExpandedArtworkPosition(context, originalArt)
+            prefs.setExpandedPlayPausePosition(context, originalPlay)
+            prefs.setExpandedVisualizerPosition(context, originalBars)
+        }
     }
 
     @Test
@@ -241,14 +342,20 @@ class OverlayComponentsInstrumentedTest {
             channelId = "screen_record",
         )
 
+        var expandedBounds = Rect.Zero
+        var dismissed = false
         composeRule.setContent {
             MaterialTheme {
-                var panel by remember { mutableStateOf(ExpandedActivityPanel.NONE) }
-                ExpandedNotificationActivityContent(
-                    activity = activity,
-                    cardWidth = 320.dp,
-                    panel = panel,
-                    onOpenMuteOptions = { panel = ExpandedActivityPanel.MUTE },
+                val x = LocalWindowInfo.current.containerSize.width / 2f
+                IslandSurfaceOverlay(
+                    cutoutInfo = CutoutInfo(x, 44f, 24f, true),
+                    mediaInfo = MediaTrackInfo(), notificationActivity = activity,
+                    expandedType = IslandType.NOTIFICATION_ACTIVITY, fromTinyDot = false, isExpanded = true,
+                    sourceFrame = CompactIslandFrame(Rect(x - 44f, 20f, x + 44f, 68f)),
+                    returnFrame = null, onCollapse = {}, onCompactHiddenChanged = {}, onExitFinished = {},
+                    compactPressScale = ScaleFactor(1f, 1f), compactStretch = 0f,
+                    onExpandedBoundsChanged = { expandedBounds = it },
+                    onDismissIsland = { dismissed = true },
                 )
             }
         }
@@ -257,8 +364,13 @@ class OverlayComponentsInstrumentedTest {
         composeRule.onNodeWithText("RECORDING").assertIsDisplayed()
         composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
             .performSemanticsAction(SemanticsActions.OnLongClick)
+        val dismiss = composeRule.onNodeWithText("Dismiss").assertIsDisplayed()
         composeRule.onNodeWithText("Snooze 1h").assertIsDisplayed()
-        composeRule.onNodeWithText("Mute channel").assertIsDisplayed()
+        val mute = composeRule.onNodeWithText("Mute channel").assertIsDisplayed()
+        assertEquals(expandedBounds.top, dismiss.fetchSemanticsNode().boundsInRoot.top, 1f)
+        assertEquals(expandedBounds.bottom, mute.fetchSemanticsNode().boundsInRoot.bottom, 1f)
+        dismiss.performClick()
+        composeRule.runOnIdle { assertTrue(dismissed) }
     }
 
     @Test

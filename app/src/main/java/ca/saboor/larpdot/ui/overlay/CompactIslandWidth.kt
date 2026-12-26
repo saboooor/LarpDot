@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
 
-private fun compactTimestampWidthSample(durationMs: Long, timestamp: OverlayPreferences.MinimizedMusicTimestamp): String {
+internal fun compactTimestampWidthSample(durationMs: Long, timestamp: OverlayPreferences.MinimizedMusicTimestamp): String {
     val time = if (durationMs > 0L) formatTime(durationMs) else "88:88:88"
     val prefix = if (timestamp == OverlayPreferences.MinimizedMusicTimestamp.REMAINING) "-" else ""
     return prefix + time.map { if (it.isDigit()) '8' else it }.joinToString("")
@@ -22,6 +22,7 @@ private fun compactTimestampWidthSample(durationMs: Long, timestamp: OverlayPref
 
 @Composable
 internal fun secondaryMusicRightInfoExtent(
+    thickness: Dp,
     mediaInfo: MediaTrackInfo,
     timestamp: OverlayPreferences.MinimizedMusicTimestamp,
     showTitle: Boolean,
@@ -36,11 +37,12 @@ internal fun secondaryMusicRightInfoExtent(
         compactTimestampWidthSample(mediaInfo.durationMs, timestamp)
     } else mediaInfo.title
     val textMeasurer = rememberTextMeasurer()
-    val style = compactMusicWingTextStyle()
     val density = LocalDensity.current
-    return remember(sample, style, textMeasurer, density) {
-        val size = textMeasurer.measure(sample, style, softWrap = false, maxLines = 1).size
-        with(density) { (size.width.toDp() + 2.dp).coerceAtMost(96.dp) }
+    val style = compactMusicWingTextStyle().forCompactLabel(sample, thickness, density)
+    return remember(sample, info, style, textMeasurer, density) {
+        val width = if (info == CompactMusicRightInfo.TIMESTAMP) textMeasurer.compactCounterWidthPx(sample, style)
+            else textMeasurer.measure(sample, style, softWrap = false, maxLines = 1).size.width
+        with(density) { (width.toDp() + 2.dp).coerceAtMost(96.dp) }
     }
 }
 
@@ -54,13 +56,15 @@ internal fun rememberRequestedCompactMediaWings(
     cameraDiameterDp: Float,
     landscape: Boolean,
     collapseRightWing: Boolean = false,
-    wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
+    // A placement asks for each item's own footprint. The normal centered
+    // shell can still reserve two matching widths after placement is resolved.
+    wingPlacement: CompactWingPlacement? = null,
 ): CompactMediaWings {
     val albumArtStyle = rememberMinimizedArtworkStyle()
     val showProgressRing by OverlayPreferences.showMinimizedProgressOutlineFlow.collectAsState()
     val leftSide by OverlayPreferences.minimizedMusicLeftSideFlow.collectAsState()
     val rightSide by OverlayPreferences.minimizedMusicRightSideFlow.collectAsState()
-    val density = LocalDensity.current.density
+    val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = compactMusicWingTextStyle()
     val hasTitleSide = leftSide == OverlayPreferences.MinimizedMusicSideContent.SONG_TITLE ||
@@ -106,18 +110,18 @@ internal fun rememberRequestedCompactMediaWings(
         fun sideTimestampWidth(side: OverlayPreferences.MinimizedMusicSideContent): Float {
             val ts = timestampForMusicSide(side)
             if (ts == OverlayPreferences.MinimizedMusicTimestamp.NONE) return 0f
-            return textMeasurer.measure(
-                AnnotatedString(compactTimestampWidthSample(mediaDurationMs, ts)),
-                style = labelStyle, softWrap = false, maxLines = 1,
-            ).size.width / density + infoInset.value
+            val sample = compactTimestampWidthSample(mediaDurationMs, ts)
+            val style = labelStyle.forCompactLabel(sample, thickness, density)
+            return textMeasurer.compactCounterWidthPx(sample, style) / density.density + infoInset.value
         }
 
-        fun textWidth(text: String): Float = textMeasurer.measure(
-            AnnotatedString(text), style = labelStyle, softWrap = false, maxLines = 1,
-        ).size.width / density + 1f
+        fun textWidth(text: String): Float {
+            val style = if (announcing) labelStyle else labelStyle.forCompactLabel(text, thickness, density)
+            return textMeasurer.measure(text, style, softWrap = false, maxLines = 1).size.width / density.density + 1f
+        }
 
         val renderedArtworkSize = if (hasRing) compactCircleDiameter(thickness) else compactNestedArtworkSize(thickness)
-        if (wingPlacement != CompactWingPlacement.SPLIT && (!announcing || landscape)) {
+        if (wingPlacement != null && (!announcing || landscape)) {
             val insetArtwork = albumArtStyle == OverlayPreferences.AlbumArtStyle.NESTED || (!hasArt && hasRing)
             val artSize = when {
                 insetArtwork -> renderedArtworkSize

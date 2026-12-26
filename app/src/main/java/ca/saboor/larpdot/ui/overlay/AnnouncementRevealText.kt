@@ -207,8 +207,7 @@ internal fun AnnouncementRevealText(
         val p = reveal.coerceIn(0f, 1f)
         val marqueeAlpha = if (fittedSizeSp == null && viewport != null) smoothstep(0.70f, 0.99f, p) else 0f
         if (marqueeAlpha > 0f && viewport != null) {
-            // Keep the scrolling viewport and reader stable through the crossfade. Changing
-            // either one resets the scroll position to the start of the message.
+            // Keep the same announcement reader through the crossfade.
             val reader = LocalAnnouncementMarquee.current
             var lastReader by remember(text) { mutableStateOf(reader) }
             if (reader != null) SideEffect { lastReader = reader }

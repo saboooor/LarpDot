@@ -407,7 +407,7 @@ internal fun SecondaryMusicDotContent(
     val trailingContent = @Composable {
         CompactMusicRightInfoContent(
             trailingInfo, mediaInfo, livePositionMs, trailingTimestamp, isLandscape, bandCount, barWidth, barSpacing,
-            visualizerAnchor, maxHeightDp = secondaryVisualizerHeight.value,
+            visualizerAnchor, thickness = bubbleThickness, maxHeightDp = secondaryVisualizerHeight.value,
         )
     }
 
@@ -770,6 +770,7 @@ internal fun CompactIslandContent(
             )
         } else {
             CompactMusicSideInfoWing(
+                thickness = cutoutDiameterDp,
                 sideContent = sideContent,
                 isLeading = !isTrailing,
                 wingsTogether = wingPlacement != CompactWingPlacement.SPLIT,
@@ -1111,6 +1112,7 @@ private fun BoxScope.CompactMusicAnnouncementScrimAndTitle(
 
 @Composable
 private fun CompactMusicSideInfoWing(
+    thickness: Dp,
     sideContent: OverlayPreferences.MinimizedMusicSideContent,
     isLeading: Boolean,
     wingsTogether: Boolean,
@@ -1138,7 +1140,7 @@ private fun CompactMusicSideInfoWing(
     val slotContent = @Composable {
         CompactMusicRightInfoContent(
             info, mediaInfo, livePositionMs, timestamp, isLandscape, waveformBandCount,
-            waveformBarWidth, waveformBarSpacing, visualizerAnchor,
+            waveformBarWidth, waveformBarSpacing, visualizerAnchor, thickness,
             textAlign = if (wingsTogether == isLeading) TextAlign.End else TextAlign.Start,
         )
     }
@@ -1286,11 +1288,19 @@ private fun CompactMusicRightInfoContent(
     barWidth: Float,
     barSpacing: Float,
     visualizerAnchor: IslandElementAnchor?,
+    thickness: Dp,
     maxHeightDp: Float = compactVisualizerHeight.value,
     textAlign: TextAlign = TextAlign.Start,
 ) {
     val labelModifier = if (isLandscape) Modifier.verticalActivityLabel() else Modifier
-    val wingTextStyle = compactMusicWingTextStyle()
+    val sample = when (info) {
+        CompactMusicRightInfo.TIMESTAMP -> remember(mediaInfo.durationMs, timestamp) {
+            compactTimestampWidthSample(mediaInfo.durationMs, timestamp)
+        }
+        CompactMusicRightInfo.TITLE -> mediaInfo.title
+        else -> ""
+    }
+    val wingTextStyle = compactMusicWingTextStyle().forCompactLabel(sample, thickness, LocalDensity.current)
     when (info) {
         CompactMusicRightInfo.TITLE -> RollingMarqueeText(
             text = mediaInfo.title,

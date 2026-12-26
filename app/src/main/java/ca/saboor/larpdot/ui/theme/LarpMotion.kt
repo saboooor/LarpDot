@@ -157,20 +157,18 @@ internal object LarpMotion {
         visibilityThreshold = visibilityThreshold,
     )
 
-    /** Secondary bubbles keep their asymmetric arrival and departure curves at either speed. */
+    /** Liquid split and merge use asymmetric arrival and departure curves. */
     fun <T> islandSecondaryRevealSpring(
         entering: Boolean,
         speedMultiplier: Float = OverlayPreferences.animationDurationMultiplier,
         visibilityThreshold: T? = null,
-        liquid: Boolean = false,
     ): SpringSpec<T> {
-        val speed = if (liquid) speedMultiplier * 1.2f else speedMultiplier
+        val speed = speedMultiplier * 1.2f
         val base = if (entering) {
             islandPresentSpring(speed, MOMENTARY_ARRIVAL_RESPONSE_SCALE, visibilityThreshold)
         } else {
             islandDismissSpring(speed, MOMENTARY_DEPARTURE_RESPONSE_SCALE, visibilityThreshold)
         }
-        if (!liquid) return base
 
         // Quarter stiffness doubles the duration after the shared speed clamp, even on Smooth.
         return spring(

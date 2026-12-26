@@ -65,6 +65,20 @@ class IslandGlanceTest {
             100f, 10f, 20f, 18f, 200f, 3f))
     }
 
+    @Test fun statusBarGapYieldsToTheContentButNeverExtendsIntoAnIconSlot() {
+        val icons = listOf(
+            androidx.compose.ui.unit.IntRect(475, 0, 538, 200),
+            androidx.compose.ui.unit.IntRect(873, 61, 920, 139),
+        )
+        fun room(width: Float) = statusBarWingRoom(
+            icons, centerX = 671.5f, centerY = 100f, span = 96f, height = 96f,
+            screenWidth = 1344f, margin = 10f, preferredWidth = width,
+        )
+        assertEquals(75.5f to 143.5f, room(70f))
+        assertEquals(85f to 143.5f, room(85f))
+        assertEquals(85.5f to 143.5f, room(90f))
+    }
+
     @Test fun providerOrderAppliesToBothTheCurrentAndSecondaryActivity() {
         val item = IslandPriorityItem.Provider("org.test/.Weather")
         assertEquals(item, IslandPriorityItem.fromName(item.name))

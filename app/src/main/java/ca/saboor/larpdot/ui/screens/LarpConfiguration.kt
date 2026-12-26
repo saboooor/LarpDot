@@ -43,7 +43,9 @@ import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpOptionGroupRow
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
+import ca.saboor.larpdot.ui.overlay.expandedTopEdgePanelTop
 import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
+import ca.saboor.larpdot.ui.overlay.rememberExpandedSquircleEnabled
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
 internal const val LARP_CONFIGURATION_TITLE = "Larp configuration"
@@ -106,9 +108,6 @@ internal fun LarpConfigurationCard(includeExpandedCornerRadius: Boolean = true) 
         if (cutoutMode == IslandCutoutMode.AUTO) {
             Text("Detected ${resolvedMode.label.lowercase()} shape", style = MaterialTheme.typography.bodySmall)
         }
-        val liquidMotion by OverlayPreferences.liquidBubbleMotionFlow.collectAsState()
-        LarpSwitchRow("Liquid bubble motion", liquidMotion, { OverlayPreferences.setLiquidBubbleMotion(context, it) },
-            subtitle = "Bubbles split from the island and merge back into it.")
         if (resolvedMode.attachesToEdge) {
             LarpSwitchRow(
                 title = "Attach secondary bubbles",
@@ -181,7 +180,12 @@ internal fun ExpandedCornerRadiusControls(cutout: CutoutInfo) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
     val preferredRadius by OverlayPreferences.islandCornerRadius.collectAsState()
-    val radius = expandedIslandCornerRadius(preferredRadius, cutout.displayCornerRadiusPx / density)
+    val radius = expandedIslandCornerRadius(
+        preferredRadius = preferredRadius,
+        displayRadius = cutout.displayCornerRadiusPx / density,
+        squircle = rememberExpandedSquircleEnabled(),
+        topInset = expandedTopEdgePanelTop(null, cutout.manualOffsetY),
+    )
     val range = 0f..100f
     Column {
         CutoutSliderRow(

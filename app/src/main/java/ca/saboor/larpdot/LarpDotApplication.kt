@@ -12,6 +12,7 @@ import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.FullscreenStateTracker
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.ShizukuCompat
 import ca.saboor.larpdot.service.ProximityWakeController
 import ca.saboor.larpdot.service.ScreenStateTracker
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
@@ -25,6 +26,7 @@ class LarpDotApplication : Application() {
         super.onCreate()
         val customIslandsLoaded = CustomIslandStore.initialize(this)
         CustomIslandWidgets.initialize(this, settingsLoaded = customIslandsLoaded)
+        ShizukuCompat.initialize()
         ScreenStateTracker.init(this)
         BreadcrumbTracker.init(this)
         ForegroundAppTracker.init(this)

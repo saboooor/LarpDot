@@ -15,7 +15,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.VerticalSlider
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
@@ -25,7 +24,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -181,7 +179,7 @@ internal fun rememberFlashlightCompactExtra(
     val hasGauge = (left == radial || right == radial) && status.removeSuffix("%").isNotBlank()
     val graphic = compactGraphicExtra(thickness, circular = hasGauge)
     return if (left == percentage || right == percentage) {
-        maxOf(graphic, calculateActivityCompactExtraDp(rememberCompactStatusTextWidthDp(status), thickness))
+        maxOf(graphic, calculateActivityCompactExtraDp(rememberCompactStatusTextWidthDp(status, thickness), thickness))
     } else graphic
 }
 
@@ -193,7 +191,7 @@ internal fun rememberFlashlightCornerWings(
 ): CompactMediaWings {
     val left by OverlayPreferences.minimizedFlashlightLeftSideFlow.collectAsState()
     val right by OverlayPreferences.minimizedFlashlightRightSideFlow.collectAsState()
-    val text = rememberCompactStatusTextWidthDp(status)
+    val text = rememberCompactStatusTextWidthDp(status, thickness)
     fun extent(side: OverlayPreferences.MinimizedFlashlightSideContent, padOuter: Boolean): Float {
         val size = compactContentSize(thickness, circular = side == OverlayPreferences.MinimizedFlashlightSideContent.RADIAL_PROGRESS)
         val inset = if (padOuter) compactEndInset(thickness, size) else 0.dp
@@ -239,7 +237,6 @@ internal fun CompactFlashlightContent(
     val percentLabel = status.removeSuffix("%").trim()
     val contentSize = compactContentSize(cutoutDiameterDp)
 
-    val isPercentage = status.contains('%')
     val formattedStatus = remember(status) { formatCompactStatus(status) }
 
     val leftHasIcon = leftSide == OverlayPreferences.MinimizedFlashlightSideContent.ICON
@@ -251,7 +248,7 @@ internal fun CompactFlashlightContent(
     val rightProgressAnchor = if (rightHasRadial) progressAnchor else null
     val leftProgressAnchor = if (leftHasRadial && !rightHasRadial) progressAnchor else null
 
-    val statusStyle = compactActivityStatusStyle(status, compactFontSize = false)
+    val statusStyle = compactActivityStatusStyle(status, cutoutDiameterDp, compactFontSize = false, isLandscape = isLandscape)
     val summary = @Composable {
         RollingAnnotatedMarqueeText(
             rawText = status,
@@ -293,7 +290,7 @@ internal fun CompactFlashlightContent(
                             rawText = status,
                             annotatedText = formattedStatus,
                             color = accentColor,
-                            style = statusStyle.copy(fontSize = if (isPercentage) 12.5.sp else 13.5.sp),
+                            style = statusStyle,
                             fadeWidth = 6.dp,
                             fillWidth = false,
                             minFontSize = 10.sp,
@@ -418,7 +415,7 @@ internal fun ExpandedFlashlightAmbientGlow(
         standardMaxStrength = standardMaxStrength,
         maxStrength = maxStrength,
     )
-    val animatedGlowAlphaState = animateFloatAsState(
+    val animatedGlowAlphaState = animateIslandFloat(
         targetValue = glowSpec.alpha,
         animationSpec = LarpMotion.fade(220),
         label = "flashlight_ambient_glow",
@@ -480,7 +477,7 @@ internal fun ExpandedFlashlightContent(
             FlashlightController.toggleFlashlight()
         }
     }
-    val ambient = LocalAmbientTime.current != null
+    val showControls = listControlsVisible
     val currentToggle by rememberUpdatedState(toggle)
     val isFlashlightOn by FlashlightController.isFlashlightOn.collectAsState()
     val torchStrength by FlashlightController.torchStrength.collectAsState()
@@ -570,7 +567,7 @@ internal fun ExpandedFlashlightContent(
         if (drawAmbientGlow) {
             ExpandedFlashlightAmbientGlow(
                 isHorizontal = isHorizontal,
-                modifier = Modifier.matchParentSize().clip(backgroundShape),
+                modifier = Modifier.matchParentSize().clip(backgroundShape).listDecorationMotion(),
             )
         }
         if (isHorizontal) {
@@ -584,9 +581,9 @@ internal fun ExpandedFlashlightContent(
                         bottom = 8.dp,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isSlider) 8.dp else 4.dp),
             ) {
-                if (!ambient) FlashlightTorchToggleButton(
+                if (showControls) FlashlightTorchToggleButton(
+                    modifier = Modifier.listControlMotion(horizontal = isHorizontal),
                     isFlashlightOn = isFlashlightOn,
                     accentColor = accentColor,
                     inactiveTint = if (isSlider) Color.Gray else Color.White.copy(alpha = 0.40f),
@@ -603,6 +600,7 @@ internal fun ExpandedFlashlightContent(
                     iconAnchor = iconAnchor,
                     progressAnchor = progressAnchor,
                 )
+                if (showControls) Spacer(Modifier.listControlGap(horizontal = true).width(if (isSlider) 8.dp else 4.dp))
                 StrengthControl(Modifier.weight(1f).islandSpread())
             }
         } else {
@@ -614,10 +612,11 @@ internal fun ExpandedFlashlightContent(
                         bottom = 14.dp,
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (isSlider) 8.dp else 0.dp),
             ) {
                 StrengthControl(Modifier.weight(1f).islandSpread())
-                if (!ambient) FlashlightTorchToggleButton(
+                if (showControls && isSlider) Spacer(Modifier.listControlGap().height(8.dp))
+                if (showControls) FlashlightTorchToggleButton(
+                    modifier = Modifier.listControlMotion(horizontal = isHorizontal),
                     isFlashlightOn = isFlashlightOn,
                     accentColor = accentColor,
                     inactiveTint = Color.White.copy(alpha = 0.40f),
@@ -850,7 +849,7 @@ private fun FlashlightBeamControl(
     val beamColor = accentColor
 
     // Smooth transition for on/off toggle (cone fades in/out); read strictly inside Canvas draw phase
-    val onOffProgressState = animateFloatAsState(
+    val onOffProgressState = animateIslandFloat(
         targetValue = if (isFlashlightOn) 1f else 0f,
         animationSpec = LarpMotion.fade(if (isFlashlightOn) 260 else 200),
         label = "anim_on_off",

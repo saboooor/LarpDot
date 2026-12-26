@@ -102,6 +102,7 @@ import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.DotOverlayService
 import ca.saboor.larpdot.service.NotificationAccessService
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.ShizukuCompat
 import ca.saboor.larpdot.ui.components.AppTourOverlay
 import ca.saboor.larpdot.ui.components.AppTourState
 import ca.saboor.larpdot.ui.components.AppTourStep
@@ -116,6 +117,7 @@ import ca.saboor.larpdot.ui.overlay.hasFullBackdropBlur
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
 import ca.saboor.larpdot.ui.screens.HomeScreen
 import ca.saboor.larpdot.ui.screens.IslandsScreen
+import ca.saboor.larpdot.ui.screens.MiscScreen
 import ca.saboor.larpdot.ui.screens.SetupScreen
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
@@ -152,7 +154,10 @@ fun LarpDotApp() {
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) permissionCheckTick++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ShizukuCompat.refreshStatus()
+                permissionCheckTick++
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -420,13 +425,14 @@ fun LarpDotApp() {
                                         when (item) {
                                             Destination.Islands -> islandsResetTick++
                                             Destination.Settings -> settingsResetTick++
-                                            Destination.Appearance -> Unit
+                                            Destination.Appearance, Destination.Misc -> Unit
                                         }
                                     }
                                     selectedDestinationName = item.name
                                     tourStep?.let(tour::activate)
                                 },
-                                modifier = Modifier.weight(1f)
+                                // Reserve enough room for the longest label on narrow phones.
+                                modifier = Modifier.weight(if (item == Destination.Appearance) 1.35f else 1f)
                                     .then(tourStep?.let { Modifier.appTourTarget(it) } ?: Modifier),
                             )
                         }
@@ -469,6 +475,7 @@ fun LarpDotApp() {
                                 resetTick = islandsResetTick,
                             )
                             Destination.Appearance -> AppearanceScreen()
+                            Destination.Misc -> MiscScreen()
                             Destination.Settings -> HomeScreen(
                                 resetTick = settingsResetTick,
                             )
@@ -517,7 +524,7 @@ private fun FloatingNavigationTab(
                         alpha = progress,
                     )
                 }
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         ) {

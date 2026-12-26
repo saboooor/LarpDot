@@ -20,13 +20,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,10 +41,6 @@ object ForegroundAppTracker {
     private val _hasUsageAccess = MutableStateFlow(false)
     val hasUsageAccess = _hasUsageAccess.asStateFlow()
     private val pollWakeup = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val shouldHideMedia = combine(
-        foregroundPackage, MediaPlaybackState.currentTrack, OverlayPreferences.hideInRelatedAppFlow,
-    ) { foreground, track, enabled -> shouldHideMediaApp(enabled, foreground, track.playerPackageName) }
-        .stateIn(scope, SharingStarted.Eagerly, false)
 
     private var appContext: Context? = null
     private var appOpsManager: AppOpsManager? = null

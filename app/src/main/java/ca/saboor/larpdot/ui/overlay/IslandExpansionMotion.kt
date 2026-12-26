@@ -144,6 +144,8 @@ internal class IslandExpansionMotion(
         val velocity = when {
             dragging -> releaseVelocity
             lastPull != null -> pullVelocity
+            // A flick can be released before Compose sees any interactive frame.
+            expanded && swipeDown && pullVelocity > 0f -> pullVelocity
             else -> null
         }
         if (velocity != null) {

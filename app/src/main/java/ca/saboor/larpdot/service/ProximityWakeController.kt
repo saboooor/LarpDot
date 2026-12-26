@@ -1,7 +1,7 @@
 package ca.saboor.larpdot.service
 
+import android.app.KeyguardManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -25,14 +25,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
 import java.lang.reflect.Method
@@ -61,12 +59,36 @@ internal fun shouldTriggerProximityWake(
     return true
 }
 
-/**
- * Pure decision helper determining whether the proximity sensor listener should be registered.
- * `Sensor.TYPE_PROXIMITY` is an on-change interrupt sensor, so keeping it registered with
- * `SENSOR_DELAY_UI` whenever unlocked covers calls, VoIP, and voice-message earpiece blackouts
- * without continuous polling or `HIGH_SAMPLING_RATE_SENSORS`.
- */
+// Match the vendor string, never a device-private numeric ID shared by unrelated sensors.
+private const val VOICE_CALL_PROXIMITY = "com.google.sensor.prox_voice_call"
+
+internal fun <T : Any> registerProximitySensor(
+    callSensor: T?,
+    defaultSensor: T?,
+    register: (T) -> Boolean,
+): T? = listOfNotNull(callSensor, defaultSensor).distinct().firstOrNull(register)
+
+// Android intercepts a power key for a proximity blackout only while proximity is positive.
+// Fail closed when a build does not expose the state, or the display is already recovering.
+internal fun confirmsProximityBlackout(powerState: String?): Boolean {
+    val lines = powerState?.lineSequence()?.take(48)?.map { it.trim() }?.toSet() ?: return false
+    return "mWakefulness=Awake" in lines && "mProximityPositive=true" in lines &&
+        "mInterceptedPowerKeyForProximity=false" in lines && "mWakefulnessChanging=true" !in lines
+}
+
+private const val POWER_BUTTON_BEHAVIOR_SCREEN_OFF = 1
+private const val MAX_OVERRIDE_AGE_MS = 200L
+// Keep repeated covers out of double-press camera gestures.
+private const val POWER_KEY_COOLDOWN_MS = 700L
+
+internal fun canOverrideProximity(
+    powerButtonBehavior: Int,
+    near: Boolean,
+    elapsedSinceBlackout: Long,
+    elapsedSincePowerKey: Long,
+): Boolean = powerButtonBehavior == POWER_BUTTON_BEHAVIOR_SCREEN_OFF && near &&
+    elapsedSinceBlackout in 0L..MAX_OVERRIDE_AGE_MS && elapsedSincePowerKey >= POWER_KEY_COOLDOWN_MS
+
 internal fun shouldMonitorProximitySensor(
     enabled: Boolean,
     screenOn: Boolean,
@@ -81,8 +103,7 @@ internal fun shouldMonitorProximitySensor(
 object ProximityWakeController {
     private const val TAG = "ProximityWake"
     internal const val RECENT_NEAR_WINDOW_MS = 1_200L
-    private const val POWER_FALLBACK_DELAY_MS = 85L
-    private const val INCALL_POWER_BUTTON_BEHAVIOR_HANGUP = 2
+    @Volatile private var lastPowerKeyMs = -POWER_KEY_COOLDOWN_MS
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -96,7 +117,7 @@ object ProximityWakeController {
     private var displayManager: DisplayManager? = null
     private var powerManager: PowerManager? = null
 
-    private var isProximityNear = false
+    @Volatile private var isProximityNear = false
     private var lastProximityNearElapsedMs = -1L
     private var lastDisplayState = Display.STATE_ON
     private var pendingDisplayOffElapsedMs = -1L
@@ -105,17 +126,19 @@ object ProximityWakeController {
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val sensor = proximitySensor ?: return
+            if (!monitoring || event.sensor != sensor) return
             val distance = event.values.firstOrNull() ?: return
             val maxRange = sensor.maximumRange.coerceAtLeast(0.1f)
             val near = distance < maxRange && distance < 5f
             val now = SystemClock.elapsedRealtime()
+            if (near == isProximityNear) return
+            isProximityNear = near
             if (near) {
-                isProximityNear = true
                 lastProximityNearElapsedMs = now
                 // If the display already blanked slightly before the sensor callback arrived, check now.
                 checkAndWakeIfBlackedOut(now)
             } else {
-                isProximityNear = false
+                wakeJob?.cancel()
             }
         }
 
@@ -138,11 +161,12 @@ object ProximityWakeController {
         scope.launch {
             combine(
                 OverlayPreferences.wakeOnProximityBlackoutFlow,
+                ShizukuCompat.status,
                 ScreenStateTracker.isScreenOn,
                 ScreenStateTracker.isDeviceLocked,
-            ) { enabled, screenOn, locked ->
+            ) { enabled, access, screenOn, locked ->
                 shouldMonitorProximitySensor(
-                    enabled = enabled,
+                    enabled = enabled && access == ShizukuAccessState.READY,
                     screenOn = screenOn,
                     locked = locked,
                 )
@@ -156,12 +180,13 @@ object ProximityWakeController {
         if (monitoring) return
         val ctx = appContext ?: return
         val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
-        val sensor = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY) ?: return
+        val callSensor = sm.getSensorList(Sensor.TYPE_ALL).firstOrNull { it.stringType == VOICE_CALL_PROXIMITY }
+        val defaultSensor = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+        if (callSensor == null && defaultSensor == null) return
         val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
 
         sensorManager = sm
-        proximitySensor = sensor
         displayManager = dm
         powerManager = pm
         isProximityNear = false
@@ -171,7 +196,12 @@ object ProximityWakeController {
 
         monitoring = true
         runCatching {
-            check(sm.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_UI, mainHandler))
+            proximitySensor = registerProximitySensor(callSensor, defaultSensor) { sensor ->
+                runCatching {
+                    sm.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_UI, mainHandler)
+                }.getOrDefault(false)
+            }
+            checkNotNull(proximitySensor) { "No usable proximity sensor" }
             dm.registerDisplayListener(displayListener, mainHandler)
         }.onFailure {
             Log.w(TAG, "Failed to register proximity wake listeners", it)
@@ -187,23 +217,25 @@ object ProximityWakeController {
             runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         }
         monitoring = false
+        proximitySensor = null
         isProximityNear = false
     }
 
     private fun checkAndWakeIfBlackedOut(nowElapsedMs: Long) {
+        if (!monitoring) return
         val dm = displayManager ?: return
         val pm = powerManager ?: return
         val currentDisplayState = dm.getDisplay(Display.DEFAULT_DISPLAY)?.state ?: return
         val prevState = lastDisplayState
         lastDisplayState = currentDisplayState
 
-        if (currentDisplayState == Display.STATE_ON) {
+        if (currentDisplayState != Display.STATE_OFF) {
             wakeJob?.cancel()
             wakeJob = null
             pendingDisplayOffElapsedMs = -1L
             return
         }
-        if (currentDisplayState == Display.STATE_OFF && prevState != Display.STATE_OFF) {
+        if (prevState != Display.STATE_OFF) {
             pendingDisplayOffElapsedMs = nowElapsedMs
         }
 
@@ -220,36 +252,55 @@ object ProximityWakeController {
         if (!shouldWake) return
 
         // Consume this transition so duplicate callbacks don't restart the wake in flight.
+        val blackoutAt = pendingDisplayOffElapsedMs
         pendingDisplayOffElapsedMs = -1L
-        triggerShizukuWake()
+        triggerShizukuWake(blackoutAt)
     }
 
-    private fun triggerShizukuWake() {
+    private fun triggerShizukuWake(blackoutAt: Long) {
         val ctx = appContext ?: return
         val dm = displayManager ?: return
         val pm = powerManager ?: return
+        val keyguard = ctx.getSystemService(KeyguardManager::class.java) ?: return
+        fun stillBlanked() = pm.isInteractive && !keyguard.isKeyguardLocked &&
+            !ScreenStateTracker.isDeviceLocked.value && OverlayPreferences.wakeOnProximityBlackoutFlow.value &&
+            ShizukuCompat.status.value == ShizukuAccessState.READY &&
+            dm.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_OFF
+
         wakeJob?.cancel()
         wakeJob = scope.launch(Dispatchers.IO) {
-            if (!ShizukuWakeApi.isReady()) return@launch
-            val fallbackAt = SystemClock.elapsedRealtime() + POWER_FALLBACK_DELAY_MS
-            // 1. Safe wake first: IPowerManager.wakeUp + KEYCODE_WAKEUP (never sleeps an awake screen).
+            if (!ShizukuWakeApi.isReady() || !stillBlanked()) return@launch
+            val behavior = runCatching {
+                Settings.Secure.getInt(
+                    ctx.contentResolver, "incall_power_button_behavior", POWER_BUTTON_BEHAVIOR_SCREEN_OFF,
+                )
+            }.getOrDefault(0)
+            fun canOverride(): Boolean {
+                val now = SystemClock.elapsedRealtime()
+                return canOverrideProximity(behavior, isProximityNear, now - blackoutAt, now - lastPowerKeyMs)
+            }
+
+            // The override lives inside system_server. Its power-key handler ignores the
+            // current obstruction until the next sensor change. Never toggle a sleeping
+            // device or send power when the key can end a call.
+            if (canOverride()) {
+                // Read only the power state header, once per candidate blackout.
+                val state = runCatching {
+                    readServiceDump(Context.POWER_SERVICE, emptyArray(), maxBytes = 2048, timeoutMs = 100)
+                }.getOrNull()
+                ensureActive()
+                if (confirmsProximityBlackout(state) && stillBlanked() && canOverride()) {
+                    lastPowerKeyMs = SystemClock.elapsedRealtime()
+                    if (ShizukuWakeApi.injectKeyEvent(KeyEvent.KEYCODE_POWER)) return@launch
+                }
+            }
+
+            // Wake-only commands cannot toggle the screen off or hang up a call.
+            ensureActive()
+            if (!stillBlanked()) return@launch
             ShizukuWakeApi.wakeUpPowerManager()
             ensureActive()
-            ShizukuWakeApi.injectKeyEvent(KeyEvent.KEYCODE_WAKEUP)
-
-            // 2. Some devices require KEYCODE_POWER to override an active PROXIMITY_SCREEN_OFF_WAKE_LOCK.
-            // Re-verify the display is still off & interactive, and never send power if "Power button ends call" is set.
-            delay((fallbackAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
-            val canUsePower = runCatching {
-                Settings.Secure.getInt(ctx.contentResolver, "incall_power_button_behavior", 1) !=
-                    INCALL_POWER_BUTTON_BEHAVIOR_HANGUP
-            }.getOrDefault(false)
-            ensureActive()
-            if (canUsePower && !ScreenStateTracker.isDeviceLocked.value && pm.isInteractive &&
-                dm.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_OFF
-            ) {
-                ShizukuWakeApi.injectKeyEvent(KeyEvent.KEYCODE_POWER)
-            }
+            if (stillBlanked()) ShizukuWakeApi.injectKeyEvent(KeyEvent.KEYCODE_WAKEUP)
         }
     }
 
@@ -314,11 +365,7 @@ object ProximityWakeController {
         }
 
         fun isReady(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            runCatching {
-                Shizuku.pingBinder() &&
-                    !Shizuku.isPreV11() &&
-                    Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-            }.getOrDefault(false)
+            ShizukuCompat.isBinderReadyAndPermitted()
 
         fun wakeUpPowerManager(): Boolean = runCatching {
             val binder = SystemServiceHelper.getSystemService(Context.POWER_SERVICE) ?: return false

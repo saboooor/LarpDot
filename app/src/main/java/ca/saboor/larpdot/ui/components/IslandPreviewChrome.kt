@@ -58,6 +58,7 @@ import ca.saboor.larpdot.service.resolveIslandOutlineStrength
 import ca.saboor.larpdot.ui.overlay.attachedIslandShape
 import ca.saboor.larpdot.ui.overlay.drawAttachedIsland
 import ca.saboor.larpdot.ui.overlay.expandedIslandCornerRadius
+import ca.saboor.larpdot.ui.overlay.expandedTopEdgePanelTop
 import ca.saboor.larpdot.ui.overlay.islandCameraGeometry
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.overlay.islandFluidProgressBorder
@@ -90,6 +91,8 @@ internal data class IslandPreviewChromeState(
         val base = expandedIslandCornerRadius(
             preferredRadius = cornerRadius,
             displayRadius = with(density) { cutoutInfo.displayCornerRadiusPx.toDp().value },
+            squircle = squircleEnabled,
+            topInset = expandedTopEdgePanelTop(null, cutoutInfo.manualOffsetY),
         ).dp
         return if (cardWidth == null || cardHeight == null) {
             base

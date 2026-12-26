@@ -40,21 +40,23 @@ internal class OverlayHostCoordinator {
         )
     }
 
-    suspend fun show(presentation: OverlayPresentation) {
+    fun requests() = OverlayVisibilityPolicy.requestFlow(checkNotNull(overlayController).isExpandedOrMorphingFlow)
+
+    suspend fun show(presentation: OverlayPresentation, hideCompact: Boolean = false) {
         val controller = overlayController ?: return
         if (presentation == OverlayPresentation.NORMAL && controller.hasAttachedList) {
             controller.fadeOut(preserveDismissals = true)
         }
         if (presentation == OverlayPresentation.NORMAL) quickShadeSwipeController?.show()
         else quickShadeSwipeController?.hide()
-        controller.show(presentation)
+        controller.show(presentation, hideCompact)
         breadcrumbController?.show()
     }
 
-    suspend fun onShadeOpening() {
+    suspend fun onSystemPanelOpening() {
         breadcrumbController?.hide()
         quickShadeSwipeController?.hide()
-        overlayController?.fadeOut(preserveDismissals = true, forShade = true)
+        overlayController?.fadeOut(preserveDismissals = true, forSystemPanel = true)
     }
 
     suspend fun hide(immediate: Boolean = false, pendingDisplayState: Int? = null) {

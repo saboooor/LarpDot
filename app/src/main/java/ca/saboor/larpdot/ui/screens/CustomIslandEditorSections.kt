@@ -59,6 +59,7 @@ import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpSliderRow
+import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.components.WidgetProviderPreview
 import ca.saboor.larpdot.ui.overlay.CUSTOM_ISLAND_SYSTEM_PLACEHOLDERS
 import ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity
@@ -118,6 +119,7 @@ internal fun CustomIslandVisibilitySettings(island: CustomIsland) {
 @Composable
 internal fun SwipeDownGestureSettings() {
     val context = LocalContext.current
+    val wideIdleSwipe by OverlayPreferences.wideIdleSwipeFlow.collectAsState()
     val swipeDownSensitivity by OverlayPreferences.swipeDownSensitivityFlow.collectAsState()
     Text(
         "Opens expanded when swiping down from the camera cutout.",
@@ -142,6 +144,13 @@ internal fun SwipeDownGestureSettings() {
             },
         )
     }
+    LarpDivider()
+    LarpSwitchRow(
+        title = "Wider swipe area when idle",
+        subtitle = "Swipe down from a wider area along the top edge around the camera when no island is showing.",
+        checked = wideIdleSwipe,
+        onCheckedChange = { OverlayPreferences.setWideIdleSwipeEnabled(context, it) },
+    )
 }
 
 @Composable

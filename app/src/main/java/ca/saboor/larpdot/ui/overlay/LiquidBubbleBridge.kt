@@ -27,9 +27,8 @@ internal data class BubbleMorph(
     val connection: Float,
 )
 
-internal fun bubbleMorph(reveal: Float, liquid: Boolean): BubbleMorph {
+internal fun bubbleMorph(reveal: Float): BubbleMorph {
     val p = reveal.coerceIn(0f, 1f)
-    if (!liquid) return BubbleMorph(p, p, 1f, motionFraction(p, 0f, 0.55f), 0f)
     return BubbleMorph(
         extent = motionFraction(p, 0f, 0.80f),
         gap = motionFraction(p, 0.45f, 1f),

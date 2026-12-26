@@ -37,9 +37,8 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.ExpandedBackgroundStyle
 import ca.saboor.larpdot.service.OverlayPreferences.IslandBackgroundColorMode
 import ca.saboor.larpdot.service.OverlayPreferences.IslandBackgroundColorSetting
-import ca.saboor.larpdot.service.ShizukuEarbudBattery
-import ca.saboor.larpdot.service.ShizukuLiveUpdateStatus
-import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
+import ca.saboor.larpdot.service.ShizukuCompat
+import ca.saboor.larpdot.service.ShizukuAccessState
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpColorPickerButton
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -224,18 +223,18 @@ internal fun AutoAlertModeSelectorRow(
 }
 
 @Composable
-internal fun ShizukuLiveUpdateActionButton(status: ShizukuLiveUpdateStatus) {
+internal fun ShizukuAccessButton(status: ShizukuAccessState) {
     val context = LocalContext.current
-    val requestPermission = status == ShizukuLiveUpdateStatus.NEEDS_PERMISSION
+    val requestPermission = status == ShizukuAccessState.NEEDS_PERMISSION
     val launchIntent = remember(context, requestPermission) {
-        if (!requestPermission) ShizukuEarbudBattery.managerLaunchIntent(context) else null
+        if (!requestPermission) ShizukuCompat.managerLaunchIntent(context) else null
     }
     if (requestPermission || launchIntent != null) {
         FilledTonalButton(
             shapes = ButtonDefaults.shapes(),
             onClick = {
                 if (requestPermission) {
-                    ShizukuLiveUpdateSuppressor.requestPermission()
+                    ShizukuCompat.requestPermission()
                 } else {
                     launchIntent?.let(context::startActivity)
                 }

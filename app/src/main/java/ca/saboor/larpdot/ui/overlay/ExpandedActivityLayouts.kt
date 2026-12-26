@@ -16,7 +16,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -95,7 +94,6 @@ import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivityState
-import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.AudioOutputTracker
 import ca.saboor.larpdot.service.BatteryStatusFormatter
 import ca.saboor.larpdot.ui.components.RollingCounterText
@@ -600,7 +598,8 @@ internal fun ExpandedBluetoothPodsSection(
                 )
             }
             Spacer(Modifier.weight(1f))
-            if (LocalAmbientTime.current == null) ActivityMetaPill(
+            if (listControlsVisible) ActivityMetaPill(
+                modifier = Modifier.listControlMotion(horizontal = true),
                 text = "Output",
                 icon = LarpIcons.Speaker,
                 tint = Color.White,
@@ -629,7 +628,7 @@ private fun EarbudPodTile(
         batteryGaugeColor(NotificationActivityKind.BLUETOOTH, percent, accentColor)
     }
     val ringColor by animateIslandColor(targetRingColor, baseDurationMs = 280, label = "earbud_ring_color")
-    val animatedFractionState = animateFloatAsState(
+    val animatedFractionState = animateIslandFloat(
         targetValue = percent.coerceIn(0, 100) / 100f,
         animationSpec = spring(
             dampingRatio = 0.78f,
@@ -889,7 +888,7 @@ internal fun ExpandedExpressiveProgressSection(
 ) {
     val reducedMotion = LocalIslandReducedMotion.current
     Row(
-        modifier = modifier.fillMaxWidth().islandSpread(),
+        modifier = modifier.fillMaxWidth().fitFingerprintProgress().islandSpread(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1057,7 +1056,8 @@ internal fun ExpandedSystemStatusSection(
                 containerColor = accentColor.copy(alpha = 0.20f),
             )
             Spacer(Modifier.weight(1f))
-            if (LocalAmbientTime.current == null) ActivityMetaPill(
+            if (listControlsVisible) ActivityMetaPill(
+                modifier = Modifier.listControlMotion(horizontal = true),
                 text = "Manage",
                 icon = LarpIcons.Settings,
                 tint = Color.White,
@@ -1274,58 +1274,5 @@ internal fun ExpandedQuickReplySection(
                 )
             }
         }
-    }
-}
-
-internal val expandedActivityMuteOptionHeight = 32.dp
-internal val expandedActivityMuteOptionSpacing = 6.dp
-
-@Composable
-internal fun ExpandedActivityMuteOptions(
-    activity: NotificationActivityInfo,
-    onCancel: () -> Unit,
-    onDismissed: () -> Unit,
-) {
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val optionModifier = Modifier.heightIn(min = expandedActivityMuteOptionHeight)
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(expandedActivityMuteOptionSpacing),
-        horizontalAlignment = Alignment.End,
-    ) {
-        ActivityMetaPill(
-            text = "Snooze 1h",
-            modifier = optionModifier,
-            icon = LarpIcons.Timer,
-            tint = Color.White,
-            containerColor = Color.White.copy(alpha = 0.16f),
-            onClick = {
-                haptic.performIslandHaptic(HapticFeedbackType.LongPress)
-                ActivityMuteStore.snoozeActivity(activity.key)
-                onDismissed()
-            },
-        )
-        if (!activity.channelId.isNullOrBlank()) {
-            ActivityMetaPill(
-                text = "Mute channel",
-                modifier = optionModifier,
-                icon = LarpIcons.Block,
-                tint = Color(0xFFFF8A80),
-                containerColor = Color(0xFFD9383A).copy(alpha = 0.24f),
-                onClick = {
-                    haptic.performIslandHaptic(HapticFeedbackType.LongPress)
-                    ActivityMuteStore.muteChannel(context, activity.packageName, activity.channelId)
-                    onDismissed()
-                },
-            )
-        }
-        ActivityMetaPill(
-            text = "Cancel",
-            modifier = optionModifier,
-            tint = Color.White.copy(alpha = 0.65f),
-            containerColor = Color.White.copy(alpha = 0.08f),
-            onClick = onCancel,
-        )
     }
 }

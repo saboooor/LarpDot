@@ -2,6 +2,7 @@
 
 package ca.saboor.larpdot.ui.overlay
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -19,7 +20,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -88,6 +89,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -95,6 +97,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -301,10 +304,37 @@ internal fun inlineNavigationAction(activity: NotificationActivityInfo): Notific
     } ?: activity.actions.first()
 }
 
-internal enum class ExpandedActivityPanel { NONE, ACTIONS, MUTE }
+internal data class ExpandedActivitySize(val width: Dp, val height: Dp, val actionsInHeader: Boolean = false)
 
-internal val NotificationActivityInfo.hasExpandableActions: Boolean
-    get() = actions.isNotEmpty() || replyAction != null
+internal fun NotificationActivityInfo.hasExpandableActions(actionsInHeader: Boolean): Boolean =
+    (!actionsInHeader && actions.isNotEmpty()) || replyAction != null
+
+private val actionButtonGap = 8.dp
+private val actionButtonHorizontalPadding = 12.dp
+private val actionButtonVerticalPadding = 6.dp
+private fun headerGap(spanIcon: Boolean) = if (spanIcon) 14.dp else 10.dp
+
+// Keep the whole group together. A partial fit leaves all buttons in the swipe-down row.
+private fun Density.fittingHeaderActions(
+    actions: List<NotificationActivityAction>,
+    availableWidth: Dp,
+    gap: Dp,
+    measurer: TextMeasurer,
+    style: TextStyle,
+): DpSize? {
+    if (actions.isEmpty() || availableWidth <= gap) return null
+    var width = gap.roundToPx()
+    var height = 48.dp.roundToPx()
+    for ((index, action) in actions.withIndex()) {
+        val label = measurer.measure(action.title, style, softWrap = false)
+        if (label.lineCount > 1) return null
+        if (index > 0) width += actionButtonGap.roundToPx()
+        width += maxOf(ButtonDefaults.MinWidth.roundToPx(), label.size.width + 2 * actionButtonHorizontalPadding.roundToPx())
+        if (width > availableWidth.roundToPx()) return null
+        height = maxOf(height, label.size.height + 2 * actionButtonVerticalPadding.roundToPx())
+    }
+    return DpSize(width.toDp(), height.toDp())
+}
 
 private data class ExpandedActivityLayoutModel(
     val subtitle: String,
@@ -325,7 +355,6 @@ private data class ExpandedActivityLayoutModel(
     val isScreenRecordingPanel: Boolean,
     val isDndPanel: Boolean,
     val isSystemStatusPanel: Boolean,
-    val showMuteOptions: Boolean,
     val showProgressBar: Boolean,
     val showIndeterminateProgress: Boolean,
     val segmentedProgress: ActivityProgressStyleData?,
@@ -339,7 +368,6 @@ private fun buildExpandedActivityLayoutModel(
     progressOutlineEnabled: Boolean,
     primaryColor: Color,
     callAudioStatus: String?,
-    panel: ExpandedActivityPanel,
     compactHeader: Boolean,
     ambient: Boolean,
 ): ExpandedActivityLayoutModel {
@@ -360,7 +388,6 @@ private fun buildExpandedActivityLayoutModel(
     val isScreenRecordingPanel = activity.kind == NotificationActivityKind.SCREEN_RECORDING
     val isDndPanel = !ambient && activity.kind == NotificationActivityKind.DND
     val isSystemStatusPanel = activity.kind == NotificationActivityKind.SYSTEM_STATUS
-    val showMuteOptions = panel == ExpandedActivityPanel.MUTE && !activity.isSystemActivity
     val segmentedProgress = activity.progressStyle?.takeIf {
         it.max > 0 && (it.segments.size > 1 || it.points.isNotEmpty())
     }
@@ -381,7 +408,7 @@ private fun buildExpandedActivityLayoutModel(
         !showProgressBar && activity.progressIndeterminate && !hasRadialGauge
     val hasFooter = showProgressBar || showIndeterminateProgress || segmentedProgress != null ||
         isSoundMode || isBatteryDashboard || isBluetoothPanel || (isCallPanel && !ambient) || isScreenRecordingPanel ||
-        showNavigationStrip || isDndPanel || isSystemStatusPanel || showMuteOptions
+        showNavigationStrip || isDndPanel || isSystemStatusPanel
     return ExpandedActivityLayoutModel(
         subtitle = activitySubtitle(activity, callAudioStatus),
         isNavigation = isNavigation,
@@ -401,7 +428,6 @@ private fun buildExpandedActivityLayoutModel(
         isScreenRecordingPanel = isScreenRecordingPanel,
         isDndPanel = isDndPanel,
         isSystemStatusPanel = isSystemStatusPanel,
-        showMuteOptions = showMuteOptions,
         showProgressBar = showProgressBar,
         showIndeterminateProgress = showIndeterminateProgress,
         segmentedProgress = segmentedProgress,
@@ -500,13 +526,13 @@ internal fun expandedActivitySize(
     topInset: Dp,
     cutoutDiameterDp: Dp = 26.dp,
     spanIconLeftOfCutout: Boolean = false,
-    panel: ExpandedActivityPanel = ExpandedActivityPanel.NONE,
     artwork: ExpandedActivityArtwork? = null,
     compactHeader: Boolean = false,
     preview: Boolean = false,
     fillWidth: Boolean = false,
-): DpSize {
-    if (activity == null) return DpSize(maxWidth, 80.dp)
+    ambient: Boolean = LocalAmbientTime.current != null,
+): ExpandedActivitySize {
+    if (activity == null) return ExpandedActivitySize(maxWidth, 80.dp)
     if (activity.kind == NotificationActivityKind.GLANCE) {
         val height = when {
             activity.providerHeightDp > 0 && android.os.Build.VERSION.SDK_INT >= 30 -> activity.providerHeightDp.dp + topInset.coerceAtLeast(22.dp) + 12.dp
@@ -521,7 +547,7 @@ internal fun expandedActivitySize(
             }
             else -> 188.dp
         }
-        return DpSize(if (fillWidth) maxWidth else minOf(maxWidth, 336.dp), minOf(maxHeight, height))
+        return ExpandedActivitySize(if (fillWidth) maxWidth else minOf(maxWidth, 336.dp), minOf(maxHeight, height))
     }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -529,8 +555,8 @@ internal fun expandedActivitySize(
     val primaryColor = MaterialTheme.colorScheme.primary
     val titleStyle = activityTextStyle(true)
     val subtitleStyle = activityTextStyle(false)
+    val actionStyle = MaterialTheme.typography.labelLarge
     val callAudioStatus = rememberCallAudioStatus(!preview && activity.kind == NotificationActivityKind.CALL)
-    val ambient = LocalAmbientTime.current != null
     val notification = rememberActivityNotification(activity.takeUnless { preview || ambient })
     val appCustomContentView = notification?.customContentView
     val horizontalPadding = if (spanIconLeftOfCutout) 38.dp else 44.dp
@@ -539,11 +565,11 @@ internal fun expandedActivitySize(
     val customContentHeight = rememberMeasuredRemoteViewHeightDp(appCustomContentView, customContentWidth)
     return remember(
         activity, maxWidth, maxHeight, topInset, cutoutDiameterDp, spanIconLeftOfCutout,
-        activitySettings.progressOutline, primaryColor, titleStyle, subtitleStyle,
-        density, measurer, callAudioStatus, customContentHeight, artwork, panel, compactHeader, fillWidth, ambient,
+        activitySettings.progressOutline, primaryColor, titleStyle, subtitleStyle, actionStyle,
+        density, measurer, callAudioStatus, customContentHeight, artwork, compactHeader, fillWidth, ambient,
     ) {
         val model = buildExpandedActivityLayoutModel(
-            activity, activitySettings.progressOutline, primaryColor, callAudioStatus, panel, compactHeader, ambient,
+            activity, activitySettings.progressOutline, primaryColor, callAudioStatus, compactHeader, ambient,
         )
         val etaStyle = subtitleStyle.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
         val navSecondaryStyle = subtitleStyle.copy(fontSize = 11.sp, lineHeight = 14.sp)
@@ -553,7 +579,7 @@ internal fun expandedActivitySize(
         val earbudLevelsSize = if (hasEarbudLevels) expandedEarbudPairSize(gaugeDiameter, stackEarbudGauges) else DpSize.Zero
         val hasHeroChronometer = (model.isCallPanel || model.isTimerHero || model.isScreenRecordingPanel) &&
             activity.chronometerBaseElapsedRealtime != null
-        val heroChronoWidth = if (hasHeroChronometer) 84.dp else 0.dp
+        val heroChronoWidth = if (hasHeroChronometer) 84.dp * density.fontScale.coerceAtLeast(1f) else 0.dp
         with(density) {
             val titleNatural = measurer.measure(activity.title, titleStyle, softWrap = false).size.width.toDp()
             val subtitleNatural = if (model.subtitle.isNotEmpty()) {
@@ -587,11 +613,11 @@ internal fun expandedActivitySize(
             val horizontalChrome = when {
                 hasEarbudLevels -> earbudCardChrome(spanIconLeftOfCutout) + earbudLevelsSize.width
                 spanIconLeftOfCutout && model.hasRadialGauge -> 160.dp
-                spanIconLeftOfCutout && hasHeroChronometer -> 112.dp + heroChronoWidth
+                spanIconLeftOfCutout && hasHeroChronometer -> 118.dp + heroChronoWidth
                 spanIconLeftOfCutout && navRightWidth > 0.dp -> 116.dp + navRightWidth
                 spanIconLeftOfCutout -> 100.dp
-                model.hasRadialGauge -> 134.dp
-                hasHeroChronometer -> 88.dp + heroChronoWidth
+                model.hasRadialGauge -> 142.dp
+                hasHeroChronometer -> 92.dp + heroChronoWidth
                 navRightWidth > 0.dp -> 92.dp + navRightWidth
                 else -> 78.dp
             }
@@ -609,12 +635,16 @@ internal fun expandedActivitySize(
                 model.isBluetoothPanel -> 292.dp
                 model.isBatteryDashboard -> 288.dp
                 model.isSoundMode || model.isDndPanel || model.isSystemStatusPanel || customContentHeight > 0.dp || artwork?.isThumbnail == false -> 280.dp
-                model.showMuteOptions -> 200.dp
                 else -> 0.dp
             }
-            val width = if (fillWidth) maxWidth else maxOf(minCardWidth, richPanelMinWidth, textNaturalWidth + horizontalChrome)
+            val naturalWidth = textNaturalWidth + horizontalChrome
+            val headerActions = if (ambient) null else fittingHeaderActions(
+                activity.actions, maxWidth - naturalWidth, headerGap(spanIconLeftOfCutout), measurer, actionStyle,
+            )
+            val reserved = headerActions?.width ?: 0.dp
+            val width = if (fillWidth) maxWidth else maxOf(minCardWidth, richPanelMinWidth, naturalWidth + reserved)
                 .coerceAtMost(maxWidth)
-            val textWidthPx = (width - horizontalChrome).coerceAtLeast(1.dp).roundToPx()
+            val textWidthPx = (width - horizontalChrome - reserved).coerceAtLeast(1.dp).roundToPx()
             val titleMaxLines = if (model.isNavigation) 3 else 2
             val titleHeight = measurer.measure(
                 activity.title,
@@ -630,7 +660,7 @@ internal fun expandedActivitySize(
                     constraints = Constraints(maxWidth = textWidthPx),
                 ).size.height.toDp()
             } else 0.dp
-            val textHeight = titleHeight + subtitleHeight
+            val textHeight = maxOf(titleHeight + subtitleHeight, headerActions?.height ?: 0.dp)
             val soundModeSectionHeight = if (model.isSoundMode) 54.dp else 0.dp
             val batteryPillsCount = if (model.isBatteryDashboard) buildBatteryStatPills(activity).size else 0
             val batteryDashboardHeight = if (model.isBatteryDashboard) {
@@ -641,10 +671,6 @@ internal fun expandedActivitySize(
             } else 0.dp
             val callControlsHeight = if (model.isCallPanel && !ambient) 48.dp else 0.dp
             val screenRecordingHeight = if (model.isScreenRecordingPanel) 50.dp else 0.dp
-            val muteOptionsHeight = if (model.showMuteOptions) {
-                val count = if (activity.channelId.isNullOrBlank()) 2 else 3
-                10.dp + expandedActivityMuteOptionHeight * count + expandedActivityMuteOptionSpacing * (count - 1)
-            } else 0.dp
             val navStripHeight = if (model.showNavigationStrip) 66.dp else 0.dp
             val dndSectionHeight = if (model.isDndPanel) 52.dp else 0.dp
             val systemStatusHeight = if (model.isSystemStatusPanel) {
@@ -680,27 +706,28 @@ internal fun expandedActivitySize(
                 systemStatusHeight +
                 customContentSectionHeight +
                 (artwork?.let { 12.dp + it.height(width - horizontalPadding) } ?: 0.dp) +
-                soundModeSectionHeight +
-                muteOptionsHeight
-            DpSize(width, height.coerceAtMost(maxHeight))
+                soundModeSectionHeight
+            ExpandedActivitySize(width, height.coerceAtMost(maxHeight), actionsInHeader = headerActions != null)
         }
     }
 }
 
-internal fun openExpandedActivity(context: Context, activity: NotificationActivityInfo): Boolean {
+internal fun openExpandedActivity(
+    context: Context, activity: NotificationActivityInfo, launchOptions: ActivityOptions? = null,
+): Boolean {
     when (activity.kind) {
         NotificationActivityKind.AUDIO_OUTPUT, NotificationActivityKind.BLUETOOTH ->
-            AudioOutputTracker.openOutputSwitcher(context)
-        NotificationActivityKind.DND -> SystemEventManager.openDoNotDisturbSettings(context)
-        NotificationActivityKind.SYSTEM_STATUS -> SystemEventManager.openSystemStatusSettings(context, activity.key)
-        NotificationActivityKind.SOUND_MODE -> SystemEventManager.openSoundSettings(context)
+            AudioOutputTracker.openOutputSwitcher(context, launchOptions = launchOptions)
+        NotificationActivityKind.DND -> SystemEventManager.openDoNotDisturbSettings(context, launchOptions)
+        NotificationActivityKind.SYSTEM_STATUS -> SystemEventManager.openSystemStatusSettings(context, activity.key, launchOptions)
+        NotificationActivityKind.SOUND_MODE -> SystemEventManager.openSoundSettings(context, launchOptions)
         NotificationActivityKind.BATTERY_CHARGING, NotificationActivityKind.BATTERY_LOW -> {
-            if (!activity.isSystemActivity) return NotificationActivityState.open(context, activity)
+            if (!activity.isSystemActivity) return NotificationActivityState.open(context, activity, launchOptions)
             return runCatching {
-                context.startActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), launchOptions?.toBundle())
             }.isSuccess
         }
-        else -> return NotificationActivityState.open(context, activity)
+        else -> return NotificationActivityState.open(context, activity, launchOptions)
     }
     return true
 }
@@ -711,25 +738,25 @@ internal fun ExpandedNotificationActivityContent(
     cardWidth: Dp,
     modifier: Modifier = Modifier,
     onCollapse: () -> Unit = {},
-    onAppLaunched: ((packageName: String?) -> Unit)? = null,
+    launchOptions: () -> ActivityOptions? = { null },
+    onAppLaunched: ((String?) -> Unit)? = null,
     topContentInset: Dp = 0.dp,
     spanIconLeftOfCutout: Boolean = false,
     iconAnchor: IslandElementAnchor? = null,
     progressAnchor: IslandElementAnchor? = null,
     backgroundShape: Shape = RectangleShape,
     drawAmbientGlow: Boolean = true,
-    panel: ExpandedActivityPanel = ExpandedActivityPanel.NONE,
     artwork: ExpandedActivityArtwork? = null,
     compactHeader: Boolean = false,
     onRevealActions: (() -> Unit)? = null,
     actionPull: IslandPull? = null,
     actionsReveal: Float = 0f,
     actionsEnabled: Boolean = false,
+    actionsInHeader: Boolean = false,
     onActionsHeightChanged: (Int) -> Unit = {},
     onRequestKeyboardFocus: (Boolean) -> Unit = {},
     onNotificationAction: (NotificationActivityAction) -> Unit = {},
-    onOpenMuteOptions: (() -> Unit)? = null,
-    onCloseMuteOptions: () -> Unit = {},
+    onShowIslandControls: (() -> Unit)? = null,
     preview: Boolean = false,
     providerLive: Boolean = false,
     onCardClick: (() -> Unit)? = null,
@@ -741,7 +768,7 @@ internal fun ExpandedNotificationActivityContent(
         return
     }
     val openApp = {
-        val launched = openExpandedActivity(context, activity)
+        val launched = openExpandedActivity(context, activity, launchOptions())
         if (launched && onAppLaunched != null) {
             onAppLaunched(activity.packageName)
         } else {
@@ -761,10 +788,11 @@ internal fun ExpandedNotificationActivityContent(
     )
     val callAudioStatus = rememberCallAudioStatus(!preview && activity.kind == NotificationActivityKind.CALL)
     val ambient = LocalAmbientTime.current != null
+    val showControls = listControlsVisible
     val notification = if (ambient) ambientNotification else rememberActivityNotification(activity.takeUnless { preview })
     val appCustomContentView = notification?.customContentView
     val model = buildExpandedActivityLayoutModel(
-        activity, activitySettings.progressOutline, accentColor, callAudioStatus, panel, compactHeader, ambient,
+        activity, activitySettings.progressOutline, accentColor, callAudioStatus, compactHeader, !showControls,
     )
     val hasFooterWithCustomContent = model.hasFooter || appCustomContentView != null || artwork != null
     val startPadding = if (spanIconLeftOfCutout) 18.dp else 22.dp
@@ -817,7 +845,7 @@ internal fun ExpandedNotificationActivityContent(
         if (drawAmbientGlow && activitySettings.ambientGlow) {
             ExpandedActivityAmbientGlow(
                 accentColor = accentColor,
-                modifier = Modifier.matchParentSize().clip(backgroundShape),
+                modifier = Modifier.matchParentSize().clip(backgroundShape).listDecorationMotion(),
             )
         }
         Column(
@@ -832,8 +860,8 @@ internal fun ExpandedNotificationActivityContent(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onCardClick ?: openApp,
-                            onLongClickLabel = "Mute options",
-                            onLongClick = onOpenMuteOptions,
+                            onLongClickLabel = stringResource(R.string.island_show_controls),
+                            onLongClick = onShowIslandControls,
                         ),
                 )
                 .semantics {
@@ -857,6 +885,9 @@ internal fun ExpandedNotificationActivityContent(
                     shouldStackEarbudGauges(cardWidth, spanIconLeftOfCutout),
                 iconAnchor = iconAnchor,
                 progressAnchor = progressAnchor,
+                headerActions = if (actionsInHeader && showControls) {
+                    { modifier -> ActivityActionButtons(activity, actionsEnabled, onNotificationAction, modifier) }
+                } else null,
             )
 
             model.segmentedProgress?.let { progressStyle ->
@@ -864,7 +895,7 @@ internal fun ExpandedNotificationActivityContent(
                 SegmentedActivityProgressBar(
                     style = progressStyle,
                     fallbackAccent = accentColor,
-                    modifier = Modifier.fillMaxWidth().height(10.dp).islandSpread(),
+                    modifier = Modifier.fillMaxWidth().height(10.dp).fitFingerprintProgress().islandSpread(),
                 )
             } ?: if (model.showProgressBar || model.showIndeterminateProgress) {
                 Spacer(Modifier.height(14.dp))
@@ -884,7 +915,9 @@ internal fun ExpandedNotificationActivityContent(
             }
 
             if (model.isBluetoothPanel) {
-                Spacer(Modifier.height(12.dp))
+                val outputOnly = !model.hasBluetoothPods && activity.bluetoothCodec.isNullOrBlank() &&
+                    activity.bluetoothDeviceType.isNullOrBlank()
+                Spacer((if (outputOnly) Modifier.listControlGap() else Modifier).height(12.dp))
                 ExpandedBluetoothPodsSection(
                     activity = activity,
                     accentColor = accentColor,
@@ -892,9 +925,11 @@ internal fun ExpandedNotificationActivityContent(
                 )
             }
 
-            if (model.isCallPanel && !ambient) {
-                Spacer(Modifier.height(12.dp))
-                ExpandedCallControlsSection(accentColor = accentColor, preview = preview)
+            if (model.isCallPanel && showControls) {
+                ExpandedCallControlsSection(
+                    accentColor = accentColor, preview = preview,
+                    modifier = Modifier.listControlMotion().padding(top = 12.dp),
+                )
             }
 
             if (model.isScreenRecordingPanel) {
@@ -911,8 +946,8 @@ internal fun ExpandedNotificationActivityContent(
             }
 
             if (model.isDndPanel) {
-                Spacer(Modifier.height(12.dp))
                 ExpandedDndSection(
+                    modifier = Modifier.listControlMotion().padding(top = 12.dp),
                     activity = activity,
                     accentColor = accentColor,
                     preview = preview,
@@ -955,24 +990,19 @@ internal fun ExpandedNotificationActivityContent(
             }
 
             if (model.isSoundMode) {
-                ExpandedSoundModeSection(
-                    activity = activity,
-                    buttonStyle = activitySettings.buttonStyle,
-                    buttonVisuals = buttonVisuals,
-                )
+                Column(Modifier.listControlMotion()) {
+                    ExpandedSoundModeSection(
+                        activity = activity,
+                        buttonStyle = activitySettings.buttonStyle,
+                        buttonVisuals = buttonVisuals,
+                    )
+                }
             }
 
-            if (model.showMuteOptions) {
-                Spacer(Modifier.height(10.dp))
-                ExpandedActivityMuteOptions(
-                    activity = activity,
-                    onCancel = onCloseMuteOptions,
-                    onDismissed = onCollapse,
-                )
-            }
-            if (actionsReveal > 0f) {
+            if (!ambient && actionsReveal > 0f && activity.hasExpandableActions(actionsInHeader)) {
                 ExpandedActivityActions(
                     activity = activity,
+                    includeButtons = !actionsInHeader,
                     reveal = actionsReveal,
                     enabled = actionsEnabled,
                     onHeightChanged = onActionsHeightChanged,
@@ -995,6 +1025,7 @@ private fun ExpandedActivityHeaderRow(
     stackEarbudGauges: Boolean,
     iconAnchor: IslandElementAnchor?,
     progressAnchor: IslandElementAnchor?,
+    headerActions: (@Composable (Modifier) -> Unit)?,
 ) {
     val rowModifier = if (spanIconLeftOfCutout) {
         Modifier
@@ -1004,19 +1035,16 @@ private fun ExpandedActivityHeaderRow(
     } else {
         Modifier.fillMaxWidth()
     }
-    Row(
-        modifier = rowModifier,
-        horizontalArrangement = Arrangement.spacedBy(if (spanIconLeftOfCutout) 14.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val gap = headerGap(spanIconLeftOfCutout)
+    val headerPadding = if (spanIconLeftOfCutout) {
+        Modifier.padding(
+            top = topContentInset,
+            bottom = if (model.hasFooter) 0.dp else bottomPadding,
+        )
+    } else Modifier
+    val header: @Composable RowScope.() -> Unit = {
         val earbudLevels = activity.pairedEarbudBatteryLevels.takeUnless { model.hasBluetoothPods }
         val appIconAnchor = if (earbudLevels == null) iconAnchor else null
-        val headerPadding = if (spanIconLeftOfCutout) {
-            Modifier.padding(
-                top = topContentInset,
-                bottom = if (model.hasFooter) 0.dp else bottomPadding,
-            )
-        } else Modifier
         if (spanIconLeftOfCutout) {
             Box(
                 modifier = Modifier
@@ -1167,6 +1195,19 @@ private fun ExpandedActivityHeaderRow(
                     Modifier
                 },
             )
+        }
+    }
+    if (LocalListMotion.current == null) {
+        Row(rowModifier, Arrangement.spacedBy(gap), Alignment.CenterVertically) {
+            header()
+            headerActions?.invoke(headerPadding)
+        }
+    } else {
+        // The trailing gap belongs to the action slot. Let it collapse with the
+        // buttons, so long titles don't get an extra 10 dp only on the last frame.
+        Row(rowModifier.listRowMotion(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), Arrangement.spacedBy(gap), Alignment.CenterVertically, header)
+            headerActions?.invoke(Modifier.listControlMotion(horizontal = true).padding(start = gap).then(headerPadding))
         }
     }
 }
@@ -1388,8 +1429,43 @@ internal fun rememberActivityActionsReveal(
 }
 
 @Composable
+private fun ActivityActionButtons(
+    activity: NotificationActivityInfo,
+    enabled: Boolean,
+    onAction: (NotificationActivityAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val primaryAction = inlineNavigationAction(activity)
+    val actions = listOfNotNull(primaryAction) + activity.actions.filterNot { it == primaryAction }
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(actionButtonGap),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        actions.forEach { action ->
+            FilledTonalButton(
+                modifier = Modifier.islandSpread(),
+                shapes = ButtonDefaults.shapes(),
+                onClick = { onAction(action) },
+                enabled = enabled,
+                colors = semanticActionButtonColors(
+                    kind = activity.kind,
+                    actionTitle = action.title,
+                    defaultColors = ButtonDefaults.filledTonalButtonColors(),
+                    accentColor = MaterialTheme.colorScheme.primary,
+                ),
+                contentPadding = PaddingValues(horizontal = actionButtonHorizontalPadding, vertical = actionButtonVerticalPadding),
+            ) {
+                Text(action.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExpandedActivityActions(
     activity: NotificationActivityInfo,
+    includeButtons: Boolean,
     reveal: Float,
     enabled: Boolean,
     onHeightChanged: (Int) -> Unit,
@@ -1409,28 +1485,8 @@ private fun ExpandedActivityActions(
             .padding(top = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val primaryAction = inlineNavigationAction(activity)
-        val actions = listOfNotNull(primaryAction) + activity.actions.filterNot { it == primaryAction }
-        if (actions.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                actions.forEach { action ->
-                    FilledTonalButton(
-                        modifier = Modifier.islandSpread(),
-                        shapes = ButtonDefaults.shapes(),
-                        onClick = { onAction(action) },
-                        enabled = enabled,
-                        colors = semanticActionButtonColors(
-                            kind = activity.kind,
-                            actionTitle = action.title,
-                            defaultColors = ButtonDefaults.filledTonalButtonColors(),
-                            accentColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(action.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+        if (includeButtons && activity.actions.isNotEmpty()) {
+            ActivityActionButtons(activity, enabled, onAction)
         }
         if (activity.replyAction != null) {
             if (!locked) {
@@ -1445,32 +1501,6 @@ private fun ExpandedActivityActions(
                     Text(stringResource(R.string.notification_unlock_to_reply))
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun ExpandedIslandDismissPanel(
-    backgroundColor: Color,
-    enabled: Boolean,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(backgroundColor)
-            .verticalScroll(rememberScrollState())
-            .padding(8.dp),
-    ) {
-        FilledTonalButton(
-            shapes = ButtonDefaults.shapes(),
-            onClick = onDismiss,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-        ) {
-            Text(stringResource(R.string.island_dismiss), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

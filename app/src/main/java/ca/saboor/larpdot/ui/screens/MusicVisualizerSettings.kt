@@ -41,6 +41,7 @@ import ca.saboor.larpdot.ui.overlay.formatTime
 import ca.saboor.larpdot.ui.overlay.forMusicElement
 import ca.saboor.larpdot.ui.overlay.musicArtworkColors
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.ShizukuCompat
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
@@ -266,7 +267,7 @@ private fun DeviceAudioCaptureCard(
 
         val action: Pair<String, () -> Unit>? = when (status) {
             LiveAudioVisualizer.Status.AUDIO_PERMISSION -> "Allow audio access" to onRequestAudioPermission
-            LiveAudioVisualizer.Status.SHIZUKU_PERMISSION -> "Allow Shizuku" to LiveAudioVisualizer::requestShizukuPermission
+            LiveAudioVisualizer.Status.SHIZUKU_PERMISSION -> "Allow Shizuku" to ShizukuCompat::requestPermission
             LiveAudioVisualizer.Status.SHIZUKU_STOPPED, LiveAudioVisualizer.Status.UNAVAILABLE ->
                 "Retry" to LiveAudioVisualizer::retryCapture
             else -> null

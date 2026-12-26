@@ -20,6 +20,11 @@ enum class Destination(
         labelRes = R.string.nav_appearance,
         icon = LarpIcons.Palette,
     ),
+    Misc(
+        label = "Misc",
+        labelRes = R.string.nav_misc,
+        icon = LarpIcons.MoreHoriz,
+    ),
     Settings(
         label = "Settings",
         labelRes = R.string.nav_settings,

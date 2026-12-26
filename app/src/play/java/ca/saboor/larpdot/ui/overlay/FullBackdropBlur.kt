@@ -13,5 +13,6 @@ internal fun FullBackdropBlur(
     radiusPx: Float,
     corners: BackdropBlurCorners,
     modifier: Modifier,
+    onApplied: (Boolean) -> Unit,
     onUnavailable: () -> Unit,
 ) = Unit

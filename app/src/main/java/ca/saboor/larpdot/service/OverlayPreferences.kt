@@ -8,6 +8,7 @@ import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.IslandCutoutMode
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
+import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,7 @@ object OverlayPreferences {
     private const val KEY_TAP_TO_EXPAND = "tap_to_expand"
     private const val KEY_SWIPE_DOWN_SENSITIVITY = "swipe_down_sensitivity"
     private const val KEY_ANIMATION_SPEED = "island_animation_speed"
+    private const val KEY_HAPTIC_MODE = "haptic_mode"
     private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
     private const val KEY_EXPANDED_AUTO_COLLAPSE_SECONDS = "expanded_auto_collapse_seconds"
     const val DEFAULT_EXPANDED_AUTO_COLLAPSE_SECONDS = 0
@@ -172,12 +174,24 @@ object OverlayPreferences {
     enum class SmallerBubblesMode(val label: String) {
         OFF("Off"),
         ALWAYS("Always"),
-        MORE_THAN_THREE(">3 Activities");
+        // Keep the serialized name for existing preferences and exported configurations.
+        MORE_THAN_THREE("Dynamic");
 
-        fun shouldShrink(activeActivityCount: Int): Boolean = when (this) {
+        fun shouldShrink(activeActivityCount: Int, crowded: Boolean = false): Boolean = when (this) {
             OFF -> false
             ALWAYS -> true
-            MORE_THAN_THREE -> activeActivityCount > 3
+            MORE_THAN_THREE -> activeActivityCount > 3 || crowded
+        }
+    }
+
+    enum class HapticMode(val label: String) {
+        OFF("Off"),
+        ON("On"),
+        PLAYFUL("Playful");
+
+        companion object {
+            fun fromSavedValue(mode: String?, legacyEnabled: Boolean): HapticMode =
+                entries.firstOrNull { it.name == mode } ?: if (legacyEnabled) ON else OFF
         }
     }
 
@@ -530,7 +544,16 @@ object OverlayPreferences {
     private val overlayEnabledPref = BooleanPref(KEY_OVERLAY_ENABLED, true)
     private val setupSeenPref = BooleanPref("setup_seen", false)
     private val tapToExpandPref = BooleanPref(KEY_TAP_TO_EXPAND, false)
-    private val hapticsEnabledPref = BooleanPref(KEY_HAPTICS_ENABLED, true)
+    private val hapticModePref = PrefState(
+        default = HapticMode.ON,
+        read = { prefs -> HapticMode.fromSavedValue(
+            prefs.getString(KEY_HAPTIC_MODE, null), prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
+        ) },
+        write = { editor, mode ->
+            editor.putString(KEY_HAPTIC_MODE, mode.name)
+            editor.putBoolean(KEY_HAPTICS_ENABLED, mode != HapticMode.OFF)
+        },
+    )
     private val expandedAutoCollapseSecondsPref = IntPref(
         KEY_EXPANDED_AUTO_COLLAPSE_SECONDS,
         DEFAULT_EXPANDED_AUTO_COLLAPSE_SECONDS,
@@ -543,6 +566,7 @@ object OverlayPreferences {
         MIN_HOLD_TO_EXPAND_DURATION_MS,
         MAX_HOLD_TO_EXPAND_DURATION_MS,
     )
+    private val wideIdleSwipePref = BooleanPref("wide_idle_swipe", false)
     private val swipeDownSensitivityPref = EnumPref(
         KEY_SWIPE_DOWN_SENSITIVITY,
         ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity.BALANCED,
@@ -558,6 +582,7 @@ object OverlayPreferences {
     private val tintIslandOutlinePref = BooleanPref(KEY_TINT_ISLAND_OUTLINE, true)
     private val islandOutlineModePref = enumByNamePref(KEY_ISLAND_OUTLINE_MODE, IslandOutlineMode.DYNAMIC)
     private val islandSpacingDpPref = FloatPref(KEY_ISLAND_SPACING_DP, DEFAULT_ISLAND_SPACING_DP, 0f, 24f)
+    private val dodgeStatusBarIconsPref = BooleanPref("dodge_status_bar_icons", true)
     private val smallerBubblesModePref = enumByNamePref(KEY_SMALLER_BUBBLES_MODE, SmallerBubblesMode.OFF)
     private val minimizedMusicLeftSidePref = enumByNamePref("minimized_music_left_side", MinimizedMusicSideContent.ALBUM_ART)
     private val minimizedMusicRightSidePref = enumByNamePref("minimized_music_right_side", MinimizedMusicSideContent.VISUALIZER)
@@ -635,6 +660,21 @@ object OverlayPreferences {
     private val isDebugModePref = BooleanPref(KEY_DEBUG_MODE, false)
     private val hideWhenScreenOffPref = BooleanPref(KEY_HIDE_WHEN_SCREEN_OFF, true)
     private val expandedIslandListPref = enumByNamePref("expanded_island_list", ExpandedIslandListMode.OFF)
+    private val fingerprintOpeningPref = PrefState(
+        default = FingerprintOpening(),
+        read = { prefs ->
+            val defaults = FingerprintOpening()
+            FingerprintOpening(
+                prefs.getBoolean("list_fingerprint_opening", defaults.enabled),
+                prefs.getFloat("list_fingerprint_bottom", defaults.bottomPercent),
+            )
+        },
+        write = { editor, opening ->
+            editor.putBoolean("list_fingerprint_opening", opening.enabled)
+                .putFloat("list_fingerprint_bottom", opening.bottomPercent)
+        },
+        normalize = FingerprintOpening::normalized,
+    )
     private fun listLayoutPref(key: String): PrefState<ExpandedListLayout> {
         val defaults = ExpandedListLayout()
         return PrefState(
@@ -743,7 +783,6 @@ object OverlayPreferences {
     )
     private val islandCutoutModePref = enumByNamePref("island_cutout_mode", IslandCutoutMode.AUTO)
     private val attachSecondaryBubblesPref = BooleanPref("attach_secondary_bubbles", false)
-    private val liquidBubbleMotionPref = BooleanPref("liquid_bubble_motion", true)
     private val compactCornerRadiusPref = FloatPref("compact_corner_radius", 18f, 0f, MAX_COMPACT_CORNER_RADIUS)
     private val notchUpperCornerRadiusPref = FloatPref(
         "notch_upper_corner_radius", DEFAULT_NOTCH_UPPER_CORNER_RADIUS, 0f, MAX_COMPACT_CORNER_RADIUS,
@@ -758,9 +797,11 @@ object OverlayPreferences {
     // ---- Public StateFlows ----
     val isEnabledFlow: StateFlow<Boolean> = overlayEnabledPref.flow
     val tapToExpandFlow: StateFlow<Boolean> = tapToExpandPref.flow
-    val hapticsEnabledFlow: StateFlow<Boolean> = hapticsEnabledPref.flow
+    val hapticModeFlow: StateFlow<HapticMode> = hapticModePref.flow
+    val hapticsEnabled get() = hapticModeFlow.value != HapticMode.OFF
     val expandedAutoCollapseSecondsFlow: StateFlow<Int> = expandedAutoCollapseSecondsPref.flow
     val holdToExpandDurationMsFlow: StateFlow<Int> = holdToExpandDurationMsPref.flow
+    val wideIdleSwipeFlow: StateFlow<Boolean> = wideIdleSwipePref.flow
     val swipeDownSensitivityFlow: StateFlow<ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity> =
         swipeDownSensitivityPref.flow
     val animationSpeedFlow: StateFlow<AnimationSpeed> = animationSpeedPref.flow
@@ -768,6 +809,7 @@ object OverlayPreferences {
         get() = animationSpeedFlow.value.durationMultiplierFor(holdToExpandDurationMsFlow.value)
     val tintIslandOutlineFlow: StateFlow<Boolean> = tintIslandOutlinePref.flow
     val islandOutlineModeFlow: StateFlow<IslandOutlineMode> = islandOutlineModePref.flow
+    val dodgeStatusBarIconsFlow: StateFlow<Boolean> = dodgeStatusBarIconsPref.flow
     val smallerBubblesModeFlow: StateFlow<SmallerBubblesMode> = smallerBubblesModePref.flow
     val islandSpacingDpFlow: StateFlow<Float> = islandSpacingDpPref.flow
     val minimizedMusicLeftSideFlow: StateFlow<MinimizedMusicSideContent> = minimizedMusicLeftSidePref.flow
@@ -812,6 +854,7 @@ object OverlayPreferences {
     val cameraCoverSoftnessFlow: StateFlow<Float> = cameraCoverSoftnessPref.flow
     val isDebugModeFlow: StateFlow<Boolean> = isDebugModePref.flow
     val hideWhenScreenOffFlow: StateFlow<Boolean> = hideWhenScreenOffPref.flow
+    internal val fingerprintOpeningFlow = fingerprintOpeningPref.flow
     val expandedIslandListFlow = expandedIslandListPref.flow
     internal fun expandedListLayoutFlow(ambient: Boolean) = listLayout(ambient).flow
     val hideOnLockScreenFlow: StateFlow<Boolean> = hideOnLockScreenPref.flow
@@ -848,7 +891,6 @@ object OverlayPreferences {
     val textSizePercentFlow: StateFlow<Float> = textSizePercentPref.flow
     val islandCutoutModeFlow: StateFlow<IslandCutoutMode> = islandCutoutModePref.flow
     val attachSecondaryBubblesFlow: StateFlow<Boolean> = attachSecondaryBubblesPref.flow
-    val liquidBubbleMotionFlow: StateFlow<Boolean> = liquidBubbleMotionPref.flow
     val compactCornerRadiusFlow: StateFlow<Float> = compactCornerRadiusPref.flow
     val notchUpperCornerRadiusFlow: StateFlow<Float> = notchUpperCornerRadiusPref.flow
     val notchLowerCornerRadiusFlow: StateFlow<Float> = notchLowerCornerRadiusPref.flow
@@ -901,8 +943,8 @@ object OverlayPreferences {
     val blacklistedPackagesFlow: StateFlow<Set<String>> get() = ActivityAndBlacklistPrefsStore.blacklistedPackagesFlow
     val notificationActivitySettingsFlow: StateFlow<NotificationActivitySettings>
         get() = ActivityAndBlacklistPrefsStore.notificationActivitySettingsFlow
-    val islandPriorityOrderFlow: StateFlow<List<ca.saboor.larpdot.ui.overlay.IslandPriorityItem>>
-        get() = ActivityAndBlacklistPrefsStore.islandPriorityOrderFlow
+    val islandPriorityOrderFlow get() = ActivityAndBlacklistPrefsStore.islandPriority.flow
+    internal val expandedListPriorityOrderFlow get() = ActivityAndBlacklistPrefsStore.expandedListPriority.flow
 
     // ---- Batch loaders ----
     fun initializeAll(context: Context) {
@@ -924,6 +966,7 @@ object OverlayPreferences {
         isFlashlightBoostEnabled(context)
         isHideWhenScreenOffEnabled(context)
         getExpandedIslandList(context)
+        getFingerprintOpening(context)
         getExpandedListLayout(context, ambient = false)
         getExpandedListLayout(context, ambient = true)
         isHideOnLockScreenEnabled(context)
@@ -941,7 +984,7 @@ object OverlayPreferences {
         getBlacklistedPackages(context)
         getMutedNotificationChannels(context)
         getNotificationActivitySettings(context)
-        getIslandPriorityOrder(context)
+        ActivityAndBlacklistPrefsStore.initializePriority(prefs)
         isAutomationIntentsEnabled(context)
     }
 
@@ -951,7 +994,6 @@ object OverlayPreferences {
         textSizePercentPref.reload(prefs)
         islandCutoutModePref.reload(prefs)
         attachSecondaryBubblesPref.reload(prefs)
-        liquidBubbleMotionPref.reload(prefs)
         compactCornerRadiusPref.reload(prefs)
         notchUpperCornerRadiusPref.reload(prefs)
         notchLowerCornerRadiusPref.reload(prefs)
@@ -968,11 +1010,13 @@ object OverlayPreferences {
         backdropBlurModePref.reload(prefs)
         backdropBlurRadiusPref.reload(prefs)
         isTapToExpandEnabled(context)
-        isHapticsEnabled(context)
+        hapticModePref.reload(prefs)
         getExpandedAutoCollapseSeconds(context)
         getHoldToExpandDurationMs(context)
         getSwipeDownSensitivity(context)
+        isWideIdleSwipeEnabled(context)
         getAnimationSpeed(context)
+        dodgeStatusBarIconsPref.reload(prefs)
         getSmallerBubblesMode(context)
         islandSpacingDpPref.reload(prefs)
     }
@@ -1039,14 +1083,17 @@ object OverlayPreferences {
     fun isTapToExpandEnabled(context: Context): Boolean = tapToExpandPref.get(getPrefs(context))
     fun setTapToExpandEnabled(context: Context, enabled: Boolean) = tapToExpandPref.set(getPrefs(context), enabled)
 
-    fun isHapticsEnabled(context: Context): Boolean = hapticsEnabledPref.get(getPrefs(context))
-    fun setHapticsEnabled(context: Context, enabled: Boolean) = hapticsEnabledPref.set(getPrefs(context), enabled)
+    fun getHapticMode(context: Context): HapticMode = hapticModePref.get(getPrefs(context))
+    fun setHapticMode(context: Context, mode: HapticMode) = hapticModePref.set(getPrefs(context), mode)
 
     fun getExpandedAutoCollapseSeconds(context: Context): Int = expandedAutoCollapseSecondsPref.get(getPrefs(context))
     fun setExpandedAutoCollapseSeconds(context: Context, seconds: Int) = expandedAutoCollapseSecondsPref.set(getPrefs(context), seconds)
 
     fun getHoldToExpandDurationMs(context: Context): Int = holdToExpandDurationMsPref.get(getPrefs(context))
     fun setHoldToExpandDurationMs(context: Context, durationMs: Int) = holdToExpandDurationMsPref.set(getPrefs(context), durationMs)
+
+    fun isWideIdleSwipeEnabled(context: Context): Boolean = wideIdleSwipePref.get(getPrefs(context))
+    fun setWideIdleSwipeEnabled(context: Context, enabled: Boolean) = wideIdleSwipePref.set(getPrefs(context), enabled)
 
     fun getSwipeDownSensitivity(context: Context): ca.saboor.larpdot.ui.overlay.SwipeDownSensitivity =
         swipeDownSensitivityPref.get(getPrefs(context))
@@ -1061,6 +1108,8 @@ object OverlayPreferences {
 
     fun getIslandOutlineMode(context: Context): IslandOutlineMode = islandOutlineModePref.get(getPrefs(context))
     fun setIslandOutlineMode(context: Context, mode: IslandOutlineMode) = islandOutlineModePref.set(getPrefs(context), mode)
+
+    fun setDodgeStatusBarIcons(context: Context, enabled: Boolean) = dodgeStatusBarIconsPref.set(getPrefs(context), enabled)
 
     fun getSmallerBubblesMode(context: Context): SmallerBubblesMode = smallerBubblesModePref.get(getPrefs(context))
     fun setSmallerBubblesMode(context: Context, mode: SmallerBubblesMode) = smallerBubblesModePref.set(getPrefs(context), mode)
@@ -1288,6 +1337,10 @@ object OverlayPreferences {
     internal fun setExpandedListLayout(context: Context, ambient: Boolean, layout: ExpandedListLayout) =
         listLayout(ambient).set(getPrefs(context), layout)
 
+    internal fun getFingerprintOpening(context: Context) = fingerprintOpeningPref.get(getPrefs(context))
+    internal fun setFingerprintOpening(context: Context, value: FingerprintOpening) =
+        fingerprintOpeningPref.set(getPrefs(context), value)
+
     fun getExpandedIslandList(context: Context) = expandedIslandListPref.get(getPrefs(context))
     fun setExpandedIslandList(context: Context, mode: ExpandedIslandListMode) = expandedIslandListPref.set(getPrefs(context), mode)
 
@@ -1370,7 +1423,6 @@ object OverlayPreferences {
     fun setIslandCutoutMode(context: Context, mode: IslandCutoutMode) = islandCutoutModePref.set(getPrefs(context), mode)
     fun setTextSizePercent(context: Context, percent: Float) = textSizePercentPref.set(getPrefs(context), percent)
     fun setAttachSecondaryBubbles(context: Context, enabled: Boolean) = attachSecondaryBubblesPref.set(getPrefs(context), enabled)
-    fun setLiquidBubbleMotion(context: Context, enabled: Boolean) = liquidBubbleMotionPref.set(getPrefs(context), enabled)
     fun setCompactCornerRadius(context: Context, radius: Float) = compactCornerRadiusPref.set(getPrefs(context), radius)
     fun setNotchUpperCornerRadius(context: Context, radius: Float) = notchUpperCornerRadiusPref.set(getPrefs(context), radius)
     fun setNotchLowerCornerRadius(context: Context, radius: Float) = notchLowerCornerRadiusPref.set(getPrefs(context), radius)
@@ -1760,10 +1812,13 @@ object OverlayPreferences {
         ActivityAndBlacklistPrefsStore.toggleBlacklistedPackage(context, getPrefs(context), packageName)
     fun clearBlacklistedPackages(context: Context) =
         ActivityAndBlacklistPrefsStore.clearBlacklistedPackages(context, getPrefs(context))
-    fun getIslandPriorityOrder(context: Context): List<ca.saboor.larpdot.ui.overlay.IslandPriorityItem> =
-        ActivityAndBlacklistPrefsStore.getIslandPriorityOrder(getPrefs(context))
-    fun setIslandPriorityOrder(context: Context, order: List<ca.saboor.larpdot.ui.overlay.IslandPriorityItem>) =
-        ActivityAndBlacklistPrefsStore.setIslandPriorityOrder(getPrefs(context), order)
+    fun getIslandPriorityOrder(context: Context) = ActivityAndBlacklistPrefsStore.islandPriority.get(getPrefs(context))
+    fun setIslandPriorityOrder(context: Context, order: List<IslandPriorityItem>) =
+        ActivityAndBlacklistPrefsStore.islandPriority.set(getPrefs(context), order)
+    internal fun getExpandedListPriorityOrder(context: Context) =
+        ActivityAndBlacklistPrefsStore.expandedListPriority.get(getPrefs(context))
+    internal fun setExpandedListPriorityOrder(context: Context, order: List<IslandPriorityItem>) =
+        ActivityAndBlacklistPrefsStore.expandedListPriority.set(getPrefs(context), order)
 
     fun isAutomationIntentsEnabled(context: Context): Boolean =
         automationIntentsEnabledPref.get(getPrefs(context))

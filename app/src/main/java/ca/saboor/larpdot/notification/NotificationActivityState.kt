@@ -133,7 +133,6 @@ data class NotificationActivitySettings(
     val autoExpandAudioOutput: AutoAlertMode = AutoAlertMode.OFF,
     val autoExpandSystemStatus: AutoAlertMode = AutoAlertMode.OFF,
     val progressOutline: Boolean = true,
-    val hideStatusBarLiveUpdates: Boolean = false,
     val minimizeStatusBarLiveUpdates: Boolean = false,
     val minimizeStatusBarLiveUpdatesOnlyWhenUnlocked: Boolean = false,
     val useAppColorForIcons: Boolean = false,
@@ -273,7 +272,11 @@ data class NotificationReplyAction(
     internal val pendingIntent: PendingIntent,
 )
 
-internal fun PendingIntent.sendForActivity(context: Context) {
+internal fun PendingIntent.sendForActivity(context: Context, launchOptions: ActivityOptions? = null) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isActivity) {
+        send()
+        return
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         val launchMode = if (Build.VERSION.SDK_INT >= 36) {
             ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
@@ -281,10 +284,14 @@ internal fun PendingIntent.sendForActivity(context: Context) {
             @Suppress("DEPRECATION")
             ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
         }
+        // A cancelled PendingIntent can fall back to a direct launch. Keep the
+        // PendingIntent-specific policy off the options reused for that launch.
         val options = ActivityOptions.makeBasic()
-            .setPendingIntentBackgroundActivityStartMode(launchMode)
-            .toBundle()
-        send(context, 0, null, null, null, null, options)
+        if (launchOptions != null) options.update(launchOptions)
+        options.setPendingIntentBackgroundActivityStartMode(launchMode)
+        send(context, 0, null, null, null, null, options.toBundle())
+    } else if (launchOptions != null) {
+        send(context, 0, null, null, null, null, launchOptions.toBundle())
     } else {
         send()
     }
@@ -552,20 +559,22 @@ object NotificationActivityState {
         ca.saboor.larpdot.service.IslandAnnouncementState.clearLiveUpdates()
     }
 
-    fun open(context: Context, activity: NotificationActivityInfo): Boolean =
-        open(context, activity.packageName, activity.contentIntent)
+    fun open(context: Context, activity: NotificationActivityInfo, launchOptions: ActivityOptions? = null): Boolean =
+        open(context, activity.packageName, activity.contentIntent, launchOptions)
 
-    internal fun open(context: Context, packageName: String, contentIntent: PendingIntent?): Boolean {
-        if (contentIntent != null && send(contentIntent, context)) return true
-        return openApp(context, packageName)
+    internal fun open(
+        context: Context, packageName: String, contentIntent: PendingIntent?, launchOptions: ActivityOptions? = null,
+    ): Boolean {
+        if (contentIntent != null && send(contentIntent, context, launchOptions)) return true
+        return openApp(context, packageName, launchOptions)
     }
 
-    internal fun openApp(context: Context, packageName: String): Boolean {
+    internal fun openApp(context: Context, packageName: String, launchOptions: ActivityOptions? = null): Boolean {
         if (packageName.isBlank()) return false
         return runCatching {
             val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            context.startActivity(intent)
+            context.startActivity(intent, launchOptions?.toBundle())
             true
         }.getOrDefault(false)
     }
@@ -595,14 +604,10 @@ object NotificationActivityState {
         }
     }
 
-    private fun send(pendingIntent: PendingIntent?, context: Context? = null): Boolean {
+    private fun send(pendingIntent: PendingIntent?, context: Context, launchOptions: ActivityOptions? = null): Boolean {
         if (pendingIntent == null) return false
         return runCatching {
-            if (context != null && Build.VERSION.SDK_INT >= 34 && pendingIntent.isActivity) {
-                pendingIntent.sendForActivity(context)
-            } else {
-                pendingIntent.send()
-            }
+            pendingIntent.sendForActivity(context, launchOptions)
         }.onFailure {
             Log.w("NotificationActivity", "Could not send notification intent", it)
         }.isSuccess

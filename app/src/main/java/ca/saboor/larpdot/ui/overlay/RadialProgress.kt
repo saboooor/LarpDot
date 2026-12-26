@@ -1,13 +1,7 @@
 package ca.saboor.larpdot.ui.overlay
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clipToBounds
-import ca.saboor.larpdot.ui.components.inferRollDirection
+import ca.saboor.larpdot.ui.components.rememberRollDirection
 import ca.saboor.larpdot.ui.components.rollingDurationMs
 import ca.saboor.larpdot.ui.components.rollingVerticalTransition
 import androidx.compose.foundation.Canvas
@@ -281,7 +275,7 @@ internal fun RadialProgressRing(
     trackColor: Color = color.copy(alpha = 0.24f),
     shape: Shape = CircleShape,
 ) {
-    val animatedFractionState = animateFloatAsState(
+    val animatedFractionState = animateIslandFloat(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = LarpMotion.fade(280),
         label = "radial_progress_ring",
@@ -358,15 +352,10 @@ internal fun RadialProgressGauge(
             modifier = Modifier.fillMaxSize(),
         )
         val animationDurationMultiplier = islandAnimationDurationMultiplier()
-        var previousText by remember { mutableStateOf(text) }
-        var rollDirection by remember { mutableIntStateOf(1) }
-        if (text != previousText) {
-            rollDirection = inferRollDirection(previousText, text)
-        }
-        SideEffect { previousText = text }
+        val rollDirection by rememberRollDirection(text)
         val rollDuration = rollingDurationMs(210, animationDurationMultiplier)
 
-        AnimatedContent(
+        IslandAnimatedContent(
             targetState = text,
             modifier = Modifier
                 .padding(horizontal = labelPadding, vertical = strokeWidth)

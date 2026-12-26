@@ -67,6 +67,7 @@ import ca.saboor.larpdot.service.IslandAnnouncement
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.isDndOffTitle
 import ca.saboor.larpdot.ui.components.MarqueeText
+import ca.saboor.larpdot.ui.components.isRollingCounterCandidate
 import ca.saboor.larpdot.ui.components.RollingAnnotatedMarqueeText
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -422,7 +423,7 @@ internal fun rememberCompactActivityExtraDp(
     val extra = when {
         activity?.pairedEarbudBatteryLevels != null || hasGauge -> compactGraphicExtra(cutoutDiameter, circular = true)
         else -> {
-            val textWidth = rememberCompactStatusTextWidthDp(status, compactFontSize = isNavigation)
+            val textWidth = rememberCompactStatusTextWidthDp(status, cutoutDiameter, compactFontSize = isNavigation)
             if (isNavigation) compactNavigationExtraDp(textWidth, cutoutDiameter)
             else calculateActivityCompactExtraDp(textWidth, cutoutDiameter)
         }
@@ -433,34 +434,44 @@ internal fun rememberCompactActivityExtraDp(
 }
 
 @Composable
-internal fun compactActivityStatusStyle(status: String, compactFontSize: Boolean): TextStyle {
+internal fun compactActivityStatusStyle(
+    status: String, thickness: Dp, compactFontSize: Boolean, isLandscape: Boolean = false,
+): TextStyle {
     return MaterialTheme.typography.labelMedium.copy(
-        fontSize = if (compactFontSize || status.contains('%')) 14.sp else 15.sp,
+        fontSize = when {
+            isLandscape -> if (status.contains('%')) 12.5.sp else 13.5.sp
+            compactFontSize || status.contains('%') -> 14.sp
+            else -> 15.sp
+        },
         lineHeight = 16.sp,
         fontWeight = FontWeight.Bold,
-    )
+    ).forCompactLabel(status, thickness, LocalDensity.current)
 }
 
 @Composable
 internal fun rememberCompactStatusTextWidthDp(
     status: String?,
+    thickness: Dp,
     compactFontSize: Boolean = false,
 ): Dp {
     if (status.isNullOrEmpty()) return 0.dp
+    return rememberStatusWidth(status, compactActivityStatusStyle(status, thickness, compactFontSize))
+}
+
+@Composable
+internal fun rememberStatusWidth(status: String, style: TextStyle): Dp {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val style = compactActivityStatusStyle(status, compactFontSize)
     val normalizedStatus = remember(status) {
-        status.map { if (it.isDigit()) '0' else it }.joinToString("")
+        status.map { if (it in '0'..'9') '8' else it }.joinToString("")
     }
     return remember(normalizedStatus, density, style, textMeasurer) {
-        val formatted = formatCompactStatus(normalizedStatus)
-        val result = textMeasurer.measure(
-            text = formatted,
-            style = style,
-            softWrap = false,
-        )
-        with(density) { result.size.width.toDp() }
+        val width = if (isRollingCounterCandidate(normalizedStatus)) {
+            textMeasurer.compactCounterWidthPx(normalizedStatus, style)
+        } else {
+            textMeasurer.measure(formatCompactStatus(normalizedStatus), style, softWrap = false).size.width
+        }
+        with(density) { width.toDp() }
     }
 }
 
@@ -480,7 +491,7 @@ internal fun rememberActivityCornerWings(
             (ring + if (placement == CompactWingPlacement.LEADING) 0.dp else ringInset).value,
         )
     }
-    val text = rememberCompactStatusTextWidthDp(status, activity?.kind == NotificationActivityKind.NAVIGATION)
+    val text = rememberCompactStatusTextWidthDp(status, thickness, activity?.kind == NotificationActivityKind.NAVIGATION)
     val hasGauge = activityRadialProgress(activity, progressOutline, Color.White) != null
     val size = compactActivityIconSize(activity, thickness)
     val leading = compactActivityIconWidth(activity, size) +
@@ -550,9 +561,8 @@ internal fun CompactNotificationActivityContent(
         )
     }
 
-    val isPercentage = status.contains('%')
     val isNavigation = activity.kind == NotificationActivityKind.NAVIGATION
-    val statusStyle = compactActivityStatusStyle(status, compactFontSize = isNavigation)
+    val statusStyle = compactActivityStatusStyle(status, cutoutDiameterDp, compactFontSize = isNavigation, isLandscape = isLandscape)
     val formattedStatus = remember(status) { formatCompactStatus(status) }
     val statusRollDirection = if (activity.chronometerBaseElapsedRealtime != null) {
         if (activity.chronometerCountsDown) -1 else 1
@@ -607,7 +617,7 @@ internal fun CompactNotificationActivityContent(
                     MarqueeText(
                         text = announcementText.label,
                         color = Color.White,
-                        style = statusStyle.copy(fontSize = 13.sp),
+                        style = statusStyle.copy(fontSize = 13.sp, lineHeight = 16.sp),
                         fadeWidth = 6.dp,
                         fillWidth = false,
                         minFontSize = 10.sp,
@@ -629,7 +639,7 @@ internal fun CompactNotificationActivityContent(
                         rawText = status,
                         annotatedText = formattedStatus,
                         color = Color.White,
-                        style = statusStyle.copy(fontSize = if (isPercentage) 12.5.sp else 13.5.sp),
+                        style = statusStyle,
                         fadeWidth = 6.dp,
                         fillWidth = false,
                         minFontSize = 10.sp,

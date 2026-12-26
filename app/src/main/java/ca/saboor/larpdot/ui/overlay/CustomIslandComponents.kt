@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -542,11 +544,10 @@ internal fun CustomExpandedComponents(
         val scrollState = rememberScrollState()
         Modifier.verticalScroll(scrollState, enabled = allowScrolling && scrollState.maxValue > 0)
     }
-    Column(
-        modifier = modifier.then(scrolling),
-        verticalArrangement = Arrangement.spacedBy(componentSpacing),
-    ) {
-        island.componentsOnPage(pageId).forEach { component ->
+    val components = island.componentsOnPage(pageId)
+    val inList = LocalListMotion.current != null
+    ListControlColumn(modifier.then(scrolling), componentSpacing) {
+        components.forEach { component ->
             key(component.id) {
                 val content: @Composable () -> Unit = {
                     when (component.kind) {
@@ -562,10 +563,20 @@ internal fun CustomExpandedComponents(
                             val animationDurationMultiplier = islandAnimationDurationMultiplier()
                             val rollDuration = ca.saboor.larpdot.ui.components.rollingDurationMs(230, animationDurationMultiplier)
                             val resolvedTextStyle = expandedComponentTextStyle(MaterialTheme.typography.bodyMedium, style)
-                            androidx.compose.animation.AnimatedContent(
+                            // Keep short labels at their natural width as the list moves. Long
+                            // labels still receive the available width and wrap as usual.
+                            val label = if (inList) {
+                                val align = when (style.alignment) {
+                                    CustomTextAlignment.START -> Alignment.Start
+                                    CustomTextAlignment.CENTER -> Alignment.CenterHorizontally
+                                    CustomTextAlignment.END -> Alignment.End
+                                }
+                                Modifier.wrapContentWidth(align).width(IntrinsicSize.Max)
+                            } else Modifier
+                            IslandAnimatedContent(
                                 targetState = text,
                                 contentKey = { it.text },
-                                modifier = Modifier.fillMaxWidth().islandSpread().clipToBounds(),
+                                modifier = Modifier.fillMaxWidth().islandSpread().then(label).clipToBounds(),
                                 transitionSpec = {
                                     ca.saboor.larpdot.ui.components.rollingVerticalTransition(
                                         direction = 1,
@@ -726,6 +737,8 @@ internal fun CustomExpandedComponents(
                                 .semantics { contentDescription = "Edit ${component.kind.label.lowercase()}" },
                         )
                     }
+                } else if (component.kind == CustomComponentKind.BUTTONS && inList) {
+                    if (listControlsVisible) Box(Modifier.fillMaxWidth().listControlMotion()) { content() }
                 } else {
                     content()
                 }
@@ -833,6 +846,11 @@ internal fun CustomNotificationContentView(
     modifier: Modifier = Modifier,
     ambientFallback: String = "",
 ) {
+    val list = LocalListMotion.current
+    if (list?.morph != null && remoteViews != null) {
+        MovingNotificationContent(remoteViews, ambientFallback, modifier, list)
+        return
+    }
     if (LocalAmbientTime.current != null) {
         AmbientNotificationContent(remoteViews, ambientFallback, modifier)
         return

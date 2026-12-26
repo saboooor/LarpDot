@@ -17,6 +17,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IslandModelTest {
+    @Test fun playfulHoldRampsContinuouslyAndFitsTheAvailableHoldTime() {
+        for (duration in 40L..OverlayPreferences.MAX_HOLD_TO_EXPAND_DURATION_MS.toLong()) {
+            val wave = holdWaveform(duration, amplitudeControl = true)
+            assertEquals(duration, wave.timings.sum())
+            assertEquals(wave.timings.size, wave.amplitudes.size)
+            assertTrue(wave.timings.all { it > 0 })
+            assertEquals(18, wave.amplitudes.first())
+            assertEquals(96, wave.amplitudes.last())
+            assertTrue(wave.amplitudes.first() < wave.amplitudes.last())
+            assertTrue((1..wave.amplitudes.lastIndex).all { wave.amplitudes[it] >= wave.amplitudes[it - 1] })
+        }
+    }
+
+    @Test fun singleStrengthMotorsUseIncreasingPulsesWithGaps() {
+        for (duration in 40L..OverlayPreferences.MAX_HOLD_TO_EXPAND_DURATION_MS.toLong()) {
+            val wave = holdWaveform(duration, amplitudeControl = false)
+            assertEquals(duration, wave.timings.sum())
+            assertEquals(wave.timings.size, wave.amplitudes.size)
+            assertTrue(wave.timings.all { it > 0 })
+            assertEquals(3L, wave.timings.first())
+            assertEquals(10L, wave.timings.last())
+            assertEquals(-1, wave.amplitudes.last())
+            for (i in wave.timings.indices step 2) {
+                assertEquals(-1, wave.amplitudes[i])
+                if (i < wave.timings.lastIndex) {
+                    assertEquals(0, wave.amplitudes[i + 1])
+                    assertTrue(wave.timings[i] + wave.timings[i + 1] <= 55L)
+                }
+                if (i > 0) assertTrue(wave.timings[i] >= wave.timings[i - 2])
+            }
+        }
+    }
+
     @Test
     fun everyProviderUsesTheSameTapAndHoldPreference() {
         for (type in IslandType.entries) {
@@ -277,7 +310,12 @@ class IslandModelTest {
     }
 
     @Test
-    fun smallerBubblesModeHandlesOffAlwaysAndMoreThanThreeActivities() {
+    fun smallerBubblesModeHandlesOffAlwaysAndDynamic() {
+        assertEquals("Dynamic", OverlayPreferences.SmallerBubblesMode.MORE_THAN_THREE.label)
+        assertTrue(OverlayPreferences.SmallerBubblesMode.MORE_THAN_THREE.shouldShrink(2, crowded = true))
+        assertFalse(OverlayPreferences.SmallerBubblesMode.OFF.shouldShrink(2, crowded = true))
+        assertTrue(OverlayPreferences.SmallerBubblesMode.ALWAYS.shouldShrink(2, crowded = true))
+
         assertFalse(OverlayPreferences.SmallerBubblesMode.OFF.shouldShrink(0))
         assertFalse(OverlayPreferences.SmallerBubblesMode.OFF.shouldShrink(5))
 

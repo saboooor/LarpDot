@@ -103,7 +103,7 @@ internal object HotspotUsage {
 
     suspend fun observe(context: Context) {
         try {
-            session.collectLatest { start ->
+            session.combine(ShizukuCompat.status) { start, _ -> start }.collectLatest { start ->
                 if (start == null) return@collectLatest
                 while (currentCoroutineContext().isActive) {
                     val (total, clients) = withContext(Dispatchers.IO) {

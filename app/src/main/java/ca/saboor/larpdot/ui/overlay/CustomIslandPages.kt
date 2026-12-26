@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.service.CustomComponentKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import kotlinx.coroutines.launch
@@ -48,6 +49,11 @@ internal fun CustomIslandPages(
     val searching = search?.searching == true
     val progress = search?.progress
     val hideDots by remember(progress) { derivedStateOf { progress?.value == 1f } }
+    val list = LocalListMotion.current
+    val readable = remember(island, list) {
+        if (list == null || (!list.ambient && list.morph == null)) emptySet() else
+            island.components.filterNot { it.kind == CustomComponentKind.BUTTONS }.mapTo(mutableSetOf()) { it.pageId }
+    }
     val heights = remember(island.id, ids) { mutableStateMapOf<String, Int>() }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
@@ -56,19 +62,43 @@ internal fun CustomIslandPages(
                 val pages = measurable.measure(constraints)
                 val position = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, ids.lastIndex.toFloat())
                 val first = position.toInt()
-                val from = heights[ids[first]] ?: pages.height
-                val to = heights[ids[minOf(first + 1, ids.lastIndex)]] ?: from
-                layout(pages.width, constraints.constrainHeight(lerp(from, to, position - first))) { pages.place(0, 0) }
+                // During the handoff the current page changes height on every frame.
+                // Only use the previous measured heights to interpolate an actual swipe.
+                val height = if (list != null && !pager.isScrollInProgress) pages.height else {
+                    val from = heights[ids[first]] ?: pages.height
+                    val to = heights[ids[minOf(first + 1, ids.lastIndex)]] ?: from
+                    lerp(from, to, position - first)
+                }
+                layout(pages.width, constraints.constrainHeight(height)) { pages.place(0, 0) }
             },
             verticalAlignment = Alignment.Top, userScrollEnabled = interactive && !searching,
             reverseLayout = LocalLayoutDirection.current == LayoutDirection.Rtl,
             key = { ids[it] }) { index ->
             val id = ids[index]
-            Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).onSizeChanged { heights[id] = it.height }) {
-                content(id, pager.settledPage == index)
+            val measure = if (list?.morph != null) Modifier else Modifier.onSizeChanged { heights[id] = it.height }
+            Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).then(measure)) {
+                // The selected page may contain only controls. In that case use the first
+                // readable page on AOD without changing where the pager resumes on wake.
+                val fallback = if (id in readable) null else ids.firstOrNull { it in readable }
+                val selected = pager.settledPage == index
+                if (fallback == null || list?.morph == null) {
+                    content(fallback ?: id, selected)
+                } else {
+                    // Swap whole pages, including their padding, on the same clock as the dots.
+                    Column {
+                        for (onAod in listOf(false, true)) {
+                            val endpoint = remember { ListMotion(null, onAod, list.blackWithOutline) }
+                            Box(Modifier.listSlotScale(list, onAod = onAod)) {
+                                CompositionLocalProvider(LocalListMotion provides endpoint) {
+                                    content(if (onAod) fallback else id, selected && !onAod)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        if (!hideDots) {
+        if (!hideDots && listControlsVisible) {
             val dots = if (progress == null) Modifier else Modifier.clipToBounds().layout { measurable, constraints ->
                 val row = measurable.measure(constraints)
                 val visible = 1f - progress.value
@@ -76,7 +106,7 @@ internal fun CustomIslandPages(
                     row.placeWithLayer(0, 0) { alpha = visible }
                 }
             }
-            Box(dots) {
+            Box(dots.listControlMotion()) {
                 IslandPageNavigation(pager.currentPage, ids.size, interactive && !searching, overlay = true, pager = pager) { target ->
                     scope.launch {
                         if (reducedMotion) pager.scrollToPage(target) else pager.animateScrollToPage(target)

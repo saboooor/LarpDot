@@ -2,6 +2,9 @@ package ca.saboor.larpdot.service
 
 import android.app.Notification
 import android.view.Display
+import android.view.Surface
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import android.view.accessibility.AccessibilityEvent
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
@@ -11,6 +14,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExpandedIslandListTest {
+    @Test fun volumeDialogsAreDistinctFromOtherSystemWindowsAndTheUnlockedShade() {
+        for (title in listOf("Media volume controls", "Ring volume controls", "VolumeDialog", "Volume panel")) {
+            assertTrue(DotAccessibilityService.isVolumeTitle(title))
+            assertFalse(DotAccessibilityService.isNotificationShadeWindow(
+                android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM, "com.android.systemui",
+                title, 0, 0, 1440, 1500, 1440, 2070,
+            ))
+        }
+        for (title in listOf(null, "Notification shade", "Quick settings", "Heads up", "Volume low")) {
+            assertFalse(DotAccessibilityService.isVolumeTitle(title))
+        }
+    }
+
+    @Test fun onlyVisibleTrustedVolumeWindowsOnTheDefaultDisplayCount() {
+        fun matches(name: String, display: Int = 0, trusted: Boolean = true, visible: Boolean = true) =
+            isSystemVolumeWindow(name, display, trusted, visible)
+        assertTrue(matches("a120ef VolumeDialog"))
+        assertTrue(matches("VolumePanelDialog"))
+        assertFalse(matches("a120ef VolumeDialog", visible = false))
+        assertFalse(matches("a120ef VolumeDialog", trusted = false))
+        assertFalse(matches("a120ef VolumeDialog", display = 1))
+        assertFalse(matches("UdfpsControllerOverlay"))
+        assertFalse(matches("NotificationShade"))
+        assertFalse(matches("com.example.VolumeDialog"))
+    }
+
+    @Test fun volumeWindowFollowsEachOpenAndCloseWithoutOverridingSystemUi() {
+        val allowed = SystemUiVisibility.ALLOWED
+        val volume = SystemUiVisibility.VOLUME
+        assertEquals(listOf(allowed, volume, volume, allowed, volume, allowed),
+            listOf(false, true, true, false, true, false).map { allowed.withVolumeWindow(it) })
+        for (state in listOf(SystemUiVisibility.SHADE, SystemUiVisibility.BLOCKED, volume)) {
+            assertEquals(state, state.withVolumeWindow(true))
+            assertEquals(state, state.withVolumeWindow(false))
+        }
+    }
+
     @Test fun unlockPanelCanChangeInsideTheSameSystemUiWindow() {
         val systemUi = "com.android.systemui"
         val content = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -143,6 +183,27 @@ class ExpandedIslandListTest {
         assertNull(pending(dnd = true))
     }
 
+    @Test fun compactVisibilityRulesKeepAnOpenCardUntilItsClosingAnimationFinishes() {
+        fun request(expanded: Boolean, fullscreen: Boolean = false, landscape: Boolean = false,
+                    dnd: Boolean = false, enabled: Boolean = true, on: Boolean = true, locked: Boolean = false) =
+            OverlayVisibilityPolicy.request(
+                enabled, on, locked, if (on) Display.STATE_ON else Display.STATE_OFF,
+                ExpandedIslandListMode.BOTH, secure = true,
+                isFullscreen = fullscreen, hideInFullscreen = true, isLandscape = landscape, hideInLandscape = true,
+                isDndActive = dnd, hideInDnd = true, expandedOrMorphing = expanded,
+            )
+        assertFalse(request(true).hideCompact)
+        for (open in listOf(request(true, fullscreen = true), request(true, landscape = true), request(true, dnd = true))) {
+            assertEquals(OverlayPresentation.NORMAL, open.presentation)
+            assertTrue(open.hideCompact)
+        }
+        assertEquals(OverlayPresentation.HIDDEN, request(false, fullscreen = true).presentation)
+        assertEquals(OverlayPresentation.HIDDEN, request(true, fullscreen = true, enabled = false).presentation)
+        assertEquals(OverlayPresentation.HIDDEN, request(true, fullscreen = true, on = false).presentation)
+        assertEquals(OverlayPresentation.HIDDEN, request(true, fullscreen = true, locked = true).presentation)
+        assertEquals(OverlayPresentation.LOCK_LIST, request(true, locked = true).presentation)
+    }
+
     @Test fun respectsMasterSwitchAndVisibilityRules() {
         fun display(enabled: Boolean = true, dnd: Boolean = false, landscape: Boolean = false) =
             OverlayVisibilityPolicy.request(
@@ -191,10 +252,32 @@ class ExpandedIslandListTest {
         }
         assertEquals(37, bottom.copy(anchorBottom = false).distancePercent)
         val landscape = bottom.withDistancePercent(7).bounds(640, 320, 1f)
-        assertEquals(40, landscape.edgeOffset)
+        assertEquals(22, landscape.edgeOffset)
         val raised = bottom.withDistancePercent(80).bounds(640, 320, 1f)
         assertTrue(raised.top >= 12)
         assertEquals(84, raised.height)
+    }
+
+    @Test fun bottomAnchorsReachTheEdgeAndBackupsKeepTheSensorPosition() {
+        val layout = ExpandedListLayout(anchorBottom = true, bottomPercent = 0).normalized()
+        val config = IslandBackupConfig(lockListLayout = layout, ambientListLayout = layout.copy(bottomPercent = 3),
+            fingerprintOpening = FingerprintOpening(true, 19.5f))
+        val restored = IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(config))!!
+        assertEquals(0, restored.lockListLayout.bounds(480, 1000, 1f).edgeOffset)
+        assertEquals(30, restored.ambientListLayout.bounds(480, 1000, 1f).edgeOffset)
+        assertEquals(config.fingerprintOpening, restored.fingerprintOpening)
+    }
+
+    @Test fun fingerprintOpeningFollowsPhysicalPanelThroughRotation() {
+        val opening = FingerprintOpening(enabled = true)
+        val portrait = IntSize(1344, 2992)
+        val landscape = IntSize(2992, 1344)
+        val sensor = opening.bounds(portrait, Surface.ROTATION_0)
+        assertEquals(IntOffset(672, 2225), sensor.center)
+        assertTrue(sensor.width > 230)
+        assertEquals(IntOffset(2225, 672), opening.bounds(landscape, Surface.ROTATION_90).center)
+        assertEquals(IntOffset(672, 767), opening.bounds(portrait, Surface.ROTATION_180).center)
+        assertEquals(IntOffset(767, 672), opening.bounds(landscape, Surface.ROTATION_270).center)
     }
 
     @Test fun positionsStayOnScreenAndLeaveSpaceForUnlockAcrossRotations() {
@@ -238,6 +321,33 @@ class ExpandedIslandListTest {
         assertFalse(status.copy(key = IslandGlances.CALENDAR).visibleInExpandedList(emptyMap(), policy))
         assertTrue(status.copy(key = "system_charge", kind = NotificationActivityKind.BATTERY_CHARGING)
             .visibleInExpandedList(emptyMap(), policy))
+    }
+
+    @Test fun oldBackupsSeedListPriorityAndNewBackupsKeepBothOrders() {
+        val old = checkNotNull(IslandConfigurationBackup.fromJson(
+            """{"islandPriorityOrder":"FLASHLIGHT,CUSTOM:morning,MEDIA"}"""
+        ))
+        assertEquals(IslandPriorityItem.FLASHLIGHT, old.islandPriorityOrder.first())
+        assertEquals(old.islandPriorityOrder, old.expandedListPriorityOrder)
+        val independent = old.copy(expandedListPriorityOrder = old.islandPriorityOrder.reversed())
+        val restored = checkNotNull(IslandConfigurationBackup.fromJson(IslandConfigurationBackup.toJson(independent)))
+        assertEquals(old.islandPriorityOrder, restored.islandPriorityOrder)
+        assertEquals(independent.expandedListPriorityOrder, restored.expandedListPriorityOrder)
+    }
+
+    @Test fun expandedLiveCardsRespectPriorityEvenWithoutCompactStatusText() {
+        val update = glance("first", "App", "Update", "", "", 100).copy(kind = NotificationActivityKind.LIVE_UPDATE)
+        val second = update.copy(key = "second")
+        fun slots(expanded: Boolean, first: IslandPriorityItem) = builtInIslandSlots(
+            music = true, flashlight = false, activity = update, shortTerms = emptyList(),
+            eligibleActivities = listOf(update, second), priorityOrder = listOf(first),
+            deviceLocked = true, includeAllActivities = expanded,
+        ).ordered.map { it.content.type }
+        val live = IslandPriorityItem.LIVE_ACTIVITIES
+        assertEquals(listOf(IslandType.NOTIFICATION_ACTIVITY, IslandType.NOTIFICATION_ACTIVITY, IslandType.MEDIA),
+            slots(true, live))
+        assertEquals(IslandType.MEDIA, slots(true, IslandPriorityItem.MEDIA).first())
+        assertEquals(IslandType.MEDIA, slots(false, live).first())
     }
 
     @Test fun includesSimultaneousActivitiesOnceWithoutChangingCompactStack() {

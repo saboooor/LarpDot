@@ -55,7 +55,6 @@ internal object ActivityAndBlacklistPrefsStore {
     private const val KEY_AUTO_EXPAND_AUDIO_OUTPUT = "auto_expand_audio_output"
     private const val KEY_AUTO_EXPAND_SYSTEM_STATUS = "auto_expand_system_status"
     private const val KEY_NOTIFICATION_PROGRESS_OUTLINE_ENABLED = "notification_progress_outline_enabled"
-    private const val KEY_NOTIFICATION_HIDE_STATUS_BAR_LIVE_UPDATES = "notification_hide_status_bar_live_updates"
     private const val KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES = "notification_minimize_status_bar_live_updates"
     private const val KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES_ONLY_WHEN_UNLOCKED =
         "notification_minimize_status_bar_live_updates_only_when_unlocked"
@@ -70,6 +69,7 @@ internal object ActivityAndBlacklistPrefsStore {
     private const val KEY_APP_BLACKLIST_ENABLED = "app_blacklist_enabled"
     private const val KEY_APP_BLACKLIST = "app_blacklist"
     private const val KEY_ISLAND_PRIORITY_ORDER = "island_priority_order"
+    private const val KEY_LIST_PRIORITY_ORDER = "expanded_list_priority_order"
 
     private val _notificationActivitySettingsFlow = MutableStateFlow(NotificationActivitySettings())
     val notificationActivitySettingsFlow: StateFlow<NotificationActivitySettings> =
@@ -83,10 +83,22 @@ internal object ActivityAndBlacklistPrefsStore {
     val blacklistedPackagesFlow: StateFlow<Set<String>> = _blacklistedPackagesFlow.asStateFlow()
     private var isAppBlacklistInitialized = false
 
-    private val _islandPriorityOrderFlow = MutableStateFlow(DEFAULT_ISLAND_PRIORITY_ORDER)
-    val islandPriorityOrderFlow: StateFlow<List<IslandPriorityItem>> =
-        _islandPriorityOrderFlow.asStateFlow()
-    private var isIslandPriorityOrderInitialized = false
+    private fun priorityPref(key: String) = PrefState(
+        default = DEFAULT_ISLAND_PRIORITY_ORDER,
+        read = { prefs -> prefs.getString(key, null)?.split(",")?.mapNotNull(IslandPriorityItem::fromName).orEmpty() },
+        write = { editor, order -> editor.putString(key, order.joinToString(",") { it.name }) },
+        normalize = ::normalizeIslandPriorityOrder,
+    )
+
+    val islandPriority = priorityPref(KEY_ISLAND_PRIORITY_ORDER)
+    val expandedListPriority = priorityPref(KEY_LIST_PRIORITY_ORDER)
+
+    fun initializePriority(prefs: SharedPreferences) {
+        val original = islandPriority.get(prefs)
+        // Snapshot the old shared order once, before either editor can change it.
+        if (prefs.contains(KEY_LIST_PRIORITY_ORDER)) expandedListPriority.get(prefs)
+        else expandedListPriority.set(prefs, original)
+    }
 
     private fun SharedPreferences.getAlertMode(
         legacyBoolKey: String,
@@ -168,7 +180,6 @@ internal object ActivityAndBlacklistPrefsStore {
                 hotspotUsage = prefs.getBoolean("glance_hotspotUsage", false),
                 stillWhenIdle = prefs.getBoolean("glance_stillWhenIdle", false),
                 progressOutline = prefs.getBoolean(KEY_NOTIFICATION_PROGRESS_OUTLINE_ENABLED, true),
-                hideStatusBarLiveUpdates = prefs.getBoolean(KEY_NOTIFICATION_HIDE_STATUS_BAR_LIVE_UPDATES, false),
                 minimizeStatusBarLiveUpdates = prefs.getBoolean(KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES, false),
                 minimizeStatusBarLiveUpdatesOnlyWhenUnlocked = prefs.getBoolean(
                     KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES_ONLY_WHEN_UNLOCKED,
@@ -270,7 +281,6 @@ internal object ActivityAndBlacklistPrefsStore {
             putBoolean("glance_hotspotUsage", settings.hotspotUsage)
             putBoolean("glance_stillWhenIdle", settings.stillWhenIdle)
             putBoolean(KEY_NOTIFICATION_PROGRESS_OUTLINE_ENABLED, settings.progressOutline)
-            putBoolean(KEY_NOTIFICATION_HIDE_STATUS_BAR_LIVE_UPDATES, settings.hideStatusBarLiveUpdates)
             putBoolean(KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES, settings.minimizeStatusBarLiveUpdates)
             putBoolean(
                 KEY_NOTIFICATION_MINIMIZE_STATUS_BAR_LIVE_UPDATES_ONLY_WHEN_UNLOCKED,
@@ -349,24 +359,5 @@ internal object ActivityAndBlacklistPrefsStore {
 
     fun clearBlacklistedPackages(context: Context, prefs: SharedPreferences) {
         setBlacklistedPackages(context, prefs, emptySet())
-    }
-
-    fun getIslandPriorityOrder(prefs: SharedPreferences): List<IslandPriorityItem> {
-        if (!isIslandPriorityOrderInitialized) {
-            val raw = prefs.getString(KEY_ISLAND_PRIORITY_ORDER, null)
-            val parsed = raw?.split(",")
-                ?.mapNotNull(IslandPriorityItem::fromName)
-                .orEmpty()
-            _islandPriorityOrderFlow.value = normalizeIslandPriorityOrder(parsed)
-            isIslandPriorityOrderInitialized = true
-        }
-        return _islandPriorityOrderFlow.value
-    }
-
-    fun setIslandPriorityOrder(prefs: SharedPreferences, order: List<IslandPriorityItem>) {
-        val normalized = normalizeIslandPriorityOrder(order)
-        PrefsBatcher.write(prefs) { putString(KEY_ISLAND_PRIORITY_ORDER, normalized.joinToString(",") { it.name }) }
-        _islandPriorityOrderFlow.value = normalized
-        isIslandPriorityOrderInitialized = true
     }
 }

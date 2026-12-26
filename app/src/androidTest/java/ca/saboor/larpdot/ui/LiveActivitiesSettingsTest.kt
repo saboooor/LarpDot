@@ -6,8 +6,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,6 +33,7 @@ import ca.saboor.larpdot.ui.components.LiveActivitiesPreview
 import ca.saboor.larpdot.ui.components.LiveActivityPreviewSample
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
 import ca.saboor.larpdot.ui.screens.IslandsScreen
+import ca.saboor.larpdot.ui.screens.SetupScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,6 +43,52 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LiveActivitiesSettingsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 36)
+    fun shizukuSetupSharesOptionsAndReturnsToPermissions() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val oldSettings = OverlayPreferences.notificationActivitySettingsFlow.value
+        val oldWake = OverlayPreferences.wakeOnProximityBlackoutFlow.value
+        val id = checkNotNull(CustomIslandStore.create("Test trip"))
+        try {
+            OverlayPreferences.setWakeOnProximityBlackoutEnabled(context, false)
+            OverlayPreferences.setNotificationActivitySettings(context, oldSettings.copy(
+                minimizeStatusBarLiveUpdates = false, minimizeStatusBarLiveUpdatesOnlyWhenUnlocked = false,
+            ))
+            compose.setContent {
+                MaterialTheme { SetupScreen(CutoutInfo(180f, 24f, 12f, true), {}, {}) }
+            }
+            fun toggle(title: String) = compose.onNode(
+                isToggleable() and hasParent(hasText(title)),
+            ).performScrollTo()
+            compose.onNodeWithText("Shizuku settings").performScrollTo().performClick()
+            compose.onNodeWithText("Shizuku access").assertIsDisplayed()
+            toggle("Wake screen during calls").assertIsOff().performClick()
+            toggle("Silence Live Updates").assertIsOff().performClick()
+            toggle("Only When Unlocked").assertIsOff().performClick()
+            toggle("Silence Test trip").assertIsOff().performClick()
+            compose.runOnIdle {
+                assertTrue(OverlayPreferences.wakeOnProximityBlackoutFlow.value)
+                val settings = OverlayPreferences.notificationActivitySettingsFlow.value
+                assertTrue(settings.minimizeStatusBarLiveUpdates)
+                assertTrue(settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked)
+                assertTrue(CustomIslandStore.settings.value.islands.single { it.id == id }.notificationRule.minimizeNotification)
+            }
+            compose.onNodeWithText("Live Update icons").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Hotspot").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Done").performClick()
+            compose.onNodeWithText("Shizuku settings").assertIsDisplayed().performClick()
+            toggle("Silence Live Updates").assertIsOn()
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.onNodeWithText("Next").performClick()
+            compose.onNodeWithText("Take a tour").assertIsDisplayed()
+        } finally {
+            CustomIslandStore.remove(id)
+            OverlayPreferences.setNotificationActivitySettings(context, oldSettings)
+            OverlayPreferences.setWakeOnProximityBlackoutEnabled(context, oldWake)
+        }
+    }
 
     @Test fun weakSignalPreviewShowsReceptionAndConnectionDetails() {
         compose.setContent {
@@ -201,6 +250,24 @@ class LiveActivitiesSettingsTest {
         compose.runOnIdle {
             val slot = requireNotNull(CustomIslandStore.settings.value.existingSwipeDownIsland)
             assertEquals(slot.id, CustomIslandStore.openSwipeDownEditor())
+        }
+    }
+
+    @Test fun minimizedAppearancePersistsStatusBarIconDodging() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val previous = OverlayPreferences.dodgeStatusBarIconsFlow.value
+        try {
+            OverlayPreferences.setDodgeStatusBarIcons(context, true)
+            compose.setContent { MaterialTheme { AppearanceScreen() } }
+            val label = hasText("Dodge status bar icons")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(label)
+            val toggle = compose.onNode(isToggleable() and hasParent(label))
+            toggle.assertIsOn().performClick()
+            compose.runOnIdle { OverlayPreferences.loadIslandAppearance(context) }
+            toggle.assertIsOff().performClick()
+            toggle.assertIsOn()
+        } finally {
+            OverlayPreferences.setDodgeStatusBarIcons(context, previous)
         }
     }
 

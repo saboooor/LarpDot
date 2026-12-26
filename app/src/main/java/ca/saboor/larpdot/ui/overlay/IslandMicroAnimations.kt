@@ -1,8 +1,10 @@
 package ca.saboor.larpdot.ui.overlay
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,6 +19,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -24,7 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
@@ -146,16 +151,43 @@ internal fun Modifier.islandSpringPress(
         }
 }
 
-/**
- * Speed-aware animated color transition so island accent colors, ambient glows, and icon tints
- * melt smoothly across track/state changes instead of snapping.
- */
+// Even a short transition would request many frames for a single ambient update.
+// Bypass the animation entirely once the lock screen morph has landed.
+@Composable
+internal fun animateIslandFloat(
+    targetValue: Float,
+    animationSpec: AnimationSpec<Float>,
+    label: String,
+): State<Float> = if (isAmbientListAtRest) rememberUpdatedState(targetValue)
+    else animateFloatAsState(targetValue, animationSpec, label = label)
+
+@Composable
+internal fun <T> IslandAnimatedContent(
+    targetState: T,
+    transitionSpec: () -> ContentTransform,
+    label: String,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    contentKey: (T) -> Any? = { it },
+    content: @Composable (T) -> Unit,
+) {
+    if (isAmbientListAtRest) {
+        Box(modifier, contentAlignment = contentAlignment) { content(targetState) }
+    } else {
+        AnimatedContent(
+            targetState, modifier, transitionSpec = { transitionSpec() }, contentAlignment = contentAlignment,
+            label = label, contentKey = contentKey,
+        ) { content(it) }
+    }
+}
+
 @Composable
 internal fun animateIslandColor(
     targetColor: Color,
     baseDurationMs: Int = 340,
     label: String = "island_color",
 ): State<Color> {
+    if (isAmbientListAtRest) return rememberUpdatedState(targetColor)
     val animationDurationMultiplier = islandAnimationDurationMultiplier()
     val durationMs = (baseDurationMs * animationDurationMultiplier.coerceIn(0.45f, 2.0f))
         .roundToInt()

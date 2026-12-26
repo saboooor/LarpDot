@@ -3,6 +3,7 @@ package ca.saboor.larpdot.service
 import android.view.Display
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 enum class ExpandedIslandListMode(val label: String, val lockScreen: Boolean, val alwaysOn: Boolean) {
@@ -25,6 +26,7 @@ internal data class OverlayRequest(
     val secure: Boolean,
     // Only an already visible list can carry over until the display settles.
     val pendingDisplayState: Int? = null,
+    val hideCompact: Boolean = false,
 ) {
     val checkKeyguard get() = onLockScreen && secure
 }
@@ -32,7 +34,7 @@ internal data class OverlayRequest(
 object OverlayVisibilityPolicy {
     fun visibilityFlow(): Flow<Boolean> = requestFlow().map { it.presentation != OverlayPresentation.HIDDEN }
 
-    internal fun requestFlow(): Flow<OverlayRequest> = combine(
+    internal fun requestFlow(expandedOrMorphing: Flow<Boolean> = flowOf(false)): Flow<OverlayRequest> = combine(
         combine(
             OverlayPreferences.isEnabledFlow,
             OverlayPreferences.hideWhenScreenOffFlow,
@@ -44,6 +46,7 @@ object OverlayVisibilityPolicy {
             SystemEventManager.isDoNotDisturbActive,
             OverlayPreferences.hideInDndFlow,
             ScreenStateTracker.lockScreenNotificationPolicy.map { it.isSecureLockScreen },
+            expandedOrMorphing,
         ) { it },
         ScreenStateTracker.isScreenOn,
         ScreenStateTracker.isDeviceLocked,
@@ -65,6 +68,7 @@ object OverlayVisibilityPolicy {
             isDndActive = values[7],
             hideInDnd = values[8],
             secure = values[9],
+            expandedOrMorphing = values[10],
         )
     }
 
@@ -83,6 +87,7 @@ object OverlayVisibilityPolicy {
         hideInLandscape: Boolean = false,
         isDndActive: Boolean = false,
         hideInDnd: Boolean = false,
+        expandedOrMorphing: Boolean = false,
     ): OverlayRequest {
         val isDozing = displayState == Display.STATE_DOZE || displayState == Display.STATE_DOZE_SUSPEND
         val awaitingDoze = mode.alwaysOn && !isScreenOn && !isDozing
@@ -97,11 +102,15 @@ object OverlayVisibilityPolicy {
             isLocked, hideOnLockScreen && list == null,
             isFullscreen, hideInFullscreen, isLandscape, hideInLandscape, isDndActive, hideInDnd,
         )
-        val presentation = if (visible) list ?: OverlayPresentation.NORMAL else OverlayPresentation.HIDDEN
+        // Fullscreen, landscape and DND can hide the compact stack while a card is open.
+        // Keep observing System UI until the card finishes closing, even in immersive mode.
+        val keepCard = !visible && isEnabled && isScreenOn && !isLocked && !isDozing && expandedOrMorphing
+        val presentation = if (visible || keepCard) list ?: OverlayPresentation.NORMAL else OverlayPresentation.HIDDEN
         return OverlayRequest(
             presentation,
             onLockScreen = presentation != OverlayPresentation.HIDDEN && isScreenOn && isLocked && !isDozing,
             secure = secure,
+            hideCompact = keepCard,
             pendingDisplayState = displayState.takeIf {
                 visible && awaitingDoze && isLocked && mode.lockScreen
             },

@@ -8,21 +8,57 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.service.AnnouncementTimer
 import ca.saboor.larpdot.ui.components.AnnouncementMarquee
 import ca.saboor.larpdot.ui.components.LocalAnnouncementMarquee
+import ca.saboor.larpdot.ui.components.LocalIslandTextWidthAnimating
 import ca.saboor.larpdot.ui.components.MarqueeText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AnnouncementMarqueeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun resizingAnOverflowingLabelKeepsMovingAndNewContentStartsAtTheBeginning() {
+        var text by mutableStateOf("A long label that should keep scrolling through clock updates")
+        var width by mutableStateOf(72.dp)
+        var moving by mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalIslandTextWidthAnimating provides moving) {
+                MarqueeText(text, Modifier.width(width), minFontSize = 10.sp, initialDelayMillis = 300, velocity = 40.dp)
+            }
+        }
+        fun scrollX() = compose.onNodeWithText(text, useUnmergedTree = true)
+            .fetchSemanticsNode().layoutInfo.coordinates.positionInRoot().x
+        compose.mainClock.advanceTimeBy(900)
+        var last = scrollX()
+        assertTrue(last < 0f)
+        for (step in 0..7) {
+            compose.runOnIdle {
+                moving = step % 2 == 0
+                width = (72 + step % 3).dp
+            }
+            compose.mainClock.advanceTimeBy(112)
+            val next = scrollX()
+            assertTrue("Step $step should advance from $last, got $next", next < last)
+            last = next
+        }
+        compose.runOnIdle { text = "New long label that still needs a marquee in this space" }
+        compose.mainClock.advanceTimeBy(96)
+        assertEquals(0f, scrollX(), 1f)
+    }
 
     @Test fun longestVisibleLineFinishesAndShortReplacementUsesNormalTimeout() {
         val timer = AnnouncementTimer()

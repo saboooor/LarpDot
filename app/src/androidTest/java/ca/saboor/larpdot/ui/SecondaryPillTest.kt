@@ -149,8 +149,19 @@ class SecondaryPillTest {
             val narrowMark = iconNode.fetchSemanticsNode().boundsInRoot
             val narrowText = labelNode.fetchSemanticsNode().boundsInRoot
             assertTrue(narrowMark.width < mark.width)
-            assertTrue(narrowText.width > 16f * d)
+            assertTrue(narrowText.width > 34f * d)
             assertTrue(narrowText.left - narrowMark.right >= 3f * d)
+
+            // Even a completely occupied status bar must leave the revealed
+            // label readable, without changing the resting size of the dot.
+            StatusBarIconBounds.visible.value = listOf(
+                IntRect(0, 0, center, closed.bottom.toInt()),
+                IntRect(center, 0, metrics.widthPixels, closed.bottom.toInt()),
+            )
+            compose.mainClock.advanceTimeBy(1500)
+            val crowded = labelNode.fetchSemanticsNode().boundsInRoot
+            assertTrue("Revealed label $crowded in $bubble", crowded.width >= 34f * d)
+            assertTrue(crowded.left >= bubble.left && crowded.right <= bubble.right)
         } finally {
             StatusBarIconBounds.visible.value = previous
         }

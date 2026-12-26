@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.service
 
+import android.app.ActivityOptions
 import android.content.Context
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
@@ -135,7 +136,8 @@ internal fun CustomIsland.runTapAction(
     context: Context,
     expand: () -> Unit,
     displayedSources: CustomIslandSources? = null,
-    onAppLaunched: ((packageName: String?) -> Unit)? = null,
+    launchOptions: ActivityOptions? = null,
+    onAppLaunched: ((String?) -> Unit)? = null,
 ) {
     val isLocked = ScreenStateTracker.isDeviceLocked.value
     val lockPolicy = ScreenStateTracker.lockScreenNotificationPolicy.value
@@ -148,19 +150,21 @@ internal fun CustomIsland.runTapAction(
         CustomIslandTapAction.NONE -> true
         CustomIslandTapAction.OPEN_APP -> {
             val app = tapAppPackage ?: tapSources().appPackage
-            val opened = app != null && NotificationActivityState.openApp(context, app)
+            val opened = app != null && NotificationActivityState.openApp(context, app, launchOptions)
             if (opened) onAppLaunched?.invoke(app)
             opened
         }
         CustomIslandTapAction.OPEN_NOTIFICATION -> {
             val sources = tapSources()
             val notification = sources.notification ?: sources.activityNotification
-            val (opened, launchedPkg) = when {
-                notification != null -> NotificationActivityState.open(context, notification.packageName, notification.contentIntent) to notification.packageName
-                sources.activity != null -> NotificationActivityState.open(context, sources.activity) to sources.activity.packageName
-                else -> false to null
+            val opened = when {
+                notification != null -> NotificationActivityState.open(
+                    context, notification.packageName, notification.contentIntent, launchOptions,
+                )
+                sources.activity != null -> NotificationActivityState.open(context, sources.activity, launchOptions)
+                else -> false
             }
-            if (opened) onAppLaunched?.invoke(launchedPkg)
+            if (opened) onAppLaunched?.invoke(notification?.packageName ?: sources.activity?.packageName)
             opened || isLocked
         }
         CustomIslandTapAction.RUN_NOTIFICATION_ACTION -> {

@@ -11,6 +11,7 @@ import android.bluetooth.BluetoothLeAudio
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -424,11 +425,11 @@ object SystemEventManager {
         _isBatterySaverActive.value = batterySaverEnabled(app)
         isRegistered = true
         registerSystemStatusCallbacks(app)
-        ShizukuEarbudBattery.initialize()
         scope.launch {
             var wasReady = false
-            ShizukuEarbudBattery.status.collectLatest { status ->
-                val ready = status == ShizukuBatteryStatus.READY
+            ShizukuCompat.status.collectLatest {
+                if (isDoNotDisturbActive.value) refreshActiveDoNotDisturbMode(app)
+                val ready = ShizukuEarbudBattery.refreshAccess()
                 if (ready != wasReady) {
                     wasReady = ready
                     // Revisit active alerts when permission is granted or Shizuku stops.
@@ -724,7 +725,7 @@ object SystemEventManager {
         }
     }
 
-    fun openSystemStatusSettings(context: Context, key: String) {
+    fun openSystemStatusSettings(context: Context, key: String, launchOptions: ActivityOptions? = null) {
         val primaryAction = when (key) {
             SYSTEM_STATUS_VPN_KEY -> Settings.ACTION_VPN_SETTINGS
             SYSTEM_STATUS_AIRPLANE_KEY -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
@@ -736,8 +737,8 @@ object SystemEventManager {
         }
         val primary = Intent(primaryAction).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
         val fallback = Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-        runCatching { context.startActivity(primary) }
-            .onFailure { runCatching { context.startActivity(fallback) } }
+        runCatching { context.startActivity(primary, launchOptions?.toBundle()) }
+            .onFailure { runCatching { context.startActivity(fallback, launchOptions?.toBundle()) } }
     }
 
     private fun postActiveDndMode(
@@ -924,22 +925,22 @@ object SystemEventManager {
         }.getOrNull()
     }
 
-    fun openDoNotDisturbSettings(context: Context) {
+    fun openDoNotDisturbSettings(context: Context, launchOptions: ActivityOptions? = null) {
         val primary = Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val fallback = Intent(Settings.ACTION_SOUND_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(primary) }
-            .onFailure { runCatching { context.startActivity(fallback) } }
+        runCatching { context.startActivity(primary, launchOptions?.toBundle()) }
+            .onFailure { runCatching { context.startActivity(fallback, launchOptions?.toBundle()) } }
     }
 
-    fun openSoundSettings(context: Context) {
+    fun openSoundSettings(context: Context, launchOptions: ActivityOptions? = null) {
         val intent = Intent(Settings.ACTION_SOUND_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(intent) }
+        runCatching { context.startActivity(intent, launchOptions?.toBundle()) }
     }
 
     /**
@@ -1359,7 +1360,7 @@ object SystemEventManager {
             return
         }
         val supportsLe = deviceType != BluetoothDevice.DEVICE_TYPE_CLASSIC
-        if (!supportsLe && ShizukuEarbudBattery.status.value != ShizukuBatteryStatus.READY) {
+        if (!supportsLe && !ShizukuEarbudBattery.available()) {
             updateEarbudLevels(id, null)
             return
         }
@@ -1403,7 +1404,7 @@ object SystemEventManager {
                         }
                         break
                     }
-                    if (!supportsStandardBattery && ShizukuEarbudBattery.status.value != ShizukuBatteryStatus.READY) break
+                    if (!supportsStandardBattery && !ShizukuEarbudBattery.available()) break
                     delay(EAR_BATTERY_REFRESH_MS)
                 }
             } finally {

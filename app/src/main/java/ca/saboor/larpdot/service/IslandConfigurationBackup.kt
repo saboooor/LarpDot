@@ -19,13 +19,13 @@ import ca.saboor.larpdot.ui.overlay.normalizeIslandPriorityOrder
 data class IslandBackupConfig(
     val islandOutlineMode: OverlayPreferences.IslandOutlineMode = OverlayPreferences.IslandOutlineMode.DYNAMIC,
     val tintIslandOutline: Boolean = true,
+    val dodgeStatusBarIcons: Boolean = true,
     val smallerBubblesMode: OverlayPreferences.SmallerBubblesMode = OverlayPreferences.SmallerBubblesMode.OFF,
     val islandSpacingDp: Float = OverlayPreferences.DEFAULT_ISLAND_SPACING_DP,
     val minimizedMaxWidthPercent: Float = 72f,
     val textSizePercent: Float = OverlayPreferences.DEFAULT_TEXT_SIZE_PERCENT,
     val islandCutoutMode: IslandCutoutMode = IslandCutoutMode.AUTO,
     val attachSecondaryBubbles: Boolean = false,
-    val liquidBubbleMotion: Boolean = true,
     val compactCornerRadius: Float = 18f,
     val notchUpperCornerRadius: Float = OverlayPreferences.DEFAULT_NOTCH_UPPER_CORNER_RADIUS,
     val notchLowerCornerRadius: Float = OverlayPreferences.DEFAULT_NOTCH_LOWER_CORNER_RADIUS,
@@ -112,14 +112,16 @@ data class IslandBackupConfig(
     val flashlightAlwaysShowSecondaryInfo: Boolean = false,
     val flashlightCollapseRightWing: Boolean = false,
     val tapToExpand: Boolean = false,
-    val hapticsEnabled: Boolean = true,
+    val hapticMode: OverlayPreferences.HapticMode = OverlayPreferences.HapticMode.ON,
     val expandedAutoCollapseSeconds: Int = OverlayPreferences.DEFAULT_EXPANDED_AUTO_COLLAPSE_SECONDS,
     val holdToExpandDurationMs: Int = OverlayPreferences.DEFAULT_HOLD_TO_EXPAND_DURATION_MS,
+    val wideIdleSwipe: Boolean = false,
     val swipeDownSensitivity: SwipeDownSensitivity = SwipeDownSensitivity.BALANCED,
     val animationSpeed: OverlayPreferences.AnimationSpeed = OverlayPreferences.AnimationSpeed.AUTOMATIC,
     val hideWhenScreenOff: Boolean = true,
     val hideOnLockScreen: Boolean = false,
     val expandedIslandList: ExpandedIslandListMode = ExpandedIslandListMode.OFF,
+    val fingerprintOpening: FingerprintOpening = FingerprintOpening(),
     val lockListLayout: ExpandedListLayout = ExpandedListLayout(),
     val ambientListLayout: ExpandedListLayout = ExpandedListLayout(),
     val hideInFullscreen: Boolean = false,
@@ -198,7 +200,6 @@ data class IslandBackupConfig(
     val activityHotspotUsage: Boolean = false,
     val activityStillWhenIdle: Boolean = false,
     val activityProgressOutline: Boolean = true,
-    val activityHideStatusBarLiveUpdates: Boolean = false,
     val activityMinimizeStatusBarLiveUpdates: Boolean = false,
     val activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked: Boolean = false,
     val activityUseAppColorForIcons: Boolean = false,
@@ -210,6 +211,7 @@ data class IslandBackupConfig(
     val activityAlwaysShowSecondaryInfoIds: Set<String> = emptySet(),
     val activityCollapseRightWingIds: Set<String> = emptySet(),
     val islandPriorityOrder: List<IslandPriorityItem> = DEFAULT_ISLAND_PRIORITY_ORDER,
+    val expandedListPriorityOrder: List<IslandPriorityItem> = DEFAULT_ISLAND_PRIORITY_ORDER,
     val cutoutManualEnabled: Boolean? = null,
     val cutoutOffsetX: Float? = null,
     val cutoutOffsetY: Float? = null,
@@ -241,12 +243,12 @@ object IslandConfigurationBackup {
     private fun applyVisualAppearance(context: Context, config: IslandBackupConfig) {
         OverlayPreferences.setIslandOutlineMode(context, config.islandOutlineMode)
         OverlayPreferences.setTintIslandOutlineEnabled(context, config.tintIslandOutline)
+        OverlayPreferences.setDodgeStatusBarIcons(context, config.dodgeStatusBarIcons)
         OverlayPreferences.setSmallerBubblesMode(context, config.smallerBubblesMode)
         OverlayPreferences.setIslandSpacingDp(context, config.islandSpacingDp)
         OverlayPreferences.setTextSizePercent(context, config.textSizePercent)
         OverlayPreferences.setIslandCutoutMode(context, config.islandCutoutMode)
         OverlayPreferences.setAttachSecondaryBubbles(context, config.attachSecondaryBubbles)
-        OverlayPreferences.setLiquidBubbleMotion(context, config.liquidBubbleMotion)
         OverlayPreferences.setCompactCornerRadius(context, config.compactCornerRadius)
         OverlayPreferences.setNotchUpperCornerRadius(context, config.notchUpperCornerRadius)
         OverlayPreferences.setNotchLowerCornerRadius(context, config.notchLowerCornerRadius)
@@ -369,13 +371,13 @@ object IslandConfigurationBackup {
             add("version" to BACKUP_VERSION.toString())
             add("islandOutlineMode" to quote(config.islandOutlineMode.name))
             add("tintIslandOutline" to config.tintIslandOutline.toString())
+            add("dodgeStatusBarIcons" to config.dodgeStatusBarIcons.toString())
             add("smallerBubblesMode" to quote(config.smallerBubblesMode.name))
             add("islandSpacingDp" to config.islandSpacingDp.toString())
             add("minimizedMaxWidthPercent" to config.minimizedMaxWidthPercent.toString())
             add("textSizePercent" to config.textSizePercent.toString())
             add("islandCutoutMode" to quote(config.islandCutoutMode.name))
             add("attachSecondaryBubbles" to config.attachSecondaryBubbles.toString())
-            add("liquidBubbleMotion" to config.liquidBubbleMotion.toString())
             add("compactCornerRadius" to config.compactCornerRadius.toString())
             add("notchUpperCornerRadius" to config.notchUpperCornerRadius.toString())
             add("notchLowerCornerRadius" to config.notchLowerCornerRadius.toString())
@@ -461,14 +463,18 @@ object IslandConfigurationBackup {
             add("flashlightAlwaysShowSecondaryInfo" to config.flashlightAlwaysShowSecondaryInfo.toString())
             add("flashlightCollapseRightWing" to config.flashlightCollapseRightWing.toString())
             add("tapToExpand" to config.tapToExpand.toString())
-            add("hapticsEnabled" to config.hapticsEnabled.toString())
+            add("hapticMode" to quote(config.hapticMode.name))
+            add("hapticsEnabled" to (config.hapticMode != OverlayPreferences.HapticMode.OFF).toString())
             add("expandedAutoCollapseSeconds" to config.expandedAutoCollapseSeconds.toString())
             add("holdToExpandDurationMs" to config.holdToExpandDurationMs.toString())
+            add("wideIdleSwipe" to config.wideIdleSwipe.toString())
             add("swipeDownSensitivity" to quote(config.swipeDownSensitivity.name))
             add("animationSpeed" to quote(config.animationSpeed.name))
             add("hideWhenScreenOff" to config.hideWhenScreenOff.toString())
             add("hideOnLockScreen" to config.hideOnLockScreen.toString())
             add("expandedIslandList" to quote(config.expandedIslandList.name))
+            add("listFingerprintOpening" to config.fingerprintOpening.enabled.toString())
+            add("listFingerprintBottom" to config.fingerprintOpening.bottomPercent.toString())
             fun addLayout(prefix: String, layout: ExpandedListLayout) {
                 add("${prefix}MaxCards" to layout.maxCards.toString())
                 add("${prefix}TopPercent" to layout.topPercent.toString())
@@ -563,7 +569,6 @@ object IslandConfigurationBackup {
             add("activityHotspotUsage" to config.activityHotspotUsage.toString())
             add("activityStillWhenIdle" to config.activityStillWhenIdle.toString())
             add("activityProgressOutline" to config.activityProgressOutline.toString())
-            add("activityHideStatusBarLiveUpdates" to config.activityHideStatusBarLiveUpdates.toString())
             add("activityMinimizeStatusBarLiveUpdates" to config.activityMinimizeStatusBarLiveUpdates.toString())
             add("activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked" to config.activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked.toString())
             add("activityUseAppColorForIcons" to config.activityUseAppColorForIcons.toString())
@@ -575,6 +580,7 @@ object IslandConfigurationBackup {
             add("activityAlwaysShowSecondaryInfoIds" to quote(config.activityAlwaysShowSecondaryInfoIds.sorted().joinToString(",")))
             add("activityCollapseRightWingIds" to quote(config.activityCollapseRightWingIds.sorted().joinToString(",")))
             add("islandPriorityOrder" to quote(normalizeIslandPriorityOrder(config.islandPriorityOrder).joinToString(",") { it.name }))
+            add("expandedListPriorityOrder" to quote(normalizeIslandPriorityOrder(config.expandedListPriorityOrder).joinToString(",") { it.name }))
             add("automationIntentsEnabled" to config.automationIntentsEnabled.toString())
             config.cutoutManualEnabled?.let { add("cutoutManualEnabled" to it.toString()) }
             config.cutoutOffsetX?.let { add("cutoutOffsetX" to it.toString()) }
@@ -643,12 +649,14 @@ object IslandConfigurationBackup {
             ).normalized()
         }
         val legacyPlayerOptions = OverlayPreferences.legacyExpandedPlayerOptions(r["expandedPlayerLayout"])
-        val parsedPriority = r["islandPriorityOrder"]?.takeIf(String::isNotBlank)?.let { rawPriority ->
+        fun priority(key: String) = r[key]?.takeIf(String::isNotBlank)?.let { rawPriority ->
             normalizeIslandPriorityOrder(rawPriority.split(",").mapNotNull(IslandPriorityItem::fromName))
-        } ?: defaults.islandPriorityOrder
+        }
+        val parsedPriority = priority("islandPriorityOrder") ?: defaults.islandPriorityOrder
         return IslandBackupConfig(
             islandOutlineMode = enumOrDefault(r["islandOutlineMode"], defaults.islandOutlineMode),
             tintIslandOutline = r.bool("tintIslandOutline", defaults.tintIslandOutline),
+            dodgeStatusBarIcons = r.bool("dodgeStatusBarIcons", defaults.dodgeStatusBarIcons),
             smallerBubblesMode = enumOrDefault(r["smallerBubblesMode"], defaults.smallerBubblesMode),
             islandSpacingDp = r.float("islandSpacingDp", defaults.islandSpacingDp, 0f, 24f),
             minimizedMaxWidthPercent = r.float("minimizedMaxWidthPercent", defaults.minimizedMaxWidthPercent, 40f, 100f),
@@ -660,7 +668,6 @@ object IslandConfigurationBackup {
             ),
             islandCutoutMode = enumOrDefault(r["islandCutoutMode"], defaults.islandCutoutMode),
             attachSecondaryBubbles = r.bool("attachSecondaryBubbles", defaults.attachSecondaryBubbles),
-            liquidBubbleMotion = r.bool("liquidBubbleMotion", defaults.liquidBubbleMotion),
             compactCornerRadius = r.float("compactCornerRadius", defaults.compactCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
             notchUpperCornerRadius = r.float("notchUpperCornerRadius", defaults.notchUpperCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
             notchLowerCornerRadius = r.float("notchLowerCornerRadius", defaults.notchLowerCornerRadius, 0f, OverlayPreferences.MAX_COMPACT_CORNER_RADIUS),
@@ -781,7 +788,9 @@ object IslandConfigurationBackup {
             flashlightAlwaysShowSecondaryInfo = r.bool("flashlightAlwaysShowSecondaryInfo", defaults.flashlightAlwaysShowSecondaryInfo),
             flashlightCollapseRightWing = r.bool("flashlightCollapseRightWing", defaults.flashlightCollapseRightWing),
             tapToExpand = r.bool("tapToExpand", defaults.tapToExpand),
-            hapticsEnabled = r.bool("hapticsEnabled", defaults.hapticsEnabled),
+            hapticMode = OverlayPreferences.HapticMode.fromSavedValue(
+                r["hapticMode"], r.bool("hapticsEnabled", true),
+            ),
             expandedAutoCollapseSeconds = r.int("expandedAutoCollapseSeconds", defaults.expandedAutoCollapseSeconds, 0, 120),
             holdToExpandDurationMs = r.int(
                 "holdToExpandDurationMs",
@@ -789,11 +798,16 @@ object IslandConfigurationBackup {
                 OverlayPreferences.MIN_HOLD_TO_EXPAND_DURATION_MS,
                 OverlayPreferences.MAX_HOLD_TO_EXPAND_DURATION_MS,
             ),
+            wideIdleSwipe = r.bool("wideIdleSwipe", defaults.wideIdleSwipe),
             swipeDownSensitivity = enumOrDefault(r["swipeDownSensitivity"], defaults.swipeDownSensitivity),
             animationSpeed = enumOrDefault(r["animationSpeed"], defaults.animationSpeed),
             hideWhenScreenOff = r.bool("hideWhenScreenOff", defaults.hideWhenScreenOff),
             hideOnLockScreen = r.bool("hideOnLockScreen", defaults.hideOnLockScreen),
             expandedIslandList = enumOrDefault(r["expandedIslandList"], defaults.expandedIslandList),
+            fingerprintOpening = FingerprintOpening(
+                r.bool("listFingerprintOpening", defaults.fingerprintOpening.enabled),
+                r.float("listFingerprintBottom", defaults.fingerprintOpening.bottomPercent, 5f, 50f),
+            ).normalized(),
             lockListLayout = layout("lockList"),
             ambientListLayout = layout("ambientList"),
             hideInFullscreen = r.bool("hideInFullscreen", defaults.hideInFullscreen),
@@ -878,7 +892,6 @@ object IslandConfigurationBackup {
             activityHotspotUsage = r.bool("activityHotspotUsage", defaults.activityHotspotUsage),
             activityStillWhenIdle = r.bool("activityStillWhenIdle", defaults.activityStillWhenIdle),
             activityProgressOutline = r.bool("activityProgressOutline", defaults.activityProgressOutline),
-            activityHideStatusBarLiveUpdates = r.bool("activityHideStatusBarLiveUpdates", defaults.activityHideStatusBarLiveUpdates),
             activityMinimizeStatusBarLiveUpdates = r.bool("activityMinimizeStatusBarLiveUpdates", defaults.activityMinimizeStatusBarLiveUpdates),
             activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked = r.bool(
                 "activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked",
@@ -893,6 +906,7 @@ object IslandConfigurationBackup {
             activityAlwaysShowSecondaryInfoIds = r.csvSet("activityAlwaysShowSecondaryInfoIds", defaults.activityAlwaysShowSecondaryInfoIds),
             activityCollapseRightWingIds = r.csvSet("activityCollapseRightWingIds", defaults.activityCollapseRightWingIds),
             islandPriorityOrder = parsedPriority,
+            expandedListPriorityOrder = priority("expandedListPriorityOrder") ?: parsedPriority,
             cutoutManualEnabled = r.boolOrNull("cutoutManualEnabled"),
             cutoutOffsetX = r.finiteFloat("cutoutOffsetX"),
             cutoutOffsetY = r.finiteFloat("cutoutOffsetY"),
@@ -980,13 +994,13 @@ object IslandConfigurationBackup {
         val config = IslandBackupConfig(
             islandOutlineMode = OverlayPreferences.getIslandOutlineMode(context),
             tintIslandOutline = OverlayPreferences.isTintIslandOutlineEnabled(context),
+            dodgeStatusBarIcons = OverlayPreferences.dodgeStatusBarIconsFlow.value,
             smallerBubblesMode = OverlayPreferences.getSmallerBubblesMode(context),
             islandSpacingDp = OverlayPreferences.getIslandSpacingDp(context),
             minimizedMaxWidthPercent = OverlayPreferences.minimizedMaxWidthPercent.value,
             textSizePercent = OverlayPreferences.textSizePercentFlow.value,
             islandCutoutMode = OverlayPreferences.islandCutoutModeFlow.value,
             attachSecondaryBubbles = OverlayPreferences.attachSecondaryBubblesFlow.value,
-            liquidBubbleMotion = OverlayPreferences.liquidBubbleMotionFlow.value,
             compactCornerRadius = OverlayPreferences.compactCornerRadiusFlow.value,
             notchUpperCornerRadius = OverlayPreferences.notchUpperCornerRadiusFlow.value,
             notchLowerCornerRadius = OverlayPreferences.notchLowerCornerRadiusFlow.value,
@@ -1070,14 +1084,16 @@ object IslandConfigurationBackup {
             flashlightAlwaysShowSecondaryInfo = OverlayPreferences.isFlashlightAlwaysShowSecondaryInfoEnabled(context),
             flashlightCollapseRightWing = OverlayPreferences.isFlashlightCollapseRightWingEnabled(context),
             tapToExpand = OverlayPreferences.isTapToExpandEnabled(context),
-            hapticsEnabled = OverlayPreferences.isHapticsEnabled(context),
+            hapticMode = OverlayPreferences.getHapticMode(context),
             expandedAutoCollapseSeconds = OverlayPreferences.getExpandedAutoCollapseSeconds(context),
             holdToExpandDurationMs = OverlayPreferences.getHoldToExpandDurationMs(context),
+            wideIdleSwipe = OverlayPreferences.isWideIdleSwipeEnabled(context),
             swipeDownSensitivity = OverlayPreferences.getSwipeDownSensitivity(context),
             animationSpeed = OverlayPreferences.getAnimationSpeed(context),
             hideWhenScreenOff = OverlayPreferences.isHideWhenScreenOffEnabled(context),
             hideOnLockScreen = OverlayPreferences.isHideOnLockScreenEnabled(context),
             expandedIslandList = OverlayPreferences.getExpandedIslandList(context),
+            fingerprintOpening = OverlayPreferences.getFingerprintOpening(context),
             lockListLayout = OverlayPreferences.getExpandedListLayout(context, ambient = false),
             ambientListLayout = OverlayPreferences.getExpandedListLayout(context, ambient = true),
             hideInFullscreen = OverlayPreferences.isHideInFullscreenEnabled(context),
@@ -1161,7 +1177,6 @@ object IslandConfigurationBackup {
             activityHotspotUsage = activities.hotspotUsage,
             activityStillWhenIdle = activities.stillWhenIdle,
             activityProgressOutline = activities.progressOutline,
-            activityHideStatusBarLiveUpdates = activities.hideStatusBarLiveUpdates,
             activityMinimizeStatusBarLiveUpdates = activities.minimizeStatusBarLiveUpdates,
             activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked = activities.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
             activityUseAppColorForIcons = activities.useAppColorForIcons,
@@ -1173,6 +1188,7 @@ object IslandConfigurationBackup {
             activityAlwaysShowSecondaryInfoIds = activities.alwaysShowSecondaryInfoIds,
             activityCollapseRightWingIds = activities.collapseRightWingIds,
             islandPriorityOrder = OverlayPreferences.getIslandPriorityOrder(context),
+            expandedListPriorityOrder = OverlayPreferences.getExpandedListPriorityOrder(context),
             cutoutManualEnabled = if (includeCutout) cutout.isManualEnabled else null,
             cutoutOffsetX = if (includeCutout) cutout.offsetX else null,
             cutoutOffsetY = if (includeCutout) cutout.offsetY else null,
@@ -1209,15 +1225,17 @@ object IslandConfigurationBackup {
             OverlayPreferences.setFlashlightAlwaysShowSecondaryInfoEnabled(context, config.flashlightAlwaysShowSecondaryInfo)
             OverlayPreferences.setFlashlightCollapseRightWingEnabled(context, config.flashlightCollapseRightWing)
             OverlayPreferences.setTapToExpandEnabled(context, config.tapToExpand)
-            OverlayPreferences.setHapticsEnabled(context, config.hapticsEnabled)
+            OverlayPreferences.setHapticMode(context, config.hapticMode)
             OverlayPreferences.setExpandedAutoCollapseSeconds(context, config.expandedAutoCollapseSeconds)
             OverlayPreferences.setHoldToExpandDurationMs(context, config.holdToExpandDurationMs)
+            OverlayPreferences.setWideIdleSwipeEnabled(context, config.wideIdleSwipe)
             OverlayPreferences.setSwipeDownSensitivity(context, config.swipeDownSensitivity)
             OverlayPreferences.setAnimationSpeed(context, config.animationSpeed)
             OverlayPreferences.setHideWhenScreenOffEnabled(context, config.hideWhenScreenOff)
             OverlayPreferences.setHideOnLockScreenEnabled(context, config.hideOnLockScreen)
             OverlayPreferences.setExpandedListLayout(context, ambient = false, config.lockListLayout)
             OverlayPreferences.setExpandedListLayout(context, ambient = true, config.ambientListLayout)
+            OverlayPreferences.setFingerprintOpening(context, config.fingerprintOpening)
             OverlayPreferences.setExpandedIslandList(context, config.expandedIslandList)
             OverlayPreferences.setHideInFullscreenEnabled(context, config.hideInFullscreen)
             OverlayPreferences.setHideInLandscapeEnabled(context, config.hideInLandscape)
@@ -1308,7 +1326,6 @@ object IslandConfigurationBackup {
                     hotspotUsage = config.activityHotspotUsage,
                     stillWhenIdle = config.activityStillWhenIdle,
                     progressOutline = config.activityProgressOutline,
-                    hideStatusBarLiveUpdates = config.activityHideStatusBarLiveUpdates,
                     minimizeStatusBarLiveUpdates = config.activityMinimizeStatusBarLiveUpdates,
                     minimizeStatusBarLiveUpdatesOnlyWhenUnlocked = config.activityMinimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
                     useAppColorForIcons = config.activityUseAppColorForIcons,
@@ -1324,6 +1341,7 @@ object IslandConfigurationBackup {
                 ),
             )
             OverlayPreferences.setIslandPriorityOrder(context, config.islandPriorityOrder)
+            OverlayPreferences.setExpandedListPriorityOrder(context, config.expandedListPriorityOrder)
             OverlayPreferences.setAutomationIntentsEnabled(context, config.automationIntentsEnabled)
 
             if (includeCutout) {

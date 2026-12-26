@@ -370,6 +370,7 @@ private fun CustomSlotPreview(
             CustomIslandWidget(widgetId, interactive = false, modifier = modifier, colorKey = slot.colorKey)
         }
         slot.text != null -> CustomWingText(
+            compactThickness = thickness,
             slot = slot,
             placeholderValues = placeholderValues,
             maxLines = 1,

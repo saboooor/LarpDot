@@ -10,12 +10,16 @@
     <!-- Primary Navigation & Top Bar -->
     <string name="nav_islands">Islands</string>
     <string name="nav_appearance">Appearance</string>
+    <string name="nav_misc">Misc</string>
     <string name="nav_settings">Settings</string>
     <string name="action_setup">Setup</string>
     <string name="notification_action_unlock_required">Unlock your phone to use this notification action</string>
     <string name="notification_unlock_to_reply">Unlock to reply</string>
     <string name="notification_unlock_controls">Unlock to use notification controls</string>
     <string name="island_dismiss">Dismiss</string>
+    <string name="island_snooze_hour">Snooze 1h</string>
+    <string name="island_mute_channel">Mute channel</string>
+    <string name="island_show_controls">Show island controls</string>
     <string name="notification_dismiss_unavailable">Android kept this notification in the notification shade</string>
     <string name="action_open_github">Open LarpDot on GitHub</string>
     <string name="error_open_github">Unable to open GitHub</string>

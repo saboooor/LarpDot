@@ -1,7 +1,5 @@
 package ca.saboor.larpdot.ui.overlay
 
-import androidx.compose.animation.core.TargetBasedAnimation
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import ca.saboor.larpdot.ui.theme.LarpMotion
@@ -16,35 +14,26 @@ class IslandLiquidEffectsTest {
     fun liquidSplitAndMergeFollowTheSameCurveAtHalfSpeed() {
         for (entering in listOf(true, false)) {
             for (speed in listOf(0.5f, 0.72f, 1f, 1.32f, 2f)) {
-                fun animation(liquid: Boolean) = TargetBasedAnimation(
-                    animationSpec = LarpMotion.islandSecondaryRevealSpring(
-                        entering = entering,
-                        speedMultiplier = if (liquid) speed else speed * 1.2f,
-                        visibilityThreshold = 0.0005f,
-                        liquid = liquid,
-                    ),
-                    typeConverter = Float.VectorConverter,
-                    initialValue = if (entering) 0f else 1f,
-                    targetValue = if (entering) 1f else 0f,
-                )
-                val original = animation(liquid = false)
-                val slowed = animation(liquid = true)
-                for (ms in 16L..320L step 16L) {
-                    val time = ms * 1_000_000L
-                    assertEquals(original.getValueFromNanos(time), slowed.getValueFromNanos(2 * time), 0.001f)
+                val base = if (entering) {
+                    LarpMotion.islandPresentSpring<Float>(speed * 1.2f, LarpMotion.MOMENTARY_ARRIVAL_RESPONSE_SCALE)
+                } else {
+                    LarpMotion.islandDismissSpring<Float>(speed * 1.2f, LarpMotion.MOMENTARY_DEPARTURE_RESPONSE_SCALE)
                 }
+                val liquid = LarpMotion.islandSecondaryRevealSpring<Float>(entering, speed)
+                assertEquals(base.dampingRatio, liquid.dampingRatio, 0f)
+                assertEquals(base.stiffness / 4f, liquid.stiffness, 0.001f)
             }
         }
     }
 
     @Test
     fun bubbleGrowsFromShellBeforeGapOpensAndIconAppears() {
-        val growing = bubbleMorph(0.35f, liquid = true)
+        val growing = bubbleMorph(0.35f)
         assertTrue(growing.extent > 0f)
         assertEquals(1f, growing.connection, 0f)
         assertEquals(0f, growing.gap, 0f)
         assertEquals(0f, growing.contentAlpha, 0f)
-        val separating = bubbleMorph(0.65f, liquid = true)
+        val separating = bubbleMorph(0.65f)
         assertTrue(separating.pinch in 0.1f..0.9f)
         assertTrue(separating.gap > 0f)
         assertTrue(separating.contentAlpha in 0.1f..0.9f)
@@ -53,7 +42,7 @@ class IslandLiquidEffectsTest {
 
     @Test
     fun bubbleRemainsInItsSlotAndSettlesWithoutAConnection() {
-        val frames = (-5..105).map { bubbleMorph(it / 100f, liquid = true) }
+        val frames = (-5..105).map { bubbleMorph(it / 100f) }
         assertEquals(BubbleMorph(0f, 0f, 0f, 0f, 0f), frames.first())
         assertEquals(BubbleMorph(1f, 1f, 1f, 1f, 0f), frames.last())
         frames.zipWithNext().forEach { (a, b) ->
@@ -63,15 +52,6 @@ class IslandLiquidEffectsTest {
                 assertEquals(1f, b.extent, 0f)
                 assertEquals(1f, b.contentAlpha, 0f)
             }
-        }
-    }
-
-    @Test
-    fun disablingLiquidMotionNeverJoinsTheShells() {
-        for (frame in 0..100) {
-            val morph = bubbleMorph(frame / 100f, liquid = false)
-            assertEquals(0f, morph.connection, 0f)
-            assertEquals(morph.extent, morph.gap, 0f)
         }
     }
 

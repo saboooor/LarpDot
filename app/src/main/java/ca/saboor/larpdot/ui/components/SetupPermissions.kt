@@ -15,8 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.ForegroundAppTracker
-import ca.saboor.larpdot.service.ShizukuBatteryStatus
-import ca.saboor.larpdot.service.ShizukuEarbudBattery
+import ca.saboor.larpdot.service.ShizukuAccessState
+import ca.saboor.larpdot.service.ShizukuCompat
 import ca.saboor.larpdot.service.SystemEventManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -123,10 +123,10 @@ internal fun buildSystemHealthSummary(
 }
 
 @Composable
-internal fun SetupPermissions() {
+internal fun SetupPermissions(onShizuku: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val shizukuStatus by ShizukuEarbudBattery.status.collectAsState()
+    val shizukuStatus by ShizukuCompat.status.collectAsState()
     var disclosure by rememberSaveable { mutableStateOf<PermissionDisclosure?>(null) }
 
     var notificationAccessGranted by remember {
@@ -160,7 +160,6 @@ internal fun SetupPermissions() {
                 accessibilityGranted = DotAccessibilityService.isAccessibilityEnabled(context)
                 bluetoothGranted = SystemEventManager.hasBluetoothPermission(context)
                 batteryUnrestricted = isIgnoringBatteryOptimizations(context)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ShizukuEarbudBattery.refreshStatus()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -224,8 +223,18 @@ internal fun SetupPermissions() {
                     bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                 },
             )
-            ShizukuPermissionSetupCard(shizukuStatus)
         }
+
+        PermissionSetupCard(
+            title = "Shizuku",
+            description = "Manage access, choose optional features and see what LarpDot uses automatically.",
+            icon = LarpIcons.Security,
+            isGranted = shizukuStatus == ShizukuAccessState.READY,
+            pendingStatus = "Optional",
+            grantLabel = "Shizuku settings",
+            showActionWhenGranted = true,
+            onGrantClick = onShizuku,
+        )
 
         PermissionSetupCard(
             title = "Unrestricted Battery",
@@ -299,34 +308,6 @@ private fun PermissionDisclosureDialog(
 }
 
 @Composable
-private fun ShizukuPermissionSetupCard(status: ShizukuBatteryStatus) {
-    val context = LocalContext.current
-    val launchIntent = remember(context, status) {
-        if (status == ShizukuBatteryStatus.NOT_RUNNING || status == ShizukuBatteryStatus.PERMISSION_DENIED) {
-            ShizukuEarbudBattery.managerLaunchIntent(context)
-        } else null
-    }
-    val requestPermission = status == ShizukuBatteryStatus.NEEDS_PERMISSION
-    PermissionSetupCard(
-        title = "Shizuku",
-        description = when (status) {
-            ShizukuBatteryStatus.NOT_RUNNING -> "Start Shizuku for separate earbud battery levels and hiding status bar Live Updates."
-            ShizukuBatteryStatus.NEEDS_PERMISSION -> "Allow access for separate earbud battery levels and status bar Live Updates."
-            ShizukuBatteryStatus.PERMISSION_DENIED -> "Allow LarpDot in Shizuku."
-            ShizukuBatteryStatus.UNSUPPORTED -> "Bluetooth battery data unavailable in this Shizuku session."
-            ShizukuBatteryStatus.READY -> "Shizuku access enabled."
-        },
-        icon = LarpIcons.Earbuds,
-        isGranted = status == ShizukuBatteryStatus.READY,
-        pendingStatus = "Optional",
-        grantLabel = if (requestPermission) "Allow" else "Open Shizuku",
-        onGrantClick = if (requestPermission) ShizukuEarbudBattery::requestPermission else {
-            launchIntent?.let { intent -> { context.startActivity(intent) } }
-        },
-    )
-}
-
-@Composable
 private fun PermissionSetupCard(
     title: String,
     description: String,
@@ -334,6 +315,7 @@ private fun PermissionSetupCard(
     isGranted: Boolean,
     pendingStatus: String = "Required",
     grantLabel: String = "Allow",
+    showActionWhenGranted: Boolean = false,
     onGrantClick: (() -> Unit)?,
 ) {
     Card(
@@ -395,7 +377,7 @@ private fun PermissionSetupCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (!isGranted && onGrantClick != null) {
+            if ((!isGranted || showActionWhenGranted) && onGrantClick != null) {
                 FilledTonalButton(
                     onClick = onGrantClick,
                     modifier = Modifier.fillMaxWidth(),

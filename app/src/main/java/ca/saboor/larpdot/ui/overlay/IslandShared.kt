@@ -109,7 +109,7 @@ internal fun PathMeasure.extractWrappedSegment(
 }
 
 internal fun HapticFeedback.performIslandHaptic(type: HapticFeedbackType) {
-    if (OverlayPreferences.hapticsEnabledFlow.value) {
+    if (OverlayPreferences.hapticsEnabled) {
         performHapticFeedback(type)
     }
 }
@@ -301,7 +301,7 @@ internal fun secondaryItemWidthDp(
 
 internal fun squircleShape(
     radiusPx: Float,
-    curvatureFactor: Float = 0.8f,
+    curvatureFactor: Float = EXPANDED_SQUIRCLE_CURVATURE,
     topLeftRadiusPx: Float = radiusPx,
     topRightRadiusPx: Float = radiusPx,
     bottomRightRadiusPx: Float = radiusPx,

@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import android.app.ActivityOptions
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -193,7 +194,7 @@ internal fun loadMediaSessionActionIcon(
 }
 
 
-internal fun openPlayerApp(context: Context, track: MediaTrackInfo): Boolean {
+internal fun openPlayerApp(context: Context, track: MediaTrackInfo, launchOptions: ActivityOptions? = null): Boolean {
     val controller = track.controller
 
     // Prefer the player's advertised Now Playing / media-controls action (notification contentIntent
@@ -203,7 +204,7 @@ internal fun openPlayerApp(context: Context, track: MediaTrackInfo): Boolean {
         runCatching { controller?.sessionActivity }.getOrNull(),
     ).distinct()
     for (pendingIntent in candidates) {
-        if (runCatching { pendingIntent.sendForActivity(context) }.isSuccess) return true
+        if (runCatching { pendingIntent.sendForActivity(context, launchOptions) }.isSuccess) return true
     }
 
     val pkg = track.playerPackageName ?: controller?.packageName ?: return false
@@ -211,7 +212,7 @@ internal fun openPlayerApp(context: Context, track: MediaTrackInfo): Boolean {
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
         if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            context.startActivity(intent, launchOptions?.toBundle())
             true
         } else {
             false
@@ -353,6 +354,8 @@ internal fun Modifier.hiddenPreview(hidden: Boolean): Modifier =
         }
     }
 
+internal val expandedMusicProgressHeight = 28.dp
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpandedMusicProgressBar(
@@ -377,6 +380,7 @@ internal fun ExpandedMusicProgressBar(
     val gradient = colors.takeIf { colorMode == MusicColorMode.GRADIENT }
     var isScrubbing by remember { mutableStateOf(false) }
     val reducedMotion = LocalIslandReducedMotion.current
+    val list = LocalListMotion.current
     val scrubBloom by animateFloatAsState(
         targetValue = if (isScrubbing) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
@@ -384,7 +388,7 @@ internal fun ExpandedMusicProgressBar(
     )
     Box(
         modifier = modifier
-            .height(28.dp)
+            .height(expandedMusicProgressHeight)
             .then(
                 if (highlight) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
                 else Modifier
@@ -439,12 +443,17 @@ internal fun ExpandedMusicProgressBar(
             color = activeColor,
             trackColor = trackColor,
             amplitude = {
-                if (reducedMotion || !showSquiggles) 0f
-                else if (isScrubbing) 0.72f
-                else if (isPlaying) 0.5f
-                else 0.12f
+                val amplitude = when {
+                    reducedMotion || !showSquiggles -> 0f
+                    isScrubbing -> 0.72f
+                    isPlaying -> 0.5f
+                    else -> 0.12f
+                }
+                amplitude * (1f - (list?.progress(false) ?: 0f))
             },
             wavelength = 24.dp,
+            // Zero amplitude alone still runs the indicator's offset animation.
+            waveSpeed = if (isAmbientListAtRest) 0.dp else 24.dp,
         )
         if (!reducedMotion && scrubBloom > 0.01f) {
             Canvas(modifier = Modifier.fillMaxSize()) {

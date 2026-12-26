@@ -6,11 +6,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.os.Build
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.content.edit
+import ca.saboor.larpdot.notification.NotificationActivitySettings
+import ca.saboor.larpdot.notification.NotificationActivityState
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -21,16 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import rikka.shizuku.Shizuku
-
-internal enum class ShizukuLiveUpdateStatus {
-    UNSUPPORTED_API,
-    NOT_RUNNING,
-    NEEDS_PERMISSION,
-    PERMISSION_DENIED,
-    READY,
-}
 
 internal sealed class PromotedRestoreToken {
     data object NotificationManagerAllow : PromotedRestoreToken()
@@ -315,6 +308,7 @@ internal class LiveUpdateSuppressionTracker(
         enabled: Boolean,
         minimizeChannel: Boolean = true,
         customIslandMinimizedKeys: Set<String> = emptySet(),
+        eligibleKeys: Set<String> = activeKeys,
     ) {
         if (!enabled && customIslandMinimizedKeys.isEmpty()) {
             restoreAll()
@@ -326,7 +320,7 @@ internal class LiveUpdateSuppressionTracker(
                 trackedKeysByPackage.clear()
                 packageByKey.clear()
             } else {
-                val stalePackageKeys = packageByKey.keys.filter { it !in activeKeys }
+                val stalePackageKeys = packageByKey.keys.filter { it !in activeKeys || it !in eligibleKeys }
                 stalePackageKeys.forEach { staleKey ->
                     val pkg = packageByKey.remove(staleKey)
                     if (pkg != null) {
@@ -343,7 +337,7 @@ internal class LiveUpdateSuppressionTracker(
                 if (trackedKey !in activeKeys) {
                     untrackChannelKeyLocked(trackedKey)
                 } else {
-                    if (!enabled || !minimizeChannel) {
+                    if (!enabled || !minimizeChannel || trackedKey !in eligibleKeys) {
                         reasons?.remove(ChannelMinimizeReason.LIVE_UPDATE)
                     }
                     if (trackedKey !in customIslandMinimizedKeys) {
@@ -393,6 +387,20 @@ internal class LiveUpdateSuppressionTracker(
         minimizedChannels.mapNotNull { (channel, entry) ->
             if (trackedKeysByChannel[channel].isNullOrEmpty()) Triple(channel, entry.uid, entry.restoreToken) else null
         }
+
+    fun hasPendingChannel(packageName: String, channelId: String, uid: Int): Boolean = synchronized(lock) {
+        val channel = ChannelKey(packageName, channelId)
+        minimizedChannels[channel]?.uid == uid && trackedKeysByChannel[channel].isNullOrEmpty()
+    }
+
+    fun retryPendingChannel(packageName: String, channelId: String, uid: Int) {
+        val channel = ChannelKey(packageName, channelId)
+        val token = synchronized(lock) {
+            if (!hasPendingChannel(packageName, channelId, uid)) return
+            minimizedChannels.getValue(channel).restoreToken
+        }
+        restoreChannelsAndPersist(listOf(Triple(channel, uid, token)))
+    }
 
     fun restoreAllChannels() {
         val entries = synchronized(lock) {
@@ -508,10 +516,6 @@ internal class LiveUpdateSuppressionTracker(
 
     fun isTrackedKey(key: String): Boolean = synchronized(lock) { key in packageByKey }
 
-    fun hasTrackedKeyOrSuppressedState(key: String): Boolean = synchronized(lock) {
-        key in packageByKey || key in channelByKey || suppressedPackages.isNotEmpty()
-    }
-
     fun isKeyTrackedForRemoval(key: String): Boolean = synchronized(lock) {
         key in packageByKey || key in channelByKey || key in channelReasonsByKey
     }
@@ -535,7 +539,6 @@ internal class LiveUpdateSuppressionTracker(
 
 internal object ShizukuLiveUpdateSuppressor {
     private const val TAG = "ShizukuLiveUpdates"
-    private const val PERMISSION_REQUEST = 111
     private const val PREFS_NAME = "larpdot_live_update_suppression"
     private const val KEY_SUPPRESSED_ENTRIES = "suppressed_entries"
     private const val KEY_MINIMIZED_CHANNELS = "minimized_channels"
@@ -544,9 +547,6 @@ internal object ShizukuLiveUpdateSuppressor {
     private const val FLAG_PROMOTED_ONGOING = 0x00040000
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-
-    private val _status = MutableStateFlow(ShizukuLiveUpdateStatus.NOT_RUNNING)
-    val status: StateFlow<ShizukuLiveUpdateStatus> = _status.asStateFlow()
 
     private val _suppressedCount = MutableStateFlow(0)
     val suppressedCount: StateFlow<Int> = _suppressedCount.asStateFlow()
@@ -568,14 +568,20 @@ internal object ShizukuLiveUpdateSuppressor {
 
     fun isSupportedApi(): Boolean = Build.VERSION.SDK_INT >= 36
 
-    fun isChannelMinimizeSupportedApi(): Boolean = true
-
     fun isTrackedKey(key: String): Boolean = tracker?.isTrackedKey(key) == true
 
     private fun publishState() {
         _suppressedCount.value = tracker?.suppressedPackageCount() ?: 0
         _lastError.value = ShizukuPromotionBackend.lastErrorMessage()
     }
+
+    private data class SuppressionInputs(
+        val access: ShizukuAccessState,
+        val hideDuplicates: Boolean,
+        val silenceLiveUpdates: Boolean,
+        val customRules: Set<CustomNotificationRule>,
+        val eligibleKeys: Set<String> = emptySet(),
+    )
 
     fun initialize(context: Context) {
         if (initialized) return
@@ -590,82 +596,61 @@ internal object ShizukuLiveUpdateSuppressor {
         )
         publishState()
 
-        Shizuku.addBinderReceivedListenerSticky(::refreshStatus)
-        Shizuku.addBinderDeadListener {
-            _status.value = ShizukuLiveUpdateStatus.NOT_RUNNING
-        }
-        Shizuku.addRequestPermissionResultListener { requestCode, _ ->
-            if (requestCode == PERMISSION_REQUEST) refreshStatus()
-        }
-        refreshStatus()
-
         scope.launch {
+            // Recheck promotion when a card is muted, snoozed or excluded, even if
+            // Android leaves the underlying notification posted.
+            val eligibleKeys = NotificationActivityState.eligibleActivities.map { activities ->
+                activities.filter { it.hasBackingNotification }.mapTo(mutableSetOf()) { it.key }
+            }.distinctUntilChanged()
             combine(
                 OverlayPreferences.isEnabledFlow,
                 OverlayPreferences.notificationActivitySettingsFlow,
                 CustomIslandStore.settings,
-                status,
+                ShizukuCompat.status,
                 ScreenStateTracker.isDeviceLocked,
             ) { overlayEnabled, activitySettings, customSettings, shizukuStatus, deviceLocked ->
-                val liveUpdatesActive = isSupportedApi() && isSuppressionEnabled(
-                    overlayEnabled,
-                    activitySettings.enabled,
-                    activitySettings.hideStatusBarLiveUpdates,
-                )
+                val liveUpdatesActive = isSuppressionEnabled(overlayEnabled, activitySettings, shizukuStatus)
                 val minimizeLiveUpdatesNow = liveUpdatesActive && shouldMinimizeChannelForLockState(
                     minimizeEnabled = activitySettings.minimizeStatusBarLiveUpdates,
                     onlyWhenUnlocked = activitySettings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
                     deviceLocked = deviceLocked,
                 )
-                val customMinimizeActive = overlayEnabled && customSettings.activeIslands.any { island ->
-                    island.visibility == CustomIslandVisibility.CONDITIONAL &&
-                        island.condition == CustomIslandCondition.NOTIFICATION &&
-                        shouldMinimizeChannelForLockState(
-                            minimizeEnabled = island.notificationRule.minimizeNotification,
-                            onlyWhenUnlocked = island.notificationRule.minimizeOnlyWhenUnlocked,
-                            deviceLocked = deviceLocked,
-                        )
-                }
-                Triple(shizukuStatus, liveUpdatesActive, minimizeLiveUpdatesNow to customMinimizeActive)
-            }.distinctUntilChanged().collect { (shizukuStatus, liveUpdatesActive, minimizeFlags) ->
-                val (minimizeLiveUpdatesNow, customMinimizeActive) = minimizeFlags
-
-                if (shizukuStatus == ShizukuLiveUpdateStatus.READY && !legacyChannelsUpgraded) {
+                // Track the actual rules. One island can stop silencing its channel
+                // while another still has the option enabled.
+                val rules = if (overlayEnabled) customSettings.activeIslands.mapNotNullTo(mutableSetOf()) { island ->
+                    island.notificationRule.takeIf { rule ->
+                        island.visibility == CustomIslandVisibility.CONDITIONAL &&
+                            island.condition == CustomIslandCondition.NOTIFICATION &&
+                            shouldMinimizeChannelForLockState(
+                                rule.minimizeNotification, rule.minimizeOnlyWhenUnlocked, deviceLocked,
+                            )
+                    }
+                } else emptySet()
+                SuppressionInputs(shizukuStatus, liveUpdatesActive, minimizeLiveUpdatesNow, rules)
+            }.combine(eligibleKeys) { policy, keys ->
+                if (policy.hideDuplicates) policy.copy(eligibleKeys = keys) else policy
+            }.distinctUntilChanged().collect { policy ->
+                val shizukuStatus = policy.access
+                if (shizukuStatus != ShizukuAccessState.READY) ShizukuPromotionBackend.resetChannelAccess()
+                if (shizukuStatus == ShizukuAccessState.READY && !legacyChannelsUpgraded) {
                     legacyChannelsUpgraded = true
                     tracker?.upgradeLegacyMinimizedChannels()
                 }
 
-                if (!liveUpdatesActive && !customMinimizeActive) {
+                if (!policy.hideDuplicates && policy.customRules.isEmpty()) {
                     ShizukuPromotionBackend.clearError()
-                    if (shizukuStatus == ShizukuLiveUpdateStatus.READY) {
+                    if (shizukuStatus == ShizukuAccessState.READY) {
                         tracker?.restoreAll()
                     }
                     publishState()
-                } else if (shizukuStatus == ShizukuLiveUpdateStatus.READY) {
-                    if (!minimizeLiveUpdatesNow) {
+                } else if (shizukuStatus == ShizukuAccessState.READY) {
+                    if (!policy.silenceLiveUpdates) {
                         tracker?.restoreLiveUpdateChannels()
                         publishState()
                     }
                     NotificationAccessService.reconcileLiveUpdates()
                 }
             }
-        }
-    }
-
-    fun refreshStatus() {
-        _status.value = when (ShizukuCompat.checkState()) {
-            ShizukuAccessState.NOT_RUNNING -> ShizukuLiveUpdateStatus.NOT_RUNNING
-            ShizukuAccessState.UNSUPPORTED -> ShizukuLiveUpdateStatus.UNSUPPORTED_API
-            ShizukuAccessState.NEEDS_PERMISSION -> ShizukuLiveUpdateStatus.NEEDS_PERMISSION
-            ShizukuAccessState.PERMISSION_DENIED -> ShizukuLiveUpdateStatus.PERMISSION_DENIED
-            ShizukuAccessState.READY -> ShizukuLiveUpdateStatus.READY
-        }
-    }
-
-    fun requestPermission() {
-        refreshStatus()
-        if (_status.value == ShizukuLiveUpdateStatus.NEEDS_PERMISSION) {
-            runCatching { Shizuku.requestPermission(PERMISSION_REQUEST) }.onFailure { refreshStatus() }
         }
     }
 
@@ -694,11 +679,7 @@ internal object ShizukuLiveUpdateSuppressor {
         val overlayEnabled = OverlayPreferences.isOverlayEnabled(context)
         val settings = OverlayPreferences.getNotificationActivitySettings(context)
         val deviceLocked = ScreenStateTracker.isDeviceLocked.value
-        val enabled = isSupportedApi() && isSuppressionEnabled(
-            overlayEnabled = overlayEnabled,
-            activitiesEnabled = settings.enabled,
-            hideStatusBarLiveUpdates = settings.hideStatusBarLiveUpdates,
-        )
+        val enabled = isSuppressionEnabled(overlayEnabled, settings, ShizukuCompat.status.value)
         val minimizeChannel = enabled && shouldMinimizeChannelForLockState(
             minimizeEnabled = settings.minimizeStatusBarLiveUpdates,
             onlyWhenUnlocked = settings.minimizeStatusBarLiveUpdatesOnlyWhenUnlocked,
@@ -709,27 +690,31 @@ internal object ShizukuLiveUpdateSuppressor {
 
     fun onNotificationPosted(context: Context, sbn: StatusBarNotification) {
         initialize(context)
+        if (ShizukuCompat.status.value != ShizukuAccessState.READY) return
         val policy = currentSuppressionPolicy(context)
         val minimizeForCustom = shouldMinimizeForCustomIsland(policy.overlayEnabled, sbn.key, policy.deviceLocked)
         val key = sbn.key
-        // Fast path: skip UID resolution and coroutine dispatch when suppression is inactive and nothing is tracked.
-        if (!policy.enabled && !minimizeForCustom && tracker?.hasTrackedKeyOrSuppressedState(key) != true) {
-            return
-        }
-        val promoted = if (isSupportedApi()) isPromotedLiveUpdate(sbn.notification) else false
+        val eligible = policy.enabled && NotificationActivityState.eligibleActivities.value.any { it.key == key }
+        val promoted = eligible && isPromotedLiveUpdate(sbn.notification)
         val pkg = sbn.packageName
         val channelId = sbn.notification?.channelId.orEmpty()
-        if (channelId.isNotBlank() && (policy.minimizeChannel || minimizeForCustom)) {
-            NotificationAccessService.resolveNotificationChannel(key)?.let { ch ->
+        val pending = Build.VERSION.SDK_INT >= 29 && tracker?.hasPendingChannel(pkg, channelId, sbn.uid) == true
+        val track = promoted || minimizeForCustom || tracker?.isKeyTrackedForRemoval(key) == true
+        if (!track && !pending) return
+        if (channelId.isNotBlank() && (pending || minimizeForCustom || (eligible && policy.minimizeChannel))) {
+            NotificationAccessService.resolveNotificationChannel(key)?.takeIf { it.id == channelId }?.let { ch ->
                 cachedChannels[pkg to channelId] = ch
             }
         }
-        if (policy.enabled && promoted) {
-            tracker?.markPromotedKey(key, pkg, channelId)
+        if (promoted) {
+            tracker?.markPromotedKey(key, pkg, if (policy.minimizeChannel) channelId else "")
         }
         val uid = resolvePackageUid(context, sbn) ?: return
         scope.launch {
-            tracker?.onNotificationPosted(
+            if (pending && !minimizeForCustom && !(promoted && policy.minimizeChannel)) {
+                tracker?.retryPendingChannel(pkg, channelId, uid)
+            }
+            if (track) tracker?.onNotificationPosted(
                 key = key,
                 packageName = pkg,
                 uid = uid,
@@ -755,7 +740,9 @@ internal object ShizukuLiveUpdateSuppressor {
 
     fun reconcileActiveNotifications(context: Context, activeNotifications: Array<StatusBarNotification>?) {
         initialize(context)
+        if (ShizukuCompat.status.value != ShizukuAccessState.READY) return
         val policy = currentSuppressionPolicy(context)
+        val eligibleKeys = NotificationActivityState.eligibleActivities.value.mapTo(mutableSetOf()) { it.key }
         val activeKeys = activeNotifications?.map { it.key }?.toSet().orEmpty()
         val customMinimizedKeys = activeNotifications
             ?.filter { shouldMinimizeForCustomIsland(policy.overlayEnabled, it.key, policy.deviceLocked) }
@@ -766,13 +753,13 @@ internal object ShizukuLiveUpdateSuppressor {
             activeNotifications?.forEach { sbn ->
                 val chId = sbn.notification?.channelId.orEmpty()
                 val forCustom = sbn.key in customMinimizedKeys
-                if (chId.isNotBlank() && (policy.minimizeChannel || forCustom)) {
+                if (chId.isNotBlank() && (forCustom || (policy.minimizeChannel && sbn.key in eligibleKeys))) {
                     NotificationAccessService.resolveNotificationChannel(sbn.key)?.let { ch ->
                         cachedChannels[sbn.packageName to chId] = ch
                     }
                 }
-                if (policy.enabled && isPromotedLiveUpdate(sbn.notification)) {
-                    tracker?.markPromotedKey(sbn.key, sbn.packageName, chId)
+                if (policy.enabled && sbn.key in eligibleKeys && isPromotedLiveUpdate(sbn.notification)) {
+                    tracker?.markPromotedKey(sbn.key, sbn.packageName, if (policy.minimizeChannel) chId else "")
                 }
             }
         }
@@ -782,10 +769,11 @@ internal object ShizukuLiveUpdateSuppressor {
                 enabled = policy.enabled,
                 minimizeChannel = policy.minimizeChannel,
                 customIslandMinimizedKeys = customMinimizedKeys,
+                eligibleKeys = eligibleKeys,
             )
             if (policy.enabled || customMinimizedKeys.isNotEmpty()) {
                 activeNotifications?.forEach { sbn ->
-                    val promoted = if (policy.enabled) isPromotedLiveUpdate(sbn.notification) else false
+                    val promoted = policy.enabled && sbn.key in eligibleKeys && isPromotedLiveUpdate(sbn.notification)
                     val forCustom = sbn.key in customMinimizedKeys
                     if ((policy.enabled && (promoted || isTrackedKey(sbn.key))) || forCustom) {
                         val uid = resolvePackageUid(context, sbn) ?: return@forEach
@@ -806,14 +794,6 @@ internal object ShizukuLiveUpdateSuppressor {
         }
     }
 
-    fun restoreMinimizedChannels(context: Context) {
-        initialize(context)
-        scope.launch {
-            tracker?.restoreLiveUpdateChannels()
-            publishState()
-        }
-    }
-
     fun restoreAll(context: Context) {
         initialize(context)
         scope.launch {
@@ -825,9 +805,11 @@ internal object ShizukuLiveUpdateSuppressor {
 
     internal fun isSuppressionEnabled(
         overlayEnabled: Boolean,
-        activitiesEnabled: Boolean,
-        hideStatusBarLiveUpdates: Boolean,
-    ): Boolean = overlayEnabled && activitiesEnabled && hideStatusBarLiveUpdates
+        settings: NotificationActivitySettings,
+        access: ShizukuAccessState,
+        supported: Boolean = isSupportedApi(),
+    ): Boolean = supported && access == ShizukuAccessState.READY &&
+        overlayEnabled && settings.enabled && settings.liveUpdates
 
     internal fun shouldMinimizeChannelForLockState(
         minimizeEnabled: Boolean,
@@ -917,7 +899,13 @@ internal object ShizukuLiveUpdateSuppressor {
         @Volatile
         private var lastError: String? = null
 
+        // On some builds the shell can only see a channel through an active
+        // notification's ranking. Keep its restore token across restarts.
+        private val awaitingRanking = mutableSetOf<Pair<String, String>>()
+
         override fun lastErrorMessage(): String? = lastError
+
+        fun resetChannelAccess() = awaitingRanking.clear()
 
         fun clearError() {
             lastError = null
@@ -926,11 +914,7 @@ internal object ShizukuLiveUpdateSuppressor {
         private fun unwrap(error: Throwable): Throwable =
             if (error is java.lang.reflect.InvocationTargetException && error.cause != null) error.cause!! else error
 
-        override fun isReady(): Boolean = runCatching {
-            Shizuku.pingBinder() &&
-                !Shizuku.isPreV11() &&
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
+        override fun isReady(): Boolean = ShizukuCompat.isBinderReadyAndPermitted()
 
         override fun revokePromotion(packageName: String, uid: Int): PromotedRestoreToken? {
             if (Build.VERSION.SDK_INT < 36 || !isReady()) return null
@@ -1081,11 +1065,26 @@ internal object ShizukuLiveUpdateSuppressor {
             if (!isReady() || channelId.isBlank()) return false
             return runCatching {
                 val nm = notificationSettings.get()
-                val channel = runCatching { nm.getChannel(packageName, uid, channelId) }
-                    .getOrElse { cachedChannels[packageName to channelId] ?: throw it }
-                    ?: cachedChannels[packageName to channelId] ?: return@runCatching true
-                nm.setImportance(packageName, uid, channel, token.originalImportance, token.wasUserLockedImportance)
-                cachedChannels.remove(packageName to channelId)
+                val key = packageName to channelId
+                val channel = if (key in awaitingRanking) {
+                    cachedChannels[key] ?: return false
+                } else {
+                    runCatching { nm.getChannel(packageName, uid, channelId) }.getOrElse { error ->
+                        cachedChannels[key] ?: run {
+                            if (error !is SecurityException && error.message?.startsWith("Disallowed call for uid") != true) throw error
+                            awaitingRanking.add(key)
+                            return false
+                        }
+                    } ?: cachedChannels[key] ?: return true
+                }
+                // Never overwrite an importance the user changed after we silenced it.
+                if (channel.importance == NotificationManager.IMPORTANCE_LOW ||
+                    channel.importance == NotificationManager.IMPORTANCE_MIN
+                ) {
+                    nm.setImportance(packageName, uid, channel, token.originalImportance, token.wasUserLockedImportance)
+                }
+                awaitingRanking.remove(key)
+                cachedChannels.remove(key)
                 Log.i(TAG, "Restored channel $channelId for $packageName (importance=${token.originalImportance})")
                 true
             }.onFailure { err ->

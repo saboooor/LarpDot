@@ -1,5 +1,7 @@
 package ca.saboor.larpdot.ui.screens
 
+import android.os.Build
+import android.view.Surface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -21,11 +23,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +39,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutDetector
 import ca.saboor.larpdot.media.MediaTrackInfo
+import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.ExpandedIslandListMode
 import ca.saboor.larpdot.service.LockScreenNotificationPolicy
 import ca.saboor.larpdot.service.ExpandedListLayout
@@ -47,6 +53,7 @@ import ca.saboor.larpdot.ui.components.rememberActivityPreviewSample
 import ca.saboor.larpdot.ui.overlay.ExpandedIslandList
 import ca.saboor.larpdot.ui.overlay.builtInIslandSlots
 import ca.saboor.larpdot.ui.overlay.expandedListScreenSize
+import ca.saboor.larpdot.ui.overlay.withDriftSpace
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import kotlin.math.roundToInt
 
@@ -68,6 +75,28 @@ internal fun ExpandedListSettings(mode: ExpandedIslandListMode) {
     ) { display ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { ExpandedListLayoutEditor(display) }
     }
+    if (Build.VERSION.SDK_INT >= 33) {
+        val context = LocalContext.current
+        val opening by OverlayPreferences.fingerprintOpeningFlow.collectAsState()
+        LarpSwitchRow(
+            title = "Fingerprint opening",
+            subtitle = "Leave a circle clear for the system fingerprint reader on the lock screen and AOD.",
+            checked = opening.enabled,
+            onCheckedChange = { OverlayPreferences.setFingerprintOpening(context, opening.copy(enabled = it)) },
+        )
+        if (opening.enabled) {
+            fun move(value: Float) = OverlayPreferences.setFingerprintOpening(context,
+                opening.copy(bottomPercent = (value * 10).roundToInt() / 10f))
+            LarpNudgeSliderRow(
+                label = "Sensor height from bottom",
+                valueLabel = "%.1f%%".format(opening.bottomPercent),
+                value = opening.bottomPercent, valueRange = 5f..50f,
+                onValueChange = ::move,
+                onDecrease = { move(opening.bottomPercent - .1f) },
+                onIncrease = { move(opening.bottomPercent + .1f) },
+            )
+        }
+    }
 }
 
 @Composable
@@ -83,6 +112,7 @@ private fun ExpandedListLayoutEditor(ambient: Boolean) {
     if (ambient) {
         LarpSwitchRow(
             title = "Black background with outline",
+            modifier = Modifier.testTag("aod-outline-setting"),
             subtitle = "Use the minimized island’s outline color on a black card.",
             checked = layout.blackWithOutline,
             onCheckedChange = { update(layout.copy(blackWithOutline = it)) },
@@ -106,7 +136,7 @@ private fun ExpandedListLayoutEditor(ambient: Boolean) {
         val offset = layout.withDistancePercent(percent).bounds(screen.width, screen.height, density).edgeOffset
         return (offset * 100f / screen.height).roundToInt()
     }
-    val distanceRange = distanceAt(4)..distanceAt(80)
+    val distanceRange = distanceAt(0)..distanceAt(80)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         ListPlacementPreview(screen, layout, ambient, distanceRange, update)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -178,13 +208,17 @@ private fun ListPlacementPreview(
         rememberActivityPreviewSample(LiveActivityPreviewSample.NAVIGATION),
         rememberActivityPreviewSample(LiveActivityPreviewSample.BLUETOOTH),
     )
-    val stack = remember(samples) {
+    val priority by OverlayPreferences.expandedListPriorityOrderFlow.collectAsState()
+    val stack = remember(samples, priority) {
         builtInIslandSlots(
-            music = false, flashlight = false, activity = samples.first(), shortTerms = emptyList(),
+            music = false, flashlight = false, activity = samples.first(),
+            shortTerms = samples.filter { it.kind == NotificationActivityKind.BATTERY_CHARGING || it.kind == NotificationActivityKind.BLUETOOTH },
+            priorityOrder = priority,
             eligibleActivities = samples, deviceLocked = true, includeAllActivities = true,
         )
     }
     val aspect = screen.width.toFloat() / screen.height
+    var fingerprintOffset by remember { mutableIntStateOf(0) }
     val previewWidth = minOf(214.dp * aspect, 138.dp)
     val background = if (ambient) Brush.verticalGradient(listOf(Color.Black, Color.Black))
         else Brush.verticalGradient(listOf(colors.secondaryContainer, colors.tertiaryContainer))
@@ -212,11 +246,12 @@ private fun ListPlacementPreview(
         // Measure the real cards at device size, then scale the result into the mini display.
         Box(Modifier.matchParentSize().clearAndSetSemantics {}.layout { measurable, constraints ->
             val scale = constraints.maxWidth.toFloat() / screen.width
-            val cards = measurable.measure(Constraints.fixedWidth(bounds.width).copy(maxHeight = bounds.height))
+            val window = if (ambient) bounds.withDriftSpace(density) else bounds
+            val cards = measurable.measure(Constraints.fixedWidth(window.width).copy(maxHeight = bounds.height))
             layout(constraints.maxWidth, constraints.maxHeight) {
                 val bottomY = bottom.top + bottom.height - cards.height
-                val y = top.top + (bottomY - top.top) * anchor
-                cards.placeWithLayer((bounds.left * scale).roundToInt(), (y * scale).roundToInt()) {
+                val y = top.top + (bottomY - top.top) * anchor + fingerprintOffset
+                cards.placeWithLayer((window.left * scale).roundToInt(), (y * scale).roundToInt()) {
                     transformOrigin = TransformOrigin(0f, 0f)
                     scaleX = scale
                     scaleY = scale
@@ -227,7 +262,19 @@ private fun ListPlacementPreview(
                 stack = stack, media = MediaTrackInfo(), activities = samples, currentActivity = samples.first(),
                 customIslands = emptyList(), notifications = emptyMap(), policy = LockScreenNotificationPolicy(),
                 ambient = ambient, cornerRadiusPx = cutout.displayCornerRadiusPx, layout = layout, preview = true,
+                onFingerprintOffset = { fingerprintOffset = it },
             )
+        }
+        val opening by OverlayPreferences.fingerprintOpeningFlow.collectAsState()
+        if (Build.VERSION.SDK_INT >= 33 && opening.enabled) {
+            val sensor = opening.bounds(screen, LocalView.current.display?.rotation ?: Surface.ROTATION_0)
+            Canvas(Modifier.matchParentSize()) {
+                val scale = size.width / screen.width
+                val center = Offset(sensor.center.x * scale, sensor.center.y * scale)
+                val radius = sensor.width * scale / 2
+                drawCircle(background, radius, center)
+                drawCircle(if (ambient) Color.White else colors.primary, radius, center, style = Stroke(1.dp.toPx()))
+            }
         }
         // Keep all gestures on the positioning layer, including taps over sample controls.
         Box(Modifier.matchParentSize()
