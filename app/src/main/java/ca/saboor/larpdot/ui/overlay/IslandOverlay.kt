@@ -127,27 +127,76 @@ private fun islandRevealSpring(entering: Boolean, speed: Float) =
     }
 
 private data class CompactWingLayout(
+    val owner: IslandSlot?,
     val placement: CompactWingPlacement,
     val widths: Offset,
     val gap: Dp,
     val outerInset: Dp,
-)
+) {
+    // Widths belong to the two pieces of content. Spans describe the shell on
+    // either side of the camera, even when both pieces share one side.
+    val spans: Offset get() = when (placement) {
+        CompactWingPlacement.SPLIT -> widths
+        CompactWingPlacement.LEADING -> Offset(widths.x + widths.y + gap.value, 0f)
+        CompactWingPlacement.TRAILING -> Offset(0f, widths.x + widths.y + gap.value)
+    }
+
+    fun trailingFraction(leading: Float, trailing: Float, landscape: Boolean): Float {
+        if (placement != CompactWingPlacement.SPLIT) {
+            val end = widths.y.coerceAtLeast(0f)
+            val total = widths.x.coerceAtLeast(0f) + end
+            return if (total > 0f) end / total else 0.5f
+        }
+        return if (!landscape && leading + trailing > 0f) trailing / (leading + trailing) else 0.5f
+    }
+}
+
+private fun Modifier.wingBounds(
+    layer: CompactWingLayout,
+    leading: Float,
+    trailing: Float,
+    progress: Float,
+    cutout: Dp,
+    landscape: Boolean,
+): Modifier {
+    val inset = layer.outerInset * progress
+    return when (layer.placement) {
+        CompactWingPlacement.LEADING -> if (landscape) padding(top = inset, bottom = trailing.dp)
+            else padding(start = inset, end = trailing.dp)
+        CompactWingPlacement.TRAILING -> if (landscape) padding(top = leading.dp, bottom = inset)
+            else padding(start = leading.dp, end = inset)
+        CompactWingPlacement.SPLIT -> if (!landscape || leading == trailing) this else layout { measurable, constraints ->
+            // Measure both vertical wings around the camera, then clip the collapsed wing.
+            val symmetric = maxOf(leading, trailing)
+            val height = (cutout + symmetric.dp * 2).roundToPx()
+            val content = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+            layout(content.width, constraints.maxHeight) {
+                content.place(0, (leading - symmetric).dp.roundToPx())
+            }
+        }
+    }
+}
 
 // Keep the spacer, insets and widths on the outgoing side until the shell is camera-sized.
 // A return to that side interrupts the withdrawal and resumes from the current width.
 @Composable
 private fun rememberWingTransfer(
-    target: CompactWingLayout,
+    requested: CompactWingLayout,
+    merging: Boolean,
     hasLeft: Boolean,
     hasRight: Boolean,
     speed: Float,
 ): Pair<CompactWingLayout, Float> {
-    var previous by remember { mutableStateOf(target) }
+    var previous by remember { mutableStateOf(requested) }
+    // Let a promoted bubble finish withdrawing its icon before the main
+    // provider changes. A reversal simply keeps the current provider.
+    val target = if (merging) previous else requested
     val progress = remember { Animatable(1f).apply { updateBounds(lowerBound = 0f) } }
     val latest by rememberUpdatedState(target)
     fun changesSide(side: CompactWingPlacement) = (previous.placement == side) != (target.placement == side)
-    val crossing = (hasLeft && changesSide(CompactWingPlacement.TRAILING)) ||
+    val movesWing = (hasLeft && changesSide(CompactWingPlacement.TRAILING)) ||
         (hasRight && changesSide(CompactWingPlacement.LEADING))
+    val crossing = previous.owner == target.owner && movesWing
     if (!crossing && previous != target) SideEffect { previous = target }
     LaunchedEffect(crossing, speed) {
         if (crossing) {
@@ -226,6 +275,7 @@ private data class CompactSlotContent(
     val activityStatus: String? = null,
     val details: SecondaryDetails? = null,
     val miniPill: Boolean = false,
+    val wings: CompactWingLayout? = null,
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -389,10 +439,11 @@ internal fun CompactIslandOverlay(
     fun CompactContentTransition(
         current: CompactSlotContent,
         active: Boolean,
+        targetSlot: IslandSlot = current.slot,
         content: @Composable (CompactSlotContent) -> Unit,
     ) = key(deviceLocked, lockScreenPolicy) {
         Crossfade(
-            targetState = current.slot,
+            targetState = targetSlot,
             animationSpec = if (still) snap() else tween(LarpMotion.scaleIslandDuration(220, bubbleSpeedMult), easing = EaseInOut),
             label = "compact_provider",
         ) { slot ->
@@ -1087,42 +1138,124 @@ internal fun CompactIslandOverlay(
             onCompactFrameRemoved()
         }
     }
+    @Composable
+    fun rememberAnimatedSideSlots(
+        slots: List<SecondaryShell>,
+        sideLabel: String,
+        onPruneSlot: (SecondaryShell) -> Unit,
+    ): List<AnimatedSecondarySlotState> = slots.map { shell ->
+        key(sideLabel, shell.identity) {
+            val slot = shell.slot
+            val isSlotActive = shell.active
+            val liveExtent = if (isSlotActive) secondaryExtents[slot] else null
+            var lastExtent by remember { mutableStateOf(liveExtent ?: secondaryDotSize) }
+            if (liveExtent != null) {
+                lastExtent = liveExtent
+            }
+            // The pull already includes its release spring. A second animation here
+            // delays every pointer sample and can replay the last sample on release.
+            // Diameter is already animated on both axes. Animate only the extra
+            // width for details so closed bubbles stay circular during a resize.
+            val extent = liveExtent ?: lastExtent
+            val fullExtent = if (secondaryDetailsPull?.first == slot) extent else secondaryDotSize + animateDpAsState(
+                targetValue = (extent - secondaryDotSize).coerceAtLeast(0.dp),
+                animationSpec = LarpMotion.islandResize(bubbleSpeedMult),
+                label = "${sideLabel}_slot_extent",
+            ).value.coerceAtLeast(0.dp)
+            val visibility = rememberIslandVisibility(isSlotActive, "${sideLabel}_bubble")
+            val reveal by visibility.animateFloat(
+                transitionSpec = {
+                    if (still) snap() else LarpMotion.islandSecondaryRevealSpring(
+                        entering = targetState,
+                        speedMultiplier = bubbleSpeedMult,
+                        visibilityThreshold = 0.0005f,
+                    )
+                },
+                label = "${sideLabel}_reveal",
+            ) { if (it) 1f else 0f }
+            val progress = when {
+                !still -> reveal
+                isSlotActive -> 1f
+                else -> 0f
+            }
+            val morph = bubbleMorph(progress)
+            val idleHidden = visibility.isIdleAndHidden()
+            LaunchedEffect(idleHidden, shell) {
+                if (idleHidden && !isSlotActive) {
+                    onPruneSlot(shell)
+                }
+            }
+            AnimatedSecondarySlotState(
+                shell = shell,
+                fullExtent = fullExtent,
+                slotExtent = fullExtent * morph.extent,
+                slotGap = bubbleGap * morph.gap,
+                morph = morph,
+                isIdleAndHidden = idleHidden,
+            )
+        }
+    }
+
+    val leftAnimatedSlots = rememberAnimatedSideSlots(
+        slots = displayLeftSlots,
+        sideLabel = "left",
+        onPruneSlot = { retainedLeftSlots = retainedLeftSlots - it },
+    )
+    val rightAnimatedSlots = rememberAnimatedSideSlots(
+        slots = displayRightSlots,
+        sideLabel = "right",
+        onPruneSlot = { retainedRightSlots = retainedRightSlots - it },
+    )
+
     val targetLayout = CompactWingLayout(
-        wingPlacement, targetWings,
+        primarySlot, wingPlacement, targetWings,
         if (targetWings.x > 0f && targetWings.y > 0f) preferredWingGap else 0.dp,
         outerInset,
     )
+    fun merging(item: AnimatedSecondarySlotState) =
+        !item.isActive && item.slot == primarySlot && item.morph.contentAlpha > 0f
+    val merge = leftAnimatedSlots.firstOrNull(::merging) ?: rightAnimatedSlots.firstOrNull(::merging)
     val (layout, transferProgress) = if (!still && !isExpanded && isPillActive) {
-        key(primarySlot, isLandscape) {
+        key(deviceLocked, lockScreenPolicy, isLandscape) {
             rememberWingTransfer(
-                targetLayout, primaryLeftContent > 0, primaryRightContentWithoutRightBubble > 0, bubbleSpeedMult,
+                targetLayout, merge != null,
+                primaryLeftContent > 0, primaryRightContentWithoutRightBubble > 0, bubbleSpeedMult,
             )
         }
     } else targetLayout to 1f
     val displayedPlacement = layout.placement
     val displayedOneSided = displayedPlacement != CompactWingPlacement.SPLIT
-    val animatedTargetWings by key(displayedPlacement) {
+    // Keep the physical edges on the same spring across provider and placement
+    // changes. A same-provider transfer already hides both edges at the camera.
+    val animateSize = !still && transferProgress > 0f
+    // Start resizing as the liquid neck forms. Waiting for the entire icon to
+    // disappear would pull the edge inward and then push it straight back out.
+    val targetSpans = if (merge != null && merge.morph.connection > 0f) targetLayout.spans else layout.spans
+    fun growing(item: AnimatedSecondarySlotState) = item.isActive && item.morph.extent < 1f
+    val splitting = leftAnimatedSlots.any(::growing) || rightAnimatedSlots.any(::growing)
+    val spans = if (animateSize) animateOffsetAsState(
+        targetValue = targetSpans,
+        animationSpec = if (splitting) LarpMotion.islandSecondaryRevealSpring(true, bubbleSpeedMult)
+            else LarpMotion.islandResize(bubbleSpeedMult),
+        label = "compact_shell_spans",
+    ).value else targetSpans
+    val contentWidths = if (animateSize && displayedOneSided) key(displayedPlacement) {
         animateOffsetAsState(
             targetValue = layout.widths,
             animationSpec = LarpMotion.islandResize(bubbleSpeedMult),
-            label = "compact_target_wings",
-        )
-    }
+            label = "compact_grouped_wings",
+        ).value
+    } else layout.widths
     val clampedPillProgress = (pillProgress * transferProgress).coerceAtLeast(0f)
     val wingProgress = if (isLandscape || displayedOneSided) clampedPillProgress.coerceAtMost(1f) else clampedPillProgress
-    val leadingWing = (animatedTargetWings.x * wingProgress).coerceAtLeast(0f)
-    val trailingWing = (animatedTargetWings.y * wingProgress).coerceAtLeast(0f)
-    val wingsSpan = leadingWing + trailingWing
+    val leadingSpan = (spans.x * wingProgress).coerceAtLeast(0f)
+    val trailingSpan = (spans.y * wingProgress).coerceAtLeast(0f)
+    val totalSpan = leadingSpan + trailingSpan
     val wingGap = layout.gap * wingProgress
-    val totalSpan = wingsSpan + wingGap.value
-    val leadingSpan = when (displayedPlacement) {
-        CompactWingPlacement.SPLIT -> leadingWing
-        CompactWingPlacement.LEADING -> totalSpan
-        CompactWingPlacement.TRAILING -> 0f
-    }
-    val trailingSpan = totalSpan - leadingSpan
     val currentWidth = if (isLandscape) mainThickness else cutoutSpan + totalSpan.dp
-    val trailingWingFraction = if ((!isLandscape || displayedOneSided) && wingsSpan > 0f) trailingWing / wingsSpan else 0.5f
+    val contentLayout = if (contentWidths == layout.widths) layout else layout.copy(widths = contentWidths)
+    val resizing = spans != layout.spans || contentWidths != layout.widths || clampedPillProgress != 1f
+    val trailingWingFraction = contentLayout.trailingFraction(leadingSpan, trailingSpan, isLandscape)
     val currentHeight = if (isLandscape) cutoutSpan + totalSpan.dp
         else lerp(cutoutDiameterDp, mainThickness, clampedPillProgress.coerceAtMost(1f))
     val shellAlpha = motionFraction(pillProgress, 0f, 0.30f)
@@ -1453,24 +1586,7 @@ internal fun CompactIslandOverlay(
                                     maxVerticalPx = primaryVerticalPull.maxTravelPx,
                                 )
                                 renderEffect = compactMotionBlur.motionBlur(maxOf((1f - contentAlpha) * 0.7f, dragBlur))
-                            }
-                            .then(
-                                if (layout.outerInset > 0.dp) Modifier.padding(
-                                    start = if (displayedPlacement == CompactWingPlacement.LEADING) layout.outerInset * wingProgress else 0.dp,
-                                    end = if (displayedPlacement == CompactWingPlacement.TRAILING) layout.outerInset * wingProgress else 0.dp,
-                                ) else Modifier,
-                            )
-                            .then(
-                                if (isLandscape && !displayedOneSided && leadingSpan != trailingSpan) Modifier.layout { measurable, constraints ->
-                                    // Measure both vertical wings around the camera, then clip the collapsed wing.
-                                    val symmetricSpan = maxOf(leadingSpan, trailingSpan)
-                                    val height = (cutoutSpan + symmetricSpan.dp * 2).roundToPx()
-                                    val content = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-                                    layout(content.width, constraints.maxHeight) {
-                                        content.place(0, (leadingSpan - symmetricSpan).dp.roundToPx())
-                                    }
-                                } else Modifier,
-                            ),
+                            },
                     ) {
                         val banner = when {
                             isAnnouncing -> CompactAnnouncementText(mediaInfo.title, mediaInfo.artist)
@@ -1480,7 +1596,7 @@ internal fun CompactIslandOverlay(
                         CompositionLocalProvider(
                             LocalCompactWingSwipeOffset provides wingSwipeOffset,
                             LocalAnnouncementMarquee provides marquee(activeDisplayType, banner),
-                            LocalIslandTextWidthAnimating provides (animatedTargetWings != layout.widths || clampedPillProgress != 1f),
+                            LocalIslandTextWidthAnimating provides resizing,
                         ) {
                             val owner = primarySlot ?: IslandSlot(
                                 activeDisplayType,
@@ -1488,44 +1604,57 @@ internal fun CompactIslandOverlay(
                                 customIslandId = displayCustomIsland?.id.takeIf { activeDisplayType == IslandType.CUSTOM },
                             )
                             CompactContentTransition(
-                                current = CompactSlotContent(owner, mediaInfo, displayPrimaryActivity, displayCustomIsland),
+                                current = CompactSlotContent(
+                                    owner, mediaInfo, displayPrimaryActivity, displayCustomIsland, wings = contentLayout,
+                                ),
                                 active = isPillActive,
+                                targetSlot = layout.owner ?: owner,
                             ) { displayed ->
-                                val displayType = displayed.slot.type
-                                if (displayType == IslandType.CUSTOM) {
-                                    displayed.custom?.let { custom ->
-                                        val scopedCustomAnnouncement = activeCustomAnnouncement?.takeIf {
-                                            custom.id == primarySlot?.customIslandId
+                                // Crossfading providers can have different camera spacers.
+                                // Each layer keeps its own layout while the edges move.
+                                val layer = displayed.wings ?: contentLayout
+                                val fraction = layer.trailingFraction(leadingSpan, trailingSpan, isLandscape)
+                                Box(
+                                    Modifier.fillMaxSize().wingBounds(
+                                        layer, leadingSpan, trailingSpan, wingProgress, cutoutSpan, isLandscape,
+                                    ),
+                                ) {
+                                    val displayType = displayed.slot.type
+                                    if (displayType == IslandType.CUSTOM) {
+                                        displayed.custom?.let { custom ->
+                                            val scopedCustomAnnouncement = activeCustomAnnouncement?.takeIf {
+                                                custom.id == primarySlot?.customIslandId
+                                            }
+                                            CustomIslandCompactContent(
+                                                island = custom,
+                                                thickness = cutoutDiameterDp,
+                                                isLandscape = isLandscape,
+                                                trailingWingFraction = fraction,
+                                                announcement = scopedCustomAnnouncement,
+                                                announcementWings = if (!isLandscape && scopedCustomAnnouncement != null) {
+                                                    CompactMediaWings(layout.widths.x, layout.widths.y)
+                                                } else null,
+                                                cutoutSpan = cutoutSpan,
+                                                wingPlacement = layer.placement,
+                                                wingGap = layer.gap * wingProgress,
+                                            )
                                         }
-                                        CustomIslandCompactContent(
-                                            island = custom,
-                                            thickness = cutoutDiameterDp,
-                                            isLandscape = isLandscape,
-                                            trailingWingFraction = trailingWingFraction,
-                                            announcement = scopedCustomAnnouncement,
-                                            announcementWings = if (!isLandscape && scopedCustomAnnouncement != null) {
-                                                CompactMediaWings(layout.widths.x, layout.widths.y)
-                                            } else null,
-                                            cutoutSpan = cutoutSpan,
-                                            wingPlacement = displayedPlacement,
-                                            wingGap = wingGap,
-                                        )
-                                    }
-                                } else IslandCompactContent(
-                                    type = displayType, flashlightStatus = flashlightStatus,
-                                    media = displayed.media, activity = displayed.activity,
-                                    diameter = cutoutDiameterDp, landscape = isLandscape,
-                                    cutoutSpan = cutoutSpan,
-                                    wingPlacement = displayedPlacement,
-                                    wingGap = wingGap,
-                                    announcing = displayType == IslandType.MEDIA && isAnnouncing,
-                                    trailingWingFraction = trailingWingFraction,
-                                    activityAnnouncement = activeActivityAnnouncement?.takeIf {
-                                        displayType == IslandType.NOTIFICATION_ACTIVITY && displayed.activity?.key == it.key
-                                    },
-                                    customAnnouncement = null,
-                                    artworkSwipe = primaryArtworkSwipe,
-                                )
+                                    } else IslandCompactContent(
+                                        type = displayType, flashlightStatus = flashlightStatus,
+                                        media = displayed.media, activity = displayed.activity,
+                                        diameter = cutoutDiameterDp, landscape = isLandscape,
+                                        cutoutSpan = cutoutSpan,
+                                        wingPlacement = layer.placement,
+                                        wingGap = layer.gap * wingProgress,
+                                        announcing = displayType == IslandType.MEDIA && isAnnouncing,
+                                        trailingWingFraction = fraction,
+                                        activityAnnouncement = activeActivityAnnouncement?.takeIf {
+                                            displayType == IslandType.NOTIFICATION_ACTIVITY && displayed.activity?.key == it.key
+                                        },
+                                        customAnnouncement = null,
+                                        artworkSwipe = primaryArtworkSwipe,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1534,75 +1663,6 @@ internal fun CompactIslandOverlay(
             }
         }
     }
-
-    @Composable
-    fun rememberAnimatedSideSlots(
-        slots: List<SecondaryShell>,
-        sideLabel: String,
-        onPruneSlot: (SecondaryShell) -> Unit,
-    ): List<AnimatedSecondarySlotState> = slots.map { shell ->
-        key(sideLabel, shell.identity) {
-            val slot = shell.slot
-            val isSlotActive = shell.active
-            val liveExtent = if (isSlotActive) secondaryExtents[slot] else null
-            var lastExtent by remember { mutableStateOf(liveExtent ?: secondaryDotSize) }
-            if (liveExtent != null) {
-                lastExtent = liveExtent
-            }
-            // The pull already includes its release spring. A second animation here
-            // delays every pointer sample and can replay the last sample on release.
-            // Diameter is already animated on both axes. Animate only the extra
-            // width for details so closed bubbles stay circular during a resize.
-            val extent = liveExtent ?: lastExtent
-            val fullExtent = if (secondaryDetailsPull?.first == slot) extent else secondaryDotSize + animateDpAsState(
-                targetValue = (extent - secondaryDotSize).coerceAtLeast(0.dp),
-                animationSpec = LarpMotion.islandResize(bubbleSpeedMult),
-                label = "${sideLabel}_slot_extent",
-            ).value.coerceAtLeast(0.dp)
-            val visibility = rememberIslandVisibility(isSlotActive, "${sideLabel}_bubble")
-            val reveal by visibility.animateFloat(
-                transitionSpec = {
-                    if (still) snap() else LarpMotion.islandSecondaryRevealSpring(
-                        entering = targetState,
-                        speedMultiplier = bubbleSpeedMult,
-                        visibilityThreshold = 0.0005f,
-                    )
-                },
-                label = "${sideLabel}_reveal",
-            ) { if (it) 1f else 0f }
-            val progress = when {
-                !still -> reveal
-                isSlotActive -> 1f
-                else -> 0f
-            }
-            val morph = bubbleMorph(progress)
-            val idleHidden = visibility.isIdleAndHidden()
-            LaunchedEffect(idleHidden, shell) {
-                if (idleHidden && !isSlotActive) {
-                    onPruneSlot(shell)
-                }
-            }
-            AnimatedSecondarySlotState(
-                shell = shell,
-                fullExtent = fullExtent,
-                slotExtent = fullExtent * morph.extent,
-                slotGap = bubbleGap * morph.gap,
-                morph = morph,
-                isIdleAndHidden = idleHidden,
-            )
-        }
-    }
-
-    val leftAnimatedSlots = rememberAnimatedSideSlots(
-        slots = displayLeftSlots,
-        sideLabel = "left",
-        onPruneSlot = { retainedLeftSlots = retainedLeftSlots - it },
-    )
-    val rightAnimatedSlots = rememberAnimatedSideSlots(
-        slots = displayRightSlots,
-        sideLabel = "right",
-        onPruneSlot = { retainedRightSlots = retainedRightSlots - it },
-    )
 
     val exitFinished = pillVisibility.isIdleAndHidden() &&
         leftAnimatedSlots.all { it.isIdleAndHidden } &&
@@ -1901,7 +1961,7 @@ internal fun CompactIslandOverlay(
         // When all content is on the leading side, the far edge is fixed to the camera.
         // Rounding the start and the width separately can shift that edge by one pixel.
         val pillOrigin = with(density) {
-            val leading = displayedPlacement == CompactWingPlacement.LEADING
+            val leading = displayedPlacement == CompactWingPlacement.LEADING && trailingSpan == 0f
             val x = if (leading && !isLandscape) {
                 ((cutoutCenterX + cutoutSpan / 2).roundToPx() - currentWidth.roundToPx()).coerceAtLeast(0)
             } else pillStartOffset.roundToPx()

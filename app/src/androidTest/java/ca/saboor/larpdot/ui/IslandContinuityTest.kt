@@ -703,6 +703,11 @@ class IslandContinuityTest {
             setStatusRoom(20, 54)
             show(preview = false)
             val icon = compose.onNodeWithContentDescription(first.appName, useUnmergedTree = true)
+            // The primary can still use 20 dp. Only a gap below half the
+            // camera diameter forces the entire stack onto the other side.
+            assertTrue(icon.fetchSemanticsNode().boundsInRoot.right <= camera.centerX - camera.radiusPx)
+            assertEquals(setOf(second.key, third.key), bubbles.keys.map { it.activityKey }.toSet())
+            statusRoom(6, 54)
             assertTrue(icon.fetchSemanticsNode().boundsInRoot.left >= camera.centerX + camera.radiusPx)
             assertEquals(setOf(second.key, third.key), bubbles.keys.map { it.activityKey }.toSet())
             val dots = bubbles.values.sortedBy { it.left }
@@ -812,6 +817,59 @@ class IslandContinuityTest {
         compose.mainClock.advanceTimeBy(1400)
         assertEquals(start, edge(), 1f)
         assertEquals(second.key, secondary?.activityKey)
+    }
+
+    @Test fun promotingABubbleIntoGroupedWingsKeepsBothEdgesContinuous() {
+        val previous = StatusBarIconBounds.visible.value
+        val promoted = second.copy(kind = NotificationActivityKind.LIVE_UPDATE, shortCriticalText = "8 live")
+        val pair = listOf(first.copy(kind = NotificationActivityKind.LIVE_UPDATE), promoted)
+        fun advance(): Rect {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            return main
+        }
+        fun checkEdges(start: Rect, promoting: Boolean) {
+            var last = start
+            repeat(36) { frame ->
+                val next = advance()
+                assertTrue("Jump from $last to $next on frame $frame",
+                    maxOf(abs(last.left - next.left), abs(last.right - next.right)) < 10 * d)
+                last = next
+                if (promoting && frame == 3) {
+                    // The side icon is still visible. Its main label must wait.
+                    compose.onNodeWithText("8 live", useUnmergedTree = true).assertDoesNotExist()
+                    compose.onNodeWithContentDescription(first.appName, useUnmergedTree = true).assertExists()
+                }
+            }
+            compose.mainClock.advanceTimeBy(1200)
+            compose.waitForIdle()
+        }
+        try {
+            visible = pair
+            StatusBarIconBounds.visible.value = emptyList()
+            show(preview = false)
+            for (left in listOf(true, false)) {
+                val start = main
+                assertEquals(promoted.key, secondary?.activityKey)
+                compose.runOnIdle {
+                    visible = listOf(promoted)
+                    if (left) setStatusRoom(140, 6) else setStatusRoom(6, 140)
+                }
+                checkEdges(start, promoting = true)
+                compose.onNodeWithText("8 live", useUnmergedTree = true).assertExists()
+                if (left) assertEquals(camera.centerX + camera.radiusPx, main.right, 1f)
+                else assertEquals(camera.centerX - camera.radiusPx, main.left, 1f)
+                val grouped = main
+                compose.runOnIdle {
+                    visible = pair
+                    StatusBarIconBounds.visible.value = emptyList()
+                }
+                checkEdges(grouped, promoting = false)
+                assertEquals(start, main)
+            }
+        } finally {
+            StatusBarIconBounds.visible.value = previous
+        }
     }
 
     @Test fun equalWidthActivitiesExchangeRolesWithoutLosingTheSideShell() {
