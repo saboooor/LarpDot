@@ -343,7 +343,9 @@ object IslandConfigurationBackup {
     }
 
     private val KNOWN_BACKUP_KEYS: Set<String> by lazy {
-        parseBackupFields(toJson(IslandBackupConfig()))?.keys.orEmpty() + setOf(
+        // Presets, bundles and other documents also carry a version. Only an
+        // actual setting identifies a backup, including older partial exports.
+        parseBackupFields(toJson(IslandBackupConfig()))?.keys.orEmpty() - "version" + setOf(
             "visualizerMode", // Older backups selected one source. Use the automatic defaults.
             "expandedPlayerLayout",
             "expandedPlayerWidth",
@@ -633,6 +635,8 @@ object IslandConfigurationBackup {
     fun fromJson(raw: String): IslandBackupConfig? {
         val fields = parseBackupFields(raw) ?: return null
         if (fields.keys.none { it in KNOWN_BACKUP_KEYS }) return null
+        val customIslands = fields["customIslands"]
+        if (customIslands != null && !validIslandCollection(customIslands)) return null
         val r = BackupFieldReader(fields)
         val defaults = IslandBackupConfig()
         fun layout(prefix: String): ExpandedListLayout {
@@ -917,12 +921,18 @@ object IslandConfigurationBackup {
             mutedNotificationChannels = parseStringArrayField(r["mutedNotificationChannels"])
                 ?.filter { it.contains('|') }
                 ?.toSet(),
-            customIslandsJson = r["customIslands"]?.takeIf { rawObj ->
-                runCatching { JsonParser.parseString(rawObj).isJsonObject }.getOrDefault(false)
-            },
+            customIslandsJson = customIslands,
             automationIntentsEnabled = r.bool("automationIntentsEnabled", defaults.automationIntentsEnabled),
         )
     }
+
+    // Local recovery can salvage some records. A restore replaces the user's
+    // entire collection, so every entry must decode and have a distinct ID.
+    private fun validIslandCollection(raw: String): Boolean = runCatching {
+        val root = JsonParser.parseString(raw).asJsonObject
+        val decoded = CustomIslandJsonCodec.decodeSettings(root)
+        decoded.islands.mapTo(mutableSetOf()) { it.id }.size == root.getAsJsonArray("islands").size()
+    }.getOrDefault(false)
 
     private fun parseStringArrayField(raw: String?): Set<String>? {
         if (raw == null) return null
