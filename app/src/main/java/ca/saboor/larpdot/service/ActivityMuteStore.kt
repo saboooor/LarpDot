@@ -2,9 +2,12 @@ package ca.saboor.larpdot.service
 
 import android.content.Context
 import android.os.SystemClock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
 
@@ -48,7 +51,8 @@ object ActivityMuteStore {
         val expiresAt = if (durationMs == UNTIL_DISMISSED_EXPIRY || durationMs <= 0L) {
             UNTIL_DISMISSED_EXPIRY
         } else {
-            nowElapsedMs + durationMs
+            // Keep the until-dismissed sentinel reserved even if a timed deadline overflows.
+            nowElapsedMs + minOf(durationMs, UNTIL_DISMISSED_EXPIRY - 1 - nowElapsedMs)
         }
         snoozedKeys[key] = expiresAt
         publishSnoozeChange(nowElapsedMs)
@@ -61,10 +65,32 @@ object ActivityMuteStore {
     }
 
     fun pruneRemovedKeys(activeKeys: Set<String>, nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
+        pruneSnoozes(activeKeys, nowElapsedMs)
+    }
+
+    // A quiet notification may never be reposted. Wait for the earliest deadline,
+    // recalculating on edits and wake because elapsedRealtime includes deep sleep.
+    internal suspend fun observeSnoozeExpiry(
+        screenOn: StateFlow<Boolean>,
+        elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+    ) {
+        combine(versionFlow, screenOn) { _, _ -> snoozedKeys.values.minOrNull() }
+            .collectLatest { deadline ->
+                if (deadline == null || deadline == UNTIL_DISMISSED_EXPIRY) return@collectLatest
+                var now = elapsedMs()
+                while (now < deadline) {
+                    delay(deadline - now)
+                    now = elapsedMs()
+                }
+                pruneSnoozes(activeKeys = null, nowElapsedMs = now)
+            }
+    }
+
+    private fun pruneSnoozes(activeKeys: Set<String>?, nowElapsedMs: Long) {
         var changed = false
         for ((key, expiresAt) in snoozedKeys.entries) {
             val expired = expiresAt != UNTIL_DISMISSED_EXPIRY && nowElapsedMs >= expiresAt
-            val gone = expiresAt == UNTIL_DISMISSED_EXPIRY && key !in activeKeys
+            val gone = expiresAt == UNTIL_DISMISSED_EXPIRY && activeKeys != null && key !in activeKeys
             if ((expired || gone) && snoozedKeys.remove(key, expiresAt)) {
                 changed = true
             }
@@ -129,10 +155,12 @@ object ActivityMuteStore {
     }
 
     private fun publishSnoozeChange(nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
-        val active = snoozedKeys.entries.mapNotNull { (key, expiresAt) ->
-            if (expiresAt == UNTIL_DISMISSED_EXPIRY || nowElapsedMs < expiresAt) key else null
-        }.toSet()
-        _activeSnoozedKeysFlow.value = active
+        // An expiry and a fresh snooze can publish from different threads.
+        synchronized(snoozedKeys) {
+            _activeSnoozedKeysFlow.value = snoozedKeys.entries.mapNotNull { (key, expiresAt) ->
+                if (expiresAt == UNTIL_DISMISSED_EXPIRY || nowElapsedMs < expiresAt) key else null
+            }.toSet()
+        }
         bumpVersion()
     }
 
