@@ -34,7 +34,9 @@ class EmulatorConnectivityTest {
             compose.setContent { MaterialTheme { Campfire(interactive = true) } }
             compose.waitUntil(20_000) { key in IslandProviders.campfireCards.value }
             assertFalse(NotificationActivityState.eligibleActivities.value.any { it.key == key })
+            compose.onNodeWithText("Slow Ethernet link").assertIsDisplayed()
             compose.onNodeWithText("Starlink dish").performClick()
+            compose.onNodeWithText("12.5% packet loss", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Download  6.4 Mbps", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Uptime  1h 1m", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Back").performClick()
