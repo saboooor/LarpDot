@@ -130,7 +130,9 @@ class IslandContinuityTest {
 
     @Test fun sideChangesPassThroughTheCameraInBothDirectionsAndCanReverse() {
         val previous = StatusBarIconBounds.visible.value
-        val diameter = camera.radiusPx * 2f
+        // Exercise half-pixel edges even on displays where 28 dp is an even number of pixels.
+        val cutout = camera.copy(centerX = camera.centerX.toInt().toFloat(), radiusPx = camera.radiusPx.toInt() + 0.5f)
+        val diameter = cutout.radiusPx * 2f
         val icon = compose.onNodeWithContentDescription(first.appName, useUnmergedTree = true)
         fun advance(ms: Long): Rect {
             compose.mainClock.advanceTimeBy(ms)
@@ -140,7 +142,7 @@ class IslandContinuityTest {
         try {
             visible = listOf(first.copy(kind = NotificationActivityKind.LIVE_UPDATE))
             setStatusRoom(80, 2)
-            show(preview = false)
+            show(preview = false, cutout = cutout)
             for (right in listOf(true, false)) {
                 val start = main
                 if (right) setStatusRoom(2, 80) else setStatusRoom(80, 2)
@@ -151,8 +153,8 @@ class IslandContinuityTest {
                 assertTrue(frames.take(smallest).any { it.width > diameter + 2 && it.width < start.width - 2 })
                 assertTrue(frames.drop(smallest).any { it.width > diameter + 2 && it.width < end.width - 2 })
                 val mark = icon.fetchSemanticsNode().boundsInRoot
-                if (right) assertTrue(mark.left >= camera.centerX + camera.radiusPx)
-                else assertTrue(mark.right <= camera.centerX - camera.radiusPx)
+                if (right) assertTrue(mark.left >= cutout.centerX + cutout.radiusPx)
+                else assertTrue(mark.right <= cutout.centerX - cutout.radiusPx)
             }
             val original = main
             setStatusRoom(2, 80)
