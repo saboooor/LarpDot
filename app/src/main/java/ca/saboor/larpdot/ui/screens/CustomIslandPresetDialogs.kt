@@ -126,18 +126,21 @@ private fun PresetDetailsFields(
     )
 }
 
-private class ShareDocument(val json: String) {
-    val fits = CustomIslandPresetCodec.fitsImportLimit(json)
+// A restored picker result can arrive before the button's size check. Both
+// background jobs use the same encoding and enforce the same import limit.
+private class ShareDocument(encode: () -> String) {
+    private val json by lazy(encode)
+    val fits by lazy { CustomIslandPresetCodec.fitsImportLimit(json) }
+
+    fun exportJson(): String {
+        check(fits)
+        return json
+    }
 }
 
-// A small compressed code may still exceed the import limit when decoded.
-// Clear the previous result immediately when the selection or metadata changes.
 @Composable
-private fun <T> rememberShareDocument(item: T, encode: (T) -> String): ShareDocument? = key(item) {
-    produceState<ShareDocument?>(null) {
-        value = withContext(Dispatchers.Default) { ShareDocument(encode(item)) }
-    }.value
-}
+private fun <T> rememberShareDocument(item: T, encode: (T) -> String): ShareDocument =
+    remember(item) { ShareDocument { encode(item) } }
 
 @Composable
 internal fun ShareBundleDialog(
@@ -171,11 +174,13 @@ internal fun ShareBundleDialog(
     }
 
     val document = rememberShareDocument(currentBundle, CustomIslandPresetCodec::toBundleShareJson)
+    val canShare = chosenPresets.isNotEmpty() && omittedWidgets == 0
     val exportFileLauncher = rememberJsonExportLauncher(
         successMessage = "Bundle exported",
         failureMessage = "Could not export bundle",
-        enabled = chosenPresets.isNotEmpty() && document?.fits == true,
-    ) { checkNotNull(document).json }
+        enabled = canShare,
+        buildJson = document::exportJson,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -239,7 +244,7 @@ internal fun ShareBundleDialog(
                 }
                 PresetShareActionsRow(
                     document = document,
-                    enabled = chosenPresets.isNotEmpty() && omittedWidgets == 0,
+                    enabled = canShare,
                     onShare = { shareBundleViaIntent(context, currentBundle) },
                     onCopyCode = {
                         val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
@@ -283,8 +288,9 @@ internal fun SharePresetDialog(
     val exportFileLauncher = rememberJsonExportLauncher(
         successMessage = "Preset exported",
         failureMessage = "Could not export preset",
-        enabled = document?.fits == true,
-    ) { checkNotNull(document).json }
+        enabled = omittedWidgets == 0,
+        buildJson = document::exportJson,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -493,21 +499,27 @@ private fun slugifyFilename(name: String, fallback: String): String =
 
 @Composable
 private fun PresetShareActionsRow(
-    document: ShareDocument?,
+    document: ShareDocument,
     enabled: Boolean,
     onShare: () -> Unit,
     onCopyCode: () -> Unit,
     onExportJson: () -> Unit,
     onPublish: () -> Unit,
 ) {
-    if (document?.fits == false) {
+    // Never carry a previous selection's result over to the new document.
+    val fits by key(document) {
+        produceState<Boolean?>(null) {
+            value = withContext(Dispatchers.Default) { document.fits }
+        }
+    }
+    if (fits == false) {
         Text(
             "This layout exceeds the 256 KiB import limit. Remove components or split the bundle.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
         )
     }
-    val ready = enabled && document?.fits == true
+    val ready = enabled && fits == true
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
