@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -46,8 +47,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpAppIcon
@@ -85,6 +89,7 @@ fun AppBlacklistScreen(
     val appBlacklistEnabled by OverlayPreferences.appBlacklistEnabledFlow.collectAsState()
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showClearDialog by rememberSaveable(blacklistedPackages) { mutableStateOf(false) }
     var selectedFilterIndex by rememberSaveable { mutableIntStateOf(0) }
     val currentFilter = BlacklistFilter.entries[selectedFilterIndex]
 
@@ -159,12 +164,37 @@ fun AppBlacklistScreen(
         onBack = onBack,
         actions = if (blacklistedPackages.isNotEmpty()) {
             {
-                TextButton(shapes = ButtonDefaults.shapes(), onClick = { OverlayPreferences.clearBlacklistedPackages(context) }) {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { showClearDialog = true }) {
                     Text("Clear All")
                 }
             }
         } else null,
     )
+
+    if (showClearDialog && blacklistedPackages.isNotEmpty()) {
+        val count = blacklistedPackages.size
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text(stringResource(R.string.blacklist_clear_title)) },
+            text = { Text(pluralStringResource(R.plurals.blacklist_clear_message, count, count)) },
+            confirmButton = {
+                TextButton(
+                    shapes = ButtonDefaults.shapes(),
+                    onClick = {
+                        showClearDialog = false
+                        OverlayPreferences.clearBlacklistedPackages(context)
+                    },
+                ) {
+                    Text(stringResource(R.string.blacklist_clear))
+                }
+            },
+            dismissButton = {
+                TextButton(shapes = ButtonDefaults.shapes(), onClick = { showClearDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
 
     Column(
         modifier = modifier
