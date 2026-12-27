@@ -13,7 +13,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -63,6 +68,22 @@ class BackupRestoreReviewTest {
             CustomIslandStore.initialize(context)
             blocked.delete()
         }
+    }
+
+    @Test fun excludedBackupSectionsStayOffAfterStateRestoration() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) { BackupSettingsCard() }
+            }
+        }
+        val switches = compose.onAllNodes(isToggleable())
+        switches.assertCountEquals(3)
+        repeat(3) { switches[it].assertIsOn().performScrollTo().performClick() }
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        repeat(3) { switches[it].assertIsOff() }
     }
 
     @Test fun fileImportWaitsForConfirmationAndAppliesOnlyTheReviewedDocument() {

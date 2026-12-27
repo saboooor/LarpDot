@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,9 +44,10 @@ internal fun BackupSettingsCard() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showResetDialog by remember { mutableStateOf(false) }
-    var includeCustomIslands by remember { mutableStateOf(true) }
-    var includeBlacklist by remember { mutableStateOf(true) }
-    var includeCutout by remember { mutableStateOf(true) }
+    // The file picker can return to a recreated activity. Keep the user's exclusions.
+    var includeCustomIslands by rememberSaveable { mutableStateOf(true) }
+    var includeBlacklist by rememberSaveable { mutableStateOf(true) }
+    var includeCutout by rememberSaveable { mutableStateOf(true) }
     var readingBackup by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<BackupRestorePlan?>(null) }
 
