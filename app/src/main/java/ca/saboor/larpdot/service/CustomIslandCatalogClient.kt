@@ -60,10 +60,12 @@ internal object CustomIslandCatalogClient {
         page: Int = 1,
         perPage: Int = 20,
         baseUrl: String = LARPDOT_CATALOG_BASE_URL,
+        generalOnly: Boolean = false,
     ): String {
         val params = buildList {
             if (search.isNotBlank()) add("search=${encodeQuery(search.trim())}")
             if (kind != CatalogFilterKind.ALL) add("kind=${kind.queryValue}")
+            if (generalOnly) add("app=__general__")
             add("sortBy=${sort.sortBy}")
             add("sortOrder=${sort.sortOrder}")
             add("page=${page.coerceAtLeast(1)}")
@@ -129,9 +131,10 @@ internal object CustomIslandCatalogClient {
         sort: CatalogSortOption = CatalogSortOption.POPULAR,
         page: Int = 1,
         perPage: Int = 20,
+        generalOnly: Boolean = false,
     ): Result<CatalogPage> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = URL(buildCatalogApiUrl(search, kind, sort, page, perPage))
+            val url = URL(buildCatalogApiUrl(search, kind, sort, page, perPage, generalOnly = generalOnly))
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000

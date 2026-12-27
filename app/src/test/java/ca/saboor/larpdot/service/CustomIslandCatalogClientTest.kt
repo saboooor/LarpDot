@@ -100,6 +100,22 @@ class CustomIslandCatalogClientTest {
     }
 
     @Test
+    fun generalLayoutsCanBeFilteredBeforePagination() {
+        val url = CustomIslandCatalogClient.buildCatalogApiUrl(
+            search = "rain & sun",
+            kind = CatalogFilterKind.SINGLE,
+            sort = CatalogSortOption.NAME,
+            page = 2,
+            generalOnly = true,
+        )
+        assertEquals(
+            "search=rain%20%26%20sun&kind=single&app=__general__&sortBy=name&sortOrder=asc&page=2&perPage=20&compact=1",
+            url.substringAfter('?'),
+        )
+        assertFalse(CustomIslandCatalogClient.buildCatalogApiUrl().contains("app="))
+    }
+
+    @Test
     fun buildsApiAndSubmitUrlsSafely() {
         val apiUrl = CustomIslandCatalogClient.buildCatalogApiUrl(
             search = "google maps",

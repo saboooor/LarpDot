@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Button
@@ -31,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.R
@@ -61,6 +64,7 @@ import ca.saboor.larpdot.service.availableWidgetPresets
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
+import ca.saboor.larpdot.ui.components.LarpListItem
 import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.delay
@@ -95,18 +99,19 @@ internal fun CommunityCatalogScreen(
     var debouncedSearch by rememberSaveable { mutableStateOf(search.trim()) }
     var filter by rememberSaveable { mutableStateOf(CatalogFilterKind.ALL) }
     var sort by rememberSaveable { mutableStateOf(CatalogSortOption.POPULAR) }
-    var requestPage by remember(debouncedSearch, filter, sort) { mutableIntStateOf(1) }
+    var generalOnly by rememberSaveable { mutableStateOf(false) }
+    var requestPage by remember(debouncedSearch, filter, sort, generalOnly) { mutableIntStateOf(1) }
     var retryCount by remember { mutableIntStateOf(0) }
-    var loading by remember(debouncedSearch, filter, sort) { mutableStateOf(true) }
-    var error by remember(debouncedSearch, filter, sort) { mutableStateOf<String?>(null) }
-    var currentPage by remember(debouncedSearch, filter, sort) { mutableStateOf<CatalogPage?>(null) }
-    var entries by remember(debouncedSearch, filter, sort) { mutableStateOf(emptyList<CatalogPresetEntry>()) }
+    var loading by remember(debouncedSearch, filter, sort, generalOnly) { mutableStateOf(true) }
+    var error by remember(debouncedSearch, filter, sort, generalOnly) { mutableStateOf<String?>(null) }
+    var currentPage by remember(debouncedSearch, filter, sort, generalOnly) { mutableStateOf<CatalogPage?>(null) }
+    var entries by remember(debouncedSearch, filter, sort, generalOnly) { mutableStateOf(emptyList<CatalogPresetEntry>()) }
 
     LaunchedEffect(search) {
         delay(280)
         debouncedSearch = search.trim()
     }
-    LaunchedEffect(active, debouncedSearch, filter, sort, requestPage, retryCount) {
+    LaunchedEffect(active, debouncedSearch, filter, sort, generalOnly, requestPage, retryCount) {
         if (!active) return@LaunchedEffect
         loading = true
         error = null
@@ -115,6 +120,7 @@ internal fun CommunityCatalogScreen(
             kind = filter,
             sort = sort,
             page = requestPage,
+            generalOnly = generalOnly,
         )
         result.onSuccess { page ->
             entries = if (requestPage == 1) page.items else (entries + page.items).distinctBy { it.slug }
@@ -170,6 +176,18 @@ internal fun CommunityCatalogScreen(
                         LarpButtonOption(label = option.label, checked = sort == option, onCheckedChange = { sort = option })
                     },
                 )
+                LarpListItem(
+                    title = "General layouts only",
+                    subtitle = "Show islands and bundles with no linked app.",
+                    subtitleMaxLines = 2,
+                    modifier = Modifier.toggleable(
+                        value = generalOnly,
+                        role = Role.Switch,
+                        onValueChange = { generalOnly = it },
+                    ),
+                ) {
+                    Switch(checked = generalOnly, onCheckedChange = null)
+                }
             }
         }
 
@@ -202,7 +220,11 @@ internal fun CommunityCatalogScreen(
             }
             entries.isEmpty() -> item(key = "catalog_empty") {
                 Text(
-                    text = if (debouncedSearch.isNotBlank()) "No presets matching \"$debouncedSearch\"." else "No community presets yet.",
+                    text = when {
+                        debouncedSearch.isNotBlank() -> "No presets matching \"$debouncedSearch\"."
+                        generalOnly || filter != CatalogFilterKind.ALL -> "No presets match these filters."
+                        else -> "No community presets yet."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
