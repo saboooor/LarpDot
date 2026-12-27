@@ -299,6 +299,7 @@ internal class RightStatusBarIconPlanner {
         pendingProbe = null
         ineffectiveIds.clear()
         lastObservedRoomDp = null
+        lastOrder = null
         return emitResult(awaitingProbe = false)
     }
 
@@ -321,19 +322,20 @@ internal class RightStatusBarIconPlanner {
             return reset()
         }
 
-        val normalizedOrder = normalizeStatusBarIconOrder(priorityOrder)
-        if (lastOrder != null && lastOrder != normalizedOrder) {
-            // Reordering priority can make an earlier icon eligible again; clear skips and
-            // reconcile any hidden icon that now sits behind a newly prioritized visible candidate.
+        val order = normalizeStatusBarIconOrder(priorityOrder).filter { it.id in allowedIds }
+        val priorityChanged = lastOrder != null && lastOrder != order
+        lastOrder = order
+        if (priorityChanged) {
             ineffectiveIds.clear()
-            reconcilePriorityChange(normalizedOrder, allowedIds, potentiallyVisibleIds)
-        }
-        lastOrder = normalizedOrder
-
-        // Immediately restore any icon the user unchecked/protected.
-        hidden.removeAll { it.icon.id !in allowedIds }
-        if (pendingProbe != null && pendingProbe!!.icon.id !in allowedIds) {
-            pendingProbe = null
+            // Include the in-flight probe when finding the first unhidden candidate.
+            val keep = order.takeWhile { it in lastAppliedIcons || it.id !in potentiallyVisibleIds }
+            val restored = hidden.removeAll { it.icon !in keep }
+            hidden.sortBy { order.indexOf(it.icon) }
+            if (restored || pendingProbe?.let { it.icon !in keep } == true) {
+                // Restoring an icon changes the baseline for the next measurement.
+                pendingProbe = null
+                return emitResult(awaitingProbe = true)
+            }
         }
 
         // Resolve an in-flight probe once the fresh bounds measurement arrives.
@@ -346,6 +348,7 @@ internal class RightStatusBarIconPlanner {
             pendingProbe = null
             if (gain >= MIN_EFFECTIVE_GAIN_DP) {
                 hidden.add(HiddenIconRecord(probe.icon, freedDp = gain))
+                hidden.sortBy { order.indexOf(it.icon) }
             } else {
                 ineffectiveIds.add(probe.icon.id)
             }
@@ -363,9 +366,8 @@ internal class RightStatusBarIconPlanner {
         // Case 1: Still crowded — hide the next highest-priority eligible icon.
         if (desiredRightDp > availableRightDp + CROWD_TOLERANCE_DP) {
             val hiddenIds = hidden.mapTo(mutableSetOf()) { it.icon.id }
-            val next = normalizedOrder.firstOrNull { icon ->
-                icon.id in allowedIds &&
-                    icon.id in potentiallyVisibleIds &&
+            val next = order.firstOrNull { icon ->
+                icon.id in potentiallyVisibleIds &&
                     icon.id !in hiddenIds &&
                     icon.id !in ineffectiveIds
             }
@@ -390,27 +392,6 @@ internal class RightStatusBarIconPlanner {
             }
         }
         return emitResult(awaitingProbe = false)
-    }
-
-    private fun reconcilePriorityChange(
-        order: List<StatusBarHideableIcon>,
-        allowedIds: Set<String>,
-        potentiallyVisibleIds: Set<String>,
-    ) {
-        if (hidden.isEmpty()) return
-        val rank = order.withIndex().associate { (index, icon) -> icon.id to index }
-        // Keep hidden list sorted in priority order so LIFO restores always unhide the
-        // lowest-hide-priority (most important to keep) icon first.
-        hidden.sortBy { rank[it.icon.id] ?: Int.MAX_VALUE }
-        val hiddenIds = hidden.mapTo(mutableSetOf()) { it.icon.id }
-        val firstUnhiddenRank = order.indexOfFirst {
-            it.id in allowedIds && it.id in potentiallyVisibleIds && it.id !in hiddenIds
-        }
-        if (firstUnhiddenRank >= 0) {
-            // Release any hidden icon that the user now ranked AFTER an unhidden candidate,
-            // so the newly prioritized icon hides instead on the next step.
-            hidden.removeAll { (rank[it.icon.id] ?: Int.MAX_VALUE) > firstUnhiddenRank }
-        }
     }
 
     private fun emitResult(awaitingProbe: Boolean): IconHidePlanResult {
