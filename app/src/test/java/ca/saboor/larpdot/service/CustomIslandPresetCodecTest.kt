@@ -145,6 +145,21 @@ class CustomIslandPresetCodecTest {
     }
 
     @Test
+    fun exampleCodeInDescriptionDoesNotOverrideTheFileOrSharedCode() {
+        val preset = CustomIslandPreset(
+            name = "Transit",
+            description = "Paste a LARPDOT1:example code",
+            island = richTransitIsland(),
+        )
+        val json = CustomIslandPresetCodec.toShareJson(preset)
+        val code = CustomIslandPresetCodec.toShareCode(preset)
+        val message = "LarpDot Custom Island Preset: Transit\n${preset.description}\n\n$code"
+        for (input in listOf(json, message, "Try $code here")) {
+            assertEquals(preset.description, CustomIslandPresetCodec.fromShareInput(input)?.preset?.description)
+        }
+    }
+
+    @Test
     fun notificationConditionListRoundTripsThroughPresetShareCode() {
         val multiConditionIsland = richTransitIsland().copy(
             notificationRule = CustomNotificationRule(
