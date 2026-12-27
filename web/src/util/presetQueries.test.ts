@@ -31,6 +31,8 @@ beforeAll(() => {
     INSERT INTO presets (slug, name, author, owner_id, payload, share_code, copies, created_at)
     VALUES ('maps', 'Maps', 'Community', 'owner', '{"name":"Maps"}', 'LARPDOT1:maps', 2, 100),
            ('music', 'Music', 'Community', 'other', '{"name":"Music"}', 'LARPDOT1:music', 5, 200);
+    UPDATE presets SET app_package = 'org.city_train', app_name = '80% charged!' WHERE slug = 'maps';
+    UPDATE presets SET app_package = 'org.cityxtrain', app_name = '80 minutes' WHERE slug = 'music';
   `);
   const proxy = drizzle((query, values: SQLInputValue[], method) => {
     sql.push(query);
@@ -100,4 +102,15 @@ describe('catalog projections', () => {
     });
     expect(sql.join(' ')).not.toMatch(/payload|share_code/);
   });
+});
+
+describe('catalog text search', () => {
+  it.each(['%', '_', 'CITY_TRAIN', '80%', '!', '80% charged!'])(
+    'finds the literal substring %s in app names or packages',
+    async (search) => {
+      const page = await queryCompactCatalogPresets({ ...params, search });
+      expect(page.items.map((row) => row.slug)).toEqual(['maps']);
+      expect(page.total).toBe(1);
+    }
+  );
 });
