@@ -25,6 +25,23 @@ class IslandGlanceTest {
         assertNull(NavigationApproach.parse(route("15 min · 4 mi", "Arrive at 10:20")))
     }
 
+    @Test fun readsLocalizedDistancesInTheTitleInstructionAndChip() {
+        assertEquals(150.0, NavigationApproach.parse(route("In ١٥٠ m, turn right"))!!.second, 0.001)
+        assertEquals(250.0, NavigationApproach.parse(route("Keep left in ०.२५ km"))!!.second, 0.001)
+        assertEquals(1000.0, NavigationApproach.parse(route("Take exit 4", chip = "１,０００ m"))!!.second, 0.001)
+        assertEquals(250.0, NavigationApproach.parse(route("𝟚𝟝𝟘 m", "Rue du Port"))!!.second, 0.001)
+        assertEquals(300.0, NavigationApproach.parse(route("Turn left", chip = "٠٫٣ km"))!!.second, 0.001)
+        assertEquals(1000.0, NavigationApproach.parse(route("١٬٠٠٠ m", "Turn left"))!!.second, 0.001)
+        assertNull(NavigationApproach.parse(route("Turn right in ${"9".repeat(320)} km")))
+    }
+
+    @Test fun changingDigitStyleDoesNotRepeatTheTurnAlert() {
+        val tracker = NavigationApproach.Tracker()
+        val turn = route("In ١٥٠ m, turn right")
+        assertEquals(listOf(turn), tracker.update(listOf(turn), 200))
+        assertTrue(tracker.update(listOf(route("In 150 m, turn right")), 200).isEmpty())
+    }
+
     @Test fun triggersOnceUntilAnotherManeuverOrANewApproach() {
         val tracker = NavigationApproach.Tracker()
         fun triggers(distance: Int, turn: String = "Turn left") =
