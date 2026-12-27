@@ -332,6 +332,8 @@ internal fun ImportPresetDialog(
     ) { uri ->
         if (uri != null) {
             val revision = ++inputRevision
+            // A new selection invalidates the previous preview even if the read fails.
+            rawInput = ""
             scope.launch {
                 val result = readImportDocument(context, uri, CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS) { it }
                 if (inputRevision != revision) return@launch
