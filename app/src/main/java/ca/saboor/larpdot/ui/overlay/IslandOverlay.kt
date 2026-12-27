@@ -802,17 +802,18 @@ internal fun CompactIslandOverlay(
     val primaryRightContentWithRightBubble = if (hasPrimarySlot) {
         if (isLandscape) primaryRightContentWithoutRightBubble else if (effectiveHasRightWingContent) 1 else 0
     } else 0
-    val preferredSecondarySplit = splitSecondarySlots(
+    fun secondarySplitFor(placement: CompactWingPlacement) = splitSecondarySlots(
         secondary = secondaryTypes,
         primaryLeftContent = primaryLeftContent,
         primaryRightContentWithRightBubble = primaryRightContentWithRightBubble,
         primaryRightContentWithoutRightBubble = primaryRightContentWithoutRightBubble,
-        wingPlacement = stackPlacement,
+        wingPlacement = placement,
         contentCount = { slot ->
             val extent = secondaryExtents[slot] ?: secondaryDotSize
             if (isSlotMiniPill(slot) && extent.value > secondaryDotSize.value + 0.5f) 2 else 1
         },
     )
+    val preferredSecondarySplit = secondarySplitFor(stackPlacement)
     // Lifting icon limits can reopen both sides. Keep an announcing bubble
     // in its existing slot instead of moving it across the camera.
     var lastPlacement by remember(configuredPlacement, isLandscape) { mutableStateOf(stackPlacement) }
@@ -1025,8 +1026,11 @@ internal fun CompactIslandOverlay(
     val preferredWingGap = if (oneSided && hasBothWings &&
         (textWidths != null || oneSidedWingRoom > compactContentGap.value)
     ) compactContentGap else 0.dp
-    val fittedWings = if (oneSided) {
-        val requested = activeRequestedAnnouncementWings ?: requestedMediaWings ?: requestedWings(wingPlacement)
+    val oneSidedRequest = if (oneSided) {
+        activeRequestedAnnouncementWings ?: requestedMediaWings ?: requestedWings(wingPlacement)
+    } else null
+    val fittedWings = if (oneSidedRequest != null) {
+        val requested = oneSidedRequest
         val reservedGap = if (requested.leadingDp > 0f && requested.trailingDp > 0f) preferredWingGap.value else 0f
         val inset = minOf(outerInset.value, oneSidedWingRoom)
         val physical = if (wingPlacement == CompactWingPlacement.LEADING) physicalLeading - leftReserve
@@ -1110,22 +1114,11 @@ internal fun CompactIslandOverlay(
             )
         } else CompactMediaWings(left, right)
     }
-    if (!preview) {
-        val trackRightIcons = hideRightStatusBarIcons && canObserveStatusIcons
-        val unshrunkSecondarySplit = if (configuredPlacement == stackPlacement) {
-            preferredSecondarySplit
-        } else {
-            splitSecondarySlots(
-                secondary = secondaryTypes,
-                primaryLeftContent = primaryLeftContent,
-                primaryRightContentWithRightBubble = primaryRightContentWithRightBubble,
-                primaryRightContentWithoutRightBubble = primaryRightContentWithoutRightBubble,
-                wingPlacement = configuredPlacement,
-                contentCount = { slot ->
-                    val extent = secondaryExtents[slot] ?: secondaryDotSize
-                    if (isSlotMiniPill(slot) && extent.value > secondaryDotSize.value + 0.5f) 2 else 1
-                },
-            )
+    if (!preview && hideRightStatusBarIcons) {
+        val unshrunkRightSlots = when {
+            configuredPlacement != CompactWingPlacement.SPLIT -> emptyList()
+            stackPlacement == configuredPlacement -> preferredSecondarySplit.right
+            else -> secondarySplitFor(configuredPlacement).right
         }
         fun unshrunkReserve(slots: List<IslandSlot>): Float = slots.sumOf { slot ->
             val requested = if (isSlotMiniPill(slot)) {
@@ -1137,12 +1130,13 @@ internal fun CompactIslandOverlay(
         }.toFloat()
         val unshrunkRightWingDp = when {
             !hasPrimarySlot || configuredPlacement != CompactWingPlacement.SPLIT -> 0f
-            !effectiveHasRightWingContent && unshrunkSecondarySplit.right.isNotEmpty() -> 0f
+            !effectiveHasRightWingContent && unshrunkRightSlots.isNotEmpty() -> 0f
             !oneSided -> maxOf(fittedWings.trailingDp, splitRequest?.trailingDp ?: 0f)
             else -> maxOf(splitRequest?.trailingDp ?: 0f, activeExtraDp.value / 2f)
         }
         val unshrunkOneSidedPrimaryDp = if (hasPrimarySlot && configuredPlacement == CompactWingPlacement.TRAILING) {
-            val req = requestedWings(CompactWingPlacement.TRAILING)
+            val req = oneSidedRequest?.takeIf { wingPlacement == CompactWingPlacement.TRAILING }
+                ?: requestedWings(CompactWingPlacement.TRAILING)
             val gap = if (req.leadingDp > 0f && req.trailingDp > 0f) compactContentGap.value else 0f
             (req.widthDp + gap + outerInset.value).coerceAtLeast(minWing)
         } else 0f
@@ -1151,12 +1145,14 @@ internal fun CompactIslandOverlay(
             hasPrimarySlot = hasPrimarySlot,
             unshrunkRightWingDp = unshrunkRightWingDp,
             unshrunkOneSidedPrimaryDp = unshrunkOneSidedPrimaryDp,
-            rightBubbleReserveDp = unshrunkReserve(unshrunkSecondarySplit.right),
-            allBubbleReserveDp = unshrunkReserve(secondaryTypes),
+            rightBubbleReserveDp = unshrunkReserve(unshrunkRightSlots),
+            allBubbleReserveDp = if (configuredPlacement == CompactWingPlacement.TRAILING) {
+                unshrunkReserve(secondaryTypes)
+            } else 0f,
             physicalTrailingDp = physicalTrailing,
         )
         val actualTrailingRoomDp = rawIconRoom?.second?.div(density.density) ?: physicalTrailing
-        val demandActive = trackRightIcons && iconBounds.isNotEmpty() && desiredRightDp > 0f
+        val demandActive = iconBounds.isNotEmpty() && desiredRightDp > 0f
         LaunchedEffect(demandActive, desiredRightDp, actualTrailingRoomDp, isExpanded) {
             if (!isExpanded) {
                 ca.saboor.larpdot.service.ShizukuStatusBarIconController.updateDemand(
