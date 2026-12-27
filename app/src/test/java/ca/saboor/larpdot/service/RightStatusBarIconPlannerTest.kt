@@ -162,6 +162,29 @@ class RightStatusBarIconPlannerTest {
         assertEquals(listOf(StatusBarHideableIcon.VOLUME), planner.hiddenIcons)
     }
 
+    @Test fun constantRoomExhaustsEveryCandidateOnceAndReleasesTheLastProbe() {
+        val planner = RightStatusBarIconPlanner()
+        val order = DEFAULT_STATUS_BAR_ICON_ORDER
+        val all = order.mapTo(mutableSetOf()) { it.id }
+        fun step(ready: Boolean) = planner.step(
+            enabled = true, canControl = true,
+            desiredRightDp = 80f, availableRightDp = 40f,
+            priorityOrder = order, allowedIds = all, potentiallyVisibleIds = all,
+            probeResultReady = ready,
+        )
+
+        var result = step(ready = false)
+        for (icon in order) {
+            assertTrue(result.awaitingProbeVerification)
+            assertEquals(listOf(icon), result.desiredHiddenIcons)
+            result = step(ready = true)
+        }
+        assertFalse(result.awaitingProbeVerification)
+        assertTrue(result.changed)
+        assertTrue(result.desiredHiddenIcons.isEmpty())
+        assertFalse(step(ready = false).changed)
+    }
+
     @Test fun plannerRestoresIconWhenUserDisablesOrReprioritizesIt() {
         val planner = RightStatusBarIconPlanner()
         val orderBtFirst = listOf(StatusBarHideableIcon.BLUETOOTH, StatusBarHideableIcon.VOLUME)

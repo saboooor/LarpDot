@@ -203,7 +203,6 @@ internal object ShizukuStatusBarIconController {
     private const val KEY_OWNED_SLOTS = "owned_slots"
     private const val SETTLE_DELAY_MS = 220L
     private const val RELEASE_DEBOUNCE_MS = 300L
-    private const val MAX_PROBE_STEPS = 8
 
     private data class DemandSnapshot(
         val desiredRightDp: Float = 0f,
@@ -336,7 +335,9 @@ internal object ShizukuStatusBarIconController {
             val visibleCandidates = withContext(Dispatchers.Default) { probePotentiallyVisibleIcons(context) }
             var probeReady = false
 
-            for (step in 0 until MAX_PROBE_STEPS) {
+            // Every pending probe has already changed the system setting. Let the
+            // planner confirm or undo it, even when many candidates prove ineffective.
+            while (true) {
                 trigger = currentTrigger()
                 canWrite = trigger.shizukuReady || writer.canWrite()
                 val result = planner.step(
