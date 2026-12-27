@@ -76,7 +76,10 @@ internal object IslandProviders {
         }.distinctBy { it.component }.sortedBy { it.label }
     }
 
-    fun packageChanges(c: Context): Flow<Unit> = callbackFlow {
+    // Settings must discover new providers, even before the user approves one.
+    fun packageChanges(c: Context): Flow<Unit> = packageChanges(c, emptySet())
+
+    private fun packageChanges(c: Context, packages: Set<String>): Flow<Unit> = callbackFlow {
         val app = c.applicationContext
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) { trySend(Unit) }
@@ -84,6 +87,7 @@ internal object IslandProviders {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED)
             addAction(Intent.ACTION_PACKAGE_REPLACED); addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package")
+            packages.forEach { addDataSchemeSpecificPart(it, PatternMatcher.PATTERN_LITERAL) }
         }
         ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         trySend(Unit)
@@ -91,11 +95,19 @@ internal object IslandProviders {
     }.conflate()
 
     suspend fun observe(c: Context) {
-        combine(packageChanges(c), revision, OverlayPreferences.appBlacklistEnabledFlow,
-            OverlayPreferences.blacklistedPackagesFlow) { _, _, _, _ -> Unit }.collectLatest {
-            if (prefs(c).all.isEmpty()) return@collectLatest
-            val providers = withContext(Dispatchers.IO) { discover(c) }.filter { approved(c, it) && !OverlayPreferences.isPackageBlacklisted(it.component.packageName) }
-            coroutineScope { for (provider in providers) launch { connect(c, provider) } }
+        val approvals = revision.map {
+            // Each grant starts with a flattened package/class. Keep the full key for identity checks.
+            prefs(c).all.filterValues { it == true }.keys.associateWith { it.substringBefore('/') }
+        }
+        combine(approvals, OverlayPreferences.appBlacklistEnabledFlow,
+            OverlayPreferences.blacklistedPackagesFlow) { grants, enabled, blocked ->
+            if (enabled) grants.filterValues { it !in blocked } else grants
+        }.distinctUntilChanged().collectLatest { active ->
+            if (active.isEmpty()) return@collectLatest
+            packageChanges(c, active.values.toSet()).collectLatest {
+                val providers = withContext(Dispatchers.IO) { discover(c) }.filter { it.grant in active }
+                coroutineScope { for (provider in providers) launch { connect(c, provider) } }
+            }
         }
     }
 
