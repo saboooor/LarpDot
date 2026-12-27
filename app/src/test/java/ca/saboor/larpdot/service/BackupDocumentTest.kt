@@ -64,6 +64,20 @@ class BackupDocumentTest {
         }
     }
 
+    @Test fun repeatedCollectionsAreRejectedEvenIfTheFirstIsNull() {
+        for ((key, value) in mapOf(
+            "blacklistedPackages" to "[]",
+            "mutedNotificationChannels" to "[]",
+            "customIslands" to """{"islands":[]}""",
+            "cutoutProfiles" to """{"1080x2400":{"x":0}}""",
+        )) {
+            val document = """{"$key":null,"$key":$value}"""
+            assertNull(document, IslandConfigurationBackup.fromJson(document))
+        }
+        val repeated = """{"customIslands":{"islands":[{"id":"one"}]},"customIslands":{"islands":[]}}"""
+        assertNull(IslandConfigurationBackup.fromJson(repeated))
+    }
+
     @Test fun explicitClearsOmissionsAndLegacyReplacementListsStayDistinct() {
         val clear = IslandConfigurationBackup.fromJson(
             """{"blacklistedPackages":[],"mutedNotificationChannels":null}""",

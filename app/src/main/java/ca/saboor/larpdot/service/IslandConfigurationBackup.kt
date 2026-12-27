@@ -1004,14 +1004,19 @@ object IslandConfigurationBackup {
             reader.strictness = Strictness.STRICT
             reader.beginObject()
             val fields = buildMap {
+                val seenCollections = mutableSetOf<String>()
                 while (reader.hasNext()) {
                     val key = reader.nextName()
-                    val token = reader.peek()
-                    if (key == "blacklistedPackages" || key == "mutedNotificationChannels") {
-                        check(key !in this)
-                        check(token == JsonToken.BEGIN_ARRAY || token == JsonToken.STRING || token == JsonToken.NULL)
+                    // Null is omitted from the map but still counts as a declaration.
+                    when (key) {
+                        "blacklistedPackages", "mutedNotificationChannels" -> {
+                            check(seenCollections.add(key))
+                            val token = reader.peek()
+                            check(token == JsonToken.BEGIN_ARRAY || token == JsonToken.STRING || token == JsonToken.NULL)
+                        }
+                        "customIslands", "cutoutProfiles" -> check(seenCollections.add(key))
                     }
-                    when (token) {
+                    when (reader.peek()) {
                         JsonToken.STRING, JsonToken.NUMBER -> put(key, reader.nextString())
                         JsonToken.BOOLEAN -> put(key, reader.nextBoolean().toString())
                         JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY -> put(key, Streams.parse(reader).toString())
