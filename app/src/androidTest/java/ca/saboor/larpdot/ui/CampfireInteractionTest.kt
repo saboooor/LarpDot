@@ -16,9 +16,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ScaleFactor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -49,16 +51,21 @@ import org.junit.runner.RunWith
 import kotlin.math.abs
 import android.graphics.Color as Pixel
 
+private val cameraCenterY = 24.dp
+private val cameraRadius = 14.dp
+
 @androidx.compose.runtime.Composable
 internal fun CampfireTestOverlay(island: CustomIsland, onLaunch: () -> Unit = {}, onFocus: (Boolean) -> Unit = {},
     pull: Float? = null, onBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {}) {
     val x = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics.widthPixels / 2f
+    val y = with(LocalDensity.current) { cameraCenterY.toPx() }
+    val radius = with(LocalDensity.current) { cameraRadius.toPx() }
     ca.saboor.larpdot.ui.overlay.IslandSurfaceOverlay(
-        cutoutInfo = CutoutInfo(x, 32f, 16f, true),
+        cutoutInfo = CutoutInfo(x, y, radius, true),
         mediaInfo = ca.saboor.larpdot.media.MediaTrackInfo(), notificationActivity = null,
         expandedType = ca.saboor.larpdot.ui.overlay.IslandType.CUSTOM, fromTinyDot = false,
         isExpanded = pull == null, interactiveProgress = pull,
-        sourceFrame = ca.saboor.larpdot.ui.overlay.CompactIslandFrame(androidx.compose.ui.geometry.Rect(x - 16, 16f, x + 16, 48f)),
+        sourceFrame = ca.saboor.larpdot.ui.overlay.CompactIslandFrame(Rect(Offset(x, y), radius)),
         returnFrame = null, onCollapse = onLaunch, onCompactHiddenChanged = {}, onExitFinished = {},
         compactPressScale = ScaleFactor(1f, 1f), compactStretch = 0f, configuredCustomIsland = island,
         onRequestKeyboardFocus = onFocus, onExpandedBoundsChanged = onBounds,
@@ -335,7 +342,11 @@ class CampfireInteractionTest {
         val halfway = search.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { pull.value = .85f }
         val almostOpen = search.fetchSemanticsNode().boundsInRoot
-        assertTrue(almostOpen.top > halfway.top)
+        // The top stays at the lens while the field grows down with the island.
+        val lensBottom = with(compose.density) { (cameraCenterY + cameraRadius).toPx() }
+        assertEquals(lensBottom, halfway.top, 1f)
+        assertEquals(lensBottom, almostOpen.top, 1f)
+        assertTrue(almostOpen.bottom > halfway.bottom)
         assertTrue(almostOpen.width > halfway.width)
         compose.runOnIdle { pull.value = 0f }
         compose.runOnIdle { pull.value = .5f }
@@ -364,8 +375,9 @@ class CampfireInteractionTest {
         val midway = note.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width
         compose.runOnIdle { pull.value = null }
         val full = note.fetchSemanticsNode().boundsInRoot.width
-        assertTrue(cardWidth > 32f)
-        val midwayWidth = 32f + (cardWidth - 32f) * CampfireMotion.width(.5f)
+        val diameter = with(compose.density) { 2 * cameraRadius.toPx() }
+        assertTrue(cardWidth > diameter)
+        val midwayWidth = diameter + (cardWidth - diameter) * CampfireMotion.width(.5f)
         assertEquals(full * midwayWidth / cardWidth, midway, 2f)
     }
 
@@ -400,14 +412,17 @@ class CampfireInteractionTest {
         }
         val note = compose.onNodeWithText("Trail notes").assertIsDisplayed()
         val field = compose.onNode(hasSetTextAction())
-        val openY = field.getUnclippedBoundsInRoot().top
+        val opened = field.fetchSemanticsNode().boundsInRoot
         note.performTouchInput {
             down(center)
             moveBy(Offset(0f, -22.dp.toPx()))
             moveBy(Offset(0f, -30.dp.toPx()))
         }
         compose.runOnIdle { assertEquals(0, collapses) }
-        assertTrue("Search should follow the upward drag before release", field.getUnclippedBoundsInRoot().top < openY)
+        val dragged = field.fetchSemanticsNode().boundsInRoot
+        assertEquals(opened.top, dragged.top, 1f)
+        assertTrue("Search should shrink during the drag from $opened to $dragged",
+            dragged.bottom < opened.bottom && dragged.width < opened.width)
         note.performTouchInput { up() }
         compose.runOnIdle { assertEquals(1, collapses) }
     }
