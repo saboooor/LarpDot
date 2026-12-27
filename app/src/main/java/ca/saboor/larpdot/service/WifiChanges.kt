@@ -12,13 +12,16 @@ import kotlinx.coroutines.flow.*
 internal suspend fun watchWifiChanges(context: Context) {
     val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
     val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
-    fun connection(): Network? = cm.allNetworks.firstOrNull {
-        cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    // Keep the last good snapshot on query failure to avoid announcing a false disconnect.
+    fun connection() = runCatching {
+        cm.allNetworks.firstOrNull {
+            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
     }
     fun name() = runCatching { wifi?.connectionInfo?.ssid?.trim('"') }.getOrNull()
         ?.takeUnless { it.isBlank() || it == WifiManager.UNKNOWN_SSID }
     val key = "glance:wifi"
-    var network = connection()
+    var network = connection().getOrElse { return }
     var lastName = if (network != null) name() else null
     try {
         callbackFlow {
@@ -26,12 +29,17 @@ internal suspend fun watchWifiChanges(context: Context) {
                 override fun onAvailable(network: Network) { trySend(Unit) }
                 override fun onLost(network: Network) { trySend(Unit) }
             }
-            cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback)
+            val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+            if (runCatching { cm.registerNetworkCallback(request, callback) }.isFailure) {
+                // Android may refuse registration at the per-app callback limit.
+                close()
+                return@callbackFlow
+            }
             trySend(Unit)
-            awaitClose { cm.unregisterNetworkCallback(callback) }
+            awaitClose { runCatching { cm.unregisterNetworkCallback(callback) } }
         }.conflate().transformLatest {
             delay(300)
-            val current = connection()
+            val current = connection().getOrElse { return@transformLatest }
             if (current != network) {
                 network = current
                 if (current != null) lastName = name()
