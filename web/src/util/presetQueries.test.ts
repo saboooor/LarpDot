@@ -50,6 +50,30 @@ afterAll(() => {
   db.close();
 });
 
+describe('catalog pagination', () => {
+  it.each([
+    ['2', '1', 2],
+    ['9999999999999999999999', '20', 1],
+    ['9'.repeat(400), '20', 1],
+    [String(Number.MAX_SAFE_INTEGER), '50', 1],
+  ] as const)(
+    'uses a safe offset for page %s',
+    async (page, perPage, expected) => {
+      const query = new URLSearchParams({ page, perPage });
+      const json = vi.fn();
+      await onGet({ query, json } as unknown as Parameters<typeof onGet>[0]);
+      expect(json).toHaveBeenCalledWith(
+        200,
+        expect.objectContaining({
+          page: expected,
+          perPage: Number(perPage),
+          total: 2,
+        })
+      );
+    }
+  );
+});
+
 describe('catalog projections', () => {
   it('only omits the layout on an explicit compact API request', async () => {
     for (const option of ['', '&compact=0', '&compact=1']) {
