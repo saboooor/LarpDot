@@ -109,12 +109,6 @@ private sealed interface IslandsPage {
     data class Editor(val islandId: String) : IslandsPage
 }
 
-private data class BundleShareRequest(
-    val appPackage: String?,
-    val appName: String,
-    val presets: List<CustomIslandPreset>,
-)
-
 @Composable
 internal fun CustomIslandScreen(
     cutoutInfo: CutoutInfo,
@@ -145,7 +139,6 @@ internal fun CustomIslandScreen(
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var shareIslandId by rememberSaveable { mutableStateOf<String?>(null) }
-    var shareBundleState by remember { mutableStateOf<BundleShareRequest?>(null) }
     var showImportPreset by rememberSaveable { mutableStateOf(false) }
     var widgetPosition by rememberSaveable { mutableStateOf<CustomIslandPosition?>(null) }
     var iconPosition by rememberSaveable { mutableStateOf<CustomIslandPosition?>(null) }
@@ -243,6 +236,8 @@ internal fun CustomIslandScreen(
         }
         if (pageIsland == null) {
             val providers = rememberInstalledIslandProviders()
+            // The General group has an empty key. Null means the share dialog is closed.
+            var shareBundleKey by rememberSaveable { mutableStateOf<String?>(null) }
             val islandGroups = remember(settings.islands, context) {
                 groupByApp(
                     items = settings.islands.filterNot { it.isSwipeDownOnly },
@@ -318,20 +313,7 @@ internal fun CustomIslandScreen(
                                 packageName = group.packageName,
                                 appName = group.appName,
                                 count = group.items.size,
-                                onShareBundle = {
-                                    shareBundleState = BundleShareRequest(
-                                        appPackage = group.packageName,
-                                        appName = group.appName,
-                                        presets = group.items.map { island ->
-                                            val info = displayInfo(island)
-                                            CustomIslandPreset(
-                                                id = island.id,
-                                                name = island.name.ifBlank { info.title },
-                                                island = island,
-                                            )
-                                        },
-                                    )
-                                },
+                                onShareBundle = { shareBundleKey = group.packageName.orEmpty() },
                             )
                         }
                     }
@@ -403,6 +385,28 @@ internal fun CustomIslandScreen(
                 }
                 if (providers.isNullOrEmpty()) {
                     item(key = "island_providers") { IslandProviderSettings(providers) }
+                }
+            }
+            shareBundleKey?.let { key ->
+                val group = islandGroups.firstOrNull { it.packageName.orEmpty() == key }
+                if (group == null) {
+                    shareBundleKey = null
+                } else {
+                    val presets = remember(group) {
+                        group.items.map { island ->
+                            CustomIslandPreset(
+                                id = island.id,
+                                name = island.name.ifBlank { displayInfo(island).title },
+                                island = island,
+                            )
+                        }
+                    }
+                    ShareBundleDialog(
+                        appPackage = group.packageName,
+                        appName = group.appName,
+                        sourcePresets = presets,
+                        onDismiss = { shareBundleKey = null },
+                    )
                 }
             }
         } else {
@@ -674,15 +678,6 @@ internal fun CustomIslandScreen(
         } else {
             shareIslandId = null
         }
-    }
-
-    shareBundleState?.let { request ->
-        ShareBundleDialog(
-            appPackage = request.appPackage,
-            appName = request.appName,
-            sourcePresets = request.presets,
-            onDismiss = { shareBundleState = null },
-        )
     }
 
     if (showImportPreset) {

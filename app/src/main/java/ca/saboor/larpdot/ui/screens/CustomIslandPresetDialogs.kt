@@ -130,10 +130,10 @@ internal fun ShareBundleDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val initialKey = remember(appPackage, appName, sourcePresets.size) { "$appPackage/$appName/${sourcePresets.size}" }
-    var name by rememberSaveable(initialKey) { mutableStateOf(appName.take(48)) }
-    var description by rememberSaveable(initialKey) { mutableStateOf("") }
-    var selectedIds by remember(sourcePresets) { mutableStateOf(sourcePresets.map { it.id }.toSet()) }
+    var name by rememberSaveable(appPackage) { mutableStateOf(appName.take(48)) }
+    var description by rememberSaveable(appPackage) { mutableStateOf("") }
+    // A refreshed group must not select new or previously excluded layouts.
+    var selectedIds by rememberSaveable(appPackage) { mutableStateOf(sourcePresets.map { it.id }.toSet()) }
 
     val captures = remember(sourcePresets, selectedIds) {
         sourcePresets.filter { it.id in selectedIds }.map { preset ->
