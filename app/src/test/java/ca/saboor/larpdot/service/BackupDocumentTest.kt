@@ -7,6 +7,62 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BackupDocumentTest {
+    @Test fun duplicateIslandFieldsCannotReplaceSavedLayoutsWithAnEmptyList() {
+        for (section in listOf(
+            """{"islands":[{"id":"one"}],"islands":[]}""",
+            """{"islands":[{"id":"one","components":[{"kind":"TEXT"}],"components":[]}]}""",
+            """{"islands":[{"id":"one","components":[{"kind":"TEXT","id":"x","id":"y"}]}]}""",
+        )) {
+            for (value in listOf(section, JsonPrimitive(section).toString())) {
+                val document = """{"customIslands":$value}"""
+                assertNull(document, IslandConfigurationBackup.fromJson(document))
+            }
+        }
+    }
+
+    @Test fun restorePreservesComponentAndPageIdentity() {
+        fun layout(fields: String) = IslandConfigurationBackup.fromJson(
+            """{"customIslands":{"islands":[{"id":"one",$fields}]}}""",
+        )
+        for (bad in listOf(
+            """"pages":["two","two"]""",
+            """"pages":[false]""",
+            """"pages":["two"],"components":[{"kind":"TEXT","page":"missing"}]""",
+            """"components":[{"kind":"TEXT","id":1}]""",
+            """"components":[{"kind":"TEXT","id":"x"},{"kind":"TEXT","id":"x"}]""",
+        )) {
+            assertNull(bad, layout(bad))
+        }
+        // Older backups can lack component IDs. The local decoder generates them on import.
+        assertNotNull(layout(""""pages":["two"],"components":[{"kind":"TEXT"},{"kind":"TEXT","page":"two"}]"""))
+    }
+
+    @Test fun restoreCannotSilentlyDropTheActiveIslandSelection() {
+        for (bad in listOf(
+            """"activeIds":"one"""",
+            """"activeIds":["one",false]""",
+            """"activeIds":["missing"]""",
+            """"swipeDown":"missing"""",
+        )) {
+            val document = """{"customIslands":{"islands":[{"id":"one"}],$bad}}"""
+            assertNull(document, IslandConfigurationBackup.fromJson(document))
+        }
+    }
+
+    @Test fun pagedLayoutsAndCampfireRoundTripInBothBackupFormats() {
+        val component = CustomIslandComponent(kind = CustomComponentKind.TEXT, text = "Next stop", pageId = "detail")
+        val island = CustomIsland("one", extraPages = listOf("detail"), components = listOf(component))
+        val settings = CustomIslandSettings(listOf(island), activeIds = setOf("one")).withDefaultCampfire()
+        val json = CustomIslandJsonCodec.encodeSettings(settings).toString()
+        for (document in listOf(
+            IslandConfigurationBackup.toJson(IslandBackupConfig(customIslandsJson = json)),
+            """{"customIslands":${JsonPrimitive(json)}}""",
+        )) {
+            val restored = checkNotNull(IslandConfigurationBackup.fromJson(document)?.customIslandsJson)
+            assertEquals(settings, CustomIslandJsonCodec.decodeSettings(restored))
+        }
+    }
+
     @Test fun damagedDisplayProfilesCannotReplaceAllSavedPositions() {
         val valid = """{"enabled":true,"x":12,"y":-2,"d":25}"""
         for (bad in listOf(

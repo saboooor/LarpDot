@@ -4,6 +4,7 @@ import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.IslandCutoutMode
 import android.content.Context
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.Strictness
@@ -646,8 +647,6 @@ object IslandConfigurationBackup {
     fun fromJson(raw: String): IslandBackupConfig? {
         val fields = parseBackupFields(raw) ?: return null
         if (fields.keys.none { it in KNOWN_BACKUP_KEYS }) return null
-        val customIslands = fields["customIslands"]
-        if (customIslands != null && !validIslandCollection(customIslands)) return null
         val packages = fields["blacklistedPackages"]?.let { parseStringArrayField(it) ?: return null }
         if (packages?.any { !validPackageName(it) } == true) return null
         val channels = fields["mutedNotificationChannels"]?.let { rawChannels ->
@@ -947,26 +946,61 @@ object IslandConfigurationBackup {
             appBlacklistEnabled = r.boolOrNull("appBlacklistEnabled"),
             blacklistedPackages = packages,
             mutedNotificationChannels = channels,
-            customIslandsJson = customIslands,
+            customIslandsJson = fields["customIslands"],
             automationIntentsEnabled = r.bool("automationIntentsEnabled", defaults.automationIntentsEnabled),
         )
     }
 
+    // Streams.parse silently keeps the last occurrence of a field, even if
+    // that would replace a populated islands or components array with [].
+    private fun readIslandValue(reader: JsonReader): JsonElement = when (reader.peek()) {
+        JsonToken.BEGIN_OBJECT -> JsonObject().apply {
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val key = reader.nextName()
+                check(!has(key))
+                add(key, readIslandValue(reader))
+            }
+            reader.endObject()
+        }
+        JsonToken.BEGIN_ARRAY -> JsonArray().apply {
+            reader.beginArray()
+            while (reader.hasNext()) add(readIslandValue(reader))
+            reader.endArray()
+        }
+        else -> Streams.parse(reader)
+    }
+
     // Local recovery can salvage some records. A restore replaces the user's
-    // entire collection, so every entry must decode and have a distinct ID.
-    private fun validIslandCollection(raw: String): Boolean = runCatching {
-        val root = JsonParser.parseString(raw).asJsonObject
-        val islands = CustomIslandJsonCodec.decodeSettings(root).islands
+    // entire collection, so every layout, component and page must survive.
+    private fun readIslandCollection(reader: JsonReader): String {
+        val root = readIslandValue(reader).asJsonObject
+        val settings = CustomIslandJsonCodec.decodeSettings(root)
         val saved = root.getAsJsonArray("islands")
         val ids = mutableSetOf<String>()
-        islands.size == saved.size() && islands.indices.all { index ->
+        check(settings.islands.size == saved.size())
+        settings.islands.forEachIndexed { index, island ->
             val entry = saved[index].asJsonObject
-            val island = islands[index]
-            // The local decoder can skip unknown components or coerce numeric IDs to strings.
-            entry.getAsJsonPrimitive("id").isString && ids.add(island.id) &&
-                (entry.getAsJsonArray("components")?.size() ?: 0) == island.components.size
+            check(entry.getAsJsonPrimitive("id").isString && ids.add(island.id))
+            check((entry.getAsJsonArray("pages")?.size() ?: 0) == island.extraPages.size)
+            val components = entry.getAsJsonArray("components")
+            check((components?.size() ?: 0) == island.components.size)
+            val componentIds = mutableSetOf<String>()
+            island.components.forEachIndexed { i, component ->
+                val item = components[i].asJsonObject
+                // Older documents can omit component IDs.
+                check(item.getAsJsonPrimitive("id")?.isString != false && componentIds.add(component.id))
+                item.getAsJsonPrimitive("page")?.let { check(it.isString && it.asString == component.pageId) }
+            }
         }
-    }.getOrDefault(false)
+        root.getAsJsonArray("activeIds")?.forEach {
+            check(it.asJsonPrimitive.isString && it.asString in ids)
+        }
+        root.getAsJsonPrimitive("swipeDown")?.let { id ->
+            check(id.isString && (id.asString.isBlank() || settings.existingSwipeDownIsland?.id == id.asString))
+        }
+        return root.toString()
+    }
 
     private val packageSegment = Regex("[A-Za-z][A-Za-z0-9_]*")
 
@@ -1032,12 +1066,14 @@ object IslandConfigurationBackup {
     }
 
     private fun readBackupValue(reader: JsonReader, key: String): String {
-        if (key == "cutoutProfiles") {
-            if (reader.peek() != JsonToken.STRING) return readProfiles(reader)
+        if (key == "cutoutProfiles" || key == "customIslands") {
+            fun collection(source: JsonReader) =
+                if (key == "cutoutProfiles") readProfiles(source) else readIslandCollection(source)
+            if (reader.peek() != JsonToken.STRING) return collection(reader)
             // Keep accepting the JSON-encoded form, with the same validation.
             return JsonReader(StringReader(reader.nextString())).use { nested ->
                 nested.strictness = Strictness.STRICT
-                val json = readProfiles(nested)
+                val json = collection(nested)
                 check(nested.peek() == JsonToken.END_DOCUMENT)
                 json
             }
