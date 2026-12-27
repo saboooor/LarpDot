@@ -93,12 +93,15 @@ internal object CustomIslandCatalogClient {
             ?.asJsonObject
             ?: return null
         val itemsArray = root.get("items")?.takeIf(JsonElement::isJsonArray)?.asJsonArray ?: return null
+        val seenSlugs = mutableSetOf<String>()
         val items = itemsArray.mapNotNull { elem ->
             val obj = elem.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@mapNotNull null
             val slug = obj.str("slug").trim()
             val name = obj.str("name").trim()
             val shareCode = obj.str("shareCode").trim()
             if (slug.isEmpty() || name.isEmpty() || shareCode.isEmpty()) return@mapNotNull null
+            // The slug is the Compose list key. Only a usable card may claim it.
+            if (!seenSlugs.add(slug)) return@mapNotNull null
             CatalogPresetEntry(
                 id = obj.int("id", 0),
                 slug = slug,

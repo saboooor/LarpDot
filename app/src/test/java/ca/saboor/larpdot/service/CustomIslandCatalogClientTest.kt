@@ -87,6 +87,25 @@ class CustomIslandCatalogClientTest {
     }
 
     @Test
+    fun keepsOneUsableCardPerSlugAndUsesServerPaginationAfterFiltering() {
+        val page = CustomIslandCatalogClient.parseCatalogPage("""
+            {"page":1,"perPage":3,"total":4,"items":[
+                {"slug":"city","name":"Incomplete"},
+                {"slug":"city","name":"First","shareCode":"one"},
+                {"slug":" city ","name":"Duplicate","shareCode":"two"}
+            ]}
+        """)!!
+        assertEquals(listOf("First"), page.items.map { it.name })
+        assertTrue(page.hasMore)
+
+        val empty = CustomIslandCatalogClient.parseCatalogPage(
+            """{"page":1,"perPage":1,"total":2,"items":[{}]}""",
+        )!!
+        assertTrue(empty.items.isEmpty())
+        assertTrue(empty.hasMore)
+    }
+
+    @Test
     fun compactAndFullCatalogResponsesProvideTheSameImport() {
         val fields = """
             "slug":"maps","name":"Maps","shareCode":"LARPDOT1:maps"

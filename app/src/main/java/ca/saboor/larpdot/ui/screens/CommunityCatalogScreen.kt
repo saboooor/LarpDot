@@ -200,19 +200,19 @@ internal fun CommunityCatalogScreen(
                     }
                 }
             }
-            entries.isEmpty() -> item(key = "catalog_empty") {
-                Text(
-                    text = if (debouncedSearch.isNotBlank()) "No presets matching \"$debouncedSearch\"." else "No community presets yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             currentPage?.hasMore == true -> item(key = "catalog_more") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TextButton(shapes = ButtonDefaults.shapes(), onClick = { currentPage?.let { requestPage = it.page + 1 } }) {
                         Text("Load more")
                     }
                 }
+            }
+            entries.isEmpty() -> item(key = "catalog_empty") {
+                Text(
+                    text = if (debouncedSearch.isNotBlank()) "No presets matching \"$debouncedSearch\"." else "No community presets yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
