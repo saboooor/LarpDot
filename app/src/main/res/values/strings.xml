@@ -38,6 +38,14 @@
     <string name="action_restore">Restore</string>
     <string name="action_unmute">Unmute</string>
 
+    <!-- App Blacklist -->
+    <string name="blacklist_clear_title">Clear app blacklist?</string>
+    <string name="blacklist_clear">Clear list</string>
+    <plurals name="blacklist_clear_message">
+        <item quantity="one">This removes %1$d app from the blacklist.</item>
+        <item quantity="other">This removes all %1$d apps from the blacklist, including any hidden by filters.</item>
+    </plurals>
+
     <!-- Backup & Restore -->
     <string name="backup_include_custom_islands">Include custom islands</string>
     <string name="backup_include_custom_islands_subtitle">Backs up portable custom islands (device widgets excluded)</string>
