@@ -69,7 +69,7 @@ import ca.saboor.larpdot.service.CustomIslandIcon
 import ca.saboor.larpdot.service.CustomIslandPosition
 import ca.saboor.larpdot.service.CustomIslandCatalogClient
 import ca.saboor.larpdot.service.CustomIslandPreset
-import ca.saboor.larpdot.service.addSharedIsland
+import ca.saboor.larpdot.service.addSharedIslands
 import ca.saboor.larpdot.service.availableWidgetPresets
 import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandWidgets
@@ -189,7 +189,7 @@ internal fun CustomIslandScreen(
         importScope.launch {
             try {
                 val available = availableWidgetPresets(presets)
-                val added = available.mapNotNull { preset -> addSharedIsland(preset, activity) }
+                val added = addSharedIslands(available, activity)
                 val missing = presets.size - available.size
                 val incomplete = available.size - added.size
                 val message = buildList {
