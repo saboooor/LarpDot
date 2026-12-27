@@ -646,6 +646,16 @@ object IslandConfigurationBackup {
         if (fields.keys.none { it in KNOWN_BACKUP_KEYS }) return null
         val customIslands = fields["customIslands"]
         if (customIslands != null && !validIslandCollection(customIslands)) return null
+        val packages = fields["blacklistedPackages"]?.let { parseStringArrayField(it) ?: return null }
+        if (packages?.any { !validPackageName(it) } == true) return null
+        val channels = fields["mutedNotificationChannels"]?.let { rawChannels ->
+            val entries = parseStringArrayField(rawChannels) ?: return null
+            entries.mapTo(linkedSetOf()) { entry ->
+                val (pkg, channel) = ActivityMuteStore.parseChannelKey(entry) ?: return null
+                if (!validPackageName(pkg)) return null
+                ActivityMuteStore.channelKey(pkg, channel)
+            }
+        }
         val r = BackupFieldReader(fields)
         val defaults = IslandBackupConfig()
         fun layout(prefix: String): ExpandedListLayout {
@@ -933,10 +943,8 @@ object IslandConfigurationBackup {
             cutoutDiameterDp = r.finiteFloat("cutoutDiameterDp"),
             cutoutProfiles = r["cutoutProfiles"]?.let(OverlayPreferences::decodeCutoutProfilesJson)?.takeIf { it.isNotEmpty() },
             appBlacklistEnabled = r.boolOrNull("appBlacklistEnabled"),
-            blacklistedPackages = parseStringArrayField(r["blacklistedPackages"]),
-            mutedNotificationChannels = parseStringArrayField(r["mutedNotificationChannels"])
-                ?.filter { it.contains('|') }
-                ?.toSet(),
+            blacklistedPackages = packages,
+            mutedNotificationChannels = channels,
             customIslandsJson = customIslands,
             automationIntentsEnabled = r.bool("automationIntentsEnabled", defaults.automationIntentsEnabled),
         )
@@ -958,15 +966,34 @@ object IslandConfigurationBackup {
         }
     }.getOrDefault(false)
 
-    private fun parseStringArrayField(raw: String?): Set<String>? {
-        if (raw == null) return null
-        val parsedArray = runCatching { JsonParser.parseString(raw) }.getOrNull()?.takeIf { it.isJsonArray }?.asJsonArray
-        if (parsedArray != null) {
-            return parsedArray.mapNotNull { elem ->
-                elem.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)
-            }.toSet()
+    private val packageSegment = Regex("[A-Za-z][A-Za-z0-9_]*")
+
+    private fun validPackageName(name: String) = name.splitToSequence('.').all(packageSegment::matches)
+
+    // Empty lists clear existing data. Never turn a malformed list into a partial or empty one.
+    private fun parseStringArrayField(raw: String): Set<String>? {
+        val value = raw.trim()
+        if (value.isEmpty()) return emptySet()
+        val entries = if (value.startsWith('[')) {
+            runCatching {
+                JsonReader(StringReader(value)).use { reader ->
+                    reader.strictness = Strictness.STRICT
+                    reader.beginArray()
+                    val items = buildList {
+                        while (reader.hasNext()) {
+                            check(reader.peek() == JsonToken.STRING)
+                            add(reader.nextString())
+                        }
+                    }
+                    reader.endArray()
+                    check(reader.peek() == JsonToken.END_DOCUMENT)
+                    items
+                }
+            }.getOrNull() ?: return null
+        } else {
+            value.split(',') // Legacy comma-separated list
         }
-        return raw.split(",").map(String::trim).filter(String::isNotEmpty).toSet()
+        return entries.mapTo(linkedSetOf()) { it.trim().ifEmpty { return null } }
     }
 
     private fun quote(value: String): String =
@@ -977,8 +1004,18 @@ object IslandConfigurationBackup {
             reader.strictness = Strictness.STRICT
             reader.beginObject()
             val fields = buildMap {
+                val seenCollections = mutableSetOf<String>()
                 while (reader.hasNext()) {
                     val key = reader.nextName()
+                    // Null is omitted from the map but still counts as a declaration.
+                    when (key) {
+                        "blacklistedPackages", "mutedNotificationChannels" -> {
+                            check(seenCollections.add(key))
+                            val token = reader.peek()
+                            check(token == JsonToken.BEGIN_ARRAY || token == JsonToken.STRING || token == JsonToken.NULL)
+                        }
+                        "customIslands", "cutoutProfiles" -> check(seenCollections.add(key))
+                    }
                     when (reader.peek()) {
                         JsonToken.STRING, JsonToken.NUMBER -> put(key, reader.nextString())
                         JsonToken.BOOLEAN -> put(key, reader.nextBoolean().toString())
