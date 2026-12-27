@@ -1,6 +1,7 @@
 package ca.saboor.larpdot.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -93,24 +94,11 @@ class BackupRestoreReviewTest {
                 includeBlacklist = false, includeCutout = false),
         ))
         val file = File.createTempFile("review", ".json", context.cacheDir)
-        val owner = object : ActivityResultRegistryOwner {
-            override val activityResultRegistry = object : ActivityResultRegistry() {
-                override fun <I, O> onLaunch(
-                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
-                ) {
-                    dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
-                }
-            }
-        }
         try {
             val changed = original.copy(dodgeStatusBarIcons = !original.dodgeStatusBarIcons)
             file.writeText(IslandConfigurationBackup.toJson(changed))
-            compose.setContent {
-                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                    MaterialTheme {
-                        Column(Modifier.verticalScroll(rememberScrollState())) { BackupSettingsCard() }
-                    }
-                }
+            showBackupCard { requestCode ->
+                dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
             }
             fun selectBackup() {
                 compose.onNodeWithText("Import").performScrollTo().performClick()
@@ -131,6 +119,40 @@ class BackupRestoreReviewTest {
         } finally {
             file.delete()
             OverlayPreferences.setDodgeStatusBarIcons(context, original.dodgeStatusBarIcons)
+        }
+    }
+
+    @Test fun missingOrBlockedFilePickersAllowRetry() {
+        var launches = 0
+        showBackupCard { requestCode ->
+            when (++launches) {
+                1 -> throw ActivityNotFoundException()
+                2 -> throw SecurityException()
+                else -> dispatchResult(requestCode, Activity.RESULT_CANCELED, null)
+            }
+        }
+        repeat(2) {
+            compose.onNodeWithText("Import").performScrollTo().performClick()
+            compose.onNodeWithText("Export").performScrollTo().performClick()
+        }
+        compose.onNodeWithText("Restore backup?").assertDoesNotExist()
+        assertEquals(4, launches)
+    }
+
+    private fun showBackupCard(pick: ActivityResultRegistry.(Int) -> Unit) {
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+                ) = pick(requestCode)
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { BackupSettingsCard() }
+                }
+            }
         }
     }
 

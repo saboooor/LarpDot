@@ -1,5 +1,7 @@
 package ca.saboor.larpdot.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.ManagedActivityResultLauncher
@@ -8,9 +10,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import ca.saboor.larpdot.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal fun <I> ManagedActivityResultLauncher<I, Uri?>.launchDocumentPicker(context: Context, input: I) {
+    val message = try {
+        launch(input)
+        return
+    } catch (_: ActivityNotFoundException) {
+        R.string.error_no_document_picker
+    } catch (_: SecurityException) {
+        R.string.error_document_picker_blocked
+    }
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
 
 @Composable
 internal fun rememberJsonExportLauncher(

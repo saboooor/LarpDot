@@ -34,6 +34,8 @@
     <!-- Common Actions & Dialogs -->
     <string name="action_export">Export</string>
     <string name="action_import">Import</string>
+    <string name="error_no_document_picker">No file picker is available</string>
+    <string name="error_document_picker_blocked">Android blocked access to the file picker</string>
     <string name="action_copy">Copy</string>
     <string name="action_paste">Paste</string>
     <string name="error_copy_clipboard">Could not copy to the clipboard</string>

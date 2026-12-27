@@ -124,14 +124,16 @@ internal fun BackupSettingsCard() {
                 LarpIconOutlinedButton(
                     icon = LarpIcons.Upload,
                     label = stringResource(R.string.action_export),
-                    onClick = { exportBackupLauncher.launch("larpdot-backup.json") },
+                    onClick = { exportBackupLauncher.launchDocumentPicker(context, "larpdot-backup.json") },
                     modifier = Modifier.weight(1f),
                     iconSize = 16.dp,
                 )
                 LarpIconOutlinedButton(
                     icon = LarpIcons.Download,
                     label = stringResource(R.string.action_import),
-                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    onClick = {
+                        importBackupLauncher.launchDocumentPicker(context, arrayOf("application/json", "text/plain", "*/*"))
+                    },
                     modifier = Modifier.weight(1f),
                     enabled = !readingBackup,
                     iconSize = 16.dp,

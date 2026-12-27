@@ -247,7 +247,8 @@ internal fun ShareBundleDialog(
                         copyTextAndNotify(context, currentBundle.name, code, R.string.bundle_code_copied)
                     },
                     onExportJson = {
-                        exportFileLauncher.launch("${slugifyFilename(currentBundle.name, "custom-islands")}-bundle.json")
+                        val filename = "${slugifyFilename(currentBundle.name, "custom-islands")}-bundle.json"
+                        exportFileLauncher.launchDocumentPicker(context, filename)
                     },
                     onPublish = {
                         val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
@@ -318,7 +319,8 @@ internal fun SharePresetDialog(
                         copyTextAndNotify(context, currentPreset.name, code, R.string.share_code_copied)
                     },
                     onExportJson = {
-                        exportFileLauncher.launch("${slugifyFilename(currentPreset.name, "custom-island")}-preset.json")
+                        val filename = "${slugifyFilename(currentPreset.name, "custom-island")}-preset.json"
+                        exportFileLauncher.launchDocumentPicker(context, filename)
                     },
                     onPublish = {
                         val code = CustomIslandPresetCodec.toShareCode(currentPreset)
@@ -401,7 +403,7 @@ internal fun ImportPresetDialog(
                         Text("Paste")
                     }
                     OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
-                        importFileLauncher.launch(arrayOf("application/json", "text/*"))
+                        importFileLauncher.launchDocumentPicker(context, arrayOf("application/json", "text/*"))
                     }) {
                         Icon(LarpIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
