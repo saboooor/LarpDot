@@ -201,6 +201,7 @@ object MediaPlaybackState {
     private var controllerCallback: MediaController.Callback? = null
     private var sessionMetadata: MediaMetadata? = null
     private var sessionPlaybackState: PlaybackState? = null
+    private var sessionPlaybackInfo: MediaController.PlaybackInfo? = null
     private var sessionArtwork: Bitmap? = null
 
     internal val PLAYBACK_SPEED_STEPS = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
@@ -957,7 +958,7 @@ object MediaPlaybackState {
             cancelUpNextArtworkLoad()
             resetArtworkUpdate()
             activeController = controller
-            sessionMetadata = controller.metadata
+            sessionPlaybackInfo = null
             sessionQueue = null
             sessionArtwork = null
             lastAdjacentPrevToken = null
@@ -977,6 +978,7 @@ object MediaPlaybackState {
 
                 override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) {
                     if (controllerCallback !== this) return
+                    sessionPlaybackInfo = info
                     refreshFromController()
                 }
 
@@ -995,6 +997,8 @@ object MediaPlaybackState {
             }
             controllerCallback = callback
             controller.registerCallback(callback)
+            // Subscribe before the initial reads so a change during handoff isn't lost.
+            sessionMetadata = controller.metadata
         }
         syncPreviewCallbacks()
         refreshFromController(userSwitched = userSwitched)
@@ -1149,7 +1153,7 @@ object MediaPlaybackState {
             musicGraceJob = null
             lastPauseTime = 0L
         }
-        val anyOtherSessionPlaying = availableControllers.any {
+        val anyOtherSessionPlaying = !isPlaying && !isBuffering && availableControllers.any {
             it.sessionToken != controller.sessionToken && it.playbackState.isActivelyPlayingOrBuffering()
         }
         val graceDelayMs = resolvePauseGraceDelayMs(OverlayPreferences.musicPauseTimeoutSecondsFlow.value)
@@ -1197,8 +1201,11 @@ object MediaPlaybackState {
             MusicActiveAction.KEEP_EXISTING_GRACE -> Unit
         }
 
-        val playbackInfo = runCatching { controller.playbackInfo }.getOrNull()
-        val isRemotePlayback = playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+        // Retry unavailable info, then follow onAudioInfoChanged until switching players.
+        if (sessionPlaybackInfo == null) {
+            sessionPlaybackInfo = runCatching { controller.playbackInfo }.getOrNull()
+        }
+        val isRemotePlayback = sessionPlaybackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
         val remoteOutputName = if (isRemotePlayback) resolveRemoteOutputName(applicationContext) else null
         val contentIntent = synchronized(sessionPreviewCache) {
             sessionContentIntents[controller.sessionToken] ?: packageContentIntents[controller.packageName]
@@ -1701,6 +1708,7 @@ object MediaPlaybackState {
         }
         sessionMetadata = null
         sessionPlaybackState = null
+        sessionPlaybackInfo = null
         sessionQueue = null
         sessionArtwork = null
         lastAdjacentPrevToken = null

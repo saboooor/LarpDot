@@ -1,6 +1,8 @@
 package ca.saboor.larpdot.media
 
+import android.media.AudioAttributes
 import android.media.MediaMetadata
+import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import androidx.test.platform.app.InstrumentationRegistry
@@ -111,5 +113,28 @@ class SessionPreviewTest {
         expectPreview("Pending")
         other.release()
         expectPreview(null)
+    }
+
+    @Test fun remoteOutputFollowsRouteChangesAndTheSelectedPlayer() = withPlayers { primary, other ->
+        fun expectOutput(title: String, remote: Boolean) {
+            runBlocking {
+                withTimeout(5_000) {
+                    MediaPlaybackState.currentTrack.first { it.title == title && it.isRemotePlayback == remote }
+                }
+            }
+        }
+        val remote = object : VolumeProvider(VolumeProvider.VOLUME_CONTROL_FIXED, 1, 1) {}
+        other.setMetadata(metadata("Cast"))
+        other.setPlaybackToRemote(remote)
+        attach(primary, other)
+        expectOutput("Primary", false)
+        instrumentation.runOnMainSync { MediaPlaybackState.switchSession() }
+        expectOutput("Cast", true)
+        other.setPlaybackToLocal(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+        expectOutput("Cast", false)
+        other.setPlaybackToRemote(remote)
+        expectOutput("Cast", true)
+        instrumentation.runOnMainSync { MediaPlaybackState.switchSession() }
+        expectOutput("Primary", false)
     }
 }
