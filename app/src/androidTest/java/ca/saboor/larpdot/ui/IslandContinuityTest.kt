@@ -35,9 +35,11 @@ import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandIcon
 import ca.saboor.larpdot.service.CustomIslandSlot
+import ca.saboor.larpdot.service.HotspotUsage
 import ca.saboor.larpdot.service.IslandAnnouncementState
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.StatusBarIconBounds
+import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.ui.overlay.CompactIslandOverlay
 import ca.saboor.larpdot.ui.overlay.IslandCandidate
 import ca.saboor.larpdot.ui.overlay.IslandSlot
@@ -794,6 +796,24 @@ class IslandContinuityTest {
         compose.mainClock.advanceTimeBy(900)
         compose.onNodeWithContentDescription(first.appName, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithContentDescription(second.appName, useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun hotspotUpdatesStopOnceTheLastIslandHasClosed() {
+        val listeners = HotspotUsage.summary.subscriptionCount
+        val before = listeners.value
+        visible = listOf(first.copy(
+            key = SystemEventManager.SYSTEM_STATUS_HOTSPOT_KEY,
+            kind = NotificationActivityKind.SYSTEM_STATUS,
+        ))
+        show()
+        assertTrue(listeners.value > before)
+        compose.runOnIdle { visible = emptyList() }
+        compose.mainClock.advanceTimeBy(32)
+        compose.waitForIdle()
+        assertTrue(listeners.value > before)
+        compose.mainClock.advanceTimeBy(1600)
+        compose.waitForIdle()
+        assertEquals(before, listeners.value)
     }
 
     @Test fun promotionMergesTheSideBubbleAndReversesFromItsCurrentWidth() {
