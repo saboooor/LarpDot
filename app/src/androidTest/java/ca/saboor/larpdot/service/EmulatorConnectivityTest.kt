@@ -1,5 +1,8 @@
 package ca.saboor.larpdot.service
 
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
@@ -62,6 +65,31 @@ class EmulatorConnectivityTest {
         compose.waitUntil(8_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(label).performClick()
         compose.waitUntil(5_000) { launched }
+    }
+
+    @Test fun wifiWatcherCanRestartAfterAndroidRefusesRegistration() = runBlocking {
+        requireFixture()
+        val c = inst.targetContext
+        val cm = c.getSystemService(ConnectivityManager::class.java)!!
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+        val registered = mutableListOf<ConnectivityManager.NetworkCallback>()
+        try {
+            // Fill this test app's callback quota on the disposable emulator.
+            while (registered.size < 101) {
+                val callback = object : ConnectivityManager.NetworkCallback() {}
+                if (runCatching { cm.registerNetworkCallback(request, callback) }.isFailure) break
+                registered.add(callback)
+            }
+            assumeTrue(registered.size in 1..100)
+            withTimeout(3_000) { watchWifiChanges(c) }
+        } finally {
+            registered.forEach { cm.unregisterNetworkCallback(it) }
+        }
+        // Android releases the quota asynchronously. Once it does, a new watcher
+        // must stay subscribed until we cancel it.
+        withTimeout(5_000) {
+            while (withTimeoutOrNull(1_000) { watchWifiChanges(c) } != null) delay(100)
+        }
     }
 
     @Test fun wifiTransitionsAnnounceAndExpire() = runBlocking {
