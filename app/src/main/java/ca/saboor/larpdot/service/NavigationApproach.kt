@@ -4,22 +4,34 @@ import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 
 internal object NavigationApproach {
-    private const val NUMBER = """(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)"""
+    private const val GROUPED = """\p{Nd}{1,3}(?:[,\u066C]\p{Nd}{3})+"""
+    private const val NUMBER = """($GROUPED|\p{Nd}+(?:[.,\u066B]\p{Nd}+)?)"""
     private const val UNIT = """(kilometers?|kilometres?|km|meters?|metres?|miles?|mi|feet|foot|ft|yards?|yd|m)"""
     private val leading = Regex("""^(?:in\s+)?$NUMBER\s*$UNIT\b[\s,:·•–-]*(.*)$""", RegexOption.IGNORE_CASE)
     private val trailing = Regex("""^(.+?)\s+in\s+$NUMBER\s*$UNIT\b[.!]?$""", RegexOption.IGNORE_CASE)
     private val maneuver = Regex("""\b(turn|take|keep|exit|merge|continue|head|bear|roundabout|destination|onto)\b""", RegexOption.IGNORE_CASE)
     private val summary = Regex("""\b(eta|remaining|arrival|arrive|trip|route overview|minutes?|min)\b|[•·]|\d:\d""", RegexOption.IGNORE_CASE)
-    private val thousands = Regex("""\d{1,3}(?:,\d{3})+""")
+    private val thousands = Regex(GROUPED)
+    private val digit = Regex("""\p{Nd}""")
 
-    private fun meters(number: String, unit: String): Double {
+    private fun turn(name: String, number: String, unit: String): Pair<String, Double>? {
+        // Android's digit matcher accepts localized digits. Double parsing requires ASCII.
+        val decimal = if (thousands.matches(number)) {
+            number.replace(",", "").replace("\u066C", "")
+        } else {
+            number.replace(',', '.').replace('\u066B', '.')
+        }
+        val ascii = if (decimal.all { it.code < 128 }) decimal else digit.replace(decimal) {
+            Character.digit(it.value.codePointAt(0), 10).toString()
+        }
         val factor = when (unit.lowercase().first()) {
             'k' -> 1000.0
             'f' -> 0.3048
             'y' -> 0.9144
             else -> if (unit.startsWith("mi", ignoreCase = true)) 1609.344 else 1.0
         }
-        return (if (thousands.matches(number)) number.replace(",", "") else number.replace(',', '.')).toDouble() * factor
+        val meters = (ascii.toDoubleOrNull() ?: return null) * factor
+        return if (meters.isFinite()) name.lowercase() to meters else null
     }
 
     // ETA and trip summaries may contain smaller distances unrelated to the upcoming maneuver.
@@ -34,15 +46,15 @@ internal object NavigationApproach {
         if (chip != null && chip.groupValues[3].isEmpty() && direction != null) {
             val name = trailing.matchEntire(direction)?.groupValues?.get(1)
                 ?: leading.matchEntire(direction)?.groupValues?.get(3) ?: direction
-            return name.lowercase() to meters(chip.groupValues[1], chip.groupValues[2])
+            return turn(name, chip.groupValues[1], chip.groupValues[2])
         }
         for (line in lines) {
             trailing.matchEntire(line)?.destructured?.let { (name, n, unit) ->
-                if (maneuver.containsMatchIn(name)) return name.lowercase() to meters(n, unit)
+                if (maneuver.containsMatchIn(name)) return turn(name, n, unit)
             }
             leading.matchEntire(line)?.destructured?.let { (n, unit, tail) ->
                 val name = if (tail.isBlank()) direction else tail.takeIf { maneuver.containsMatchIn(it) && !summary.containsMatchIn(it) }
-                if (name != null) return name.substringBefore(" then ").lowercase() to meters(n, unit)
+                if (name != null) return turn(name.substringBefore(" then "), n, unit)
             }
         }
         return null
