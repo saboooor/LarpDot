@@ -1,8 +1,10 @@
 package ca.saboor.larpdot.service
 
+import ca.saboor.larpdot.cutout.CompactContentAlignment
 import ca.saboor.larpdot.cutout.IslandCutoutMode
 import android.content.Context
 import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.Strictness
 import com.google.gson.internal.Streams
@@ -972,6 +974,54 @@ object IslandConfigurationBackup {
     private fun quote(value: String): String =
         "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
+    // A restore replaces every display profile. Detect duplicates before Gson
+    // collapses them and avoid the local loader's fallback for invalid fields.
+    private fun readProfiles(reader: JsonReader): String {
+        val profiles = JsonObject()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val key = reader.nextName()
+            check(key.isNotBlank() && !profiles.has(key))
+            val profile = JsonObject()
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val field = reader.nextName()
+                check(!profile.has(field))
+                val value = Streams.parse(reader)
+                when (field) {
+                    "x", "y", "d" -> check(value.asJsonPrimitive.asString.toFloat().isFinite())
+                    "enabled" -> value.asJsonPrimitive.asString.toBooleanStrict()
+                    "contentAlignment" -> CompactContentAlignment.valueOf(value.asJsonPrimitive.asString)
+                    else -> continue
+                }
+                profile.add(field, value)
+            }
+            reader.endObject()
+            check(profile.size() > 0)
+            profiles.add(key, profile)
+        }
+        reader.endObject()
+        return profiles.toString()
+    }
+
+    private fun readBackupValue(reader: JsonReader, key: String): String {
+        if (key == "cutoutProfiles") {
+            if (reader.peek() != JsonToken.STRING) return readProfiles(reader)
+            // Keep accepting the JSON-encoded form, with the same validation.
+            return JsonReader(StringReader(reader.nextString())).use { nested ->
+                nested.strictness = Strictness.STRICT
+                val json = readProfiles(nested)
+                check(nested.peek() == JsonToken.END_DOCUMENT)
+                json
+            }
+        }
+        return when (reader.peek()) {
+            JsonToken.STRING, JsonToken.NUMBER -> reader.nextString()
+            JsonToken.BOOLEAN -> reader.nextBoolean().toString()
+            else -> Streams.parse(reader).toString()
+        }
+    }
+
     private fun parseBackupFields(raw: String): Map<String, String>? = runCatching {
         JsonReader(StringReader(raw)).use { reader ->
             reader.strictness = Strictness.STRICT
@@ -980,13 +1030,11 @@ object IslandConfigurationBackup {
                 while (reader.hasNext()) {
                     val key = reader.nextName()
                     when (reader.peek()) {
-                        JsonToken.STRING, JsonToken.NUMBER -> put(key, reader.nextString())
-                        JsonToken.BOOLEAN -> put(key, reader.nextBoolean().toString())
-                        JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY -> put(key, Streams.parse(reader).toString())
-                        else -> {
+                        JsonToken.NULL -> {
                             reader.skipValue()
                             remove(key)
                         }
+                        else -> put(key, readBackupValue(reader, key))
                     }
                 }
             }
