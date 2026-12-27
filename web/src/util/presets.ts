@@ -578,8 +578,17 @@ export function summarizeEnvelopeTrigger(envelope: LarpDotShareEnvelope): {
   return { visibility, condition };
 }
 
+function fitsImportLimit(text: string): boolean {
+  return (
+    text.length <= MAX_IMPORT_BYTES &&
+    (text.length * 3 <= MAX_IMPORT_BYTES ||
+      TEXT_ENCODER.encode(text).byteLength <= MAX_IMPORT_BYTES)
+  );
+}
+
 export function formatShareJson(envelope: LarpDotShareEnvelope): string {
-  return JSON.stringify(envelope, null, 2);
+  const pretty = JSON.stringify(envelope, null, 2);
+  return fitsImportLimit(pretty) ? pretty : JSON.stringify(envelope);
 }
 
 export function createPresetSlug(name: string): string {
@@ -612,11 +621,21 @@ export function extractShareCodeToken(raw: string): string | null {
   return token.length > 0 ? token : null;
 }
 
+export class ShareSizeError extends Error {
+  constructor() {
+    super(
+      'This layout exceeds the 256 KiB import limit. Remove components or split the bundle.'
+    );
+  }
+}
+
 export async function encodeShareCode(
   envelope: LarpDotShareEnvelope
 ): Promise<string> {
   const compact = JSON.stringify(envelope);
   const utf8 = TEXT_ENCODER.encode(compact);
+  // Default fields and edited metadata can enlarge a valid upload before saving.
+  if (utf8.byteLength > MAX_IMPORT_BYTES) throw new ShareSizeError();
   const compressed = await transformWithLimit(
     utf8,
     new CompressionStream('gzip')
@@ -642,13 +661,7 @@ export async function decodeShareInput(
 }
 
 export function parseShareJson(raw: string): DecodedLarpDotShare | null {
-  if (raw.length > MAX_IMPORT_BYTES) return null;
-  if (
-    raw.length * 3 > MAX_IMPORT_BYTES &&
-    TEXT_ENCODER.encode(raw).byteLength > MAX_IMPORT_BYTES
-  ) {
-    return null;
-  }
+  if (!fitsImportLimit(raw)) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -1152,7 +1165,7 @@ async function readStreamWithLimit(
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
-        throw new Error('Payload exceeds max size');
+        throw new ShareSizeError();
       }
       chunks.push(value);
     }

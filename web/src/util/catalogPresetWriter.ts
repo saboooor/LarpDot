@@ -8,6 +8,7 @@ import {
   decodeShareInput,
   encodeShareCode,
   formatAppDisplayName,
+  ShareSizeError,
   summarizeEnvelopeTrigger,
 } from './presets';
 
@@ -63,8 +64,8 @@ export async function saveCatalogPreset(
 
   const slug = editingSlug ?? createPresetSlug(name);
   try {
-    const db = getDB();
     const values = { ...fields, shareCode: await encodeShareCode(payload) };
+    const db = getDB();
     if (editingSlug !== undefined) {
       const updated = await db
         .update(presets)
@@ -77,7 +78,10 @@ export async function saveCatalogPreset(
     } else {
       await db.insert(presets).values({ ...values, slug, ownerId: user.id });
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ShareSizeError) {
+      return event.fail(400, { error: error.message });
+    }
     return event.fail(500, { error: 'Could not save the preset. Try again.' });
   }
 
