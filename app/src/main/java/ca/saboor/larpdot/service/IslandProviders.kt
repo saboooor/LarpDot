@@ -194,7 +194,8 @@ internal object IslandProviders {
             try { if (bound) disconnected.await() } finally {
                 active = false
                 runCatching { remote?.send(Message.obtain(null, 2).apply { replyTo = host }) }
-                if (bound) c.unbindService(connection)
+                // Android can register the connection before bindService returns false or throws.
+                runCatching { c.unbindService(connection) }
                 clear()
             }
             delay(5_000)
