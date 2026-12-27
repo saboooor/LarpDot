@@ -2,6 +2,7 @@ package ca.saboor.larpdot.service
 
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
+import android.app.usage.UsageEventsQuery
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -33,6 +34,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 // Only opening the main activity is a switch to LarpDot.
 internal fun isForegroundAppWindow(packageName: String?, className: String?, ownPackage: String?): Boolean =
     packageName != ownPackage || className == MainActivity::class.java.name
+
+// Let Android filter the 24-hour backfill and subsequent polls before sending events to the app.
+internal fun UsageStatsManager.queryForegroundEvents(start: Long, end: Long): UsageEvents {
+    if (Build.VERSION.SDK_INT >= 35) {
+        val query = UsageEventsQuery.Builder(start, end)
+            .setEventTypes(UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.KEYGUARD_SHOWN)
+            .build()
+        queryEvents(query)?.let { return it }
+    }
+    @Suppress("DEPRECATION")
+    return queryEvents(start, end)
+}
 
 object ForegroundAppTracker {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -112,7 +125,7 @@ object ForegroundAppTracker {
                         val initialPoll = cursor == 0L || cursor > now
                         val start = if (initialPoll) now - 24 * 60 * 60 * 1000L else cursor
                         try {
-                            val events = usage.queryEvents(start, now)
+                            val events = usage.queryForegroundEvents(start, now)
                             var foreground = _foregroundPackage.value
                             var latestEventTimestamp = lastBreadcrumbEventTimeMs
                             while (events.hasNextEvent()) {
