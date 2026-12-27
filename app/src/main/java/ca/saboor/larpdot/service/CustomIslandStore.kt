@@ -638,20 +638,27 @@ internal object CustomIslandStore {
         return duplicated.id.takeIf { save(previous.copy(islands = updated)) }
     }
 
-    fun addFromPreset(preset: CustomIslandPreset): String? {
-        if (preset.island.widgetProviders.isNotEmpty()) return null
+    fun addFromPreset(preset: CustomIslandPreset): String? = addFromPresets(listOf(preset)).singleOrNull()
+
+    fun addFromPresets(presets: List<CustomIslandPreset>): List<String> {
+        if (presets.isEmpty() || presets.any { it.island.widgetProviders.isNotEmpty() }) return emptyList()
         val previous = settings.value
-        // The starter layout must not block importing a swipe-down preset.
-        // Keep pre-existing Campfire setups, even if they only show the overview.
-        val replaceable = previous.existingSwipeDownIsland?.takeIf {
-            preset.island.isSwipeDownOnly &&
-                (it == defaultCampfire || it == CustomIsland(id = it.id, visibility = CustomIslandVisibility.SWIPE_DOWN)) &&
-                previous.pending?.islandId != it.id
+        val islands = previous.islands.toMutableList()
+        val ids = presets.map { preset ->
+            // Only a swipe-down layout can replace the starter. Keep configured or pending widgets.
+            val starter = if (preset.island.isSwipeDownOnly) {
+                islands.firstOrNull { it.isSwipeDownOnly }?.takeIf {
+                    previous.pending?.islandId != it.id &&
+                        (it == defaultCampfire || it == CustomIsland(id = it.id, visibility = CustomIslandVisibility.SWIPE_DOWN))
+                }
+            } else null
+            if (starter != null) islands.remove(starter)
+            val imported = preset.instantiateForStore(islands)
+            val island = if (starter == null) imported else imported.copy(id = starter.id)
+            islands += island
+            island.id
         }
-        val islands = if (replaceable == null) previous.islands else previous.islands - replaceable
-        val imported = preset.instantiateForStore(islands)
-        val island = if (replaceable == null) imported else imported.copy(id = replaceable.id)
-        return island.id.takeIf { save(previous.copy(islands = islands + island)) }
+        return if (save(previous.copy(islands = islands))) ids else emptyList()
     }
 
     fun replacePortableIslands(

@@ -327,8 +327,7 @@ internal object CustomIslandPresetCodec {
 }
 
 internal fun CustomIslandPreset.instantiateForStore(existingIslands: List<CustomIsland>): CustomIsland {
-    val canBeSwipeDown = existingIslands.none { it.isSwipeDownOnly }
-    val resolvedVisibility = if (island.isSwipeDownOnly && !canBeSwipeDown) {
+    val resolvedVisibility = if (island.isSwipeDownOnly && existingIslands.any { it.isSwipeDownOnly }) {
         CustomIslandVisibility.IDLE
     } else {
         island.visibility
@@ -356,6 +355,18 @@ internal fun availableWidgetPresets(
     if (presets.none { it.island.widgetProviders.isNotEmpty() }) return presets
     val installedProviders = installed()
     return presets.filter { preset -> preset.island.widgetProviders.all { it in installedProviders } }
+}
+
+/** Save consecutive layouts together. Widget setup can suspend for user approval. */
+internal suspend fun addSharedIslands(presets: List<CustomIslandPreset>, activity: Activity?): List<String> = buildList {
+    var start = 0
+    for ((index, preset) in presets.withIndex()) {
+        if (preset.island.widgetProviders.isEmpty()) continue
+        addAll(CustomIslandStore.addFromPresets(presets.subList(start, index)))
+        addSharedIsland(preset, activity)?.let { add(it) }
+        start = index + 1
+    }
+    addAll(CustomIslandStore.addFromPresets(presets.subList(start, presets.size)))
 }
 
 /** Resolve every provider before allocating a widget, then publish the island after setup succeeds. */
