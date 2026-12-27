@@ -2,6 +2,7 @@ package ca.saboor.larpdot.service
 
 import ca.saboor.larpdot.notification.WeakSignalInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
+import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.ui.overlay.builtInIslandSlots
 import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
 import org.junit.Assert.*
@@ -37,6 +38,21 @@ class IslandGlanceTest {
         assertEquals(1, triggers(100, "Keep right"))
         tracker.update(emptyList(), 200)
         assertEquals(1, triggers(100, "Keep right"))
+    }
+
+    @Test fun onlyChangesToActiveScheduleOptionsRestartTheWatcher() {
+        val events = NotificationActivitySettings(calendarWindowMinutes = 15)
+        assertFalse(IslandGlances.sameScheduleSettings(events, null))
+        assertFalse(IslandGlances.sameScheduleSettings(null, events))
+        assertTrue(IslandGlances.sameScheduleSettings(events, events.copy(progressOutline = !events.progressOutline)))
+        assertTrue(IslandGlances.sameScheduleSettings(events, events.copy(alarmRemaining = true)))
+        assertFalse(IslandGlances.sameScheduleSettings(events, events.copy(calendarAllDay = true)))
+        assertFalse(IslandGlances.sameScheduleSettings(events, events.copy(calendarWindowMinutes = 30)))
+
+        val alarms = NotificationActivitySettings(alarmWindowHours = 1)
+        assertTrue(IslandGlances.sameScheduleSettings(alarms, alarms.copy(calendarAllDay = true)))
+        assertFalse(IslandGlances.sameScheduleSettings(alarms, alarms.copy(alarmRemaining = true)))
+        assertFalse(IslandGlances.sameScheduleSettings(alarms, alarms.copy(alarmWindowHours = 2)))
     }
 
     @Test fun alarmCountdownRoundsUpAndAllDayBoundariesFollowLocalCalendarDates() {

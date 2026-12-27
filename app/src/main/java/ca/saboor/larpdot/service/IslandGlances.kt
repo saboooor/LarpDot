@@ -97,7 +97,7 @@ internal object IslandGlances {
             prefs.takeIf { active && it.enabled }
         }
         scope.launch {
-            settings.distinctUntilChanged().collectLatest { opts ->
+            settings.distinctUntilChanged(::sameScheduleSettings).collectLatest { opts ->
                 if (opts != null && (opts.alarmWindowHours > 0 || opts.calendarWindowMinutes > 0))
                     watchSchedule(c, opts)
             }
@@ -117,13 +117,21 @@ internal object IslandGlances {
         scope.launch { settings.map { it?.hotspotUsage == true && it.systemStatus }.distinctUntilChanged().collectLatest { if (it) HotspotUsage.observe(c) } }
     }
 
-    private suspend fun watchSchedule(c: Context, s: NotificationActivitySettings) {
+    internal fun sameScheduleSettings(a: NotificationActivitySettings?, b: NotificationActivitySettings?): Boolean {
+        if (a == null || b == null) return a == b
+        return a.calendarWindowMinutes == b.calendarWindowMinutes &&
+            a.alarmWindowHours == b.alarmWindowHours &&
+            (a.calendarWindowMinutes == 0 || a.calendarAllDay == b.calendarAllDay) &&
+            (a.alarmWindowHours == 0 || a.alarmRemaining == b.alarmRemaining)
+    }
+
+    private suspend fun watchSchedule(c: Context, s: NotificationActivitySettings) = coroutineScope {
         val changes = Channel<Unit>(Channel.CONFLATED)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) { changes.trySend(Unit) }
         }
         val filter = IntentFilter().apply {
-            addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+            if (s.alarmWindowHours > 0) addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_DATE_CHANGED)
@@ -132,13 +140,18 @@ internal object IslandGlances {
             override fun onChange(selfChange: Boolean) { changes.trySend(Unit) }
         }
         ContextCompat.registerReceiver(c, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        val revisions = CoroutineScope(currentCoroutineContext()).launch { calendarRevision.collect { changes.trySend(Unit) } }
+        val revisions = if (s.calendarWindowMinutes > 0) {
+            // Subscribe before the initial query. Only subsequent revisions need another read.
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                calendarRevision.drop(1).collect { changes.trySend(Unit) }
+            }
+        } else null
         var observingCalendar = false
         try {
             if (s.calendarWindowMinutes > 0) observingCalendar = runCatching {
                 c.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
             }.isSuccess
-            while (currentCoroutineContext().isActive) {
+            while (isActive) {
                 val now = System.currentTimeMillis()
                 if (s.alarmWindowHours > 0) publishGlance(ALARM, nextAlarm(c, now, s))
                 if (s.calendarWindowMinutes > 0) {
@@ -153,7 +166,7 @@ internal object IslandGlances {
                 withTimeoutOrNull(60_000L - now % 60_000L) { changes.receive() }
             }
         } finally {
-            revisions.cancel()
+            revisions?.cancel()
             c.unregisterReceiver(receiver)
             if (observingCalendar) c.contentResolver.unregisterContentObserver(observer)
             changes.close()
