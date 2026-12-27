@@ -17,6 +17,7 @@ import {
   formatTapActionLabel,
   notificationRulePackages,
   formatVisibilityLabel,
+  ShareSizeError,
   type DecodedLarpDotShare,
 } from '~/util/presets';
 import { pushToast, ToastContext } from '~/util/toast';
@@ -45,11 +46,14 @@ export default component$(() => {
       return;
     }
 
-    const encoded = await encodeShareCode(result.envelope).catch(() => null);
+    const encoded = await encodeShareCode(result.envelope).catch(
+      (error: unknown) => (error instanceof ShareSizeError ? error : null)
+    );
     if (requestId.value !== currentId) return;
     decoded.value = result;
-    canonicalCode.value = encoded ?? '';
-    if (encoded === null) parseError.value = 'Could not generate a share code.';
+    if (typeof encoded === 'string') canonicalCode.value = encoded;
+    else
+      parseError.value = encoded?.message ?? 'Could not generate a share code.';
   });
 
   const submitUrl =

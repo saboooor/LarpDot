@@ -4,6 +4,8 @@ import {
   decodeShareInput,
   encodeShareCode,
   formatAppDisplayName,
+  formatShareJson,
+  MAX_IMPORT_BYTES,
   PRESET_TYPE,
   PRESET_VERSION,
   SHARE_CODE_PREFIX,
@@ -257,6 +259,39 @@ describe('LarpDot preset codec', () => {
         height: 120,
       },
     ]);
+  });
+
+  it('keeps large downloads importable when only the indentation exceeds the limit', async () => {
+    const envelope: LarpDotBundleEnvelope = {
+      type: BUNDLE_TYPE,
+      version: PRESET_VERSION,
+      name: 'Music',
+      presets: Array.from({ length: 120 }, () => ({
+        name: 'Track',
+        island: sampleIsland,
+      })),
+    };
+    expect(JSON.stringify(envelope, null, 2).length).toBeGreaterThan(
+      MAX_IMPORT_BYTES
+    );
+    const json = formatShareJson(envelope);
+    expect(JSON.parse(json)).toEqual(envelope);
+    expect((await decodeShareInput(json))?.islands).toHaveLength(120);
+  });
+
+  it('checks the normalized UTF-8 size before compressing a share code', async () => {
+    const raw = JSON.stringify({
+      type: BUNDLE_TYPE,
+      version: PRESET_VERSION,
+      presets: Array.from({ length: 400 }, () => ({
+        name: '路'.repeat(48),
+        island: {},
+      })),
+    });
+    const decoded = await decodeShareInput(raw);
+    const payload = decoded!.envelope;
+    expect(JSON.stringify(payload).length).toBeLessThan(MAX_IMPORT_BYTES);
+    await expect(encodeShareCode(payload)).rejects.toThrow(/import limit/);
   });
 
   it('rejects malformed input and strips WIDGET components', async () => {
