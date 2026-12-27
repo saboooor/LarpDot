@@ -205,6 +205,42 @@ class RightStatusBarIconPlannerTest {
         )
         assertTrue(unprotected.changed)
         assertTrue(unprotected.desiredHiddenIcons.isEmpty())
+        assertTrue(unprotected.awaitingProbeVerification)
+    }
+
+    @Test fun priorityChangeDuringAProbeUsesFreshRoomBeforeHidingTheNewFirstIcon() {
+        val planner = RightStatusBarIconPlanner()
+        val initial = listOf(StatusBarHideableIcon.VOLUME, StatusBarHideableIcon.BLUETOOTH)
+        val ids = setOf("volume", "bluetooth")
+        val first = planner.step(true, true, 85f, 60f, initial, ids, ids)
+        assertEquals(listOf(StatusBarHideableIcon.VOLUME), first.desiredHiddenIcons)
+
+        val updated = initial.reversed()
+        val restore = planner.step(true, true, 85f, 86f, updated, ids, ids, probeResultReady = true)
+        assertTrue(restore.desiredHiddenIcons.isEmpty())
+        assertTrue(restore.awaitingProbeVerification)
+
+        val retry = planner.step(true, true, 85f, 60f, updated, ids, ids, probeResultReady = true)
+        assertEquals(listOf(StatusBarHideableIcon.BLUETOOTH), retry.desiredHiddenIcons)
+        val result = planner.step(true, true, 85f, 86f, updated, ids, ids, probeResultReady = true)
+        assertFalse(result.awaitingProbeVerification)
+        assertEquals(listOf(StatusBarHideableIcon.BLUETOOTH), planner.hiddenIcons)
+    }
+
+    @Test fun enablingAnEarlierIconReplacesAnAlreadyHiddenLowerPriorityIcon() {
+        val planner = RightStatusBarIconPlanner()
+        val order = listOf(StatusBarHideableIcon.VOLUME, StatusBarHideableIcon.BLUETOOTH)
+        val ids = setOf("volume", "bluetooth")
+        val allowed = setOf("bluetooth")
+        planner.step(true, true, 60f, 40f, order, allowed, ids)
+        planner.step(true, true, 60f, 65f, order, allowed, ids, probeResultReady = true)
+        assertEquals(listOf(StatusBarHideableIcon.BLUETOOTH), planner.hiddenIcons)
+
+        val restore = planner.step(true, true, 60f, 65f, order, ids, ids)
+        assertTrue(restore.desiredHiddenIcons.isEmpty())
+        assertTrue(restore.awaitingProbeVerification)
+        val retry = planner.step(true, true, 60f, 40f, order, ids, ids, probeResultReady = true)
+        assertEquals(listOf(StatusBarHideableIcon.VOLUME), retry.desiredHiddenIcons)
     }
 
     @Test fun desiredRightExtentTracksUnshrunkDemandByPlacement() {
