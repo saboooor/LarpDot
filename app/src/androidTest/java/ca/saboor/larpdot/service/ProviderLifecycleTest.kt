@@ -1,5 +1,8 @@
 package ca.saboor.larpdot.service
 
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.ServiceConnection
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -21,6 +24,35 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ProviderLifecycleTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun failedBindReleasesTheConnectionBeforeRetrying() = runBlocking {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val provider = IslandProviders.discover(inst.targetContext).single {
+            it.component.packageName == inst.context.packageName
+        }
+        val attempt = CompletableDeferred<ServiceConnection>()
+        val released = mutableSetOf<ServiceConnection>()
+        val context = object : ContextWrapper(inst.targetContext) {
+            override fun getSharedPreferences(name: String?, mode: Int) =
+                super.getSharedPreferences("provider_binding_test", mode)
+
+            override fun bindService(service: Intent, conn: ServiceConnection, flags: Int): Boolean {
+                attempt.complete(conn)
+                return false
+            }
+
+            override fun unbindService(conn: ServiceConnection) { released.add(conn) }
+        }
+        IslandProviders.approve(context, provider, true)
+        val observer = launch(Dispatchers.Main) { IslandProviders.observe(context) }
+        try {
+            val connection = withTimeout(5_000) { attempt.await() }
+            withContext(Dispatchers.Main) { assertTrue(connection in released) }
+        } finally {
+            observer.cancelAndJoin()
+            IslandProviders.approve(context, provider, false)
+        }
+    }
 
     @SdkSuppress(minSdkVersion = 30)
     @Test fun providerDrawsAndReceivesTapThenShowsSnapshotDuringCollapse() {
