@@ -14,6 +14,7 @@ import { getDB, presets } from '~/util/db';
 import {
   copyPresetShareCode,
   downloadPresetJson,
+  tryCopyText,
 } from '~/util/presetClientActions';
 import {
   formatAppDisplayName,
@@ -186,11 +187,15 @@ export default component$(() => {
               type="button"
               class="lum-btn px-3 py-2.5 text-sm"
               title="Copy preset page URL"
-              onClick$={async () => {
-                await navigator.clipboard.writeText(window.location.href);
-                pushToast(toasts, {
-                  title: 'Link copied',
-                  tone: 'accent',
+              onClick$={() => {
+                void tryCopyText(window.location.href).then((copied) => {
+                  pushToast(toasts, {
+                    title: copied ? 'Link copied' : 'Copy failed',
+                    description: copied
+                      ? undefined
+                      : 'Copy the link from your address bar.',
+                    tone: copied ? 'accent' : 'error',
+                  });
                 });
               }}
             >
