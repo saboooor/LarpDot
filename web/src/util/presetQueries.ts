@@ -6,8 +6,8 @@ import {
   eq,
   getTableColumns,
   isNull,
-  like,
   or,
+  sql,
   type SQL,
 } from 'drizzle-orm';
 import { getDB, presets, type CatalogPreset } from './db';
@@ -84,13 +84,17 @@ async function queryPresetPage<T extends keyof typeof publicPresetColumns>(
   if (owner !== undefined) conditions.push(eq(ownerId, owner));
 
   if (params.search) {
-    const pattern = `%${params.search}%`;
+    // Only the surrounding wildcards are intentional. Escape the escape character too.
+    const pattern = `%${params.search.replace(/[!%_]/g, '!$&')}%`;
+    const fields = [
+      presets.name,
+      presets.description,
+      presets.author,
+      presets.appName,
+      presets.appPackage,
+    ];
     const cond = or(
-      like(presets.name, pattern),
-      like(presets.description, pattern),
-      like(presets.author, pattern),
-      like(presets.appName, pattern),
-      like(presets.appPackage, pattern)
+      ...fields.map((field) => sql`${field} like ${pattern} escape '!'`)
     );
     if (cond) conditions.push(cond);
   }
