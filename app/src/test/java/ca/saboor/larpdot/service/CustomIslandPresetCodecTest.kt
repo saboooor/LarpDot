@@ -2,6 +2,7 @@ package ca.saboor.larpdot.service
 
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -357,6 +358,25 @@ class CustomIslandPresetCodecTest {
         assertNotNull(singleResult)
         assertEquals(false, singleResult!!.isBundle)
         assertEquals(1, singleResult.presets.size)
+    }
+
+    @Test
+    fun largeJsonExportsDropOnlyWhitespaceWhenTheCompactBundleStillFits() {
+        val preset = CustomIslandPreset(name = "Transit", island = richTransitIsland())
+        val bundle = CustomIslandPresetBundle(name = "Routes", presets = List(100) { preset })
+        val json = CustomIslandPresetCodec.toBundleShareJson(bundle)
+        val imported = requireNotNull(CustomIslandPresetCodec.fromAnyShareInput(json))
+        assertEquals(100, imported.presets.size)
+        assertEquals("Transit", imported.presets.last().name)
+        assertTrue(CustomIslandPresetCodec.toShareJson(preset).contains('\n'))
+    }
+
+    @Test
+    fun shareLimitCountsUtf8BytesEvenForHighlyCompressibleText() {
+        val limit = 256 * 1024
+        val text = "路".repeat(limit / 3)
+        assertTrue(CustomIslandPresetCodec.fitsImportLimit(text + "a"))
+        assertFalse(CustomIslandPresetCodec.fitsImportLimit(text + "ab"))
     }
 
     @Test

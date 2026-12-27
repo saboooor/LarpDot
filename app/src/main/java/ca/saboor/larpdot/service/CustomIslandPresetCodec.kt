@@ -104,10 +104,19 @@ internal object CustomIslandPresetCodec {
         ) to omitted
     }
 
+    fun fitsImportLimit(json: String): Boolean =
+        json.length <= MAX_IMPORT_BYTES && (json.length <= MAX_IMPORT_BYTES / 3 ||
+            json.toByteArray(Charsets.UTF_8).size <= MAX_IMPORT_BYTES)
+
+    private fun exportJson(root: JsonObject): String {
+        val pretty = prettyGson.toJson(root)
+        return if (fitsImportLimit(pretty)) pretty else compactGson.toJson(root)
+    }
+
     fun toShareJson(preset: CustomIslandPreset): String {
         val (portable, omitted) = captureWidgetProviders(preset.island)
         val root = encodePresetEnvelope(preset.copy(island = portable), omitted)
-        return prettyGson.toJson(root)
+        return exportJson(root)
     }
 
     fun toShareCode(preset: CustomIslandPreset): String {
@@ -116,10 +125,7 @@ internal object CustomIslandPresetCodec {
         return compressToShareCode(compactJson)
     }
 
-    fun toBundleShareJson(bundle: CustomIslandPresetBundle): String {
-        val root = encodeBundleEnvelope(bundle)
-        return prettyGson.toJson(root)
-    }
+    fun toBundleShareJson(bundle: CustomIslandPresetBundle): String = exportJson(encodeBundleEnvelope(bundle))
 
     fun toBundleShareCode(bundle: CustomIslandPresetBundle): String {
         val compactJson = compactGson.toJson(encodeBundleEnvelope(bundle))

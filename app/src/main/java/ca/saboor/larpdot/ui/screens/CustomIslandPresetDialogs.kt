@@ -35,8 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,7 +60,9 @@ import ca.saboor.larpdot.service.availableWidgetPresets
 import ca.saboor.larpdot.service.modeLabel
 import ca.saboor.larpdot.ui.components.LarpAppIcon
 import ca.saboor.larpdot.ui.theme.LarpIcons
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun AppCategoryHeader(
@@ -121,6 +125,22 @@ private fun PresetDetailsFields(
     )
 }
 
+// A restored picker result can arrive before the button's size check. Both
+// background jobs use the same encoding and enforce the same import limit.
+private class ShareDocument(encode: () -> String) {
+    private val json by lazy(encode)
+    val fits by lazy { CustomIslandPresetCodec.fitsImportLimit(json) }
+
+    fun exportJson(): String {
+        check(fits)
+        return json
+    }
+}
+
+@Composable
+private fun <T> rememberShareDocument(item: T, encode: (T) -> String): ShareDocument =
+    remember(item) { ShareDocument { encode(item) } }
+
 @Composable
 internal fun ShareBundleDialog(
     appPackage: String?,
@@ -152,11 +172,14 @@ internal fun ShareBundleDialog(
         )
     }
 
+    val document = rememberShareDocument(currentBundle, CustomIslandPresetCodec::toBundleShareJson)
+    val canShare = chosenPresets.isNotEmpty() && omittedWidgets == 0
     val exportFileLauncher = rememberJsonExportLauncher(
         successMessage = "Bundle exported",
         failureMessage = "Could not export bundle",
-        enabled = chosenPresets.isNotEmpty(),
-    ) { CustomIslandPresetCodec.toBundleShareJson(currentBundle) }
+        enabled = canShare,
+        buildJson = document::exportJson,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -216,7 +239,8 @@ internal fun ShareBundleDialog(
                     )
                 }
                 PresetShareActionsRow(
-                    enabled = chosenPresets.isNotEmpty() && omittedWidgets == 0,
+                    document = document,
+                    enabled = canShare,
                     onShare = { shareBundleViaIntent(context, currentBundle) },
                     onCopyCode = {
                         val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
@@ -255,10 +279,13 @@ internal fun SharePresetDialog(
             island = portableIsland.copy(name = name.trim().ifBlank { "Custom Island" }),
         )
     }
+    val document = rememberShareDocument(currentPreset, CustomIslandPresetCodec::toShareJson)
     val exportFileLauncher = rememberJsonExportLauncher(
         successMessage = "Preset exported",
         failureMessage = "Could not export preset",
-    ) { CustomIslandPresetCodec.toShareJson(currentPreset) }
+        enabled = omittedWidgets == 0,
+        buildJson = document::exportJson,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -283,6 +310,7 @@ internal fun SharePresetDialog(
                     )
                 }
                 PresetShareActionsRow(
+                    document = document,
                     enabled = omittedWidgets == 0,
                     onShare = { sharePresetViaIntent(context, currentPreset) },
                     onCopyCode = {
@@ -469,32 +497,47 @@ private fun slugifyFilename(name: String, fallback: String): String =
 
 @Composable
 private fun PresetShareActionsRow(
+    document: ShareDocument,
     enabled: Boolean,
     onShare: () -> Unit,
     onCopyCode: () -> Unit,
     onExportJson: () -> Unit,
     onPublish: () -> Unit,
 ) {
+    // Never carry a previous selection's result over to the new document.
+    val fits by key(document) {
+        produceState<Boolean?>(null) {
+            value = withContext(Dispatchers.Default) { document.fits }
+        }
+    }
+    if (fits == false) {
+        Text(
+            "This layout exceeds the 256 KiB import limit. Remove components or split the bundle.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    val ready = enabled && fits == true
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onShare) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = onShare) {
             Icon(LarpIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Share")
         }
-        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onCopyCode) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = onCopyCode) {
             Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Copy Code")
         }
-        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onExportJson) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = onExportJson) {
             Icon(LarpIcons.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Export .json")
         }
-        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onPublish) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = onPublish) {
             Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Publish")
