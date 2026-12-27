@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -174,10 +173,7 @@ internal fun ShareBundleDialog(
                     onNameChange = { name = it },
                     onDescriptionChange = { description = it },
                 )
-                Column(
-                    modifier = Modifier.heightIn(max = 180.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     sourcePresets.forEach { preset ->
                         val checked = preset.id in selectedIds
                         Row(
@@ -269,7 +265,10 @@ internal fun SharePresetDialog(
         onDismissRequest = onDismiss,
         title = { Text("Share Preset") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 PresetDetailsFields(
                     nameLabel = "Preset name",
                     name = name,
@@ -351,7 +350,10 @@ internal fun ImportPresetDialog(
         onDismissRequest = onDismiss,
         title = { Text("Import Preset or Bundle") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 OutlinedTextField(
                     value = rawInput,
                     onValueChange = ::replaceInput,
