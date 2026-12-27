@@ -10,6 +10,7 @@ import Sparkles from 'lucide-icons-qwik/icons/Sparkles';
 import Upload from 'lucide-icons-qwik/icons/Upload';
 import { IslandPreview } from '~/components/IslandPreview';
 import { BackToCatalogLink } from '~/components/PresetShared';
+import { loadPresetFile } from '~/util/presetFile';
 import {
   decodeShareInput,
   encodeShareCode,
@@ -91,17 +92,15 @@ export default component$(() => {
               type="file"
               accept=".json,application/json,text/plain"
               class="hidden"
-              onChange$={async (_, el) => {
-                const file = el.files?.[0];
-                if (!file) return;
-                const currentId = ++requestId.value;
-                const text = await file.text().catch(() => null);
-                if (requestId.value !== currentId) return;
-                if (text === null) {
-                  parseError.value = 'Could not read the selected file.';
-                  return;
-                }
-                await inspect(text);
+              onChange$={(_, el) => {
+                void loadPresetFile(el, {
+                  requestId,
+                  raw: rawInput,
+                  decoded,
+                  parseError,
+                  canonicalCode,
+                  decode: inspect,
+                });
               }}
             />
           </label>
