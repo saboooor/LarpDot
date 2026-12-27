@@ -1,11 +1,48 @@
 package ca.saboor.larpdot.service
 
+import com.google.gson.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BackupDocumentTest {
+    @Test fun damagedDisplayProfilesCannotReplaceAllSavedPositions() {
+        val valid = """{"enabled":true,"x":12,"y":-2,"d":25}"""
+        for (bad in listOf(
+            "null", "[]", "false", "{}", """{"x":"bad"}""", """{"y":1e100}""",
+            """{"enabled":[],"d":24}""", """{"d":null}""", """{"x":1,"x":3}""",
+            """{"contentAlignment":"UNKNOWN"}""",
+        )) {
+            val document = """{"cutoutProfiles":{"1080x2400":$valid,"2208x1840":$bad}}"""
+            assertNull(document, IslandConfigurationBackup.fromJson(document))
+        }
+        for (profiles in listOf(
+            """{"1080x2400":$valid,"1080x2400":{"x":3}}""",
+            """{"1080x2400":$valid," ":$valid}""",
+            "[]", "true", "\"not-json\"", JsonPrimitive("""{"1080x2400":$valid} {}""").toString(),
+        )) {
+            assertNull(IslandConfigurationBackup.fromJson("""{"cutoutProfiles":$profiles}"""))
+        }
+    }
+
+    @Test fun partialAndLegacyDisplayProfilesAreStillReadable() {
+        val profiles = """{"1080x2400":{"enabled":true,"x":-2},"2208x1840":{"d":24,"futureSetting":true}}"""
+        val expected = mapOf(
+            "1080x2400" to OverlayPreferences.CutoutConfig(isManualEnabled = true, offsetX = -2f),
+            "2208x1840" to OverlayPreferences.CutoutConfig(customDiameterDp = 24f),
+        )
+        for (value in listOf(profiles, JsonPrimitive(profiles).toString())) {
+            assertEquals(expected, IslandConfigurationBackup.fromJson("""{"cutoutProfiles":$value}""")?.cutoutProfiles)
+        }
+        for (empty in listOf("{}", "null")) {
+            val document = """{"cutoutProfiles":$empty,"cutoutManualEnabled":true}"""
+            val config = checkNotNull(IslandConfigurationBackup.fromJson(document))
+            assertNull(config.cutoutProfiles)
+            assertEquals(true, config.cutoutManualEnabled)
+        }
+    }
+
     @Test fun sharedIslandsAndBundlesCannotResetAppSettings() {
         val preset = CustomIslandPreset(name = "Example", island = CustomIsland("one", "Example"))
         val bundle = CustomIslandPresetBundle(name = "Examples", presets = listOf(preset))
