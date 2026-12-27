@@ -349,16 +349,17 @@ internal fun CompactIslandOverlay(
     val customNotificationAnnouncement by ca.saboor.larpdot.service.IslandAnnouncementState.customNotificationAnnouncement.collectAsState()
     val hasPrimarySlot = primarySlot != null
     val primaryType = primarySlot?.type
+    var lastDisplayType by remember { mutableStateOf(IslandType.MEDIA) }
+    val activeDisplayType = primaryType ?: lastDisplayType
 
     val resolvedPrimaryActivity = if (primaryType == IslandType.NOTIFICATION_ACTIVITY) {
         resolveIslandSlotActivity(primarySlot, visibleNotificationActivity, visibleShortTermActivities, eligibleActivities)
             ?: visibleNotificationActivity
     } else null
     var lastPrimaryActivity by remember(deviceLocked, lockScreenPolicy) { mutableStateOf<NotificationActivityInfo?>(null) }
-    LaunchedEffect(resolvedPrimaryActivity, deviceLocked, lockScreenPolicy) {
-        if (resolvedPrimaryActivity != null) lastPrimaryActivity = resolvedPrimaryActivity
-    }
-    val displayPrimaryActivity = resolvedPrimaryActivity ?: lastPrimaryActivity ?: visibleNotificationActivity
+    val displayPrimaryActivity = if (activeDisplayType == IslandType.NOTIFICATION_ACTIVITY) {
+        resolvedPrimaryActivity ?: lastPrimaryActivity
+    } else null
     val statusArrivalOffsetState = rememberStatusArrivalOffset(displayPrimaryActivity, !isExpanded)
 
     val animationDurationMultiplier = islandAnimationDurationMultiplier()
@@ -406,22 +407,13 @@ internal fun CompactIslandOverlay(
     fun isSlotMiniPill(slot: IslandSlot): Boolean =
         if (isSlotAlwaysMiniPill(slot)) slot !in miniPillCollapsedSlots else slot in miniPillSlots
 
-    var lastDisplayType by remember { mutableStateOf(IslandType.MEDIA) }
-    LaunchedEffect(primaryType) {
-        if (primaryType != null) {
-            lastDisplayType = primaryType
-        }
-    }
-
-    val activeDisplayType = primaryType ?: lastDisplayType
     val resolvedPrimaryCustom = if (primaryType == IslandType.CUSTOM) {
         visibleCustomIslands.firstOrNull { it.id == primarySlot.customIslandId }
     } else null
     var lastCustomIsland by remember(deviceLocked, lockScreenPolicy) { mutableStateOf<CustomIsland?>(null) }
-    LaunchedEffect(resolvedPrimaryCustom, deviceLocked, lockScreenPolicy) {
-        if (resolvedPrimaryCustom != null) lastCustomIsland = resolvedPrimaryCustom
-    }
-    val displayCustomIsland = resolvedPrimaryCustom ?: lastCustomIsland ?: visibleCustomIslands.firstOrNull()
+    val displayCustomIsland = if (activeDisplayType == IslandType.CUSTOM) {
+        resolvedPrimaryCustom ?: lastCustomIsland ?: visibleCustomIslands.firstOrNull().takeIf { hasPrimarySlot }
+    } else null
 
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1738,6 +1730,17 @@ internal fun CompactIslandOverlay(
     val exitFinished = pillVisibility.isIdleAndHidden() &&
         leftAnimatedSlots.all { it.isIdleAndHidden } &&
         rightAnimatedSlots.all { it.isIdleAndHidden }
+    // Crossfades retain their own outgoing layers. Only a closing shell still needs
+    // the previous primary here, otherwise its status keeps updating while idle.
+    if (hasPrimarySlot || exitFinished) SideEffect {
+        if (primaryType != null) lastDisplayType = primaryType
+        if (primaryType != IslandType.NOTIFICATION_ACTIVITY || resolvedPrimaryActivity != null) {
+            lastPrimaryActivity = resolvedPrimaryActivity
+        }
+        if (primaryType != IslandType.CUSTOM || resolvedPrimaryCustom != null) {
+            lastCustomIsland = resolvedPrimaryCustom
+        }
+    }
     LaunchedEffect(exitFinished) { onExitStateChanged(exitFinished) }
 
     @Composable
