@@ -26,12 +26,23 @@
     <string name="action_share_link">Share link</string>
     <string name="catalog_share_link">Share link to %1$s</string>
     <string name="error_open_sharing">Could not open the share menu</string>
+    <string name="catalog_submit_copied">Opening catalog submission. Share code copied.</string>
+    <string name="catalog_submit_opening">Opening catalog submission</string>
+    <string name="catalog_submit_manually">Share code copied. Open %1$s/presets/submit</string>
+    <string name="catalog_submit_failed">Could not send the share code. Try exporting JSON.</string>
 
     <!-- Common Actions & Dialogs -->
     <string name="action_export">Export</string>
     <string name="action_import">Import</string>
     <string name="action_copy">Copy</string>
     <string name="action_paste">Paste</string>
+    <string name="error_copy_clipboard">Could not copy to the clipboard</string>
+    <string name="error_read_clipboard">Could not read the clipboard</string>
+    <string name="clipboard_empty">Clipboard is empty</string>
+    <string name="backup_copied">Backup copied</string>
+    <string name="share_code_copied">Share code copied</string>
+    <string name="bundle_code_copied">Bundle code copied</string>
+    <string name="intent_template_copied">Intent template copied</string>
     <string name="action_reset">Reset</string>
     <string name="action_reset_to_defaults">Reset to Defaults</string>
     <string name="action_cancel">Cancel</string>

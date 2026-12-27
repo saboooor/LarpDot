@@ -224,8 +224,7 @@ internal fun ShareBundleDialog(
                     onShare = { shareBundleViaIntent(context, currentBundle) },
                     onCopyCode = {
                         val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
-                        copyTextToClipboard(context, currentBundle.name, code)
-                        Toast.makeText(context, "Bundle code copied", Toast.LENGTH_SHORT).show()
+                        copyTextAndNotify(context, currentBundle.name, code, R.string.bundle_code_copied)
                     },
                     onExportJson = {
                         exportFileLauncher.launch("${slugifyFilename(currentBundle.name, "custom-islands")}-bundle.json")
@@ -289,8 +288,7 @@ internal fun SharePresetDialog(
                     onShare = { sharePresetViaIntent(context, currentPreset) },
                     onCopyCode = {
                         val code = CustomIslandPresetCodec.toShareCode(currentPreset)
-                        copyTextToClipboard(context, currentPreset.name, code)
-                        Toast.makeText(context, "Share code copied", Toast.LENGTH_SHORT).show()
+                        copyTextAndNotify(context, currentPreset.name, code, R.string.share_code_copied)
                     },
                     onExportJson = {
                         exportFileLauncher.launch("${slugifyFilename(currentPreset.name, "custom-island")}-preset.json")
@@ -366,9 +364,7 @@ internal fun ImportPresetDialog(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
-                        val clip = readTextFromClipboard(context)
-                        if (clip.isNotBlank()) replaceInput(clip)
-                        else Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                        pasteTextOrNotify(context)?.let(::replaceInput)
                     }) {
                         Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -559,15 +555,18 @@ private fun shareBundleViaIntent(context: Context, bundle: CustomIslandPresetBun
     )
 }
 
-private fun openWebCatalogSubmit(context: Context, title: String, shareCode: String) {
-    copyTextToClipboard(context, title, shareCode)
-    val url = CustomIslandCatalogClient.buildWebSubmitUrl(shareCode)
-    val launched = runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+internal fun openWebCatalogSubmit(context: Context, title: String, shareCode: String) {
+    val copied = copyTextToClipboard(context, title, shareCode)
+    val uri = CustomIslandCatalogClient.buildWebSubmitUrl(shareCode).toUri()
+    // Long codes are omitted from the URL and must be pasted into the form.
+    val launched = (copied || uri.getQueryParameter("code") != null) && runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
     }.isSuccess
-    Toast.makeText(
-        context,
-        if (launched) "Opening catalog submit (code also copied)" else "Share code copied — open $LARPDOT_CATALOG_BASE_URL/presets/submit",
-        Toast.LENGTH_SHORT,
-    ).show()
+    val message = when {
+        launched && copied -> context.getString(R.string.catalog_submit_copied)
+        launched -> context.getString(R.string.catalog_submit_opening)
+        copied -> context.getString(R.string.catalog_submit_manually, LARPDOT_CATALOG_BASE_URL)
+        else -> context.getString(R.string.catalog_submit_failed)
+    }
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }

@@ -149,8 +149,7 @@ internal fun BackupSettingsCard() {
                             includeBlacklist = includeBlacklist,
                             includeCutout = includeCutout,
                         )
-                        copyTextToClipboard(context, "LarpDot Backup", json)
-                        Toast.makeText(context, "Backup copied", Toast.LENGTH_SHORT).show()
+                        copyTextAndNotify(context, "LarpDot Backup", json, R.string.backup_copied)
                     },
                     modifier = Modifier.weight(1f),
                     iconSize = 16.dp,
@@ -160,7 +159,7 @@ internal fun BackupSettingsCard() {
                     label = stringResource(R.string.action_paste),
                     onClick = {
                         if (readingBackup) return@LarpIconOutlinedButton
-                        val pasted = runCatching { readTextFromClipboard(context) }.getOrDefault("")
+                        val pasted = pasteTextOrNotify(context) ?: return@LarpIconOutlinedButton
                         readingBackup = true
                         scope.launch {
                             reviewBackup("Invalid backup data") { IslandConfigurationBackup.fromJson(pasted) }

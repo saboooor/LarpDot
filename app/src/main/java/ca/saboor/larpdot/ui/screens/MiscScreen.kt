@@ -327,8 +327,7 @@ private fun AdditionalFeaturesCard() {
                             val snippet =
                                 "Action: ca.saboor.larpdot.ACTION_SHOW_ISLAND\n" +
                                     "Extras: id=demo, title=Hello, subtitle=From Tasker, badge=OK, progress=50, progress_max=100, accent=#4CAF50, duration_ms=10000"
-                            copyTextToClipboard(context, "LarpDot Automation Intent", snippet)
-                            android.widget.Toast.makeText(context, "Intent template copied", android.widget.Toast.LENGTH_SHORT).show()
+                            copyTextAndNotify(context, "LarpDot Automation Intent", snippet, R.string.intent_template_copied)
                         },
                         modifier = Modifier.weight(1f),
                     ) {

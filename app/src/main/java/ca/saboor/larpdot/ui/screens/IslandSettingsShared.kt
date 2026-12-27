@@ -5,6 +5,8 @@ package ca.saboor.larpdot.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.R
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.CustomColorMode
@@ -78,15 +81,28 @@ internal fun CustomIsland.representativeIcon(fallback: ImageVector = LarpIcons.A
         ?: expandedRight.icon?.image
         ?: fallback
 
-internal fun copyTextToClipboard(context: Context, label: String, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+internal fun copyTextToClipboard(context: Context, label: String, text: String): Boolean = runCatching {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+}.isSuccess
+
+internal fun copyTextAndNotify(context: Context, label: String, text: String, @StringRes success: Int) {
+    val message = if (copyTextToClipboard(context, label, text)) success else R.string.error_copy_clipboard
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
 
-internal fun readTextFromClipboard(context: Context): String {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    return clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+internal fun readTextFromClipboard(context: Context): String? = runCatching {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+    clipboard.primaryClip?.takeIf { it.itemCount > 0 }
         ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+}.getOrNull()
+
+internal fun pasteTextOrNotify(context: Context): String? {
+    val text = readTextFromClipboard(context)
+    if (!text.isNullOrBlank()) return text
+    val message = if (text == null) R.string.error_read_clipboard else R.string.clipboard_empty
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    return null
 }
 
 @Composable
