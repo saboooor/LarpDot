@@ -1,6 +1,8 @@
 package ca.saboor.larpdot.ui
 
+import android.content.pm.LauncherApps
 import android.os.Build
+import android.os.Process
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -22,20 +24,24 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.CustomComponentKind
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandComponent
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.ui.components.CustomIslandPreview
+import ca.saboor.larpdot.ui.overlay.CampfireApp
 import ca.saboor.larpdot.ui.overlay.CampfireAppSearch
 import ca.saboor.larpdot.ui.overlay.CampfireLayout
 import ca.saboor.larpdot.ui.overlay.CampfireMotion
 import ca.saboor.larpdot.ui.overlay.CampfireScene
+import ca.saboor.larpdot.ui.overlay.CampfireSearchResults
 import ca.saboor.larpdot.ui.overlay.CustomIslandPages
 import ca.saboor.larpdot.ui.overlay.ExpandedCustomIslandContent
 import ca.saboor.larpdot.ui.overlay.campfireResultSpace
@@ -259,8 +265,9 @@ class CampfireInteractionTest {
                         // Drive the query directly so the system keyboard's window
                         // animation cannot interfere with these frame captures.
                         CampfireLayout(true, 28.dp, interactive = false, slot = island.main,
-                            search = CampfireAppSearch(query.value, {}, emptyList(), {},
-                                rememberCampfireSearchProgress(query.value.isNotBlank()))) {}
+                            search = CampfireAppSearch(query.value, {}, emptyList(),
+                                launch = {}, showAppInfo = {},
+                                progress = rememberCampfireSearchProgress(query.value.isNotBlank()))) {}
                     }
                 }
             }
@@ -425,6 +432,34 @@ class CampfireInteractionTest {
             dragged.bottom < opened.bottom && dragged.width < opened.width)
         note.performTouchInput { up() }
         compose.runOnIdle { assertEquals(1, collapses) }
+    }
+
+    @Test fun holdingASearchResultOpensAppInfoWithoutLaunchingTheApp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val launcher = checkNotNull(context.getSystemService(LauncherApps::class.java))
+        val activity = launcher.getActivityList(context.packageName, Process.myUserHandle()).first()
+        val app = CampfireApp(activity, "Demo", "Demo", "")
+        val launches = mutableListOf<CampfireApp>()
+        val details = mutableListOf<CampfireApp>()
+        val enabled = mutableStateOf(true)
+        val search = CampfireAppSearch("Demo", {}, listOf(app),
+            launch = launches::add, showAppInfo = details::add, progress = mutableStateOf(1f))
+        compose.setContent { MaterialTheme { CampfireSearchResults(search, enabled = enabled.value) } }
+
+        val result = compose.onNodeWithText("Demo")
+        assertEquals("App info", result.fetchSemanticsNode().config[SemanticsActions.OnLongClick].label)
+        result.performTouchInput { longClick() }
+        compose.runOnIdle {
+            assertEquals(listOf(app), details)
+            assertTrue(launches.isEmpty())
+        }
+        result.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(listOf(app), launches)
+            assertEquals(1, details.size)
+            enabled.value = false
+        }
+        result.assertIsNotEnabled()
     }
 
     @Test fun searchIsReadyOnOpenAndClearingRestoresTheOverview() {

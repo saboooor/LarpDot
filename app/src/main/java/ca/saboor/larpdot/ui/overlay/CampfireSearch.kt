@@ -104,6 +104,7 @@ internal class CampfireAppSearch(
     val update: (String) -> Unit,
     val matches: List<CampfireApp>?,
     val launch: (CampfireApp) -> Unit,
+    val showAppInfo: (CampfireApp) -> Unit,
     val progress: State<Float>,
 ) {
     val searching get() = query.isNotBlank()
@@ -155,14 +156,21 @@ internal fun rememberCampfireAppSearch(onLaunch: () -> Unit): CampfireAppSearch 
     val matches = remember(apps, query) { if (query.isBlank()) null else apps?.matches(query) }
     val progress = rememberCampfireSearchProgress(query.isNotBlank())
     val latestLaunch by rememberUpdatedState(onLaunch)
-    fun launch(app: CampfireApp) {
+    fun launch(app: CampfireApp, showInfo: Boolean) {
+        val activity = app.activity
         NotificationActionUnlock.run(context) {
             if (launcher != null && runCatching {
-                launcher.startMainActivity(app.activity.componentName, app.activity.user, null, null)
+                if (showInfo) launcher.startAppDetailsActivity(activity.componentName, activity.user, null, null)
+                else launcher.startMainActivity(activity.componentName, activity.user, null, null)
             }.isSuccess) latestLaunch()
         }
     }
     return remember(query, matches, launcher, progress) {
-        CampfireAppSearch(query, { query = it }, matches, ::launch, progress)
+        CampfireAppSearch(
+            query, { query = it }, matches,
+            launch = { launch(it, showInfo = false) },
+            showAppInfo = { launch(it, showInfo = true) },
+            progress = progress,
+        )
     }
 }

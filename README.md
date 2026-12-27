@@ -59,7 +59,7 @@ Use **Add page** in a custom island or Campfire to organize its expanded compone
 
 Enable Wi-Fi connection announcements in Live Activities to show when Wi-Fi connects or disconnects.
 
-**Campfire** is on by default. Swipe down from the island or camera cutout to open it. Use the search field just below the camera to find personal and work apps. You can type `playstore` for Play Store or `cafe` for Café. Literal matches appear first. As you type, the fire gives way to the results. Press **Go** to open the first match, or clear the search to bring back the fire, agenda, connected accessories, and approved provider cards. You can restore hidden events from the agenda.
+**Campfire** is on by default. Swipe down from the island or camera cutout to open it. Use the search field just below the camera to find personal and work apps. You can type `playstore` for Play Store or `cafe` for Café. Literal matches appear first. As you type, the fire gives way to the results. Tap a result to launch it, hold it to open **App info** for that profile, or press **Go** to open the first match. Clear the search to bring back the fire, agenda, connected accessories, and approved provider cards. You can restore hidden events from the agenda.
 
 To disable the gesture, switch off **Islands → Campfire**. Under **Islands → Campfire → Layout**, turn off **Campfire** to keep just your widgets or turn off **Full width** to set a custom width.
 
