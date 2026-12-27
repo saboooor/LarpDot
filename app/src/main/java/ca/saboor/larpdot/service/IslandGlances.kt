@@ -12,7 +12,6 @@ import android.os.Looper
 import android.provider.CalendarContract
 import android.text.format.DateFormat
 import androidx.core.content.edit
-import androidx.core.content.ContextCompat
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivitySettings
@@ -139,7 +138,7 @@ internal object IslandGlances {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) { changes.trySend(Unit) }
         }
-        ContextCompat.registerReceiver(c, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val registered = c.tryRegisterReceiver(receiver, filter)
         val revisions = if (s.calendarWindowMinutes > 0) {
             // Subscribe before the initial query. Only subsequent revisions need another read.
             launch(start = CoroutineStart.UNDISPATCHED) {
@@ -167,8 +166,8 @@ internal object IslandGlances {
             }
         } finally {
             revisions?.cancel()
-            c.unregisterReceiver(receiver)
-            if (observingCalendar) c.contentResolver.unregisterContentObserver(observer)
+            if (registered) c.releaseReceiver(receiver)
+            if (observingCalendar) runCatching { c.contentResolver.unregisterContentObserver(observer) }
             changes.close()
             publishGlance(ALARM, null)
             agenda.value = emptyList()

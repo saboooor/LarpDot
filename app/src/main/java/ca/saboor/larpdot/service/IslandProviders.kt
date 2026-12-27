@@ -5,7 +5,6 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.os.*
 import androidx.core.content.edit
-import androidx.core.content.ContextCompat
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.notification.NotificationActivityAction
@@ -89,9 +88,10 @@ internal object IslandProviders {
             addAction(Intent.ACTION_PACKAGE_REPLACED); addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package")
             packages.forEach { addDataSchemeSpecificPart(it, PatternMatcher.PATTERN_LITERAL) }
         }
-        ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val registered = app.tryRegisterReceiver(receiver, filter)
+        // Discovery and approved connections still work without package broadcasts.
         trySend(Unit)
-        awaitClose { app.unregisterReceiver(receiver) }
+        awaitClose { if (registered) app.releaseReceiver(receiver) }
     }.conflate()
 
     suspend fun observe(c: Context) {

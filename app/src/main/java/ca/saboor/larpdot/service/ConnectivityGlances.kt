@@ -15,7 +15,6 @@ import android.telephony.SignalStrength
 import android.telephony.TelephonyManager
 import android.text.format.Formatter
 import ca.saboor.larpdot.notification.WeakSignalInfo
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
@@ -45,14 +44,14 @@ internal suspend fun watchWeakSignal(context: Context) {
     val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { changes.trySend(Unit) }
     }
-    runCatching { cell?.listen(phone, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS) }
-    runCatching { cm.registerDefaultNetworkCallback(network) }
-    ContextCompat.registerReceiver(context, receiver, IntentFilter(WifiManager.RSSI_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
+    val listening = cell != null && runCatching { cell.listen(phone, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS) }.isSuccess
+    val networkRegistered = runCatching { cm.registerDefaultNetworkCallback(network) }.isSuccess
+    val rssiRegistered = context.tryRegisterReceiver(receiver, IntentFilter(WifiManager.RSSI_CHANGED_ACTION))
     changes.trySend(Unit)
-    val open = PendingIntent.getActivity(context, 0, Intent(Settings.ACTION_WIRELESS_SETTINGS), PendingIntent.FLAG_IMMUTABLE)
     try {
+        val open = PendingIntent.getActivity(context, 0, Intent(Settings.ACTION_WIRELESS_SETTINGS), PendingIntent.FLAG_IMMUTABLE)
         for (change in changes) {
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrElse { continue }
             if (caps == null) {
                 publishGlance(IslandGlances.SIGNAL, null)
                 continue
@@ -83,9 +82,9 @@ internal suspend fun watchWeakSignal(context: Context) {
         }
     } finally {
         changes.close()
-        runCatching { cm.unregisterNetworkCallback(network) }
-        runCatching { cell?.listen(phone, PhoneStateListener.LISTEN_NONE) }
-        context.unregisterReceiver(receiver)
+        if (networkRegistered) runCatching { cm.unregisterNetworkCallback(network) }
+        if (listening) runCatching { cell.listen(phone, PhoneStateListener.LISTEN_NONE) }
+        if (rssiRegistered) context.releaseReceiver(receiver)
         publishGlance(IslandGlances.SIGNAL, null)
     }
 }

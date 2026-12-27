@@ -31,7 +31,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
-import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import ca.saboor.larpdot.notification.NotificationActivityInfo
@@ -106,7 +105,7 @@ object SystemEventManager {
     private val recentBluetoothEvents = mutableMapOf<String, Pair<Boolean, Long>>()
 
     private var appContext: Context? = null
-    private var isRegistered = false
+    private var initialized = false
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val dismissJobs = mutableMapOf<String, Job>()
     private var pendingSoundModeJob: Job? = null
@@ -381,7 +380,7 @@ object SystemEventManager {
         AudioOutputTracker.init(app) { previous, current ->
             handleAudioOutputChanged(app, previous, current)
         }
-        if (isRegistered) return
+        if (initialized) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -421,9 +420,9 @@ object SystemEventManager {
         if (initialBattery != null) {
             _placeholderData.update { it.copy(batteryPercent = initialBattery) }
         }
-        ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        app.tryRegisterReceiver(receiver, filter, exported = true)
         _isBatterySaverActive.value = batterySaverEnabled(app)
-        isRegistered = true
+        initialized = true
         registerSystemStatusCallbacks(app)
         scope.launch {
             var wasReady = false
@@ -1135,7 +1134,7 @@ object SystemEventManager {
     }
 
     private fun readChargingSnapshot(context: Context, batteryIntent: Intent? = null): ChargingSnapshot {
-        val statusIntent = batteryIntent ?: context.registerReceiver(null, BATTERY_CHANGED_FILTER)
+        val statusIntent = batteryIntent ?: batteryStatus(context)
         val status = statusIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val pluggedInt = statusIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val pct = extractBatteryPercent(statusIntent)
@@ -1581,8 +1580,10 @@ object SystemEventManager {
         NotificationActivityState.removeSystemActivity(key)
     }
 
-    private fun getBatteryPercentage(context: Context): Int =
-        extractBatteryPercent(context.registerReceiver(null, BATTERY_CHANGED_FILTER))
+    private fun batteryStatus(context: Context): Intent? =
+        runCatching { context.registerReceiver(null, BATTERY_CHANGED_FILTER) }.getOrNull()
+
+    private fun getBatteryPercentage(context: Context): Int = extractBatteryPercent(batteryStatus(context))
 
     private fun extractBatteryPercent(intent: Intent?): Int {
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
