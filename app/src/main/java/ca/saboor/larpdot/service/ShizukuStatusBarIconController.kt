@@ -30,13 +30,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -225,10 +224,6 @@ internal object ShizukuStatusBarIconController {
     @Volatile private var appContext: Context? = null
     @Volatile private var backend: IconBlacklistBackend? = null
     @Volatile private var initialized = false
-    private val reconcileTrigger = MutableSharedFlow<Unit>(
-        extraBufferCapacity = 1,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
     private var releaseJob: Job? = null
 
     fun hasDirectSecureSettingsPermission(context: Context): Boolean =
@@ -282,6 +277,8 @@ internal object ShizukuStatusBarIconController {
 
     private fun observeInputs() {
         scope.launch {
+            // Always reconcile on startup, even when there is no new demand.
+            // While a probe settles, keep only the most recent pending state.
             combine(
                 OverlayPreferences.hideRightStatusBarIconsFlow,
                 OverlayPreferences.hideRightStatusBarIconOrderFlow,
@@ -290,12 +287,7 @@ internal object ShizukuStatusBarIconController {
                 demand,
             ) { enabled, order, allowed, shizuku, snapshot ->
                 ReconcileTrigger(enabled, order, allowed, shizuku == ShizukuAccessState.READY, snapshot)
-            }.distinctUntilChanged().collect {
-                reconcileTrigger.tryEmit(Unit)
-            }
-        }
-        scope.launch {
-            reconcileTrigger.collect {
+            }.distinctUntilChanged().conflate().collect {
                 reconcile()
             }
         }
