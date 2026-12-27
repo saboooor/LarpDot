@@ -190,6 +190,7 @@ object MediaPlaybackState {
     private var musicGraceJob: Job? = null
     private var availableControllers: List<MediaController> = emptyList()
     private var switchableControllers: List<MediaController> = emptyList()
+    private val previewCallbacks = mutableMapOf<MediaSession.Token, PreviewCallback>()
     private var preferredSessionToken: MediaSession.Token? = null
     private var lastManualSessionSwitchMs: Long = 0L
     private var lastSessionSwitchDirection: Int = 0
@@ -714,10 +715,65 @@ object MediaPlaybackState {
         )
     }
 
+    // Android can replace metadata or destroy a paused session without changing
+    // the list of active sessions. Watch even untitled players until they leave.
+    private class PreviewCallback(val controller: MediaController) : MediaController.Callback() {
+        private val token = controller.sessionToken
+        var hasTrack = false
+
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            if (previewCallbacks[token] !== this) return
+            hasTrack = metadata.trackTitle() != null
+            synchronized(sessionPreviewCache) { sessionPreviewCache.remove(token) }
+            if (lastAdjacentPrevToken == token) lastAdjacentPrevToken = null
+            if (lastAdjacentNextToken == token) lastAdjacentNextToken = null
+            // Changing a neighbor must not restart the selected player's pause timer.
+            val active = activeController ?: return
+            val current = _currentTrack.value
+            val (index, previous, next) = resolveAdjacentSessions(active, current)
+            _currentTrack.value = current.copy(
+                activeSessionIndex = index, sessionCount = switchableControllers.size,
+                previousSession = previous, nextSession = next,
+            )
+        }
+
+        override fun onSessionDestroyed() {
+            if (previewCallbacks[token] !== this) return
+            removeSession(token)
+        }
+    }
+
+    private fun removeSession(token: MediaSession.Token) {
+        updateFromControllers(availableControllers.filterNot { it.sessionToken == token })
+    }
+
+    private fun syncPreviewCallbacks() {
+        if (previewCallbacks.isEmpty() && availableControllers.size <= 1) return
+        val selected = activeController?.sessionToken
+        previewCallbacks.entries.removeAll { (token, callback) ->
+            val remove = token == selected || availableControllers.none { it.sessionToken == token }
+            if (remove) callback.controller.unregisterCallback(callback)
+            remove
+        }
+        for (controller in availableControllers) {
+            val token = controller.sessionToken
+            if (token == selected || token in previewCallbacks) continue
+            val callback = PreviewCallback(controller)
+            previewCallbacks[token] = callback
+            controller.registerCallback(callback)
+            callback.hasTrack = controller.hasTrackForSwitching()
+        }
+    }
+
     private fun resolveAdjacentSessions(
-        activeSessionIndex: Int,
-        current: MediaTrackInfo,
-    ): Pair<AdjacentMediaSession?, AdjacentMediaSession?> {
+        controller: MediaController, current: MediaTrackInfo,
+    ): Triple<Int, AdjacentMediaSession?, AdjacentMediaSession?> {
+        switchableControllers = availableControllers.filter {
+            it.sessionToken == controller.sessionToken ||
+                (previewCallbacks[it.sessionToken]?.hasTrack == true && !isPackageBlacklisted(it.packageName))
+        }
+        val activeSessionIndex = switchableControllers.indexOfFirst { it.sessionToken == controller.sessionToken }
+            .coerceAtLeast(0)
         val prevController = switchableControllers.getOrNull(activeSessionIndex - 1)
         val prevToken = prevController?.sessionToken
         val previousSession = if (
@@ -743,7 +799,7 @@ object MediaPlaybackState {
             lastAdjacentNextToken = nextToken
             buildAdjacentSession(nextController, activeSessionIndex + 1)
         }
-        return previousSession to nextSession
+        return Triple(activeSessionIndex, previousSession, nextSession)
     }
 
     private fun buildSessionActions(
@@ -845,6 +901,7 @@ object MediaPlaybackState {
         val currentIndex = sessions.indexOfFirst { it.sessionToken == activeController?.sessionToken }
         if (currentIndex < 0 || targetIndex == currentIndex) return
         if (!target.hasTrackForSwitching()) {
+            previewCallbacks[target.sessionToken]?.hasTrack = false
             refreshFromController()
             return
         }
@@ -871,7 +928,8 @@ object MediaPlaybackState {
 
     fun attachDirectController(controller: MediaController): Boolean {
         if (isPackageBlacklisted(controller.packageName)) return false
-        if (availableControllers.none { it.sessionToken == controller.sessionToken }) {
+        val added = availableControllers.none { it.sessionToken == controller.sessionToken }
+        if (added) {
             availableControllers = availableControllers + controller
         }
         val active = activeController
@@ -879,6 +937,7 @@ object MediaPlaybackState {
             (sessionPlaybackState.isActivelyPlayingOrBuffering() ||
                 !controller.playbackState.isActivelyPlayingOrBuffering())
         ) {
+            if (added) syncPreviewCallbacks()
             refreshFromController()
             return false
         }
@@ -930,23 +989,14 @@ object MediaPlaybackState {
 
                 override fun onSessionDestroyed() {
                     if (controllerCallback !== this) return
-                    val destroyedToken = activeController?.sessionToken
-                    val remaining = availableControllers.filter {
-                        it.sessionToken != destroyedToken && !isPackageBlacklisted(it.packageName)
-                    }
-                    if (remaining.isNotEmpty()) {
-                        availableControllers = remaining
-                        if (preferredSessionToken == destroyedToken) preferredSessionToken = null
-                        attachController(remaining.first())
-                    } else {
-                        clear()
-                    }
+                    removeSession(controller.sessionToken)
                 }
 
             }
             controllerCallback = callback
             controller.registerCallback(callback)
         }
+        syncPreviewCallbacks()
         refreshFromController(userSwitched = userSwitched)
     }
 
@@ -1072,18 +1122,8 @@ object MediaPlaybackState {
             queueOverride = queueOverride,
             refreshQueue = !sameTrack,
         )
-        // Android can report active session tokens before they have any track metadata.
-        switchableControllers = availableControllers.filter {
-            it.sessionToken == controller.sessionToken || it.hasTrackForSwitching()
-        }
-        val activeSessionIndex = switchableControllers
-            .indexOfFirst { it.sessionToken == controller.sessionToken }
-            .coerceAtLeast(0)
+        val (activeSessionIndex, previousSession, nextSession) = resolveAdjacentSessions(controller, current)
         val sessionCount = switchableControllers.size
-        val (previousSession, nextSession) = resolveAdjacentSessions(
-            activeSessionIndex = activeSessionIndex,
-            current = current,
-        )
         val sessionActions = buildSessionActions(
             controller = controller,
             state = state,
@@ -1649,6 +1689,7 @@ object MediaPlaybackState {
         controllerCallback = null
         activeController = null
         availableControllers = emptyList()
+        syncPreviewCallbacks()
         switchableControllers = emptyList()
         preferredSessionToken = null
         lastManualSessionSwitchMs = 0L
