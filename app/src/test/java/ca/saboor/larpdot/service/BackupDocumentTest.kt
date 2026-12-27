@@ -45,4 +45,40 @@ class BackupDocumentTest {
             )?.tintIslandOutline)
         }
     }
+
+    @Test fun damagedReplacementListsCannotClearOrPartiallyReplaceExistingChoices() {
+        for (field in listOf("blacklistedPackages", "mutedNotificationChannels")) {
+            val valid = if (field == "blacklistedPackages") "com.example" else "com.example|work"
+            for (value in listOf(
+                "false", "123", "{}", "[null]", """["$valid",{}]""", """["$valid",true]""",
+                """["$valid",42]""", """["$valid","  "]""", "\"[broken\"", "\"not a list\"",
+            )) {
+                val document = """{"tintIslandOutline":false,"$field":$value}"""
+                assertNull(document, IslandConfigurationBackup.fromJson(document))
+            }
+            assertNull(IslandConfigurationBackup.fromJson("""{"$field":["$valid"],"$field":[]}"""))
+        }
+        for (badKey in listOf("missing", "|work", "app|", "app|  ", "bad package|news")) {
+            val document = """{"mutedNotificationChannels":["mail|work","$badKey"]}"""
+            assertNull(document, IslandConfigurationBackup.fromJson(document))
+        }
+    }
+
+    @Test fun explicitClearsOmissionsAndLegacyReplacementListsStayDistinct() {
+        val clear = IslandConfigurationBackup.fromJson(
+            """{"blacklistedPackages":[],"mutedNotificationChannels":null}""",
+        )!!
+        assertEquals(emptySet<String>(), clear.blacklistedPackages)
+        assertNull(clear.mutedNotificationChannels)
+        val legacy = IslandConfigurationBackup.fromJson(
+            """{"blacklistedPackages":"android, com.example","mutedNotificationChannels":"mail|work, chat|family"}""",
+        )!!
+        assertEquals(setOf("android", "com.example"), legacy.blacklistedPackages)
+        assertEquals(setOf("mail|work", "chat|family"), legacy.mutedNotificationChannels)
+        val channels = IslandConfigurationBackup.fromJson(
+            """{"mutedNotificationChannels":"[\"mail|work,personal|alerts\"]"}""",
+        )!!
+        assertNull(channels.blacklistedPackages)
+        assertEquals(setOf("mail|work,personal|alerts"), channels.mutedNotificationChannels)
+    }
 }
