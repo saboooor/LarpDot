@@ -20,6 +20,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.annotation.Keep
+import androidx.annotation.MainThread
 import androidx.annotation.WorkerThread
 import androidx.core.content.edit
 import java.util.concurrent.CompletableFuture
@@ -248,20 +249,22 @@ internal object ShizukuStatusBarIconController {
         observeInputs()
     }
 
+    @MainThread
     fun updateDemand(desiredRightDp: Float, availableRightDp: Float, active: Boolean) {
         val cleanDesired = if (active) desiredRightDp.coerceAtLeast(0f) else 0f
-        val cleanAvailable = availableRightDp.coerceAtLeast(0f)
         if (!active || cleanDesired <= 0f) {
-            if (!demand.value.active && demand.value.desiredRightDp == 0f) return
-            releaseJob?.cancel()
-            releaseJob = scope.launch {
+            // Only a return to active demand should interrupt the grace period.
+            if (!demand.value.active || releaseJob != null) return
+            releaseJob = scope.launch(Dispatchers.Main.immediate) {
                 delay(RELEASE_DEBOUNCE_MS)
-                demand.value = DemandSnapshot(0f, cleanAvailable, active = false)
+                releaseJob = null
+                demand.value = DemandSnapshot()
             }
             return
         }
         releaseJob?.cancel()
         releaseJob = null
+        val cleanAvailable = availableRightDp.coerceAtLeast(0f)
         val prev = demand.value
         if (prev.active &&
             kotlin.math.abs(prev.desiredRightDp - cleanDesired) < 0.5f &&
@@ -270,6 +273,7 @@ internal object ShizukuStatusBarIconController {
         demand.value = DemandSnapshot(cleanDesired, cleanAvailable, active = true)
     }
 
+    @MainThread
     fun clearDemandImmediately() {
         releaseJob?.cancel()
         releaseJob = null
