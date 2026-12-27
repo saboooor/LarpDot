@@ -5,6 +5,7 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -319,10 +320,20 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun CampfireRow(
     title: String, detail: String, icon: ImageVector, accent: Color,
-    bitmap: Bitmap? = null, date: Date? = null, onClick: (() -> Unit)? = null,
+    bitmap: Bitmap? = null, date: Date? = null, enabled: Boolean = true,
+    onAppInfo: (() -> Unit)? = null, onClick: (() -> Unit)? = null,
 ) {
+    val interaction = when {
+        onClick == null -> Modifier
+        onAppInfo == null -> Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        else -> Modifier.combinedClickable(
+            enabled = enabled, role = Role.Button, onClick = onClick,
+            onLongClickLabel = "App info", onLongClick = onAppInfo,
+            hapticFeedbackEnabled = OverlayPreferences.hapticsEnabled,
+        )
+    }
     Row(Modifier.fillMaxWidth().islandSpread().clip(RoundedCornerShape(12.dp)).background(Surface)
-        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .then(interaction)
         .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = .13f)),
@@ -429,7 +440,8 @@ internal fun CampfireSearchResults(search: CampfireAppSearch, modifier: Modifier
             val icon by produceState<Bitmap?>(null, app) {
                 value = withContext(Dispatchers.IO) { runCatching { app.activity.getBadgedIcon(0).toBitmap(96, 96) }.getOrNull() }
             }
-            CampfireRow(app.label, app.detail, LarpIcons.Apps, Ember, bitmap = icon) { if (enabled) search.launch(app) }
+            CampfireRow(app.label, app.detail, LarpIcons.Apps, Ember, bitmap = icon, enabled = enabled,
+                onAppInfo = { search.showAppInfo(app) }, onClick = { search.launch(app) })
         }
     }
 }
