@@ -3,6 +3,7 @@ package ca.saboor.larpdot.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -562,14 +563,10 @@ class DotAccessibilityService : AccessibilityService() {
 
         fun isAccessibilityEnabled(context: Context): Boolean {
             if (context.getSystemService(Context.ACCESSIBILITY_SERVICE) !is AccessibilityManager) return false
-            val enabledServices = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: return false
-            val colonSplitter = enabledServices.split(":")
-            val myService = "${context.packageName}/${DotAccessibilityService::class.java.canonicalName}"
-            val mySimpleService = "${context.packageName}/${DotAccessibilityService::class.java.name}"
-            return colonSplitter.any { it.equals(myService, ignoreCase = true) || it.equals(mySimpleService, ignoreCase = true) }
+            return context.isServiceListed(
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                ComponentName(context, DotAccessibilityService::class.java),
+            )
         }
     }
 }
