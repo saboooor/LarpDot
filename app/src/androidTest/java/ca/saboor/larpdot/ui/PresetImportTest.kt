@@ -11,10 +11,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import ca.saboor.larpdot.service.CustomIsland
@@ -27,6 +29,26 @@ import org.junit.Test
 
 class PresetImportTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun oversizedReplacementCannotAddThePreviousLayout() {
+        val preset = CustomIslandPreset(name = "First", island = CustomIsland("one", "First"))
+        compose.setContent {
+            MaterialTheme { ImportPresetDialog(onDismiss = {}, onImportAndAddIslands = {}) }
+        }
+        val input = compose.onNode(hasSetTextAction())
+        val add = compose.onNodeWithText("Add Island")
+        input.performTextReplacement(CustomIslandPresetCodec.toShareCode(preset))
+        add.assertIsEnabled()
+
+        input.performTextReplacement("x".repeat(CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS + 1))
+        add.assertIsNotEnabled()
+        compose.onNodeWithText("First").assertDoesNotExist()
+        compose.onNodeWithText("Preset or bundle is too large").assertExists()
+
+        input.performTextReplacement(CustomIslandPresetCodec.toShareCode(preset.copy(name = "Next")))
+        compose.onNodeWithText("Next").assertExists()
+        add.assertIsEnabled()
+    }
 
     @Test fun onlySelectingAnotherFileInvalidatesThePreviousPreview() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

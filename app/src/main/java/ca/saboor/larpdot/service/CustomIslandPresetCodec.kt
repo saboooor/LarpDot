@@ -172,7 +172,7 @@ internal object CustomIslandPresetCodec {
     }
 
     fun fromAnyShareJson(raw: String): CustomIslandImportResult? {
-        if (raw.length > MAX_IMPORT_BYTES) return null
+        if (!fitsImportLimit(raw)) return null
         val root = runCatching { JsonParser.parseString(raw) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
             ?: return null
         val version = root.int("version", -1)

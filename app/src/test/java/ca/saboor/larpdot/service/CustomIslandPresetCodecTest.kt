@@ -395,6 +395,16 @@ class CustomIslandPresetCodecTest {
     }
 
     @Test
+    fun importingRawJsonUsesTheSameByteLimitAsCompressedCodes() {
+        fun document(text: String) =
+            """{"type":"larpdot-custom-island-preset","version":1,"island":{},"description":"$text"}"""
+        val room = 256 * 1024 - document("").length
+        val text = "路".repeat(room / 3) + "a".repeat(room % 3)
+        assertNotNull(CustomIslandPresetCodec.fromAnyShareInput(document(text)))
+        assertNull(CustomIslandPresetCodec.fromAnyShareInput(document(text + "a")))
+    }
+
+    @Test
     fun duplicateIslandCreatesFreshIdsStripsWidgetsAndConvertsSwipeDownToIdle() {
         val original = richTransitIsland().copy(
             id = "src-1",

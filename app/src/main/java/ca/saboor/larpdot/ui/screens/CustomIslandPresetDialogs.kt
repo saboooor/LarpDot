@@ -340,18 +340,21 @@ internal fun ImportPresetDialog(
 ) {
     val context = LocalContext.current
     var rawInput by rememberSaveable { mutableStateOf("") }
+    var inputTooLarge by rememberSaveable { mutableStateOf(false) }
     var inputRevision by remember { mutableIntStateOf(0) }
     fun replaceInput(value: String) {
         inputRevision++
-        if (value.length > CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS) {
-            Toast.makeText(context, "Preset or bundle is too large", Toast.LENGTH_SHORT).show()
-            return
-        }
-        rawInput = value
+        // Keep the editable draft on overflow, but never offer to add the old preview.
+        inputTooLarge = value.length > CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS
+        if (!inputTooLarge) rawInput = value
     }
-    val parsed = remember(rawInput) { CustomIslandPresetCodec.fromAnyShareInput(rawInput) }
+    val parsed = if (inputTooLarge) null else remember(rawInput) { CustomIslandPresetCodec.fromAnyShareInput(rawInput) }
     val eligible = remember(parsed) { availableWidgetPresets(parsed?.presets.orEmpty()) }
-    val showError = rawInput.isNotBlank() && parsed == null
+    val error = when {
+        inputTooLarge -> "Preset or bundle is too large"
+        rawInput.isNotBlank() && parsed == null -> "Not a valid LarpDot preset or bundle"
+        else -> null
+    }
 
     val scope = rememberCoroutineScope()
     val importFileLauncher = rememberLauncherForActivityResult(
@@ -360,6 +363,7 @@ internal fun ImportPresetDialog(
         if (uri != null) {
             val revision = ++inputRevision
             // A new selection invalidates the previous preview even if the read fails.
+            inputTooLarge = false
             rawInput = ""
             scope.launch {
                 val result = readImportDocument(context, uri, CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS) { it }
@@ -386,12 +390,11 @@ internal fun ImportPresetDialog(
             ) {
                 OutlinedTextField(
                     value = rawInput,
-                    onValueChange = ::replaceInput,
+                    // A rejected edit can echo the previous value back from the IME.
+                    onValueChange = { if (it != rawInput) replaceInput(it) },
                     label = { Text("Paste share code or JSON") },
-                    isError = showError,
-                    supportingText = if (showError) {
-                        { Text("Not a valid LarpDot preset or bundle") }
-                    } else null,
+                    isError = error != null,
+                    supportingText = if (error != null) { { Text(error) } } else null,
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth(),
