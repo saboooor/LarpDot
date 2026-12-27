@@ -5,6 +5,8 @@ package ca.saboor.larpdot.ui.components
 import ca.saboor.larpdot.ui.theme.LarpIcons
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -15,9 +17,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.ForegroundAppTracker
+import ca.saboor.larpdot.service.NotificationAccessService
 import ca.saboor.larpdot.service.ShizukuAccessState
 import ca.saboor.larpdot.service.ShizukuCompat
 import ca.saboor.larpdot.service.SystemEventManager
+import ca.saboor.larpdot.service.isServiceListed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,7 +56,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -61,10 +64,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  * Checks if Notification Access (NotificationListenerService) is enabled for the app.
  */
 internal fun hasNotificationAccess(context: Context): Boolean {
-    val enabledListeners = NotificationManagerCompat.getEnabledListenerPackages(context)
-    if (enabledListeners.contains(context.packageName)) return true
-    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-    return flat?.contains(context.packageName) == true
+    val listener = ComponentName(context, NotificationAccessService::class.java)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        val granted = runCatching {
+            context.getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(listener)
+        }.getOrNull()
+        if (granted != null) return granted
+    }
+    // Android 8.0 lacks the direct query. A negative result from the manager is authoritative.
+    return context.isServiceListed("enabled_notification_listeners", listener)
 }
 
 /**
