@@ -48,6 +48,14 @@ import rikka.shizuku.Shizuku
 private const val ICON_BLACKLIST_KEY = "icon_blacklist"
 private val VALID_BLACKLIST_CSV = Regex("^[a-zA-Z0-9_.,-]+$")
 
+internal fun parseBlacklistRead(exitCode: Int, output: String): String? {
+    if (exitCode != 0 || output.isEmpty()) return null
+    val value = output.trim()
+    // 'settings get' prints a line even for an empty or unset setting.
+    if (value.isEmpty() || value == "null") return ""
+    return value.takeIf { VALID_BLACKLIST_CSV.matches(it) }
+}
+
 /**
  * Started by Shizuku after its permission check. Writes/deletes Android's secure
  * `icon_blacklist` setting via the platform `settings` command, matching the
@@ -64,8 +72,8 @@ class StatusBarIconBlacklistService : IStatusBarIconBlacklist.Stub() {
             process.destroyForcibly()
             return@runCatching null
         }
-        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-        output.takeIf { it.isNotEmpty() && it != "null" }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        parseBlacklistRead(process.exitValue(), output)
     }.getOrNull()
 
     override fun setBlacklist(value: String?): Boolean = runCatching {
@@ -92,7 +100,7 @@ class StatusBarIconBlacklistService : IStatusBarIconBlacklist.Stub() {
 
 internal class StatusBarIconBlacklistConnection(context: Context) : ServiceConnection {
     private val args = Shizuku.UserServiceArgs(ComponentName(context, StatusBarIconBlacklistService::class.java))
-        .processNameSuffix("status_bar_icon_blacklist").daemon(false).version(1)
+        .processNameSuffix("status_bar_icon_blacklist").daemon(false).version(2)
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var service: IStatusBarIconBlacklist? = null
     private var pending: CompletableFuture<IStatusBarIconBlacklist>? = null
@@ -135,8 +143,18 @@ internal class StatusBarIconBlacklistConnection(context: Context) : ServiceConne
 
 internal interface IconBlacklistBackend {
     fun canWrite(): Boolean
+    /** Empty string means no slots are hidden. Null means the read failed. */
     fun readBlacklist(): String?
     fun writeBlacklist(value: String?): Boolean
+}
+
+internal fun IconBlacklistBackend.updateBlacklist(
+    previousOwned: Set<String>,
+    requestedOwned: Set<String>,
+): IconBlacklistMerge? {
+    val current = readBlacklist() ?: return null
+    val merged = mergeIconBlacklist(current, previousOwned, requestedOwned)
+    return merged.takeIf { writeBlacklist(it.mergedCsv) }
 }
 
 private class AndroidIconBlacklistBackend(private val context: Context) : IconBlacklistBackend {
@@ -148,10 +166,16 @@ private class AndroidIconBlacklistBackend(private val context: Context) : IconBl
     override fun canWrite(): Boolean = hasDirectPermission() || ShizukuCompat.isBinderReadyAndPermitted()
 
     override fun readBlacklist(): String? {
-        val direct = runCatching {
-            Settings.Secure.getString(context.contentResolver, ICON_BLACKLIST_KEY)
-        }.getOrNull()
-        if (direct != null) return direct
+        if (hasDirectPermission()) {
+            // getString returns null for both a missing key and a provider failure.
+            val direct = runCatching {
+                context.contentResolver.query(
+                    Settings.Secure.getUriFor(ICON_BLACKLIST_KEY),
+                    arrayOf(Settings.NameValueTable.VALUE), null, null, null,
+                )?.use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }
+            }.getOrNull()
+            if (direct != null) return direct
+        }
         if (!ShizukuCompat.isBinderReadyAndPermitted()) return null
         return runCatching { connection.get().blacklist }.getOrNull()
     }
@@ -379,17 +403,15 @@ internal object ShizukuStatusBarIconController {
     ): Boolean {
         val previousOwned = loadPersistedOwnedSlots(context)
         if (previousOwned.isEmpty() && requestedOwned.isEmpty()) return true
-        val currentRaw = writer.readBlacklist()
-        val merged = mergeIconBlacklist(currentRaw, previousOwned, requestedOwned)
-        val ok = writer.writeBlacklist(merged.mergedCsv)
-        if (ok) {
+        val merged = writer.updateBlacklist(previousOwned, requestedOwned)
+        if (merged != null) {
             savePersistedOwnedSlots(context, merged.ownedSlots)
             _lastError.value = null
         } else {
             Log.w(TAG, "Failed to update icon_blacklist")
             _lastError.value = "Could not update status bar icon visibility"
         }
-        return ok
+        return merged != null
     }
 
     /**
