@@ -155,6 +155,27 @@ describe('LarpDot preset codec', () => {
     ).toBe('OR');
   });
 
+  it('ignores example codes in a JSON description or a shared caption', async () => {
+    const envelope: LarpDotPresetEnvelope = {
+      type: PRESET_TYPE,
+      version: PRESET_VERSION,
+      name: 'Transit',
+      description: 'Paste a LARPDOT1:example code',
+      island: sampleIsland,
+    };
+    const code = await encodeShareCode(envelope);
+    const message = `LarpDot Custom Island Preset: Transit\n${envelope.description}\n\n${code}`;
+    for (const input of [
+      JSON.stringify(envelope),
+      message,
+      `Try ${code} here`,
+    ]) {
+      expect((await decodeShareInput(input))?.description).toBe(
+        envelope.description
+      );
+    }
+  });
+
   it('keeps Android component text and action colors when previewing an export', async () => {
     const text = 'A'.repeat(1500);
     const decoded = await decodeShareInput(

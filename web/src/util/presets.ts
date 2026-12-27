@@ -606,7 +606,11 @@ export function createPresetSlug(name: string): string {
 }
 
 export function extractShareCodeToken(raw: string): string | null {
-  const idx = raw.indexOf(SHARE_CODE_PREFIX);
+  // Android puts the actual code on the last line, after any user-written caption.
+  const lastLine = raw.lastIndexOf('\n') + 1;
+  const idx = raw.startsWith(SHARE_CODE_PREFIX, lastLine)
+    ? lastLine
+    : raw.indexOf(SHARE_CODE_PREFIX);
   if (idx < 0) return null;
   const start = idx + SHARE_CODE_PREFIX.length;
   let end = raw.length;
@@ -648,6 +652,8 @@ export async function decodeShareInput(
 ): Promise<DecodedLarpDotShare | null> {
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  if (trimmed.startsWith('{') && trimmed.endsWith('}'))
+    return parseShareJson(trimmed);
 
   let jsonText = trimmed;
   const token = extractShareCodeToken(trimmed);

@@ -162,6 +162,7 @@ internal object CustomIslandPresetCodec {
     fun fromAnyShareInput(raw: String): CustomIslandImportResult? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith('{') && trimmed.endsWith('}')) return fromAnyShareJson(trimmed)
         val shareToken = extractShareCode(trimmed)
         if (shareToken != null) {
             val json = decompressShareCode(shareToken) ?: return null
@@ -235,7 +236,9 @@ internal object CustomIslandPresetCodec {
     }
 
     private fun extractShareCode(text: String): String? {
-        val idx = text.indexOf(SHARE_CODE_PREFIX)
+        // LarpDot puts the actual code on the last line, after any user-written caption.
+        val lastLine = text.lastIndexOf('\n') + 1
+        val idx = if (text.startsWith(SHARE_CODE_PREFIX, lastLine)) lastLine else text.indexOf(SHARE_CODE_PREFIX)
         if (idx < 0) return null
         val start = idx + SHARE_CODE_PREFIX.length
         val end = text.indexOfAny(charArrayOf(' ', '\n', '\r', '\t'), startIndex = start).let {
