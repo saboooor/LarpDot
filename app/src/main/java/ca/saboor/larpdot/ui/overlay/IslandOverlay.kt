@@ -102,6 +102,9 @@ import ca.saboor.larpdot.ui.theme.CompactIslandBackgroundColor
 import ca.saboor.larpdot.ui.theme.islandAnimationDurationMultiplier
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 @Composable
 private fun rememberIslandVisibility(visible: Boolean, label: String): Transition<Boolean> {
@@ -1319,15 +1322,26 @@ internal fun CompactIslandOverlay(
     } else layout.widths
     val clampedPillProgress = (pillProgress * transferProgress).coerceAtLeast(0f)
     val wingProgress = if (isLandscape || displayedOneSided) clampedPillProgress.coerceAtMost(1f) else clampedPillProgress
-    val leadingSpan = (spans.x * wingProgress).coerceAtLeast(0f)
-    val trailingSpan = (spans.y * wingProgress).coerceAtLeast(0f)
+    // Reserve every pixel touched by the camera inside the original shell.
+    // Rounding before fitting the wings would also shrink them next to status icons.
+    val axisCenterPx = if (isLandscape) cutoutInfo.centerY else cutoutInfo.centerX
+    val halfSpanPx = with(density) { cutoutSpan.toPx() / 2f }
+    val startPx = axisCenterPx - halfSpanPx
+    val endPx = axisCenterPx + halfSpanPx
+    val cameraStartPx = floor(startPx)
+    val cameraEndPx = ceil(endPx)
+    val cameraGap = with(density) { (cameraEndPx - cameraStartPx).toDp() }
+    val shellStartPx = (startPx - spans.x * wingProgress * density.density).roundToInt()
+    val shellEndPx = (endPx + spans.y * wingProgress * density.density).roundToInt()
+    val leadingSpan = (cameraStartPx - shellStartPx).coerceAtLeast(0f) / density.density
+    val trailingSpan = (shellEndPx - cameraEndPx).coerceAtLeast(0f) / density.density
     val totalSpan = leadingSpan + trailingSpan
     val wingGap = layout.gap * wingProgress
-    val currentWidth = if (isLandscape) mainThickness else cutoutSpan + totalSpan.dp
+    val currentWidth = if (isLandscape) mainThickness else cameraGap + totalSpan.dp
     val contentLayout = if (contentWidths == layout.widths) layout else layout.copy(widths = contentWidths)
     val resizing = spans != layout.spans || contentWidths != layout.widths || clampedPillProgress != 1f
     val trailingWingFraction = contentLayout.trailingFraction(leadingSpan, trailingSpan, isLandscape)
-    val currentHeight = if (isLandscape) cutoutSpan + totalSpan.dp
+    val currentHeight = if (isLandscape) cameraGap + totalSpan.dp
         else lerp(cutoutDiameterDp, mainThickness, clampedPillProgress.coerceAtMost(1f))
     val shellAlpha = motionFraction(pillProgress, 0f, 0.30f)
     val contentAlpha = motionFraction(clampedPillProgress, 0.16f, 0.82f)
@@ -1598,7 +1612,7 @@ internal fun CompactIslandOverlay(
                         attachedBounds = attachedBounds(bounds, notchShape),
                         trailingFraction = trailingWingFraction,
                         announcing = isPrimaryAnnouncing,
-                        cutoutSpanDp = cutoutSpan.value,
+                        cutoutSpanDp = cameraGap.value,
                         cornerRadiusDp = currentCornerRadius.value,
                         upperCornerRadiusDp = currentUpperRadius.value.takeIf { cutoutMode.attachesToEdge },
                         wingPlacement = displayedPlacement,
@@ -1687,7 +1701,7 @@ internal fun CompactIslandOverlay(
                                 val fraction = layer.trailingFraction(leadingSpan, trailingSpan, isLandscape)
                                 Box(
                                     Modifier.fillMaxSize().wingBounds(
-                                        layer, leadingSpan, trailingSpan, wingProgress, cutoutSpan, isLandscape,
+                                        layer, leadingSpan, trailingSpan, wingProgress, cameraGap, isLandscape,
                                     ),
                                 ) {
                                     val displayType = displayed.slot.type
@@ -1705,7 +1719,7 @@ internal fun CompactIslandOverlay(
                                                 announcementWings = if (!isLandscape && scopedCustomAnnouncement != null) {
                                                     CompactMediaWings(layout.widths.x, layout.widths.y)
                                                 } else null,
-                                                cutoutSpan = cutoutSpan,
+                                                cutoutSpan = cameraGap,
                                                 wingPlacement = layer.placement,
                                                 wingGap = layer.gap * wingProgress,
                                             )
@@ -1714,7 +1728,7 @@ internal fun CompactIslandOverlay(
                                         type = displayType, flashlightStatus = flashlightStatus,
                                         media = displayed.media, activity = displayed.activity,
                                         diameter = cutoutDiameterDp, landscape = isLandscape,
-                                        cutoutSpan = cutoutSpan,
+                                        cutoutSpan = cameraGap,
                                         wingPlacement = layer.placement,
                                         wingGap = layer.gap * wingProgress,
                                         announcing = displayType == IslandType.MEDIA && isAnnouncing,
@@ -2025,21 +2039,13 @@ internal fun CompactIslandOverlay(
         // One animated wing split positions the shell and its content around the camera.
         val cutoutCenterX = with(density) { cutoutInfo.centerX.toDp() }
         val cutoutCenterY = with(density) { cutoutInfo.centerY.toDp() }
+        val shellStart = with(density) { minOf(shellStartPx.toFloat(), cameraStartPx).toDp() }
         val pillStartOffset = if (isLandscape) cutoutCenterX - currentWidth / 2
-            else (cutoutCenterX - cutoutSpan / 2 - leadingSpan.dp).coerceAtLeast(0.dp)
-        val pillTopOffsetDp = if (isLandscape) cutoutCenterY - cutoutSpan / 2 - leadingSpan.dp
+            else shellStart.coerceAtLeast(0.dp)
+        val pillTopOffsetDp = if (isLandscape) shellStart
             else (cutoutCenterY - currentHeight / 2).coerceAtLeast(0.dp)
-        // When all content is on the leading side, the far edge is fixed to the camera.
-        // Rounding the start and the width separately can shift that edge by one pixel.
         val pillOrigin = with(density) {
-            val leading = displayedPlacement == CompactWingPlacement.LEADING && trailingSpan == 0f
-            val x = if (leading && !isLandscape) {
-                ((cutoutCenterX + cutoutSpan / 2).roundToPx() - currentWidth.roundToPx()).coerceAtLeast(0)
-            } else pillStartOffset.roundToPx()
-            val y = if (leading && isLandscape) {
-                (cutoutCenterY + cutoutSpan / 2).roundToPx() - currentHeight.roundToPx()
-            } else pillTopOffsetDp.roundToPx()
-            IntOffset(x, y)
+            IntOffset(pillStartOffset.roundToPx(), pillTopOffsetDp.roundToPx())
         }
         val edgeExtension = when (cutoutInfo.edge) {
             CutoutEdge.TOP -> pillTopOffsetDp
