@@ -37,7 +37,6 @@ export function parseCatalogQueryParams(
   const kind = (query.get('kind') ?? 'all').trim();
   const sortBy = (query.get('sortBy') ?? 'createdAt').trim();
   const sortOrder = (query.get('sortOrder') ?? 'desc').trim();
-  const page = Math.max(1, Number.parseInt(query.get('page') ?? '1', 10) || 1);
   const parsedPerPage =
     Number.parseInt(
       query.get('perPage') ?? String(options.defaultPerPage),
@@ -47,6 +46,12 @@ export function parseCatalogQueryParams(
     options.maxPerPage,
     Math.max(options.minPerPage, parsedPerPage)
   );
+  const requestedPage = Number.parseInt(query.get('page') ?? '1', 10);
+  // Both the SQL offset and the end of the page must be exact integers.
+  const page =
+    requestedPage > 0 && Number.isSafeInteger(requestedPage * perPage)
+      ? requestedPage
+      : 1;
   return { search, app, kind, sortBy, sortOrder, page, perPage };
 }
 
