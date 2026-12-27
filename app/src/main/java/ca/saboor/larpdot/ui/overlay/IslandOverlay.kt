@@ -88,9 +88,10 @@ import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.CustomIsland
+import ca.saboor.larpdot.service.CustomIslandNotifications
 import ca.saboor.larpdot.service.announcingCustomIslandIds
 import ca.saboor.larpdot.service.runTapAction
-import ca.saboor.larpdot.service.isVisibleOnLockScreen
+import ca.saboor.larpdot.service.visibleForLockState
 import ca.saboor.larpdot.service.matchingNotification
 import ca.saboor.larpdot.ui.theme.LarpMotion
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
@@ -340,13 +341,18 @@ internal fun CompactIslandOverlay(
     val visibleCustomIslands = customIslands.map { island ->
         key(island.id) { rememberVisibleCustomWings(island) ?: island }
     }
-    val customNotifications by ca.saboor.larpdot.service.CustomIslandNotifications.active.collectAsState()
     val deviceLocked by ca.saboor.larpdot.service.ScreenStateTracker.isDeviceLocked.collectAsState()
     val lockScreenPolicy by ca.saboor.larpdot.service.ScreenStateTracker.lockScreenNotificationPolicy.collectAsState()
     val isSongAnnouncement by MediaPlaybackState.isSongAnnouncementActive.collectAsState()
     val showSongAnnouncement by OverlayPreferences.showSongAnnouncementFlow.collectAsState()
-    val liveUpdateAnnouncement by ca.saboor.larpdot.service.IslandAnnouncementState.liveUpdateAnnouncement.collectAsState()
-    val customNotificationAnnouncement by ca.saboor.larpdot.service.IslandAnnouncementState.customNotificationAnnouncement.collectAsState()
+    val liveUpdateAnnouncement by IslandAnnouncementState.liveUpdateAnnouncement.collectAsState()
+    val canAnnounce = !preview && !isExpanded && !isExiting
+    val customNotificationAnnouncement = if (canAnnounce && visibleCustomIslands.isNotEmpty()) {
+        IslandAnnouncementState.customNotificationAnnouncement.collectAsState().value
+    } else null
+    val customNotifications = if (customNotificationAnnouncement != null) {
+        CustomIslandNotifications.active.collectAsState().value
+    } else emptyMap()
     val hasPrimarySlot = primarySlot != null
     val primaryType = primarySlot?.type
 
@@ -487,30 +493,22 @@ internal fun CompactIslandOverlay(
     val waveformBandCount by OverlayPreferences.waveformBandCountFlow.collectAsState()
     val waveformBarWidth by OverlayPreferences.waveformBarWidthFlow.collectAsState()
     val waveformBarSpacing by OverlayPreferences.waveformBarSpacingFlow.collectAsState()
-    val isAnnouncing = !preview && isSongAnnouncement && showSongAnnouncement && isMusicActive &&
-        activeDisplayType == IslandType.MEDIA && !isExpanded && !isExiting
+    val isAnnouncing = canAnnounce && isSongAnnouncement && showSongAnnouncement && isMusicActive &&
+        activeDisplayType == IslandType.MEDIA
     val activeActivityAnnouncement = liveUpdateAnnouncement?.takeIf {
-        !preview && activeDisplayType == IslandType.NOTIFICATION_ACTIVITY &&
-            displayPrimaryActivity?.key == it.key &&
-            !isExpanded &&
-            !isExiting
+        canAnnounce && activeDisplayType == IslandType.NOTIFICATION_ACTIVITY && displayPrimaryActivity?.key == it.key
     }
-    val matchedPrimaryCustomNotif = displayCustomIsland?.matchingNotification(
-        if (deviceLocked) {
-            customNotifications.values.filter { it.isVisibleOnLockScreen(lockScreenPolicy) }
-        } else {
-            customNotifications.values
-        },
-    )
-    val activeCustomAnnouncement = if (!preview && activeDisplayType == IslandType.CUSTOM &&
-        displayCustomIsland != null && matchedPrimaryCustomNotif != null &&
-        !isExpanded && !isExiting
+    val activeCustomAnnouncement = if (activeDisplayType == IslandType.CUSTOM && displayCustomIsland != null &&
+        customNotificationAnnouncement != null && displayCustomIsland.id in customNotificationAnnouncement.customIslandIds
     ) {
-        customNotificationAnnouncement?.takeIf { it.key == matchedPrimaryCustomNotif.key && displayCustomIsland.id in it.customIslandIds }?.let {
-            remember(it, displayCustomIsland, matchedPrimaryCustomNotif) {
-                customIslandAnnouncementText(it, displayCustomIsland, matchedPrimaryCustomNotif)
+        val matched = displayCustomIsland.matchingNotification(
+            customNotifications.values.visibleForLockState(deviceLocked, lockScreenPolicy),
+        )
+        if (matched != null && matched.key == customNotificationAnnouncement.key) {
+            remember(customNotificationAnnouncement, displayCustomIsland, matched) {
+                customIslandAnnouncementText(customNotificationAnnouncement, displayCustomIsland, matched)
             }
-        }
+        } else null
     } else null
     val isPrimaryAnnouncing = isAnnouncing || activeActivityAnnouncement != null || activeCustomAnnouncement != null
     @Composable
@@ -524,7 +522,7 @@ internal fun CompactIslandOverlay(
         }.collectAsState().value ?: return null
         return remember(reading, text) { AnnouncementMarquee(reading, setOf(text.title, text.subtitle, text.label)) }
     }
-    val secondaryAnnouncements = if (!preview && !isExpanded && !isExiting) {
+    val secondaryAnnouncements = if (canAnnounce && secondaryTypes.isNotEmpty()) {
         val announcingCustomIds = announcingCustomIslandIds(
             customIslands = visibleCustomIslands,
             notifications = customNotifications.values,

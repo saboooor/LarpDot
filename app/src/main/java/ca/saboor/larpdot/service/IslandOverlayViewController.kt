@@ -1111,8 +1111,12 @@ class IslandOverlayViewController(
             val customIslands = customIslandSettings.activeIslands
             val eligibleActivities = ambientContent?.activities
                 ?: NotificationActivityState.eligibleActivities.collectAsState().value
-            val customNotifications = ambientContent?.notifications
-                ?: CustomIslandNotifications.active.collectAsState().value
+            val customNotifications = when {
+                ambientContent != null -> ambientContent.notifications
+                // The lock list also uses the notification map to enforce card privacy.
+                expandedList || customIslands.isNotEmpty() -> CustomIslandNotifications.active.collectAsState().value
+                else -> emptyMap()
+            }
             val deviceLocked = expandedList || ScreenStateTracker.isDeviceLocked.collectAsState().value
             val foregroundPackage = if (expandedList) null
                 else ForegroundAppTracker.foregroundPackage.collectAsState().value
