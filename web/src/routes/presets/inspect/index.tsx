@@ -21,6 +21,7 @@ import {
   ShareSizeError,
   type DecodedLarpDotShare,
 } from '~/util/presets';
+import { tryCopyText } from '~/util/presetClientActions';
 import { pushToast, ToastContext } from '~/util/toast';
 
 export default component$(() => {
@@ -28,6 +29,7 @@ export default component$(() => {
   const rawInput = useSignal('');
   const decoded = useSignal<DecodedLarpDotShare | null>(null);
   const canonicalCode = useSignal('');
+  const showManualCopy = useSignal(false);
   const parseError = useSignal<string | null>(null);
   const requestId = useSignal(0);
 
@@ -36,6 +38,7 @@ export default component$(() => {
     const currentId = ++requestId.value;
     decoded.value = null;
     canonicalCode.value = '';
+    showManualCopy.value = false;
     parseError.value = null;
     if (!raw.trim()) return;
 
@@ -158,11 +161,21 @@ export default component$(() => {
                 <button
                   type="button"
                   class="lum-btn px-3.5 py-2 text-xs font-medium"
-                  onClick$={async () => {
-                    await navigator.clipboard.writeText(canonicalCode.value);
-                    pushToast(toasts, {
-                      title: 'Canonical share code copied',
-                      tone: 'success',
+                  onClick$={() => {
+                    const currentId = requestId.value;
+                    // Keep input events moving while the browser asks for permission.
+                    void tryCopyText(canonicalCode.value).then((copied) => {
+                      if (currentId !== requestId.value) return;
+                      showManualCopy.value = !copied;
+                      pushToast(toasts, {
+                        title: copied
+                          ? 'Canonical share code copied'
+                          : 'Copy failed',
+                        description: copied
+                          ? undefined
+                          : 'Select the share code below to copy it manually.',
+                        tone: copied ? 'success' : 'error',
+                      });
                     });
                   }}
                 >
@@ -179,6 +192,17 @@ export default component$(() => {
               </Link>
             </div>
           </div>
+
+          {showManualCopy.value && (
+            <textarea
+              aria-label="Canonical share code"
+              readOnly
+              rows={4}
+              value={canonicalCode.value}
+              onClick$={(_, el) => el.select()}
+              class="lum-input text-lum-accent w-full font-mono text-xs"
+            />
+          )}
 
           <div class="grid gap-4 md:grid-cols-2">
             {decoded.value.islands.map((item, idx) => (

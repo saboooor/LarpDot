@@ -4,6 +4,15 @@ import { recordPresetCopy } from './presetActions';
 import { formatShareJson } from './presets';
 import { pushToast, type ToastItem } from './toast';
 
+export async function tryCopyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function updateCopyCount(presetId: number, copyCount: Signal<number>) {
   const updated = await recordPresetCopy(presetId).catch(() => null);
   if (typeof updated === 'number') {
@@ -23,9 +32,7 @@ export async function copyPresetShareCode(
     resetDelayMs?: number;
   }
 ): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(preset.shareCode);
-  } catch {
+  if (!(await tryCopyText(preset.shareCode))) {
     pushToast(options.toasts, {
       title: options.errorTitle,
       description: options.errorDescription,
