@@ -79,6 +79,12 @@ class StatusBarIconBoundsTest {
                 AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
             automation.serviceInfo = info
             val middle = instrumentation.targetContext.resources.displayMetrics.widthPixels / 2
+            // Android 8 can report just the launcher until the next window change.
+            // Wait for accessibility events from the round trip to settle before sampling.
+            if (android.os.Build.VERSION.SDK_INT < 28) {
+                ActivityScenario.launch(ComponentActivity::class.java).use { instrumentation.waitForIdleSync() }
+                automation.waitForIdle(100, 5000)
+            }
             val deadline = android.os.SystemClock.uptimeMillis() + 5000
             do {
                 val icons = StatusBarIconBounds.read(automation.windows.orEmpty())
