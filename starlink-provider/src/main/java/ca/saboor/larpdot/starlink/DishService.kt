@@ -12,10 +12,11 @@ class DishService : Service(), SharedPreferences.OnSharedPreferenceChangeListene
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var host: Messenger? = null
-    private var generation = 0
+    @Volatile private var generation = 0
     private val poll = Runnable { refresh() }
     private val endpoint = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
+            if (worker.isShutdown) return
             if (packageManager.getPackagesForUid(msg.sendingUid)?.contains("ca.saboor.larpdot") != true) return
             when (msg.what) {
                 1 -> if (msg.arg1 == 1) { host = msg.replyTo; restart() }
@@ -42,13 +43,14 @@ class DishService : Service(), SharedPreferences.OnSharedPreferenceChangeListene
         if (!providerPrefs().getBoolean("enabled", false) || !canReadDish()) { send(null); return }
         val version = generation
         worker.execute {
-            val cm = getSystemService(ConnectivityManager::class.java)
-            val network = cm.activeNetwork
-            val caps = network?.let(cm::getNetworkCapabilities)
-            val status = if (network != null && caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
-                StarlinkClient.fetchStatus(connect = { network.openConnection(it, java.net.Proxy.NO_PROXY) })
-            } else null
+            // A settings change or disconnect can invalidate work queued behind a slow read.
+            if (generation != version) return@execute
+            val status = try {
+                readStatus()
+            } catch (_: RuntimeException) {
+                // Network access can disappear during lookup. Clear stale data and retry on the next poll.
+                null
+            }
             main.post {
                 if (generation == version && host != null) {
                     send(status)
@@ -56,6 +58,14 @@ class DishService : Service(), SharedPreferences.OnSharedPreferenceChangeListene
                 }
             }
         }
+    }
+    private fun readStatus(): StarlinkStatus? {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return null
+        val network = cm.activeNetwork ?: return null
+        val caps = cm.getNetworkCapabilities(network) ?: return null
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return null
+        return StarlinkClient.fetchStatus(connect = { network.openConnection(it, java.net.Proxy.NO_PROXY) })
     }
     private fun send(status: StarlinkStatus?) {
         val b = Bundle().apply {
