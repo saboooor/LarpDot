@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
 import android.provider.CalendarContract
+import androidx.core.content.PermissionChecker
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import ca.saboor.larpdot.notification.NotificationActivityState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,7 +30,6 @@ class CalendarGlanceTest {
         val calendars = CalendarContract.Calendars.CONTENT_URI.buildUpon()
             .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
             .appendQueryParameter("account_name", account).appendQueryParameter("account_type", "LOCAL").build()
-        automation.grantRuntimePermission(c.packageName, Manifest.permission.READ_CALENDAR)
         automation.adoptShellPermissionIdentity(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
         var calendarId: Long? = null
         try {
@@ -59,15 +60,23 @@ class CalendarGlanceTest {
             c.contentResolver.insert(CalendarContract.Events.CONTENT_URI, ContentValues().apply {
                 put("calendar_id", id)
                 put("title", "Simultaneous meeting")
+                // The Android 13 Calendar widget reads this column as a non-null string.
+                put("eventLocation", "Meeting room")
                 put("dtstart", start)
                 put("dtend", start + 6 * 60_000)
                 put("eventTimezone", "UTC")
             })
-            // Read through the ordinary app permission from here on.
+            // Drop the shell identity before granting the app's own access. At startup
+            // the permission bit can be set before AppOps allows the provider to return rows.
             automation.dropShellPermissionIdentity()
-            IslandGlances.selectCalendars(c, setOf(id.toString()))
-            OverlayPreferences.setNotificationActivitySettings(c, settings.copy(enabled = true, calendarWindowMinutes = 15))
+            val readCalendar = Manifest.permission.READ_CALENDAR
+            automation.grantRuntimePermission(c.packageName, readCalendar)
             withTimeout(10_000) {
+                while (PermissionChecker.checkSelfPermission(c, readCalendar) != PermissionChecker.PERMISSION_GRANTED) {
+                    delay(20)
+                }
+                IslandGlances.selectCalendars(c, setOf(id.toString()))
+                OverlayPreferences.setNotificationActivitySettings(c, settings.copy(enabled = true, calendarWindowMinutes = 15))
                 val info = NotificationActivityState.eligibleActivities.first { cards -> cards.any { it.title == account } }
                     .single { it.key == IslandGlances.CALENDAR }
                 assertTrue(info.text.orEmpty().contains("Studio"))
