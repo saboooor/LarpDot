@@ -792,12 +792,7 @@ private fun NotificationAppsPicker(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Checkbox(checked, onCheckedChange = null)
-                                Column {
-                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (label != packageName) {
-                                        Text(packageName, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
+                                AppPickerLabel(packageName, label)
                             }
                         }
                     }

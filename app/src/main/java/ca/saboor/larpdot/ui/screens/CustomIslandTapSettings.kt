@@ -226,7 +226,7 @@ private fun CustomTapAppOption(island: CustomIsland) {
         Text("Defaults to the app supplying the island’s content.", style = MaterialTheme.typography.bodySmall)
     }
     if (open) {
-        CustomTapAppPicker(onDismiss = { open = false }) {
+        CustomTapAppPicker(rememberLaunchableApps(), onDismiss = { open = false }) {
             CustomIslandStore.setTapAppPackage(island.id, it)
             open = false
         }
@@ -234,8 +234,11 @@ private fun CustomTapAppOption(island: CustomIsland) {
 }
 
 @Composable
-private fun CustomTapAppPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val apps = rememberLaunchableApps()
+internal fun CustomTapAppPicker(
+    apps: List<Pair<String, String>>?,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
     var query by rememberSaveable { mutableStateOf("") }
     val filtered = remember(apps, query) {
         val list = apps.orEmpty()
@@ -254,7 +257,7 @@ private fun CustomTapAppPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) 
                 else LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(filtered, key = { it.first }) { (id, label) ->
                         TextButton(shapes = ButtonDefaults.shapes(), onClick = { onPick(id) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            AppPickerLabel(id, label)
                         }
                     }
                 }
@@ -262,6 +265,16 @@ private fun CustomTapAppPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) 
         },
         confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+internal fun AppPickerLabel(packageName: String, label: String) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (label != packageName) {
+            Text(packageName, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        }
+    }
 }
 
 @Composable

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import ca.saboor.larpdot.cutout.CutoutInfo
@@ -38,6 +40,7 @@ import ca.saboor.larpdot.ui.components.LiveActivitiesPreview
 import ca.saboor.larpdot.ui.components.LiveActivityPreviewSample
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
 import ca.saboor.larpdot.ui.screens.CalendarSourceSelection
+import ca.saboor.larpdot.ui.screens.CustomTapAppPicker
 import ca.saboor.larpdot.ui.screens.IslandsScreen
 import ca.saboor.larpdot.ui.screens.SetupScreen
 import org.junit.Assert.assertEquals
@@ -49,6 +52,20 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LiveActivitiesSettingsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun chooseAnAppByPackageWhenTwoLabelsMatch() {
+        val apps = listOf("example.local" to "Transit", "example.express" to "Transit")
+        var opened: String? = null
+        compose.setContent {
+            MaterialTheme { CustomTapAppPicker(apps, onDismiss = {}) { opened = it } }
+        }
+        compose.onAllNodesWithText("Transit").assertCountEquals(2)
+        compose.onNodeWithText("example.local").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performTextReplacement("EXPRESS")
+        compose.onAllNodesWithText("Transit").assertCountEquals(1)
+        compose.onNodeWithText("example.express").performClick()
+        compose.runOnIdle { assertEquals("example.express", opened) }
+    }
 
     @Test fun calendarFilterWaitsForSourcesAndCanRecoverWhenTheyDisappear() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
