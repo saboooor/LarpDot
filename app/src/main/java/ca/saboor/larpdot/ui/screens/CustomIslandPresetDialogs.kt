@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -49,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.R
@@ -312,11 +318,11 @@ internal fun SharePresetDialog(
     )
 }
 
-internal class PresetPreview(val result: CustomIslandImportResult?, val eligible: List<CustomIslandPreset>)
+internal class PresetPreview(val result: CustomIslandImportResult?, val availableIds: Set<String>)
 
 internal suspend fun loadPresetPreview(text: String): PresetPreview = withContext(Dispatchers.Default) {
     val result = CustomIslandPresetCodec.fromAnyShareInput(text)
-    PresetPreview(result, availableWidgetPresets(result?.presets.orEmpty()))
+    PresetPreview(result, availableWidgetPresets(result?.presets.orEmpty()).mapTo(hashSetOf()) { it.id })
 }
 
 // maxLines limits the field's height, but Compose still lays out the entire document.
@@ -327,6 +333,7 @@ internal fun ImportPresetDialog(
     onDismiss: () -> Unit,
     onImportAndAddIslands: (List<CustomIslandPreset>) -> Unit,
     loadPreview: suspend (String) -> PresetPreview = ::loadPresetPreview,
+    catalogPreview: PresetPreview? = null,
 ) {
     val context = LocalContext.current
     var rawInput by rememberSaveable { mutableStateOf("") }
@@ -346,11 +353,16 @@ internal fun ImportPresetDialog(
     }
     val draft = rawInput
     // A replacement needs a fresh, disabled preview while the new input decodes.
-    val preview = if (inputTooLarge || draft.isEmpty()) null else key(draft) {
+    val preview = catalogPreview ?: if (inputTooLarge || draft.isEmpty()) null else key(draft) {
         produceState<PresetPreview?>(null) { value = loadPreview(draft) }.value
     }
     val parsed = preview?.result
-    val eligible = preview?.eligible.orEmpty()
+    val availableIds = preview?.availableIds.orEmpty()
+    // Decoding assigns fresh IDs. Positions stay stable across rotation, even for identical names.
+    var excluded by rememberSaveable(draft, catalogPreview) { mutableStateOf(emptySet<Int>()) }
+    val selected = remember(preview, excluded) {
+        parsed?.presets?.filterIndexed { index, preset -> index !in excluded && preset.id in availableIds }.orEmpty()
+    }
     val error = when {
         inputTooLarge -> "Preset or bundle is too large"
         preview != null && parsed == null && draft.isNotBlank() -> "Not a valid LarpDot preset or bundle"
@@ -382,50 +394,56 @@ internal fun ImportPresetDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Import Preset or Bundle") },
+        title = { Text(if (catalogPreview == null) "Import Preset or Bundle" else "Choose islands") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (compactInput) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("%,d characters".format(rawInput.length), modifier = Modifier.weight(1f))
-                        TextButton(shapes = ButtonDefaults.shapes(), onClick = { compactInput = false }) {
-                            Text("Edit text")
-                        }
-                        IconButton(onClick = { replaceInput("") }) {
-                            Icon(LarpIcons.Clear, contentDescription = "Clear input")
-                        }
+                if (catalogPreview == null) {
+                    val keyboard = LocalSoftwareKeyboardController.current
+                    LaunchedEffect(parsed) {
+                        if (parsed != null && parsed.presets.size > 1) keyboard?.hide()
                     }
-                    if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
-                } else {
-                    OutlinedTextField(
-                        value = rawInput,
-                        // A rejected edit can echo the previous value back from the IME.
-                        onValueChange = { if (it != rawInput) replaceInput(it, fromField = true) },
-                        label = { Text("Paste share code or JSON") },
-                        isError = error != null,
-                        supportingText = if (error != null) { { Text(error) } } else null,
-                        minLines = 3,
-                        maxLines = 5,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
-                        pasteTextOrNotify(context)?.let { replaceInput(it) }
-                    }) {
-                        Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Paste")
+                    if (compactInput) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("%,d characters".format(rawInput.length), modifier = Modifier.weight(1f))
+                            TextButton(shapes = ButtonDefaults.shapes(), onClick = { compactInput = false }) {
+                                Text("Edit text")
+                            }
+                            IconButton(onClick = { replaceInput("") }) {
+                                Icon(LarpIcons.Clear, contentDescription = "Clear input")
+                            }
+                        }
+                        if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+                    } else {
+                        OutlinedTextField(
+                            value = rawInput,
+                            // A rejected edit can echo the previous value back from the IME.
+                            onValueChange = { if (it != rawInput) replaceInput(it, fromField = true) },
+                            label = { Text("Paste share code or JSON") },
+                            isError = error != null,
+                            supportingText = if (error != null) { { Text(error) } } else null,
+                            minLines = 3,
+                            maxLines = 5,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
-                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
-                        importFileLauncher.launchDocumentPicker(context, arrayOf("application/json", "text/*"))
-                    }) {
-                        Icon(LarpIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open .json")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
+                            pasteTextOrNotify(context)?.let { replaceInput(it) }
+                        }) {
+                            Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Paste")
+                        }
+                        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
+                            importFileLauncher.launchDocumentPicker(context, arrayOf("application/json", "text/*"))
+                        }) {
+                            Icon(LarpIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open .json")
+                        }
                     }
                 }
                 if (parsed != null) {
@@ -446,31 +464,27 @@ internal fun ImportPresetDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (parsed.isBundle) {
-                                Text(
-                                    "${parsed.presets.size} island${if (parsed.presets.size == 1) "" else "s"}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                val names = parsed.presets.joinToString(", ") { it.name }
-                                Text(
-                                    names,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
+                            if (parsed.presets.size > 1) {
+                                BundleChoices(
+                                    presets = parsed.presets,
+                                    availableIds = availableIds,
+                                    selectedCount = selected.size,
+                                    excluded = excluded,
+                                    onExclude = { excluded = it },
                                 )
                             } else {
+                                if (parsed.isBundle) Text(parsed.presets.first().name)
                                 Text(
                                     parsed.presets.first().island.modeLabel(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            val missing = parsed.presets.size - eligible.size
+                            val missing = parsed.presets.size - availableIds.size
                             if (missing > 0) {
                                 Text(
-                                    if (parsed.isBundle) "$missing islands require widgets that aren’t installed."
+                                    if (missing > 1) "$missing islands require widgets that aren’t installed."
+                                    else if (parsed.isBundle) "1 island requires a widget that isn’t installed."
                                     else "This island requires a widget that isn’t installed.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
@@ -491,12 +505,10 @@ internal fun ImportPresetDialog(
         confirmButton = {
             Button(
                 shapes = ButtonDefaults.shapes(),
-                enabled = eligible.isNotEmpty(),
+                enabled = selected.isNotEmpty(),
                 onClick = {
-                    parsed?.let {
-                        onImportAndAddIslands(it.presets)
-                        onDismiss()
-                    }
+                    onImportAndAddIslands(selected)
+                    onDismiss()
                 },
             ) {
                 Icon(LarpIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -508,6 +520,62 @@ internal fun ImportPresetDialog(
             TextButton(shapes = ButtonDefaults.shapes(), onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+@Composable
+private fun BundleChoices(
+    presets: List<CustomIslandPreset>,
+    availableIds: Set<String>,
+    selectedCount: Int,
+    excluded: Set<Int>,
+    onExclude: (Set<Int>) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "$selectedCount of ${presets.size} selected",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+        )
+        if (availableIds.isNotEmpty()) {
+            val all = selectedCount == availableIds.size
+            TextButton(
+                shapes = ButtonDefaults.shapes(),
+                onClick = { onExclude(if (all) presets.indices.toSet() else emptySet()) },
+            ) { Text(if (all) "Clear" else "Select all") }
+        }
+    }
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+        itemsIndexed(presets) { index, preset ->
+            val available = preset.id in availableIds
+            val checked = available && index !in excluded
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                    value = checked, enabled = available, role = Role.Checkbox,
+                    onValueChange = { onExclude(if (it) excluded - index else excluded + index) },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Checkbox(checked = checked, onCheckedChange = null, enabled = available)
+                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                    Text(preset.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val mode = preset.island.modeLabel()
+                    Text(
+                        when {
+                            !available -> "Missing widget"
+                            preset.description.isBlank() -> mode
+                            else -> "$mode · ${preset.description}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
 }
 
 private val SLUG_INVALID_REGEX = Regex("[^a-z0-9]+")

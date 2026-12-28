@@ -38,8 +38,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -58,6 +60,7 @@ import ca.saboor.larpdot.service.CatalogPresetEntry
 import ca.saboor.larpdot.service.CatalogSortOption
 import ca.saboor.larpdot.service.CustomIslandCatalogClient
 import ca.saboor.larpdot.service.CustomIslandPreset
+import ca.saboor.larpdot.service.CustomIslandPresetCodec
 import ca.saboor.larpdot.service.LARPDOT_CATALOG_BASE_URL
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpButtonOption
@@ -129,16 +132,10 @@ internal fun CommunityCatalogScreen(
         loading = false
     }
 
-    var pending by remember(active) { mutableStateOf<CatalogPresetEntry?>(null) }
-    LaunchedEffect(pending) {
-        val entry = pending ?: return@LaunchedEffect
-        val preview = loadPresetPreview(entry.shareCode)
-        when {
-            preview.result == null -> Toast.makeText(context, "Could not decode preset", Toast.LENGTH_SHORT).show()
-            preview.eligible.isEmpty() -> Toast.makeText(context, "Required widgets aren’t installed.", Toast.LENGTH_LONG).show()
-            else -> onAdd(preview.result.presets, entry.slug)
-        }
-        pending = null
+    // Keep the selected version even if the catalog refreshes during rotation.
+    var pending by rememberSaveable(active) { mutableStateOf<Pair<String, String>?>(null) }
+    if (active) pending?.let { (slug, code) ->
+        CatalogImport(code, onAdd = { onAdd(it, slug) }, onDismiss = { pending = null })
     }
 
     LazyColumn(
@@ -188,7 +185,15 @@ internal fun CommunityCatalogScreen(
         }
 
         items(entries, key = { "preset:${it.slug}" }) { entry ->
-            CatalogEntryCard(entry, onAdd = { if (active && pending == null) pending = entry }, addEnabled = active && pending == null)
+            CatalogEntryCard(entry, addEnabled = active && pending == null, onAdd = {
+                if (active && pending == null) {
+                    if (entry.shareCode.length > CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS - entry.slug.length) {
+                        Toast.makeText(context, "Preset or bundle is too large", Toast.LENGTH_SHORT).show()
+                    } else {
+                        pending = entry.slug to entry.shareCode
+                    }
+                }
+            })
         }
 
         val hasMore = currentPage?.hasMore == true
@@ -233,6 +238,31 @@ internal fun CommunityCatalogScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun CatalogImport(
+    code: String,
+    onAdd: (List<CustomIslandPreset>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val preview = key(code) {
+        produceState<PresetPreview?>(null) { value = loadPresetPreview(code) }.value
+    } ?: return
+    // Use the actual payload, even if the listing describes it as a single island.
+    if (preview.result?.isBundle == true) {
+        ImportPresetDialog(onDismiss, onAdd, catalogPreview = preview)
+    } else {
+        LaunchedEffect(preview) {
+            when {
+                preview.result == null -> Toast.makeText(context, "Could not decode preset", Toast.LENGTH_SHORT).show()
+                preview.availableIds.isEmpty() -> Toast.makeText(context, "Required widgets aren’t installed.", Toast.LENGTH_LONG).show()
+                else -> onAdd(preview.result.presets)
+            }
+            onDismiss()
         }
     }
 }
