@@ -1,11 +1,13 @@
 package ca.saboor.larpdot.service
 
 import ca.saboor.larpdot.notification.NotificationActivityKind
+import com.google.gson.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -373,6 +375,31 @@ class CustomIslandPresetCodecTest {
         assertNotNull(singleResult)
         assertEquals(false, singleResult!!.isBundle)
         assertEquals(1, singleResult.presets.size)
+    }
+
+    @Test
+    fun exportAndCodeReuseTheValidatedSnapshot() {
+        var encodes = 0
+        val document = CustomIslandPresetCodec.ShareDocument {
+            encodes++
+            JsonObject().apply {
+                addProperty("type", "larpdot-custom-island-preset")
+                addProperty("version", 1)
+                addProperty("name", "Snapshot $encodes")
+                add("island", JsonObject())
+            }
+        }
+        assertTrue(document.fits)
+        assertEquals("Snapshot 1", CustomIslandPresetCodec.fromShareInput(document.code)?.preset?.name)
+        assertEquals("Snapshot 1", CustomIslandPresetCodec.fromShareJson(document.exportJson())?.preset?.name)
+        assertSame(document.code, document.code)
+        assertEquals(1, encodes)
+
+        val oversized = CustomIslandPresetCodec.ShareDocument {
+            JsonObject().apply { addProperty("text", "路".repeat(90_000)) }
+        }
+        assertThrows(IllegalStateException::class.java) { oversized.exportJson() }
+        assertFalse(oversized.fits)
     }
 
     @Test

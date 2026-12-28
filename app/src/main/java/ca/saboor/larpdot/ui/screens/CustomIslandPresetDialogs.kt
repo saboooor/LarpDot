@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -126,22 +127,6 @@ private fun PresetDetailsFields(
     )
 }
 
-// A restored picker result can arrive before the button's size check. Both
-// background jobs use the same encoding and enforce the same import limit.
-private class ShareDocument(encode: () -> String) {
-    private val json by lazy(encode)
-    val fits by lazy { CustomIslandPresetCodec.fitsImportLimit(json) }
-
-    fun exportJson(): String {
-        check(fits)
-        return json
-    }
-}
-
-@Composable
-private fun <T> rememberShareDocument(item: T, encode: (T) -> String): ShareDocument =
-    remember(item) { ShareDocument { encode(item) } }
-
 @Composable
 internal fun ShareBundleDialog(
     appPackage: String?,
@@ -173,7 +158,7 @@ internal fun ShareBundleDialog(
         )
     }
 
-    val document = rememberShareDocument(currentBundle, CustomIslandPresetCodec::toBundleShareJson)
+    val document = remember(currentBundle) { CustomIslandPresetCodec.document(currentBundle) }
     val canShare = chosenPresets.isNotEmpty() && omittedWidgets == 0
     val exportFileLauncher = rememberJsonExportLauncher(
         successMessage = "Bundle exported",
@@ -242,19 +227,15 @@ internal fun ShareBundleDialog(
                 PresetShareActionsRow(
                     document = document,
                     enabled = canShare,
-                    onShare = { shareBundleViaIntent(context, currentBundle) },
-                    onCopyCode = {
-                        val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
+                    onShare = { shareBundleViaIntent(context, currentBundle, it) },
+                    onCopyCode = { code ->
                         copyTextAndNotify(context, currentBundle.name, code, R.string.bundle_code_copied)
                     },
                     onExportJson = {
                         val filename = "${slugifyFilename(currentBundle.name, "custom-islands")}-bundle.json"
                         exportFileLauncher.launchDocumentPicker(context, filename)
                     },
-                    onPublish = {
-                        val code = CustomIslandPresetCodec.toBundleShareCode(currentBundle)
-                        openWebCatalogSubmit(context, currentBundle.name, code)
-                    },
+                    onPublish = { openWebCatalogSubmit(context, currentBundle.name, it) },
                 )
             }
         },
@@ -281,7 +262,7 @@ internal fun SharePresetDialog(
             island = portableIsland.copy(name = name.trim().ifBlank { "Custom Island" }),
         )
     }
-    val document = rememberShareDocument(currentPreset, CustomIslandPresetCodec::toShareJson)
+    val document = remember(currentPreset) { CustomIslandPresetCodec.document(currentPreset) }
     val exportFileLauncher = rememberJsonExportLauncher(
         successMessage = "Preset exported",
         failureMessage = "Could not export preset",
@@ -314,19 +295,15 @@ internal fun SharePresetDialog(
                 PresetShareActionsRow(
                     document = document,
                     enabled = omittedWidgets == 0,
-                    onShare = { sharePresetViaIntent(context, currentPreset) },
-                    onCopyCode = {
-                        val code = CustomIslandPresetCodec.toShareCode(currentPreset)
+                    onShare = { sharePresetViaIntent(context, currentPreset, it) },
+                    onCopyCode = { code ->
                         copyTextAndNotify(context, currentPreset.name, code, R.string.share_code_copied)
                     },
                     onExportJson = {
                         val filename = "${slugifyFilename(currentPreset.name, "custom-island")}-preset.json"
                         exportFileLauncher.launchDocumentPicker(context, filename)
                     },
-                    onPublish = {
-                        val code = CustomIslandPresetCodec.toShareCode(currentPreset)
-                        openWebCatalogSubmit(context, currentPreset.name, code)
-                    },
+                    onPublish = { openWebCatalogSubmit(context, currentPreset.name, it) },
                 )
             }
         },
@@ -518,12 +495,12 @@ private fun slugifyFilename(name: String, fallback: String): String =
 
 @Composable
 private fun PresetShareActionsRow(
-    document: ShareDocument,
+    document: CustomIslandPresetCodec.ShareDocument,
     enabled: Boolean,
-    onShare: () -> Unit,
-    onCopyCode: () -> Unit,
+    onShare: (String) -> Unit,
+    onCopyCode: (String) -> Unit,
     onExportJson: () -> Unit,
-    onPublish: () -> Unit,
+    onPublish: (String) -> Unit,
 ) {
     // Never carry a previous selection's result over to the new document.
     val fits by key(document) {
@@ -538,17 +515,25 @@ private fun PresetShareActionsRow(
             color = MaterialTheme.colorScheme.error,
         )
     }
-    val ready = enabled && fits == true
+    var request by remember(document, enabled) { mutableStateOf<((String) -> Unit)?>(null) }
+    request?.let { action ->
+        LaunchedEffect(document, action) {
+            val code = withContext(Dispatchers.Default) { document.code }
+            request = null
+            action(code)
+        }
+    }
+    val ready = enabled && fits == true && request == null
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = onShare) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = { request = onShare }) {
             Icon(LarpIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Share")
         }
-        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = onCopyCode) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = { request = onCopyCode }) {
             Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Copy Code")
@@ -558,7 +543,7 @@ private fun PresetShareActionsRow(
             Spacer(Modifier.width(6.dp))
             Text("Export .json")
         }
-        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = onPublish) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), enabled = ready, onClick = { request = onPublish }) {
             Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Publish")
@@ -599,25 +584,25 @@ internal fun sharePlainText(context: Context, subject: String, chooserTitle: Str
     }
 }
 
-private fun sharePresetViaIntent(context: Context, preset: CustomIslandPreset) {
+private fun sharePresetViaIntent(context: Context, preset: CustomIslandPreset, code: String) {
     shareTextViaIntent(
         context = context,
         subject = "LarpDot Preset: ${preset.name}",
         chooserTitle = "Share preset",
         header = "LarpDot Custom Island Preset: ${preset.name}",
         description = preset.description,
-        code = CustomIslandPresetCodec.toShareCode(preset),
+        code = code,
     )
 }
 
-private fun shareBundleViaIntent(context: Context, bundle: CustomIslandPresetBundle) {
+private fun shareBundleViaIntent(context: Context, bundle: CustomIslandPresetBundle, code: String) {
     shareTextViaIntent(
         context = context,
         subject = "LarpDot Bundle: ${bundle.name}",
         chooserTitle = "Share bundle",
         header = "LarpDot Island Bundle: ${bundle.name} (${bundle.presets.size} island${if (bundle.presets.size == 1) "" else "s"})",
         description = bundle.description,
-        code = CustomIslandPresetCodec.toBundleShareCode(bundle),
+        code = code,
     )
 }
 

@@ -108,29 +108,32 @@ internal object CustomIslandPresetCodec {
         json.length <= MAX_IMPORT_BYTES && (json.length <= MAX_IMPORT_BYTES / 3 ||
             json.toByteArray(Charsets.UTF_8).size <= MAX_IMPORT_BYTES)
 
-    private fun exportJson(root: JsonObject): String {
-        val pretty = prettyGson.toJson(root)
-        return if (fitsImportLimit(pretty)) pretty else compactGson.toJson(root)
+    // The picker can finish before the dialog's size check. Share one snapshot
+    // across both background jobs and defer formatting and compression until used.
+    class ShareDocument(encode: () -> JsonObject) {
+        private val root by lazy(encode)
+        private val compact by lazy { compactGson.toJson(root) }
+        val fits by lazy { fitsImportLimit(compact) }
+        val code by lazy { compressToShareCode(compact) }
+        val json by lazy { prettyGson.toJson(root).takeIf(::fitsImportLimit) ?: compact }
+
+        fun exportJson(): String {
+            check(fits)
+            return json
+        }
     }
 
-    fun toShareJson(preset: CustomIslandPreset): String {
+    fun document(preset: CustomIslandPreset) = ShareDocument {
         val (portable, omitted) = captureWidgetProviders(preset.island)
-        val root = encodePresetEnvelope(preset.copy(island = portable), omitted)
-        return exportJson(root)
+        encodePresetEnvelope(preset.copy(island = portable), omitted)
     }
 
-    fun toShareCode(preset: CustomIslandPreset): String {
-        val (portable, omitted) = captureWidgetProviders(preset.island)
-        val compactJson = compactGson.toJson(encodePresetEnvelope(preset.copy(island = portable), omitted))
-        return compressToShareCode(compactJson)
-    }
+    fun document(bundle: CustomIslandPresetBundle) = ShareDocument { encodeBundleEnvelope(bundle) }
 
-    fun toBundleShareJson(bundle: CustomIslandPresetBundle): String = exportJson(encodeBundleEnvelope(bundle))
-
-    fun toBundleShareCode(bundle: CustomIslandPresetBundle): String {
-        val compactJson = compactGson.toJson(encodeBundleEnvelope(bundle))
-        return compressToShareCode(compactJson)
-    }
+    fun toShareJson(preset: CustomIslandPreset): String = document(preset).json
+    fun toShareCode(preset: CustomIslandPreset): String = document(preset).code
+    fun toBundleShareJson(bundle: CustomIslandPresetBundle): String = document(bundle).json
+    fun toBundleShareCode(bundle: CustomIslandPresetBundle): String = document(bundle).code
 
     private fun compressToShareCode(compactJson: String): String {
         val out = ByteArrayOutputStream()
