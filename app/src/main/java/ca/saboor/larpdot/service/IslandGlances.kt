@@ -57,9 +57,10 @@ internal object IslandGlances {
     const val SIGNAL = "glance:signal"
     const val SPEED = "glance:speed"
     const val PINNED = "glance:pinned"
+    const val WORLD_CLOCK = "glance:world_clock"
     const val LOCK = "glance:lock"
 
-    fun isPinned(key: String?): Boolean = key == PINNED || key == SPEED
+    fun isPinned(key: String?): Boolean = key == PINNED || key == SPEED || key == WORLD_CLOCK
 
     internal val agenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
     internal val hiddenAgenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
@@ -104,6 +105,12 @@ internal object IslandGlances {
                 if (opts != null && (opts.alarmWindowHours > 0 || opts.calendarWindowMinutes > 0))
                     watchSchedule(c, opts)
             }
+        }
+        scope.launch {
+            settings.map { if (it?.worldClockEnabled == true) it.worldClockZone else null }
+                .distinctUntilChanged().collectLatest { id ->
+                    clockZone(id)?.let { watchWorldClock(c, it) }
+                }
         }
         scope.launch {
             settings.map { it?.pinnedStatus() }.distinctUntilChanged().collectLatest {

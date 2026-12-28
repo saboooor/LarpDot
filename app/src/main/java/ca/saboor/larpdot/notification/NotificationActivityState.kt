@@ -37,6 +37,7 @@ import ca.saboor.larpdot.service.ActivityMuteStore
 import ca.saboor.larpdot.service.IslandGlances
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ScreenStateTracker
+import ca.saboor.larpdot.service.WorldClockInfo
 import ca.saboor.larpdot.service.getApplicationInfoCompat
 
 /** Keep the instance used by the icon transition when a repost renders the same pixels. */
@@ -157,6 +158,8 @@ data class NotificationActivitySettings(
     val lockIndicator: Boolean = false,
     val networkSpeed: Boolean = false,
     val speedTransfersOnly: Boolean = true,
+    val worldClockEnabled: Boolean = false,
+    val worldClockZone: String = "",
 ) {
     companion object {
         val DEFAULT_ACTIVITY_BUTTON_STYLE = OverlayPreferences.PlaybackControlsStyle(
@@ -376,6 +379,7 @@ data class NotificationActivityInfo(
     val calendarDescription: String? = null,
     val weakSignalInfo: WeakSignalInfo? = null,
     val networkSpeeds: List<NetworkSpeed> = emptyList(),
+    val worldClock: WorldClockInfo? = null,
 ) {
     internal val isSystemActivity: Boolean
         get() = packageName == "android" && key.startsWith("system_")

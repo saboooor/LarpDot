@@ -176,6 +176,8 @@ internal object ActivityAndBlacklistPrefsStore {
                 speedTransfersOnly = prefs.getBoolean("glance_speedTransfersOnly", true),
                 wifiAnnouncements = prefs.getBoolean("glance_wifiAnnouncements", false),
                 pinnedClock = prefs.getBoolean("glance_pinnedClock", false),
+                worldClockEnabled = prefs.getBoolean("glance_worldClockEnabled", false),
+                worldClockZone = prefs.getString("glance_worldClockZone", null).orEmpty(),
                 pinnedBattery = prefs.getBoolean("glance_pinnedBattery", false),
                 pinnedBatteryLowOnly = prefs.getBoolean("glance_pinnedBatteryLowOnly", false),
                 lockIndicator = prefs.getBoolean("glance_lockIndicator", false),
@@ -279,6 +281,8 @@ internal object ActivityAndBlacklistPrefsStore {
             putBoolean("glance_speedTransfersOnly", settings.speedTransfersOnly)
             putBoolean("glance_wifiAnnouncements", settings.wifiAnnouncements)
             putBoolean("glance_pinnedClock", settings.pinnedClock)
+            putBoolean("glance_worldClockEnabled", settings.worldClockEnabled)
+            putString("glance_worldClockZone", settings.worldClockZone)
             putBoolean("glance_pinnedBattery", settings.pinnedBattery)
             putBoolean("glance_pinnedBatteryLowOnly", settings.pinnedBatteryLowOnly)
             putBoolean("glance_lockIndicator", settings.lockIndicator)

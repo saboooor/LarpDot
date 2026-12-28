@@ -790,6 +790,7 @@ internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = whe
     NotificationActivityKind.GLANCE -> when (activity.key) {
         "glance:pinned" -> if (activity.shortCriticalText.orEmpty().contains(':')) LarpIcons.Timer else LarpIcons.BatteryChargingFull
         "glance:lock" -> LarpIcons.Lock
+        IslandGlances.WORLD_CLOCK -> if (activity.worldClock?.remote?.hour in 6..17) LarpIcons.WbSunny else LarpIcons.Bedtime
         IslandGlances.ALARM -> LarpIcons.Timer
         "glance:wifi" -> signalIcon(wifi = true, bars = if (activity.title.contains("disconnected", ignoreCase = true)) 0 else 4)
         IslandGlances.SPEED -> activity.networkSpeeds.lastOrNull()?.let {

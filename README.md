@@ -69,6 +69,8 @@ To disable the gesture, switch off **Islands → Campfire**. Under **Islands →
 
 In **Live Activities**, you can pin the clock and battery or enable the lock indicator. Long-press and drag the handle on a notification or calendar card to change its maximum height, or double-tap it to restore automatic sizing.
 
+Turn on **World clock** in Live Activities and search for a city or time zone. While unlocked, the island shows the time there. Expand it to compare both dates and times, step an hour forward or back to plan a call, and tap **Reset** to return to now. The comparison follows daylight saving changes in both places.
+
 ## Development
 
 Run the debug unit tests for both app flavors and the Starlink provider from the repository root.

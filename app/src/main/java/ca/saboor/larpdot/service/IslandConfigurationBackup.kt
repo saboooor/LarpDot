@@ -236,6 +236,8 @@ data class IslandBackupConfig(
     val activityLockIndicator: Boolean = false,
     val activityNetworkSpeed: Boolean = false,
     val activitySpeedTransfersOnly: Boolean = true,
+    val activityWorldClockEnabled: Boolean = false,
+    val activityWorldClockZone: String = "",
 )
 
 data class BackupRestoreSummary(
@@ -581,6 +583,8 @@ object IslandConfigurationBackup {
             add("activitySpeedTransfersOnly" to config.activitySpeedTransfersOnly.toString())
             add("activityWifiAnnouncements" to config.activityWifiAnnouncements.toString())
             add("activityPinnedClock" to config.activityPinnedClock.toString())
+            add("activityWorldClockEnabled" to config.activityWorldClockEnabled.toString())
+            add("activityWorldClockZone" to quote(config.activityWorldClockZone))
             add("activityPinnedBattery" to config.activityPinnedBattery.toString())
             add("activityPinnedBatteryLowOnly" to config.activityPinnedBatteryLowOnly.toString())
             add("activityLockIndicator" to config.activityLockIndicator.toString())
@@ -663,6 +667,7 @@ object IslandConfigurationBackup {
         }
         val r = BackupFieldReader(fields)
         val defaults = IslandBackupConfig()
+        val worldClockZone = clockZone(r["activityWorldClockZone"])?.id.orEmpty()
         fun layout(prefix: String): ExpandedListLayout {
             val base = ExpandedListLayout()
             return ExpandedListLayout(
@@ -923,6 +928,8 @@ object IslandConfigurationBackup {
             activitySpeedTransfersOnly = r.bool("activitySpeedTransfersOnly", defaults.activitySpeedTransfersOnly),
             activityWifiAnnouncements = r.bool("activityWifiAnnouncements", defaults.activityWifiAnnouncements),
             activityPinnedClock = r.bool("activityPinnedClock", defaults.activityPinnedClock),
+            activityWorldClockEnabled = worldClockZone.isNotEmpty() && r.bool("activityWorldClockEnabled", false),
+            activityWorldClockZone = worldClockZone,
             activityPinnedBattery = r.bool("activityPinnedBattery", defaults.activityPinnedBattery),
             activityPinnedBatteryLowOnly = r.bool("activityPinnedBatteryLowOnly", defaults.activityPinnedBatteryLowOnly),
             activityLockIndicator = r.bool("activityLockIndicator", defaults.activityLockIndicator),
@@ -1337,6 +1344,8 @@ object IslandConfigurationBackup {
             activitySpeedTransfersOnly = activities.speedTransfersOnly,
             activityWifiAnnouncements = activities.wifiAnnouncements,
             activityPinnedClock = activities.pinnedClock,
+            activityWorldClockEnabled = activities.worldClockEnabled,
+            activityWorldClockZone = activities.worldClockZone,
             activityPinnedBattery = activities.pinnedBattery,
             activityPinnedBatteryLowOnly = activities.pinnedBatteryLowOnly,
             activityLockIndicator = activities.lockIndicator,
@@ -1489,6 +1498,8 @@ object IslandConfigurationBackup {
                     speedTransfersOnly = config.activitySpeedTransfersOnly,
                     wifiAnnouncements = config.activityWifiAnnouncements,
                     pinnedClock = config.activityPinnedClock,
+                    worldClockEnabled = config.activityWorldClockEnabled,
+                    worldClockZone = config.activityWorldClockZone,
                     pinnedBattery = config.activityPinnedBattery,
                     pinnedBatteryLowOnly = config.activityPinnedBatteryLowOnly,
                     lockIndicator = config.activityLockIndicator,

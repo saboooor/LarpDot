@@ -412,6 +412,7 @@ fun LiveActivitiesScreen(
                     item("pinned_status") {
                         LarpCard {
                             LarpSwitchRow("Pin clock", settings.pinnedClock, { updateSettings { copy(pinnedClock = it) } })
+                            WorldClockSettings(settings, ::updateSettings) { previewSample = LiveActivityPreviewSample.WORLD_CLOCK }
                             LarpSwitchRow("Pin battery", settings.pinnedBattery, { updateSettings { copy(pinnedBattery = it) } })
                             if (settings.pinnedBattery) LarpSwitchRow("Only when battery is low", settings.pinnedBatteryLowOnly,
                                 { updateSettings { copy(pinnedBatteryLowOnly = it) } })

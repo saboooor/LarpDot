@@ -73,6 +73,10 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
             return
         }
     }
+    info.worldClock?.let { clock ->
+        WorldClockPanel(clock, inset, modifier)
+        return
+    }
     val agenda by IslandGlances.agenda.collectAsState()
     val simultaneous = if (info.key == IslandGlances.CALENDAR) agenda.filter { it.postedAtMillis == info.postedAtMillis } else emptyList()
     var selected by remember(info.calendarInstance) { mutableStateOf(info.calendarInstance) }

@@ -29,14 +29,16 @@ internal data class PinnedStatus(val showClock: Boolean, val batteryLimit: Int?)
     }
 }
 
-internal suspend fun watchPinned(c: Context, status: PinnedStatus) {
-    val clock = flow {
-        while (true) {
-            val now = System.currentTimeMillis()
-            emit(DateFormat.getTimeFormat(c).format(Date(now)))
-            delay(60_000 - now % 60_000)
-        }
+internal fun minuteTicks() = flow {
+    while (true) {
+        val now = System.currentTimeMillis()
+        emit(now)
+        delay(60_000 - now % 60_000)
     }
+}
+
+internal suspend fun watchPinned(c: Context, status: PinnedStatus) {
+    val clock = minuteTicks().map { DateFormat.getTimeFormat(c).format(Date(it)) }
     try {
         status.labels(clock, SystemEventManager.placeholderData.map { it.batteryPercent }).collect { label ->
             publishGlance(IslandGlances.PINNED, label.takeIf(String::isNotEmpty)?.let {

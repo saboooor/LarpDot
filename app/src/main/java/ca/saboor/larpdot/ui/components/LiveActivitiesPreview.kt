@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.notification.NetworkSpeed
 import ca.saboor.larpdot.notification.WeakSignalInfo
+import ca.saboor.larpdot.service.WorldClockInfo
+import ca.saboor.larpdot.service.clockZone
+import ca.saboor.larpdot.service.worldClockGlance
 import ca.saboor.larpdot.service.networkSpeedGlance
 import ca.saboor.larpdot.service.weakSignalGlance
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
@@ -82,10 +85,14 @@ internal enum class LiveActivityPreviewSample(val label: String) {
     DND("DND"),
     SIGNAL("Signal"),
     SPEED("Speed"),
+    WORLD_CLOCK("World clock"),
 }
 
 @Composable
-internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSample): NotificationActivityInfo {
+internal fun rememberActivityPreviewSample(
+    selectedSample: LiveActivityPreviewSample,
+    clockZoneId: String = "",
+): NotificationActivityInfo {
     val context = LocalContext.current
     val noopPendingIntent = remember(context) {
         PendingIntent.getBroadcast(
@@ -96,8 +103,12 @@ internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSa
         )
     }
     val nowElapsed = remember(selectedSample) { SystemClock.elapsedRealtime() }
-    return remember(selectedSample, nowElapsed, noopPendingIntent) {
+    return remember(selectedSample, nowElapsed, noopPendingIntent, clockZoneId) {
         when (selectedSample) {
+            LiveActivityPreviewSample.WORLD_CLOCK -> worldClockGlance(WorldClockInfo(
+                java.time.ZonedDateTime.now(), clockZone(clockZoneId) ?: java.time.ZoneId.of("Asia/Tokyo"),
+                android.text.format.DateFormat.is24HourFormat(context),
+            ))
             LiveActivityPreviewSample.SPEED -> requireNotNull(networkSpeedGlance(
                 listOf(1, 3, 2, 6, 5, 8, 4, 3, 1, 4, 3, 7, 6, 8, 5).mapIndexed { index, down ->
                     NetworkSpeed(down * 1_000_000L, (1 + (index * 5) % 8) * 400_000L)
@@ -267,8 +278,8 @@ internal fun LiveActivitiesPreview(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val sampleActivity = rememberActivityPreviewSample(selectedSample)
     val activitySettings by OverlayPreferences.notificationActivitySettingsFlow.collectAsState()
+    val sampleActivity = rememberActivityPreviewSample(selectedSample, activitySettings.worldClockZone)
     val cameraCoverStyle by OverlayPreferences.cameraCoverStyleFlow.collectAsState()
     val accentColor = rememberActivityAccentColor(sampleActivity)
     val backgroundColor = rememberExpandedIslandColor(IslandType.NOTIFICATION_ACTIVITY, activity = sampleActivity)
