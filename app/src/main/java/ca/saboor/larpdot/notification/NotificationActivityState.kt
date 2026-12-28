@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import ca.saboor.larpdot.service.ActivityMuteStore
+import ca.saboor.larpdot.service.IslandGlances
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.ScreenStateTracker
 import ca.saboor.larpdot.service.getApplicationInfoCompat
@@ -154,6 +155,8 @@ data class NotificationActivitySettings(
     val pinnedBattery: Boolean = false,
     val pinnedBatteryLowOnly: Boolean = false,
     val lockIndicator: Boolean = false,
+    val networkSpeed: Boolean = false,
+    val speedTransfersOnly: Boolean = true,
 ) {
     companion object {
         val DEFAULT_ACTIVITY_BUTTON_STYLE = OverlayPreferences.PlaybackControlsStyle(
@@ -184,7 +187,7 @@ data class NotificationActivitySettings(
     }
 
     fun alwaysShowsSecondaryInfo(info: NotificationActivityInfo): Boolean =
-        info.key == "glance:pinned" || secondaryInfoId(info) in alwaysShowSecondaryInfoIds
+        IslandGlances.isPinned(info.key) || secondaryInfoId(info) in alwaysShowSecondaryInfoIds
 
     fun withAlwaysShowSecondaryInfo(id: String, enabled: Boolean): NotificationActivitySettings =
         copy(alwaysShowSecondaryInfoIds = if (enabled) alwaysShowSecondaryInfoIds + id else alwaysShowSecondaryInfoIds - id)
@@ -315,6 +318,8 @@ internal fun sendNotificationQuickReply(
     }.onFailure(onFailure).isSuccess
 }
 
+data class NetworkSpeed(val download: Long, val upload: Long)
+
 data class WeakSignalInfo(
     val isWifi: Boolean,
     val bars: Int,
@@ -370,6 +375,7 @@ data class NotificationActivityInfo(
     val calendarName: String? = null,
     val calendarDescription: String? = null,
     val weakSignalInfo: WeakSignalInfo? = null,
+    val networkSpeeds: List<NetworkSpeed> = emptyList(),
 ) {
     internal val isSystemActivity: Boolean
         get() = packageName == "android" && key.startsWith("system_")

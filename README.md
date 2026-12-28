@@ -61,6 +61,8 @@ When importing a bundle from the Community Catalog, a share code, or a JSON file
 
 Enable Wi-Fi connection announcements in Live Activities to show when Wi-Fi connects or disconnects.
 
+Turn on **Live Activities → Network speed** to see the faster direction in the island. Expand it for separate download and upload graphs and a shortcut to network settings. It samples device-wide byte counts every two seconds while unlocked. By default it appears at 100 kB/s and hides after six quiet seconds. Turn off **Only during transfers** to keep it visible. The last 30 seconds of samples stay in memory and clear on lock or screen off.
+
 **Campfire** is on by default. Swipe down from the island or camera cutout to open it. Use the search field just below the camera to find personal and work apps. Type `playstore` for Play Store, `cafe` for Café, or `ytm` for YouTube Music. Initials appear after full and partial name matches. As you type, the fire gives way to the results. Tap a result to launch it, hold it to open **App info** for that profile, or press **Go** to open the first match. Clear the search to bring back the fire, agenda, connected accessories, and approved provider cards. You can restore hidden events from the agenda.
 
 To disable the gesture, switch off **Islands → Campfire**. Under **Islands → Campfire → Layout**, turn off **Campfire** to keep just your widgets or turn off **Full width** to set a custom width.

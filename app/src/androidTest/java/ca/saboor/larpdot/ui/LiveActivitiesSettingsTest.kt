@@ -32,6 +32,7 @@ import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomUpdateField
 import ca.saboor.larpdot.service.CustomUpdateFilter
+import ca.saboor.larpdot.service.formatNetworkSpeed
 import ca.saboor.larpdot.service.IslandGlances
 import ca.saboor.larpdot.service.IslandProviders
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -41,6 +42,7 @@ import ca.saboor.larpdot.ui.screens.AppearanceScreen
 import ca.saboor.larpdot.ui.screens.CalendarSourceSelection
 import ca.saboor.larpdot.ui.screens.CustomTapAppPicker
 import ca.saboor.larpdot.ui.screens.IslandsScreen
+import ca.saboor.larpdot.ui.screens.LiveActivitiesScreen
 import ca.saboor.larpdot.ui.screens.SetupScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -137,6 +139,42 @@ class LiveActivitiesSettingsTest {
             OverlayPreferences.setNotificationActivitySettings(context, oldSettings)
             OverlayPreferences.setWakeOnProximityBlackoutEnabled(context, oldWake)
         }
+    }
+
+    @Test fun networkSpeedControlsKeepTheTransferFilterWhenDisabled() {
+        val c = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = OverlayPreferences.getNotificationActivitySettings(c)
+        try {
+            OverlayPreferences.setNotificationActivitySettings(c, original.copy(networkSpeed = false, speedTransfersOnly = true))
+            compose.setContent { MaterialTheme { LiveActivitiesScreen(CutoutInfo(180f, 24f, 12f, true)) } }
+            fun toggle(title: String) {
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(title))
+                compose.onNodeWithText(title).performClick()
+            }
+            toggle("Network speed")
+            toggle("Only during transfers")
+            toggle("Network speed")
+            compose.onAllNodesWithText("Only during transfers").assertCountEquals(0)
+            toggle("Network speed")
+            compose.runOnIdle {
+                val settings = OverlayPreferences.notificationActivitySettingsFlow.value
+                assertTrue(settings.networkSpeed && !settings.speedTransfersOnly)
+            }
+        } finally {
+            OverlayPreferences.setNotificationActivitySettings(c, original)
+        }
+    }
+
+    @Test fun speedPreviewShowsBothDirectionsAndTheFasterRateInThePill() {
+        compose.setContent {
+            MaterialTheme {
+                LiveActivitiesPreview(CutoutInfo(180f, 24f, 12f, true), LiveActivityPreviewSample.SPEED)
+            }
+        }
+        compose.onAllNodesWithText(formatNetworkSpeed(5_000_000)).assertCountEquals(2)
+        compose.onNodeWithText(formatNetworkSpeed(2_800_000)).assertIsDisplayed()
+        compose.onNodeWithText("Upload").assertIsDisplayed()
+        compose.onNodeWithText("Network settings").assertIsDisplayed()
     }
 
     @Test fun weakSignalPreviewShowsReceptionAndConnectionDetails() {

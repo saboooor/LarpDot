@@ -55,8 +55,12 @@ internal object IslandGlances {
     const val ALARM = "glance:alarm"
     const val CALENDAR = "glance:calendar"
     const val SIGNAL = "glance:signal"
+    const val SPEED = "glance:speed"
     const val PINNED = "glance:pinned"
     const val LOCK = "glance:lock"
+
+    fun isPinned(key: String?): Boolean = key == PINNED || key == SPEED
+
     internal val agenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
     internal val hiddenAgenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
     fun restoreEvent(c: Context, instance: String) {
@@ -115,6 +119,12 @@ internal object IslandGlances {
         }
         scope.launch { settings.map { it?.wifiAnnouncements == true }.distinctUntilChanged().collectLatest { if (it) watchWifiChanges(c) } }
         scope.launch { settings.map { it?.weakSignal == true }.distinctUntilChanged().collectLatest { if (it) watchWeakSignal(c) } }
+        scope.launch {
+            settings.map { it?.takeIf { prefs -> prefs.networkSpeed }?.speedTransfersOnly }
+                .distinctUntilChanged().collectLatest { transfersOnly ->
+                    if (transfersOnly != null) watchNetworkSpeed(c, transfersOnly)
+                }
+        }
         scope.launch { settings.map { it != null }.distinctUntilChanged().collectLatest { if (it) IslandProviders.observe(c) } }
         scope.launch { settings.map { it?.hotspotUsage == true && it.systemStatus }.distinctUntilChanged().collectLatest { if (it) HotspotUsage.observe(c) } }
     }

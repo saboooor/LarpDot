@@ -234,6 +234,8 @@ data class IslandBackupConfig(
     val activityPinnedBattery: Boolean = false,
     val activityPinnedBatteryLowOnly: Boolean = false,
     val activityLockIndicator: Boolean = false,
+    val activityNetworkSpeed: Boolean = false,
+    val activitySpeedTransfersOnly: Boolean = true,
 )
 
 data class BackupRestoreSummary(
@@ -575,6 +577,8 @@ object IslandConfigurationBackup {
             add("activityCalendarAllDay" to config.activityCalendarAllDay.toString())
             add("activityAlarmRemaining" to config.activityAlarmRemaining.toString())
             add("activityWeakSignal" to config.activityWeakSignal.toString())
+            add("activityNetworkSpeed" to config.activityNetworkSpeed.toString())
+            add("activitySpeedTransfersOnly" to config.activitySpeedTransfersOnly.toString())
             add("activityWifiAnnouncements" to config.activityWifiAnnouncements.toString())
             add("activityPinnedClock" to config.activityPinnedClock.toString())
             add("activityPinnedBattery" to config.activityPinnedBattery.toString())
@@ -915,6 +919,8 @@ object IslandConfigurationBackup {
             activityCalendarAllDay = r.bool("activityCalendarAllDay", defaults.activityCalendarAllDay),
             activityAlarmRemaining = r.bool("activityAlarmRemaining", defaults.activityAlarmRemaining),
             activityWeakSignal = r.bool("activityWeakSignal", defaults.activityWeakSignal),
+            activityNetworkSpeed = r.bool("activityNetworkSpeed", defaults.activityNetworkSpeed),
+            activitySpeedTransfersOnly = r.bool("activitySpeedTransfersOnly", defaults.activitySpeedTransfersOnly),
             activityWifiAnnouncements = r.bool("activityWifiAnnouncements", defaults.activityWifiAnnouncements),
             activityPinnedClock = r.bool("activityPinnedClock", defaults.activityPinnedClock),
             activityPinnedBattery = r.bool("activityPinnedBattery", defaults.activityPinnedBattery),
@@ -1327,6 +1333,8 @@ object IslandConfigurationBackup {
             activityCalendarAllDay = activities.calendarAllDay,
             activityAlarmRemaining = activities.alarmRemaining,
             activityWeakSignal = activities.weakSignal,
+            activityNetworkSpeed = activities.networkSpeed,
+            activitySpeedTransfersOnly = activities.speedTransfersOnly,
             activityWifiAnnouncements = activities.wifiAnnouncements,
             activityPinnedClock = activities.pinnedClock,
             activityPinnedBattery = activities.pinnedBattery,
@@ -1477,6 +1485,8 @@ object IslandConfigurationBackup {
                     calendarAllDay = config.activityCalendarAllDay,
                     alarmRemaining = config.activityAlarmRemaining,
                     weakSignal = config.activityWeakSignal,
+                    networkSpeed = config.activityNetworkSpeed,
+                    speedTransfersOnly = config.activitySpeedTransfersOnly,
                     wifiAnnouncements = config.activityWifiAnnouncements,
                     pinnedClock = config.activityPinnedClock,
                     pinnedBattery = config.activityPinnedBattery,

@@ -430,6 +430,15 @@ fun LiveActivitiesScreen(
                                 updateSettings { copy(weakSignal = enabled) }
                                 if (enabled) previewSample = LiveActivityPreviewSample.SIGNAL
                             }, subtitle = "Show reception at one bar or less. Expand for signal strength and internet status.")
+                            LarpSwitchRow("Network speed", settings.networkSpeed, { enabled ->
+                                updateSettings { copy(networkSpeed = enabled) }
+                                if (enabled) previewSample = LiveActivityPreviewSample.SPEED
+                            }, subtitle = "Show the faster direction while unlocked. Expand for download and upload graphs.")
+                            if (settings.networkSpeed) {
+                                LarpSwitchRow("Only during transfers", settings.speedTransfersOnly,
+                                    { updateSettings { copy(speedTransfersOnly = it) } },
+                                    subtitle = "Appear at 100 kB/s and hide after six quiet seconds.")
+                            }
                         }
                     }
                 }

@@ -37,7 +37,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
+import ca.saboor.larpdot.notification.NetworkSpeed
 import ca.saboor.larpdot.notification.WeakSignalInfo
+import ca.saboor.larpdot.service.networkSpeedGlance
 import ca.saboor.larpdot.service.weakSignalGlance
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import ca.saboor.larpdot.notification.NotificationActivityAction
@@ -79,6 +81,7 @@ internal enum class LiveActivityPreviewSample(val label: String) {
     CALL("Call"),
     DND("DND"),
     SIGNAL("Signal"),
+    SPEED("Speed"),
 }
 
 @Composable
@@ -95,6 +98,11 @@ internal fun rememberActivityPreviewSample(selectedSample: LiveActivityPreviewSa
     val nowElapsed = remember(selectedSample) { SystemClock.elapsedRealtime() }
     return remember(selectedSample, nowElapsed, noopPendingIntent) {
         when (selectedSample) {
+            LiveActivityPreviewSample.SPEED -> requireNotNull(networkSpeedGlance(
+                listOf(1, 3, 2, 6, 5, 8, 4, 3, 1, 4, 3, 7, 6, 8, 5).mapIndexed { index, down ->
+                    NetworkSpeed(down * 1_000_000L, (1 + (index * 5) % 8) * 400_000L)
+                }, noopPendingIntent,
+            ))
             LiveActivityPreviewSample.SIGNAL -> requireNotNull(weakSignalGlance(
                 WeakSignalInfo(true, 1, -84, 12, "Internet available"), noopPendingIntent,
             ))
@@ -420,7 +428,7 @@ internal fun LiveActivitiesPreview(
                         activity = sampleActivity,
                         cardWidth = cardWidth,
                         topContentInset = topInset,
-                        modifier = if (sampleActivity.weakSignalInfo != null) Modifier.height(expandedSize.height) else Modifier,
+                        modifier = if (sampleActivity.kind == NotificationActivityKind.GLANCE) Modifier.height(expandedSize.height) else Modifier,
                         spanIconLeftOfCutout = true,
                         backgroundShape = containerShape,
                         drawAmbientGlow = false,

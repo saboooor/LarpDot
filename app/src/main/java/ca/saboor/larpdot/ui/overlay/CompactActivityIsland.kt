@@ -319,7 +319,13 @@ fun ActivityIcon(
                 baseDurationMs = 260,
                 label = "activity_vector_tint",
             )
-            val description = activity.weakSignalInfo?.let { "${it.transport}, ${it.bars} of 4 signal bars" } ?: when (activity.kind) {
+            val description = activity.networkSpeeds.lastOrNull()?.let {
+                when {
+                    it.upload > it.download -> "Upload"
+                    it.download > 0 -> "Download"
+                    else -> "Network speed"
+                }
+            } ?: activity.weakSignalInfo?.let { "${it.transport}, ${it.bars} of 4 signal bars" } ?: when (activity.kind) {
                 NotificationActivityKind.BLUETOOTH,
                 NotificationActivityKind.AUDIO_OUTPUT,
                 NotificationActivityKind.DND,
@@ -786,6 +792,13 @@ internal fun activityIcon(activity: NotificationActivityInfo): ImageVector = whe
         "glance:lock" -> LarpIcons.Lock
         IslandGlances.ALARM -> LarpIcons.Timer
         "glance:wifi" -> signalIcon(wifi = true, bars = if (activity.title.contains("disconnected", ignoreCase = true)) 0 else 4)
+        IslandGlances.SPEED -> activity.networkSpeeds.lastOrNull()?.let {
+            when {
+                it.upload > it.download -> LarpIcons.Upload
+                it.download > 0 -> LarpIcons.Download
+                else -> LarpIcons.Speed
+            }
+        } ?: LarpIcons.Speed
         IslandGlances.SIGNAL -> activity.weakSignalInfo?.let { signalIcon(it.isWifi, it.bars) } ?: signalIcon(false, 0)
         else -> LarpIcons.Notifications
     }

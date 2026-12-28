@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -16,10 +20,12 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ca.saboor.larpdot.notification.NetworkSpeed
 import ca.saboor.larpdot.notification.NotificationActionUnlock
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityState
 import ca.saboor.larpdot.service.*
+import ca.saboor.larpdot.ui.theme.LarpIcons
 
 private val wifiIcons by lazy { List(5) { receptionIcon(true, it) } }
 private val cellularIcons by lazy { List(5) { receptionIcon(false, it) } }
@@ -78,7 +84,17 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
                 onClick = { selected = other.calendarInstance }, label = { Text(other.title) })
         }
         val signal = info.weakSignalInfo
-        if (signal != null) {
+        if (info.networkSpeeds.isNotEmpty()) {
+            item {
+                Row(Modifier.fillMaxWidth().islandSpread(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    val peak = info.networkSpeeds.maxOf { maxOf(it.download, it.upload) }.coerceAtLeast(1L)
+                    SpeedColumn("Download", LarpIcons.Download, Color(0xFF80DBFF), info.networkSpeeds,
+                        peak, Modifier.weight(1f), NetworkSpeed::download)
+                    SpeedColumn("Upload", LarpIcons.Upload, Color(0xFFA7E9B6), info.networkSpeeds,
+                        peak, Modifier.weight(1f), NetworkSpeed::upload)
+                }
+            }
+        } else if (signal != null) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     ActivityIcon(info, Modifier.size(40.dp).islandSpread())
@@ -112,17 +128,50 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
         item {
             if (!listControlsVisible) return@item
             Row(Modifier.listControlMotion().islandSpread(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (event.contentIntent != null) TextButton(enabled = !preview, onClick = {
-                    NotificationActionUnlock.run(c) {
-                        val current = if (event.key == IslandGlances.CALENDAR)
-                            IslandGlances.agenda.value.firstOrNull { it.calendarInstance == event.calendarInstance }
-                        else NotificationActivityState.eligibleActivities.value.firstOrNull { it.key == info.key }
-                        current?.let { NotificationActivityState.open(c, it) }
-                    }
-                }) { Text(if (signal != null) "Network settings" else "Open") }
+                if (event.contentIntent != null) TextButton(
+                    enabled = !preview,
+                    colors = ButtonDefaults.textButtonColors(disabledContentColor = Color.White.copy(alpha = .65f)),
+                    onClick = {
+                        NotificationActionUnlock.run(c) {
+                            val current = if (event.key == IslandGlances.CALENDAR)
+                                IslandGlances.agenda.value.firstOrNull { it.calendarInstance == event.calendarInstance }
+                            else NotificationActivityState.eligibleActivities.value.firstOrNull { it.key == info.key }
+                            current?.let { NotificationActivityState.open(c, it) }
+                        }
+                    },
+                ) { Text(if (signal != null || info.key == IslandGlances.SPEED) "Network settings" else "Open") }
                 if (info.key == IslandGlances.CALENDAR) TextButton(onClick = { IslandGlances.hideEvent(c, event) }) { Text("Hide event") }
                 val controls = LocalIslandControlFeedback.current
                 info.actions.forEach { action -> TextButton(onClick = { controls.performNotificationAction(c, info.key, action) }) { Text(action.title) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedColumn(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    samples: List<NetworkSpeed>,
+    peak: Long,
+    modifier: Modifier,
+    rate: (NetworkSpeed) -> Long,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
+            Text(label, color = tint, style = MaterialTheme.typography.labelLarge)
+        }
+        Text(formatNetworkSpeed(rate(samples.last())), color = Color.White, style = MaterialTheme.typography.titleLarge)
+        Canvas(Modifier.fillMaxWidth().height(26.dp)) {
+            val step = size.width / SPEED_SAMPLES
+            val corners = CornerRadius(step * .25f)
+            samples.forEachIndexed { index, sample ->
+                val height = size.height * (rate(sample) / peak.toFloat())
+                val x = (SPEED_SAMPLES - samples.size + index) * step
+                drawRoundRect(tint.copy(alpha = .18f), Offset(x, 0f), Size(step * .72f, size.height), corners)
+                drawRoundRect(tint, Offset(x, size.height - height), Size(step * .72f, height), corners)
             }
         }
     }

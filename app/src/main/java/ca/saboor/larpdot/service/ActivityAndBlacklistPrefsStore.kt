@@ -172,6 +172,8 @@ internal object ActivityAndBlacklistPrefsStore {
                 calendarAllDay = prefs.getBoolean("glance_calendarAllDay", false),
                 alarmRemaining = prefs.getBoolean("glance_alarmRemaining", false),
                 weakSignal = prefs.getBoolean("glance_weakSignal", false),
+                networkSpeed = prefs.getBoolean("glance_networkSpeed", false),
+                speedTransfersOnly = prefs.getBoolean("glance_speedTransfersOnly", true),
                 wifiAnnouncements = prefs.getBoolean("glance_wifiAnnouncements", false),
                 pinnedClock = prefs.getBoolean("glance_pinnedClock", false),
                 pinnedBattery = prefs.getBoolean("glance_pinnedBattery", false),
@@ -273,6 +275,8 @@ internal object ActivityAndBlacklistPrefsStore {
             putBoolean("glance_calendarAllDay", settings.calendarAllDay)
             putBoolean("glance_alarmRemaining", settings.alarmRemaining)
             putBoolean("glance_weakSignal", settings.weakSignal)
+            putBoolean("glance_networkSpeed", settings.networkSpeed)
+            putBoolean("glance_speedTransfersOnly", settings.speedTransfersOnly)
             putBoolean("glance_wifiAnnouncements", settings.wifiAnnouncements)
             putBoolean("glance_pinnedClock", settings.pinnedClock)
             putBoolean("glance_pinnedBattery", settings.pinnedBattery)

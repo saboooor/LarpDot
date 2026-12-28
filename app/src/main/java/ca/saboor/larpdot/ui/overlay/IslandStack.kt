@@ -5,6 +5,7 @@ import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomNotification
+import ca.saboor.larpdot.service.IslandGlances
 import ca.saboor.larpdot.service.LockScreenNotificationPolicy
 import ca.saboor.larpdot.service.findAppCustomNotificationContent
 
@@ -365,10 +366,8 @@ internal fun builtInIslandSlots(
         val provider = IslandPriorityItem.Provider(key.removePrefix("glance:provider:").substringBefore('#'))
         return if (provider in normalized) islandPriorityScore(provider, normalized) else 50
     }
-    fun glanceScore(key: String?, fallback: Int): Int = when (key) {
-        "glance:pinned" -> 1
-        else -> providerScore(key) ?: fallback
-    }
+    fun glanceScore(key: String?, fallback: Int): Int =
+        if (IslandGlances.isPinned(key)) 1 else providerScore(key) ?: fallback
     val ongoingUpdates = eligibleActivities.filter { item ->
         (if (item.kind == NotificationActivityKind.GLANCE) !deviceLocked || item.key == "glance:lock"
          else includeAllActivities || item.kind == NotificationActivityKind.LIVE_UPDATE) &&
