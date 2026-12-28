@@ -1295,8 +1295,11 @@ internal fun CompactIslandOverlay(
     val splitting = leftAnimatedSlots.any(::growing) || rightAnimatedSlots.any(::growing)
     val spans = if (animateSize) animateOffsetAsState(
         targetValue = targetSpans,
-        animationSpec = if (splitting) LarpMotion.islandSecondaryRevealSpring(true, bubbleSpeedMult)
-            else LarpMotion.islandResize(bubbleSpeedMult),
+        animationSpec = if (splitting) {
+            // The slow spring can cross a half-pixel boundary again long after the split looks settled.
+            val quarterPixel = 0.25f / density.density
+            LarpMotion.islandSecondaryRevealSpring(true, bubbleSpeedMult, Offset(quarterPixel, quarterPixel))
+        } else LarpMotion.islandResize(bubbleSpeedMult),
         label = "compact_shell_spans",
     ).value else targetSpans
     val contentWidths = if (animateSize && displayedOneSided) key(displayedPlacement) {

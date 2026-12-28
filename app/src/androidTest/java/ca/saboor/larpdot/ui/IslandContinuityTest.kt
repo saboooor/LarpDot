@@ -50,6 +50,7 @@ import ca.saboor.larpdot.ui.overlay.IslandCandidate
 import ca.saboor.larpdot.ui.overlay.IslandSlot
 import ca.saboor.larpdot.ui.overlay.IslandStack
 import ca.saboor.larpdot.ui.overlay.IslandType
+import ca.saboor.larpdot.ui.overlay.compactActivityLeadingWidth
 import ca.saboor.larpdot.ui.overlay.rememberIslandPanelReveal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -870,6 +871,9 @@ class IslandContinuityTest {
         val previous = StatusBarIconBounds.visible.value
         val promoted = second.copy(kind = NotificationActivityKind.LIVE_UPDATE, shortCriticalText = "8 live")
         val pair = listOf(first.copy(kind = NotificationActivityKind.LIVE_UPDATE), promoted)
+        // Put the resting edge on a rounding boundary even on an integer-density screen.
+        val edge = camera.centerX - camera.radiusPx - compactActivityLeadingWidth(pair.first(), 28.dp).value * d
+        val cutout = camera.copy(centerX = camera.centerX + (0.5f - edge % 1f))
         fun advance(): Rect {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
@@ -894,7 +898,7 @@ class IslandContinuityTest {
         try {
             visible = pair
             StatusBarIconBounds.visible.value = emptyList()
-            show(preview = false)
+            show(preview = false, cutout = cutout)
             for (left in listOf(true, false)) {
                 val start = main
                 assertEquals(promoted.key, secondary?.activityKey)
@@ -904,8 +908,8 @@ class IslandContinuityTest {
                 }
                 checkEdges(start, promoting = true)
                 compose.onNodeWithText("8 live", useUnmergedTree = true).assertExists()
-                if (left) assertEquals(camera.centerX + camera.radiusPx, main.right, 1f)
-                else assertEquals(camera.centerX - camera.radiusPx, main.left, 1f)
+                if (left) assertEquals(cutout.centerX + cutout.radiusPx, main.right, 1f)
+                else assertEquals(cutout.centerX - cutout.radiusPx, main.left, 1f)
                 val grouped = main
                 compose.runOnIdle {
                     visible = pair
