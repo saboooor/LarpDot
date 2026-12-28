@@ -36,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -240,7 +242,8 @@ fun RollingCounterText(
     val durationMs = currentRollingDurationMs(220)
 
     Row(
-        modifier = modifier.clipToBounds(),
+        // A transition can draw old and new digits together. Expose only the current value.
+        modifier = modifier.clipToBounds().clearAndSetSemantics { this.text = AnnotatedString(text) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = horizontalArrangement,
     ) {

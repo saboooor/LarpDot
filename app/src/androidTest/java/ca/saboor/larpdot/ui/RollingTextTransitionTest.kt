@@ -83,6 +83,9 @@ class RollingTextTransitionTest {
         count("Connecting", 1)
         count("Connected", 1)
         count("1", 2)
+        compose.onAllNodesWithText("0:12").assertCountEquals(1)
+        compose.onAllNodesWithText("0:11").assertCountEquals(0)
+        compose.onAllNodesWithText("2").assertCountEquals(0)
         count("2", 1)
         compose.runOnUiThread { changed = false }
         compose.mainClock.advanceTimeBy(1200)
@@ -92,5 +95,7 @@ class RollingTextTransitionTest {
         count("Connected", 0)
         count("1", 2)
         count("2", 0)
+        compose.onAllNodesWithText("0:11").assertCountEquals(1)
+        compose.onAllNodesWithText("0:12").assertCountEquals(0)
     }
 }

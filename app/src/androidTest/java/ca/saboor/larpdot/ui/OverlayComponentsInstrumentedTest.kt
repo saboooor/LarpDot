@@ -430,8 +430,9 @@ class OverlayComponentsInstrumentedTest {
         composeRule.waitForIdle()
         timerText = "10:00"
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("1").assertIsDisplayed()
-        composeRule.onNodeWithText(":").assertIsDisplayed()
+        composeRule.onNodeWithText("10:00").assertIsDisplayed()
+        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(":", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
