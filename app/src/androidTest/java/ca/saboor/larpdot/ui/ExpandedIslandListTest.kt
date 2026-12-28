@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -826,7 +825,7 @@ class ExpandedIslandListTest {
             compose.onNodeWithText("Reset layout").performClick()
             compose.onNodeWithText("Black background with outline").assertIsDisplayed()
             compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch) and
-                hasAnyAncestor(hasTestTag("aod-outline-setting"))).performClick()
+                hasTestTag("aod-outline-setting")).performClick()
             assertTrue(OverlayPreferences.getExpandedListLayout(context, true).blackWithOutline)
             compose.onNodeWithText("Bottom").performClick()
             compose.onNodeWithText("Distance from bottom").assertIsDisplayed()

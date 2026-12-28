@@ -4,6 +4,7 @@ package ca.saboor.larpdot.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
@@ -39,12 +41,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.notification.NotificationActivityState
@@ -127,8 +132,16 @@ fun LarpSwitchRow(
     icon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
+    val interactions = remember { MutableInteractionSource() }
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            interactionSource = interactions,
+            indication = null,
+            onValueChange = onCheckedChange,
+        ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -163,7 +176,11 @@ fun LarpSwitchRow(
         }
         Switch(
             checked = checked,
+            // Keep the thumb's smaller touch bounds so dragging off it cancels the press.
+            // Focus and accessibility belong to the labeled row.
+            modifier = Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {},
             onCheckedChange = onCheckedChange,
+            interactionSource = interactions,
             enabled = enabled,
         )
     }

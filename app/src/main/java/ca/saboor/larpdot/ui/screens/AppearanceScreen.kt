@@ -323,7 +323,6 @@ private fun MinimizedIslandAppearanceCard(
         }
         LarpSwitchRow(
             title = "Dodge status bar icons",
-            modifier = Modifier.semantics(mergeDescendants = true) {},
             subtitle = "Adjust islands and bubbles to avoid icons. Announcements can still cover them.",
             checked = dodgeStatusBarIcons,
             onCheckedChange = { OverlayPreferences.setDodgeStatusBarIcons(context, it) },

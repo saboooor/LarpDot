@@ -10,7 +10,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -110,7 +109,7 @@ class LiveActivitiesSettingsTest {
                 MaterialTheme { SetupScreen(CutoutInfo(180f, 24f, 12f, true), {}, {}) }
             }
             fun toggle(title: String) = compose.onNode(
-                isToggleable() and hasParent(hasText(title)),
+                isToggleable() and hasText(title),
             ).performScrollTo()
             compose.onNodeWithText("Shizuku settings").performScrollTo().performClick()
             compose.onNodeWithText("Shizuku access").assertIsDisplayed()
@@ -311,7 +310,7 @@ class LiveActivitiesSettingsTest {
             compose.setContent { MaterialTheme { AppearanceScreen() } }
             val label = hasText("Dodge status bar icons")
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(label)
-            val toggle = compose.onNode(isToggleable() and hasParent(label))
+            val toggle = compose.onNode(isToggleable() and label)
             toggle.assertIsOn().performClick()
             compose.runOnIdle { OverlayPreferences.loadIslandAppearance(context) }
             toggle.assertIsOff().performClick()

@@ -4,7 +4,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -44,7 +43,7 @@ class StatusBarIconPriorityTest {
             }
 
             val hideSwitch = compose.onNode(
-                isToggleable() and hasParent(hasText("Hide right status bar icons")),
+                isToggleable() and hasText("Hide right status bar icons"),
             )
             hideSwitch.performScrollTo().assertIsOff().performClick()
             hideSwitch.assertIsOn()

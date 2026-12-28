@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
@@ -134,7 +133,6 @@ internal fun ProximityWakeSetting(showAccess: Boolean = false) {
     val context = LocalContext.current
     val wake by OverlayPreferences.wakeOnProximityBlackoutFlow.collectAsState()
     LarpSwitchRow(
-        modifier = Modifier.semantics(mergeDescendants = true) {},
         title = "Wake screen during calls",
         subtitle = "When unlocked, try to keep the screen on until you uncover the call sensor. Leave this off if you hold the phone to your ear.",
         icon = LarpIcons.Call,
@@ -216,7 +214,6 @@ private fun SilenceSettings(
     update: (Boolean, Boolean) -> Unit,
 ) {
     LarpSwitchRow(
-        modifier = Modifier.semantics(mergeDescendants = true) {},
         title = title,
         subtitle = "Silence the entire notification channel while the island is active.",
         icon = LarpIcons.VolumeOff,
@@ -225,7 +222,6 @@ private fun SilenceSettings(
     )
     AnimatedVisibility(visible = enabled, enter = LarpMotion.reveal, exit = LarpMotion.conceal) {
         LarpSwitchRow(
-            modifier = Modifier.semantics(mergeDescendants = true) {},
             title = "Only When Unlocked",
             subtitle = "Restore the channel while the phone is locked.",
             icon = LarpIcons.Lock,

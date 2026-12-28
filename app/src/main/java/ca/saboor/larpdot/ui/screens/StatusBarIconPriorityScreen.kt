@@ -39,7 +39,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.service.DEFAULT_STATUS_BAR_ICON_ENABLED_IDS
 import ca.saboor.larpdot.service.DEFAULT_STATUS_BAR_ICON_ORDER
@@ -78,7 +77,6 @@ internal fun HideRightStatusBarIconsSettings(
     }
 
     LarpSwitchRow(
-        modifier = Modifier.semantics(mergeDescendants = true) {},
         title = "Hide right status bar icons",
         subtitle = "Dynamically hide right-side system icons via Shizuku to make room instead of shrinking.",
         checked = enabled,
