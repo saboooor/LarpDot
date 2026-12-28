@@ -794,6 +794,24 @@ class IslandGeometryTest {
         assertEquals(custom, custom.forCompactLabel("42", 32.dp, Density(3f)))
     }
 
+    @Test fun compactTextFitsSmallPillsAtLargeSystemFontSizes() {
+        val base = TextStyle(fontSize = 15.sp, lineHeight = 16.sp)
+        for (height in listOf(16.dp, 22.dp, 28.dp)) {
+            for (scale in listOf(1f, 1.45f, 2f)) {
+                val density = Density(2.75f, scale)
+                for (label in listOf("7", "10:00", "6.0 GB", "5.0 MB/s", "Your stop is approaching")) {
+                    val style = base.forCompactLabel(label, height, density)
+                    with(density) {
+                        assertTrue(style.fontSize.toDp().value <= height.value * .875f + .01f)
+                        assertTrue(style.lineHeight.toDp().value <= height.value + .01f)
+                    }
+                }
+            }
+        }
+        assertEquals(base, base.forCompactLabel("5.0 MB/s", 28.dp, Density(3f, 1.5f)))
+        assertEquals(base, base.forCompactLabel("5.0 MB/s", 0.dp, Density(3f)))
+    }
+
     @Test fun minimumTextSamplesCountCharactersWithoutSplittingEmojiOrAccents() {
         assertEquals("OK", compactTextSample("OK"))
         assertEquals("Pickup", compactTextSample("Pickup in 3 minutes"))

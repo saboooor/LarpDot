@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -41,6 +44,7 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.StatusBarIconBounds
 import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.ui.overlay.CompactIslandOverlay
+import ca.saboor.larpdot.ui.overlay.CompactNotificationActivityContent
 import ca.saboor.larpdot.ui.overlay.IslandCandidate
 import ca.saboor.larpdot.ui.overlay.IslandSlot
 import ca.saboor.larpdot.ui.overlay.IslandStack
@@ -307,6 +311,26 @@ class IslandContinuityTest {
             assertEquals(originalStatus.right, status.fetchSemanticsNode().boundsInRoot.right, 1f)
         } finally {
             StatusBarIconBounds.visible.value = previous
+        }
+    }
+
+    @Test fun largeSystemFontsKeepTheFullCounterInsideASmallPill() {
+        val item = first.copy(kind = NotificationActivityKind.LIVE_UPDATE, shortCriticalText = "8.0 GB")
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(d, fontScale = 1.45f)) {
+                CompactNotificationActivityContent(item, 16.dp, Modifier.fillMaxWidth().height(16.dp))
+            }
+        }
+        for (digit in listOf("8", "0", "B")) {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(digit, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val glyph = results.single()
+            assertTrue(glyph.size.height <= 16 * d + .5f)
+            assertTrue(
+                "Clipped $digit at ${glyph.size}, line height ${glyph.getLineBottom(0)}, font ${glyph.layoutInput.style.fontSize}",
+                !glyph.didOverflowHeight,
+            )
         }
     }
 

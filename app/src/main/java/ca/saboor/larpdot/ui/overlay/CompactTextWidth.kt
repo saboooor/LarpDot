@@ -26,16 +26,29 @@ import java.text.BreakIterator
 // Size from the unanimated shell so the font stays put during swipes and morphs.
 // Keep 9%, 99% and 100% in one tier, and 9:59 and 10:00 in another.
 internal fun TextStyle.forCompactLabel(text: String, thickness: Dp, density: Density): TextStyle {
-    if (text.isEmpty() || text.length > 6 || text.isBlank()) return this
+    if (text.isEmpty() || !fontSize.isSp || !thickness.value.isFinite() || thickness.value <= 0f) return this
     val length = text.length - if (text.endsWith('%') || text.startsWith('-')) 1 else 0
     val target = when (length) {
         in 1..3 -> 19f
         in 4..5 -> 17.5f
-        else -> return this
+        else -> 0f
     }
-    val size = minOf(target, with(density) { (thickness * 0.68f).toSp().value })
-    if (size <= fontSize.value) return this
-    return copy(fontSize = size.sp, lineHeight = maxOf(lineHeight.value, size * 1.1f).sp)
+    // Large system fonts can overflow even without the short-label boost. Apply the
+    // same physical limits while measuring and drawing, including on small dots.
+    val maxSize = with(density) {
+        val fraction = if (fontScale > 1f) .8125f else .875f
+        (thickness * fraction).toSp().value
+    }
+    val boost = if (target > fontSize.value && text.isNotBlank()) {
+        minOf(target, with(density) { (thickness * .68f).toSp().value })
+    } else 0f
+    val size = maxOf(fontSize.value, boost).coerceAtMost(maxSize)
+    val line = if (lineHeight.isSp) {
+        val preferred = if (size > fontSize.value) maxOf(lineHeight.value, size * 1.1f) else lineHeight.value
+        minOf(preferred, with(density) { thickness.toSp().value }).sp
+    } else lineHeight
+    if (size == fontSize.value && line == lineHeight) return this
+    return copy(fontSize = size.sp, lineHeight = line)
 }
 
 // RollingCounterText lays out each glyph separately, rounding each advance to pixels.
