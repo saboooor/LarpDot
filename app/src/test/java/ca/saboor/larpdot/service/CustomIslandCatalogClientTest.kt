@@ -1,13 +1,40 @@
 package ca.saboor.larpdot.service
 
+import java.io.IOException
+import java.io.StringReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CustomIslandCatalogClientTest {
+    @Test
+    fun readPagesAcrossChunkBoundariesAndRejectAnIncompleteDocument() {
+        val code = "LARPDOT1:" + "aBc-".repeat(4096)
+        val json = """{"items":[{"name":"Café","slug":"cafe","shareCode":"$code"}]}"""
+        val chunks = object : StringReader(json) {
+            override fun read(buffer: CharArray, offset: Int, length: Int) =
+                super.read(buffer, offset, minOf(7, length))
+        }
+        val item = checkNotNull(CustomIslandCatalogClient.parseCatalogPage(chunks)).items.single()
+        assertEquals("Café", item.name)
+        assertEquals(code, item.shareCode)
+        assertNull(CustomIslandCatalogClient.parseCatalogPage(json.dropLast(1).reader()))
+        assertNull(CustomIslandCatalogClient.parseCatalogPage((json + "{}").reader()))
+    }
+
+    @Test
+    fun transportErrorsAreNotReportedAsMalformedPages() {
+        val reader = object : StringReader("") {
+            override fun read(buffer: CharArray, offset: Int, length: Int): Int = throw IOException("offline")
+        }
+        val error = assertThrows(IOException::class.java) { CustomIslandCatalogClient.parseCatalogPage(reader) }
+        assertEquals("offline", error.message)
+    }
+
     @Test
     fun publicLinkKeepsTheSlugInOnePathSegment() {
         assertEquals(

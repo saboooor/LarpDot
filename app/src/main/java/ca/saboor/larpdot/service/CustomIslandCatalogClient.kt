@@ -4,8 +4,10 @@ import ca.saboor.larpdot.service.CustomIslandJsonCodec.bool
 import ca.saboor.larpdot.service.CustomIslandJsonCodec.int
 import ca.saboor.larpdot.service.CustomIslandJsonCodec.str
 import com.google.gson.JsonElement
-import com.google.gson.JsonObject
+import com.google.gson.JsonIOException
+import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -89,11 +91,19 @@ internal object CustomIslandCatalogClient {
     fun buildPresetWebUrl(slug: String, baseUrl: String = LARPDOT_CATALOG_BASE_URL): String =
         "$baseUrl/presets/${encodeQuery(slug)}"
 
-    fun parseCatalogPage(rawJson: String): CatalogPage? {
-        val root = runCatching { JsonParser.parseString(rawJson) }.getOrNull()
-            ?.takeIf(JsonElement::isJsonObject)
-            ?.asJsonObject
-            ?: return null
+    fun parseCatalogPage(rawJson: String): CatalogPage? = parseCatalogPage(rawJson.reader())
+
+    // Parse directly from the response so a page of share codes needs no extra full-sized string.
+    fun parseCatalogPage(reader: Reader): CatalogPage? {
+        val parsed = try {
+            JsonParser.parseReader(reader)
+        } catch (failure: JsonIOException) {
+            // Preserve network failures for the retry UI.
+            throw failure.cause ?: failure
+        } catch (_: JsonParseException) {
+            return null
+        }
+        val root = parsed.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
         val itemsArray = root.get("items")?.takeIf(JsonElement::isJsonArray)?.asJsonArray ?: return null
         val seenSlugs = mutableSetOf<String>()
         val items = itemsArray.mapNotNull { elem ->
@@ -150,8 +160,8 @@ internal object CustomIslandCatalogClient {
                 if (status !in 200..299) {
                     throw IllegalStateException("Catalog returned HTTP $status")
                 }
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                parseCatalogPage(body) ?: throw IllegalStateException("Invalid catalog response")
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use(::parseCatalogPage)
+                    ?: throw IllegalStateException("Invalid catalog response")
             } finally {
                 conn.disconnect()
             }
