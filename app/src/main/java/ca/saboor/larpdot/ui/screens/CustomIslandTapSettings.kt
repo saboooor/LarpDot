@@ -2,7 +2,6 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -38,13 +37,13 @@ import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCondition
 import ca.saboor.larpdot.service.CustomIslandNotifications
-import ca.saboor.larpdot.service.queryIntentActivitiesCompat
 import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandTapAction
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomNotificationRule
 import ca.saboor.larpdot.service.CustomUpdateField
 import ca.saboor.larpdot.service.CustomUpdateFilter
+import ca.saboor.larpdot.service.appPickerEntries
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -270,14 +269,7 @@ internal fun rememberLaunchableApps(): List<Pair<String, String>>? {
     val context = LocalContext.current
     return produceState<List<Pair<String, String>>?>(null, context) {
         value = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            runCatching {
-                pm.queryIntentActivitiesCompat(intent)
-                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                    .distinctBy { it.first }
-                    .sortedBy { it.second.lowercase() }
-            }.getOrDefault(emptyList())
+            context.packageManager.appPickerEntries().map { it.packageName to it.label }
         }
     }.value
 }

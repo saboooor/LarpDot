@@ -2,11 +2,7 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import android.content.Intent
-import android.content.pm.ApplicationInfo
 import androidx.activity.compose.BackHandler
-import ca.saboor.larpdot.service.getApplicationInfoCompat
-import ca.saboor.larpdot.service.queryIntentActivitiesCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +48,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.R
+import ca.saboor.larpdot.service.AppPickerEntry
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.appPickerEntries
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpAppIcon
 import ca.saboor.larpdot.ui.components.LarpButtonOption
@@ -64,12 +62,6 @@ import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-private data class AppEntry(
-    val packageName: String,
-    val label: String,
-    val isSystemApp: Boolean,
-)
 
 private enum class BlacklistFilter(val label: String, val icon: ImageVector) {
     ALL("All", LarpIcons.Apps),
@@ -93,47 +85,16 @@ fun AppBlacklistScreen(
     var selectedFilterIndex by rememberSaveable { mutableIntStateOf(0) }
     val currentFilter = BlacklistFilter.entries[selectedFilterIndex]
 
-    var appList by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var appList by remember { mutableStateOf<List<AppPickerEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        val list = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val mainIntent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-            val resolveInfos = pm.queryIntentActivitiesCompat(mainIntent)
-
-            val ourPkg = context.packageName
-            val seenPackages = mutableSetOf<String>()
-            val result = mutableListOf<AppEntry>()
-
-            for (resolve in resolveInfos) {
-                val pkg = resolve.activityInfo?.packageName ?: continue
-                if (pkg == ourPkg || !seenPackages.add(pkg)) continue
-
-                val label = runCatching { resolve.loadLabel(pm).toString() }.getOrDefault(pkg)
-                val isSystem = runCatching {
-                    (resolve.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                }.getOrDefault(false)
-
-                result.add(AppEntry(packageName = pkg, label = label, isSystemApp = isSystem))
-            }
-
-            // Include any currently blacklisted packages even if not a standard launcher activity
-            val blacklisted = OverlayPreferences.getBlacklistedPackages(context)
-            for (pkg in blacklisted) {
-                if (pkg != ourPkg && seenPackages.add(pkg)) {
-                    val appInfo = runCatching { pm.getApplicationInfoCompat(pkg) }.getOrNull()
-                    val label = appInfo?.let { pm.getApplicationLabel(it).toString() } ?: pkg
-                    val isSystem = appInfo?.let { (it.flags and ApplicationInfo.FLAG_SYSTEM) != 0 } ?: false
-                    result.add(AppEntry(packageName = pkg, label = label, isSystemApp = isSystem))
-                }
-            }
-
-            result.sortedBy { it.label.lowercase() }
+        appList = withContext(Dispatchers.IO) {
+            context.packageManager.appPickerEntries(
+                extraPackages = OverlayPreferences.getBlacklistedPackages(context),
+                excludePackage = context.packageName,
+            )
         }
-        appList = list
         isLoading = false
     }
 
