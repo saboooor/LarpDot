@@ -5,6 +5,10 @@ import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.ui.overlay.builtInIslandSlots
 import ca.saboor.larpdot.ui.overlay.IslandPriorityItem
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
@@ -55,6 +59,29 @@ class IslandGlanceTest {
         assertEquals(1, triggers(100, "Keep right"))
         tracker.update(emptyList(), 200)
         assertEquals(1, triggers(100, "Keep right"))
+    }
+
+    @Test fun unrelatedEditsKeepTheSamePinnedStatus() {
+        val clock = NotificationActivitySettings(pinnedClock = true)
+        assertNull(clock.copy(pinnedClock = false).pinnedStatus())
+        assertEquals(clock.pinnedStatus(), clock.copy(pinnedBatteryLowOnly = true, lowBatteryThresholdPercent = 20).pinnedStatus())
+        val both = clock.copy(pinnedBattery = true)
+        assertNotEquals(clock.pinnedStatus(), both.pinnedStatus())
+        assertEquals(both.pinnedStatus(), both.copy(progressOutline = !both.progressOutline, lowBatteryThresholdPercent = 20).pinnedStatus())
+        assertNotEquals(both.pinnedStatus(), both.copy(pinnedBatteryLowOnly = true).pinnedStatus())
+    }
+
+    @Test fun pinnedStatusOnlyCollectsVisibleSources() = runBlocking {
+        val clock = NotificationActivitySettings(pinnedClock = true)
+        val battery = NotificationActivitySettings(pinnedBattery = true, pinnedBatteryLowOnly = true, lowBatteryThresholdPercent = 15)
+        val unused = flow<Nothing> { error("Unused source was collected") }
+        assertEquals(listOf("8:00"), clock.pinnedStatus()!!.labels(flowOf("8:00"), unused).toList())
+        assertEquals(listOf("", "15%", "14%", ""), battery.pinnedStatus()!!.labels(
+            unused, flowOf(null, 16, 15, 15, 14, 17),
+        ).toList())
+        assertEquals(listOf("8:00 · 51%"), clock.copy(pinnedBattery = true).pinnedStatus()!!.labels(
+            flowOf("8:00"), flowOf(51),
+        ).toList())
     }
 
     @Test fun onlyChangesToActiveScheduleOptionsRestartTheWatcher() {

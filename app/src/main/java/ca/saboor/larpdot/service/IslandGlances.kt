@@ -101,8 +101,11 @@ internal object IslandGlances {
                     watchSchedule(c, opts)
             }
         }
-        scope.launch { settings.map { it?.takeIf { s -> s.pinnedClock || s.pinnedBattery } }.distinctUntilChanged()
-            .collectLatest { if (it != null) watchPinned(c, it) } }
+        scope.launch {
+            settings.map { it?.pinnedStatus() }.distinctUntilChanged().collectLatest {
+                if (it != null) watchPinned(c, it)
+            }
+        }
         scope.launch {
             combine(OverlayPreferences.isEnabledFlow, OverlayPreferences.notificationActivitySettingsFlow, ScreenStateTracker.isScreenOn) {
                 enabled, prefs, screen -> enabled && prefs.enabled && prefs.lockIndicator && screen
