@@ -2,8 +2,12 @@ package ca.saboor.larpdot.ui
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Looper
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -14,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -36,6 +41,8 @@ import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.screens.BackupRestoreDialog
 import ca.saboor.larpdot.ui.screens.BackupSettingsCard
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -59,7 +66,7 @@ class BackupRestoreReviewTest {
         // The private test directory is a regular file, so AtomicFile cannot create a child.
         val blocked = File.createTempFile("blocked", ".tmp", context.cacheDir)
         try {
-            CustomIslandStore.initialize(object : android.content.ContextWrapper(context) {
+            CustomIslandStore.initialize(object : ContextWrapper(context) {
                 override fun getNoBackupFilesDir() = blocked
             })
             val result = IslandConfigurationBackup.applyToPreferences(context, plan)
@@ -69,6 +76,42 @@ class BackupRestoreReviewTest {
             CustomIslandStore.initialize(context)
             blocked.delete()
         }
+    }
+
+    @Test fun copyReadsSettingsOffMainAndHandsTheResultBackToTheUi() {
+        val copying = AtomicBoolean()
+        val readsOnMain = AtomicReference<Boolean>()
+        val clipboardOnMain = AtomicReference<Boolean>()
+        val context = object : ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
+            override fun getApplicationContext(): Context = this
+
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                if (copying.get()) readsOnMain.compareAndSet(null, Looper.getMainLooper().isCurrentThread)
+                return super.getSharedPreferences(name, mode)
+            }
+
+            override fun getSystemService(name: String): Any? {
+                if (name != CLIPBOARD_SERVICE) return super.getSystemService(name)
+                if (copying.get()) clipboardOnMain.set(Looper.getMainLooper().isCurrentThread)
+                return null // Do not touch the device clipboard.
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalActivityResultRegistryOwner provides checkNotNull(LocalActivityResultRegistryOwner.current),
+                LocalContext provides context,
+            ) {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { BackupSettingsCard() }
+                }
+            }
+        }
+        val copy = compose.onNodeWithText("Copy").performScrollTo()
+        copying.set(true)
+        copy.performClick()
+        compose.waitUntil(5_000) { clipboardOnMain.get() != null }
+        assertEquals(false, readsOnMain.get())
+        assertEquals(true, clipboardOnMain.get())
     }
 
     @Test fun excludedBackupSectionsStayOffAfterStateRestoration() {

@@ -37,7 +37,9 @@ import ca.saboor.larpdot.ui.components.LarpDivider
 import ca.saboor.larpdot.ui.components.LarpIconOutlinedButton
 import ca.saboor.larpdot.ui.components.LarpSwitchRow
 import ca.saboor.larpdot.ui.theme.LarpIcons
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun BackupSettingsCard() {
@@ -45,10 +47,11 @@ internal fun BackupSettingsCard() {
     val scope = rememberCoroutineScope()
     var showResetDialog by remember { mutableStateOf(false) }
     // The file picker can return to a recreated activity. Keep the user's exclusions.
-    var includeCustomIslands by rememberSaveable { mutableStateOf(true) }
-    var includeBlacklist by rememberSaveable { mutableStateOf(true) }
-    var includeCutout by rememberSaveable { mutableStateOf(true) }
+    val (includeCustomIslands, setIncludeCustomIslands) = rememberSaveable { mutableStateOf(true) }
+    val (includeBlacklist, setIncludeBlacklist) = rememberSaveable { mutableStateOf(true) }
+    val (includeCutout, setIncludeCutout) = rememberSaveable { mutableStateOf(true) }
     var readingBackup by remember { mutableStateOf(false) }
+    var copyingBackup by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<BackupRestorePlan?>(null) }
 
     suspend fun reviewBackup(invalidMessage: String, readConfig: () -> IslandBackupConfig?) {
@@ -67,10 +70,8 @@ internal fun BackupSettingsCard() {
         return if (extras.isEmpty()) "Backup imported" else "Backup imported (${extras.joinToString(", ")})"
     }
 
-    val exportBackupLauncher = rememberJsonExportLauncher(
-        successMessage = "Backup exported",
-        failureMessage = "Failed to export backup",
-    ) {
+    // Capture the selected sections before the background read starts.
+    val buildBackup = {
         IslandConfigurationBackup.exportFromPreferences(
             context = context,
             includeCustomIslands = includeCustomIslands,
@@ -78,6 +79,12 @@ internal fun BackupSettingsCard() {
             includeCutout = includeCutout,
         )
     }
+
+    val exportBackupLauncher = rememberJsonExportLauncher(
+        successMessage = "Backup exported",
+        failureMessage = "Failed to export backup",
+        buildJson = buildBackup,
+    )
 
     val importBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -102,19 +109,19 @@ internal fun BackupSettingsCard() {
                 title = stringResource(R.string.backup_include_custom_islands),
                 subtitle = stringResource(R.string.backup_include_custom_islands_subtitle),
                 checked = includeCustomIslands,
-                onCheckedChange = { includeCustomIslands = it },
+                onCheckedChange = setIncludeCustomIslands,
             )
             LarpSwitchRow(
                 title = stringResource(R.string.backup_include_blacklist),
                 subtitle = stringResource(R.string.backup_include_blacklist_subtitle),
                 checked = includeBlacklist,
-                onCheckedChange = { includeBlacklist = it },
+                onCheckedChange = setIncludeBlacklist,
             )
             LarpSwitchRow(
                 title = stringResource(R.string.backup_include_cutout),
                 subtitle = stringResource(R.string.backup_include_cutout_subtitle),
                 checked = includeCutout,
-                onCheckedChange = { includeCutout = it },
+                onCheckedChange = setIncludeCutout,
             )
             LarpDivider()
             Row(
@@ -146,14 +153,15 @@ internal fun BackupSettingsCard() {
                 LarpIconOutlinedButton(
                     icon = LarpIcons.ContentCopy,
                     label = stringResource(R.string.action_copy),
+                    enabled = !copyingBackup,
                     onClick = {
-                        val json = IslandConfigurationBackup.exportFromPreferences(
-                            context = context,
-                            includeCustomIslands = includeCustomIslands,
-                            includeBlacklist = includeBlacklist,
-                            includeCutout = includeCutout,
-                        )
-                        copyTextAndNotify(context, "LarpDot Backup", json, R.string.backup_copied)
+                        if (copyingBackup) return@LarpIconOutlinedButton
+                        copyingBackup = true
+                        scope.launch {
+                            val json = withContext(Dispatchers.IO) { runCatching(buildBackup).getOrNull() }
+                            if (json == null) Toast.makeText(context, R.string.error_copy_clipboard, Toast.LENGTH_SHORT).show()
+                            else copyTextAndNotify(context, "LarpDot Backup", json, R.string.backup_copied)
+                        }.invokeOnCompletion { copyingBackup = false }
                     },
                     modifier = Modifier.weight(1f),
                     iconSize = 16.dp,
