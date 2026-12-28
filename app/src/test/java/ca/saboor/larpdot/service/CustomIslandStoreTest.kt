@@ -1,6 +1,8 @@
 package ca.saboor.larpdot.service
 
 import ca.saboor.larpdot.notification.AutoAlertMode
+import com.google.gson.JsonParser
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,6 +12,30 @@ class CustomIslandStoreTest {
 
     private fun reload(settings: CustomIslandSettings): CustomIslandSettings =
         CustomIslandJsonCodec.decodeSettings(CustomIslandJsonCodec.encodeSettings(settings)).withDefaultCampfire()
+
+    @Test fun diskWritesMatchTheCodecAcrossEditsReorderingAndPendingWidgets() {
+        fun verify(settings: CustomIslandSettings) {
+            val stream = ByteArrayOutputStream()
+            CustomIslandJsonCodec.writeSettings(settings, stream)
+            val encoded = stream.toString("UTF-8")
+            val expected = CustomIslandJsonCodec.encodeSettings(settings)
+            assertEquals(expected, JsonParser.parseString(encoded))
+            assertEquals(CustomIslandJsonCodec.decodeSettings(expected), CustomIslandJsonCodec.decodeSettings(encoded))
+        }
+
+        val a = CustomIsland("a", name = "Été 🌙", left = CustomIslandSlot(widgetId = 17, width = 28, height = 28))
+        val b = CustomIsland("b", name = "second", visibility = CustomIslandVisibility.SWIPE_DOWN, showCampfire = true)
+        val original = CustomIslandSettings(
+            islands = listOf(a, b), activeIds = setOf(a.id), swipeDownId = b.id,
+            pending = PendingIslandWidget(a.id, CustomIslandPosition.MAIN, 31, "page"),
+        )
+        verify(CustomIslandSettings())
+        verify(original)
+        val edited = a.copy(name = "quote \" and line\nbreak", left = a.left.copy(widgetId = 20))
+        verify(original.copy(islands = listOf(b, edited), pending = null))
+        verify(original.copy(islands = listOf(edited), activeIds = emptySet(), swipeDownId = null))
+        verify(original)
+    }
 
     @Test fun campfireIsEnabledByDefaultWithoutAddingACompactIsland() {
         val defaults = CustomIslandSettings().withDefaultCampfire()

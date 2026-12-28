@@ -6,6 +6,8 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonWriter
+import java.io.OutputStream
 import java.util.UUID
 
 internal fun Collection<CustomNotification>.visibleForLockState(
@@ -68,16 +70,11 @@ internal fun announcingCustomIslandIds(
  * ([CustomIslandStore]) and portable preset/bundle sharing ([CustomIslandPresetCodec]).
  */
 internal object CustomIslandJsonCodec {
-    fun encodeSettings(settings: CustomIslandSettings): JsonObject = JsonObject().apply {
+    private fun settingsFields(settings: CustomIslandSettings): JsonObject = JsonObject().apply {
         add("activeIds", JsonArray().apply {
             settings.activeIds.forEach(::add)
         })
         settings.swipeDownId?.let { addProperty("swipeDown", it) }
-        add("islands", JsonArray().apply {
-            settings.islands.forEach { island ->
-                add(encodeIsland(island, includeWidgets = true, includeIds = true))
-            }
-        })
         settings.pending?.let { pending ->
             add("pending", JsonObject().apply {
                 addProperty("island", pending.islandId)
@@ -86,6 +83,27 @@ internal object CustomIslandJsonCodec {
                 if (pending.pageId.isNotEmpty()) addProperty("page", pending.pageId)
             })
         }
+    }
+
+    fun encodeSettings(settings: CustomIslandSettings): JsonObject = settingsFields(settings).apply {
+        add("islands", JsonArray().apply {
+            settings.islands.forEach { island ->
+                add(encodeIsland(island, includeWidgets = true, includeIds = true))
+            }
+        })
+    }
+
+    fun writeSettings(settings: CustomIslandSettings, stream: OutputStream) {
+        // AtomicFile owns the stream. Flush the JSON without closing it before finishWrite.
+        val writer = JsonWriter(stream.bufferedWriter(Charsets.UTF_8))
+        writer.beginObject()
+        for ((name, value) in settingsFields(settings).entrySet()) {
+            writer.name(name).jsonValue(value.toString())
+        }
+        writer.name("islands").beginArray()
+        settings.islands.forEach { writer.jsonValue(it.storageJson) }
+        writer.endArray().endObject()
+        writer.flush()
     }
 
     fun decodeSettings(raw: String): CustomIslandSettings {

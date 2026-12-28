@@ -187,6 +187,12 @@ internal data class CustomIsland(
     val extraPages: List<String> = emptyList(),
     val updateFilter: CustomUpdateFilter = CustomUpdateFilter(),
 ) {
+    // Edits replace the affected island via copy(). Reuse the other islands'
+    // local JSON across saves without keeping deleted layouts in a global cache.
+    val storageJson: String by lazy {
+        CustomIslandJsonCodec.encodeIsland(this, includeWidgets = true, includeIds = true).toString()
+    }
+
     // An empty ID is the original page, including in configurations saved before pages existed.
     val pageIds get() = listOf("") + extraPages
     fun componentsOnPage(pageId: String) = if (extraPages.isEmpty()) components else components.filter { it.pageId == pageId }
@@ -903,10 +909,9 @@ internal object CustomIslandStore {
     }
 
     private fun save(settings: CustomIslandSettings): Boolean = runCatching {
-        val bytes = CustomIslandJsonCodec.encodeSettings(settings).toString().toByteArray(Charsets.UTF_8)
         val stream = file.startWrite()
         try {
-            stream.write(bytes)
+            CustomIslandJsonCodec.writeSettings(settings, stream)
             file.finishWrite(stream)
         } catch (exception: Exception) {
             file.failWrite(stream)
