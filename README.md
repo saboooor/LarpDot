@@ -55,6 +55,8 @@ The setup screen links to the Android settings for notification, overlay, and ac
 
 In **Islands → Live Activities → Activities**, enable individual cards for upcoming alarms, calendar events and weak signal. Calendar access is requested when you choose a time window. Hotspot totals use optional Usage Access, and device counts use optional Shizuku access. Under **Islands → Island providers**, approve individual apps to supply cards and music attachments through the [island provider protocol](docs/island-providers.md). **Appearance → Minimized → Motion** controls whether compact islands pause their animations when idle.
 
+In **Islands → Music → Presets**, tap **Classic**, **Mono**, **Vinyl**, **Cover**, **Prism** or **Studio** to change the minimized and expanded player together. Try several looks, then tap **Undo** to return to your starting appearance before leaving the editor or fine-tuning the look. Presets leave your audio sources, gestures and lyrics settings alone.
+
 Use **Add page** in a custom island or Campfire to organize its expanded components. Swipe horizontally or tap a page dot to navigate. A further left swipe on the last page reveals Dismiss. Removing a page moves its contents to the preceding page.
 
 When importing a bundle from the Community Catalog, a share code, or a JSON file, select the islands you want and tap **Add Islands**. Islands that need missing widgets are marked and stay unchecked.

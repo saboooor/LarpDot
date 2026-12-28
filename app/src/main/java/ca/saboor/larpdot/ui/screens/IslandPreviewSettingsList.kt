@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,9 +66,10 @@ internal fun IslandPreviewSettingsList(
             var showHiddenElements by rememberSaveable { mutableStateOf(false) }
             val previewState = rememberSaveableStateHolder()
             val expanded = !collapsed || expandPreviewForTour
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(shapes = ButtonDefaults.shapes(), onClick = { collapsed = expanded }, enabled = !expandPreviewForTour) {
                     Icon(
@@ -79,7 +81,7 @@ internal fun IslandPreviewSettingsList(
                 }
                 if (expanded && allowHiddenElements) {
                     Row(
-                        modifier = Modifier.weight(1f).toggleable(
+                        modifier = Modifier.toggleable(
                             value = showHiddenElements,
                             role = Role.Switch,
                             onValueChange = { showHiddenElements = it },

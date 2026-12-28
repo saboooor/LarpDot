@@ -1,12 +1,12 @@
 package ca.saboor.larpdot.visualizer
 
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -91,7 +91,7 @@ internal fun rememberVsyncClock(active: Boolean): State<Long> {
     val clock = remember { mutableLongStateOf(0L) }
     LaunchedEffect(active) {
         while (active) {
-            withFrameNanos { nanos -> clock.longValue = nanos }
+            withInfiniteAnimationFrameNanos { nanos -> clock.longValue = nanos }
         }
     }
     return clock

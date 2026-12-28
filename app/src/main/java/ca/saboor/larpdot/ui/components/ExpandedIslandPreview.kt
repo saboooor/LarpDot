@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
-
 package ca.saboor.larpdot.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
@@ -12,23 +10,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
@@ -47,13 +37,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.core.graphics.drawable.toBitmap
+import ca.saboor.larpdot.R
+import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.media.AdjacentMediaSession
-import ca.saboor.larpdot.media.DominantColorExtractor
+import ca.saboor.larpdot.media.ArtworkColors
 import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
@@ -147,11 +141,22 @@ fun ExpandedIslandPreview(
 
     val hasNotificationAccess = remember(context) { hasNotificationAccess(context) }
 
-    val emptyPlayer = remember { MediaTrackInfo(albumArt = DominantColorExtractor.createArtworkPlaceholder()) }
-    val previewTrack = if (nowPlaying.hasMedia) nowPlaying else emptyPlayer
+    val resources = LocalResources.current
+    val previewTrack = if (nowPlaying.hasMedia) nowPlaying else remember(resources, configuration) {
+        MediaTrackInfo(
+            title = "Afterglow",
+            artist = "LarpDot preview",
+            album = "Dusk",
+            albumArt = resources.getDrawable(R.drawable.music_preview_cover, null).toBitmap(384, 384),
+            artworkColors = ArtworkColors(Color(0xFFFFB981), Color(0xFFF293D1)),
+            positionMs = 72_000L,
+            durationMs = 200_000L,
+            isPlaying = true,
+        )
+    }
     val chrome = rememberIslandPreviewChromeState(
         cutoutInfo = cutoutInfo,
-        outlineAccent = if (nowPlaying.albumArt != null) nowPlaying.dominantColor else MaterialTheme.colorScheme.primary,
+        outlineAccent = if (previewTrack.albumArt != null) previewTrack.dominantColor else MaterialTheme.colorScheme.primary,
     )
     val cutoutMode = chrome.cutoutMode
     val cutoutDiameterDp = chrome.cutoutDiameterDp
@@ -190,7 +195,11 @@ fun ExpandedIslandPreview(
         visualizerWidthDp = visualizerWidthDp,
         cameraDiameterDp = cutoutDiameterDp.value,
         cameraSpanDp = cutoutSpan.value,
-        cameraCenterXPx = cutoutInfo.centerX,
+        // The preview stays horizontal. Use the camera's position along the edge after rotation.
+        cameraCenterXPx = when (cutoutInfo.edge) {
+            CutoutEdge.TOP, CutoutEdge.BOTTOM -> cutoutInfo.centerX
+            CutoutEdge.LEFT, CutoutEdge.RIGHT -> cutoutInfo.centerY
+        },
         landscape = false,
     )
     val compactWidthLimit = (availablePreviewWidth - if (cutoutMode.attachesToEdge) 24.dp else 0.dp).coerceAtLeast(1.dp)
@@ -294,53 +303,18 @@ fun ExpandedIslandPreview(
         },
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!hasNotificationAccess) Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (showMinimizedPreview) {
-                FilledTonalButton(
-                    onClick = { showMinimizedPreview = false },
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonDefaults.shapes(shape = CircleShape),
-                ) {
-                    Icon(LarpIcons.PhotoSizeSelectSmall, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Minimized")
-                }
-            } else {
-                OutlinedButton(
-                    onClick = { showMinimizedPreview = true },
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonDefaults.shapes(shape = CircleShape),
-                ) {
-                    Icon(LarpIcons.PhotoSizeSelectSmall, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Minimized")
-                }
-            }
-
-            if (showExpandedPreview) {
-                FilledTonalButton(
-                    onClick = { showExpandedPreview = false },
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonDefaults.shapes(shape = CircleShape),
-                ) {
-                    Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Expanded")
-                }
-            } else {
-                OutlinedButton(
-                    onClick = { showExpandedPreview = true },
-                    modifier = Modifier.weight(1f),
-                    shapes = ButtonDefaults.shapes(shape = CircleShape),
-                ) {
-                    Icon(LarpIcons.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Expanded")
-                }
-            }
+        if (!hasNotificationAccess) {
+            LarpConnectedButtons(
+                options = listOf(
+                    LarpButtonOption("Minimized", showMinimizedPreview, icon = LarpIcons.PhotoSizeSelectSmall) {
+                        showMinimizedPreview = it
+                    },
+                    LarpButtonOption("Expanded", showExpandedPreview, icon = LarpIcons.OpenInFull) {
+                        showExpandedPreview = it
+                    },
+                ),
+                singleSelection = false,
+            )
         }
 
         // Compact Pill Live Preview
@@ -374,6 +348,7 @@ fun ExpandedIslandPreview(
                             mediaInfo = previewTrack,
                             cutoutDiameterDp = cutoutDiameterDp,
                             cutoutSpan = cutoutSpan,
+                            isLandscape = false,
                             albumArtStyle = minimizedStyle,
                             waveformBandCount = waveformBandCount,
                             isSongAnnouncement = isAnnouncing,

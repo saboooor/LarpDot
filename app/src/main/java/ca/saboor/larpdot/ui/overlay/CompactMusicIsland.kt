@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -652,11 +651,10 @@ internal fun CompactIslandContent(
     cutoutSpan: Dp = cutoutDiameterDp,
     wingPlacement: CompactWingPlacement = CompactWingPlacement.SPLIT,
     wingGap: Dp = 0.dp,
+    isLandscape: Boolean = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
 ) {
     val artworkShape = nestedAlbumArtShape(nestedShape, nestedRotation)
     val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val materialYouPrimary = MaterialTheme.colorScheme.primary
     val accentColor = if (mediaInfo.albumArt == null) materialYouPrimary else mediaInfo.dominantColor
     val dotRadiusPx = with(density) { (cutoutDiameterDp / 2f).toPx() }
@@ -1346,11 +1344,7 @@ private fun rememberCompactGlowAlpha(
     val currentBpm by BpmDetector.currentBpm.collectAsState()
     val pulseEntireIsland by OverlayPreferences.pulseEntireIslandEnabledFlow.collectAsState()
     val needsTempo = bpmPulseEnabled || pulseEntireIsland
-    LaunchedEffect(mediaInfo.title, mediaInfo.artist, needsTempo) {
-        if (needsTempo && mediaInfo.title.isNotBlank()) {
-            BpmDetector.syncTrack(mediaInfo.title, mediaInfo.artist)
-        }
-    }
+    MusicTempoEffect(mediaInfo, needsTempo)
     val bpmPulseState = rememberBpmPulse(
         bpm = currentBpm,
         positionMsProvider = { liveMediaPositionMs.value },

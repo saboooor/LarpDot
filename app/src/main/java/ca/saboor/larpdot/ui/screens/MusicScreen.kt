@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -106,6 +107,7 @@ fun MusicScreen(
     modifier: Modifier = Modifier,
 ) {
     var selectedPreviewElement by rememberSaveable { mutableStateOf<MusicPreviewElement?>(null) }
+    val presetSession = retain { MusicPresetSession() }
 
     LifecycleStartEffect(Unit) {
         LiveAudioVisualizer.setDemoVisible(true)
@@ -179,6 +181,9 @@ fun MusicScreen(
         },
     ) {
         if (activePreviewElement == null) {
+            item(key = "music_presets") {
+                MusicPresetPicker(presetSession)
+            }
             item(key = "preview_elements") {
                 IslandElementGrid(MusicPreviewElement.entries.map { element ->
                     IslandElementTile(musicPreviewElementLabel(element), musicPreviewElementIcon(element)) {

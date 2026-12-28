@@ -3,6 +3,7 @@ package ca.saboor.larpdot.ui.overlay
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,18 @@ private val yarisTitle = Regex("""why['’]?s\s+this\s+dealer\s*\??""", RegexOpt
 private const val YARIS_BPM = 135f
 
 internal fun isYarisTrack(title: String): Boolean = yarisTitle.matches(title.trim())
+
+/** Preview samples and outgoing cards must never start a lookup or replace the live track's tempo. */
+@Composable
+internal fun MusicTempoEffect(track: MediaTrackInfo, enabled: Boolean) {
+    LaunchedEffect(track.title, track.artist, enabled) {
+        if (!enabled || track.title.isBlank()) return@LaunchedEffect
+        val live = MediaPlaybackState.currentTrack.value
+        if (track.title == live.title && track.artist == live.artist) {
+            BpmDetector.syncTrack(track.title, track.artist)
+        }
+    }
+}
 
 /** Only the music shell moves. The compact press handler freezes this scale on touch-down. */
 @Composable

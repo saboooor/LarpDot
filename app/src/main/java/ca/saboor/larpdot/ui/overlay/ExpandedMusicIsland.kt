@@ -37,7 +37,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -204,11 +203,7 @@ internal fun ExpandedIslandContent(
     val ambient = LocalAmbientTime.current != null
     val showControls = listControlsVisible
     val needsTempo = !ambient && (bpmPulseEnabled || elementVisibility.bpm)
-    LaunchedEffect(mediaInfo.title, mediaInfo.artist, needsTempo) {
-        if (needsTempo && mediaInfo.title.isNotBlank()) {
-            BpmDetector.syncTrack(mediaInfo.title, mediaInfo.artist)
-        }
-    }
+    MusicTempoEffect(mediaInfo, needsTempo)
     val livePositionMs = rememberLiveMediaPositionMs(mediaInfo, useLiveStream = progressProvider == null)
     val bpmPulseState = rememberBpmPulse(
         bpm = currentBpm,

@@ -11,8 +11,8 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
    - Do not add a media volume live activity / pill, volume-change broadcast HUD, or expanded volume slider / mute controls inside the Dynamic Island.
 3. **Clipboard & screenshot pocket ("Island Pocket" / "Hold in Island")**
    - Do not add screenshot auto-detection (`MediaStore` observers), photo-library permission requests for screenshots, a "Hold in Island" share-sheet target activity, clipboard pinning/holding in the island, or quick-note pocket cards.
-4. **Presets (Quick Presets / Theme Presets)**
-   - Do not add built-in visual presets, a "Quick Presets" gallery, or saved user theme presets.
+4. **Presets outside the built-in Music looks**
+   - Built-in visual presets are allowed only in the Music editor. Do not add a general "Quick Presets" gallery or saved user theme presets, including saved Music presets.
    - Do not save Custom Island presets on the device or list saved presets. Presets can be shared, browsed in the catalog, and imported as Custom Islands.
    - Standard JSON configuration backup (export/import/copy/paste) and Reset to Defaults are separate from presets and may remain.
 5. **Sleep timer (Music Sleep Timer)**
