@@ -18,6 +18,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onChildAt
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -361,7 +362,7 @@ class IslandContinuityTest {
         val previous = StatusBarIconBounds.visible.value
         val label = "Your stop is approaching in fifteen minutes"
         val text = compose.onNodeWithText(label, useUnmergedTree = true)
-        fun labelX() = text.fetchSemanticsNode().layoutInfo.coordinates.positionInRoot().x
+        fun labelX() = text.onChildAt(0).fetchSemanticsNode().layoutInfo.coordinates.positionInRoot().x
         try {
             visible = listOf(first.copy(kind = NotificationActivityKind.LIVE_UPDATE, shortCriticalText = label), second)
             setStatusRoom(145, 68)

@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onChildAt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.service.AnnouncementTimer
@@ -40,7 +41,7 @@ class AnnouncementMarqueeTest {
                 MarqueeText(text, Modifier.width(width), minFontSize = 10.sp, initialDelayMillis = 300, velocity = 40.dp)
             }
         }
-        fun scrollX() = compose.onNodeWithText(text, useUnmergedTree = true)
+        fun scrollX() = compose.onNodeWithText(text, useUnmergedTree = true).onChildAt(0)
             .fetchSemanticsNode().layoutInfo.coordinates.positionInRoot().x
         compose.mainClock.advanceTimeBy(900)
         var last = scrollX()
@@ -58,6 +59,27 @@ class AnnouncementMarqueeTest {
         compose.runOnIdle { text = "New long label that still needs a marquee in this space" }
         compose.mainClock.advanceTimeBy(96)
         assertEquals(0f, scrollX(), 1f)
+    }
+
+    @Test fun scrollingKeepsOneStableAccessibilityTargetAsTheNextCopyEnters() {
+        val label = "Pick up in ten minutes"
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MarqueeText(label, Modifier.width(72.dp), initialDelayMillis = 200, velocity = 160.dp)
+        }
+        compose.mainClock.advanceTimeBy(64)
+        val target = compose.onNodeWithText(label)
+        val initial = target.fetchSemanticsNode().boundsInRoot
+        assertTrue(initial.width > 0)
+        var passedEnd = false
+        repeat(24) {
+            compose.mainClock.advanceTimeBy(96)
+            val glyphs = compose.onNodeWithText(label, useUnmergedTree = true).onChildAt(0)
+                .fetchSemanticsNode().layoutInfo.coordinates
+            if (glyphs.positionInRoot().x + glyphs.size.width <= initial.left) passedEnd = true
+            assertEquals(initial, target.fetchSemanticsNode().boundsInRoot)
+        }
+        assertTrue("The second copy should take over during the test", passedEnd)
     }
 
     @Test fun longestVisibleLineFinishesAndShortReplacementUsesNormalTimeout() {

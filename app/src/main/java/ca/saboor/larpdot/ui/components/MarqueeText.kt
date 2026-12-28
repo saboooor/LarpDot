@@ -35,6 +35,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -358,6 +360,8 @@ private fun ScrollingText(
     Layout(
         modifier = Modifier
             .fillMaxWidth()
+            // Anchor accessibility focus to the viewport as the two text copies scroll past.
+            .semantics { this.text = text }
             .graphicsLayer {
                 clip = true
                 compositingStrategy = if (fadeStart || fadeEnd) CompositingStrategy.Offscreen else CompositingStrategy.Auto
@@ -390,7 +394,7 @@ private fun ScrollingText(
                 }
             },
         content = {
-            Text(text, modifier = Modifier.onSizeChanged { textWidth = it.width }, style = style, maxLines = 1, softWrap = false)
+            Text(text, modifier = Modifier.onSizeChanged { textWidth = it.width }.clearAndSetSemantics {}, style = style, maxLines = 1, softWrap = false)
             Text(text, modifier = Modifier.clearAndSetSemantics {}, style = style, maxLines = 1, softWrap = false)
         },
     ) { children, constraints ->

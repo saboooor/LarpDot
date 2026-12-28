@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onChildAt
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -73,7 +74,7 @@ class AnnouncementTransitionTest {
                 )
             }
         }
-        fun scrollX() = compose.onNodeWithText(text, useUnmergedTree = true)
+        fun scrollX() = compose.onNodeWithText(text, useUnmergedTree = true).onChildAt(0)
             .fetchSemanticsNode().layoutInfo.coordinates.positionInRoot().x
         compose.mainClock.advanceTimeBy(800)
         val scrolled = scrollX()
