@@ -494,7 +494,7 @@ class CampfireInteractionTest {
             assertTrue(keyboard)
             assertTrue("Result must be inside the overlay touch bounds", bounds.contains(resultBounds.center))
         }
-        field.performTextReplacement("LarpD")
+        field.performTextReplacement("ld")
         compose.waitUntil(8_000) { compose.onAllNodesWithText("LarpDot").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("LarpDot").assertIsDisplayed()
         compose.onNodeWithContentDescription("Clear search").performTouchInput { click() }

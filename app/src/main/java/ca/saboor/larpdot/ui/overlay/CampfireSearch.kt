@@ -28,6 +28,10 @@ private fun String.searchKey(): String = buildString(length) {
     }
 }
 
+private fun isSearchSeparator(point: Int): Boolean =
+    point == '.'.code || point == '_'.code || Character.getType(point) == Character.DASH_PUNCTUATION.toInt() ||
+        Character.isSpaceChar(point) || Character.isWhitespace(point)
+
 // Only strip accents from Latin letters. Removing every combining mark would
 // also collapse distinct labels such as ヒ and ピ.
 private fun String.joinedSearchKey(): String {
@@ -42,12 +46,39 @@ private fun String.joinedSearchKey(): String {
             val type = Character.getType(point)
             if (latin && type == Character.NON_SPACING_MARK.toInt()) continue
             latin = Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN
-            if (point == '.'.code || point == '_'.code || type == Character.DASH_PUNCTUATION.toInt() ||
-                Character.isSpaceChar(point) || Character.isWhitespace(point)) continue
+            if (isSearchSeparator(point)) continue
             appendCodePoint(point)
         }
     }
     return Normalizer.normalize(joined, Normalizer.Form.NFC)
+}
+
+// Read the original case before folding so both Play Store and PlayStore give "ps".
+private fun String.initialsKey(): String? {
+    val initials = StringBuilder()
+    var wordStart = true
+    var lower = false
+    var keepMark = false
+    var count = 0
+    var index = 0
+    while (index < length) {
+        val point = codePointAt(index)
+        index += Character.charCount(point)
+        when (Character.getType(point)) {
+            Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt() -> {
+                if (keepMark) initials.appendCodePoint(point)
+                continue
+            }
+        }
+        keepMark = (wordStart && Character.isLetterOrDigit(point)) || (lower && Character.isUpperCase(point))
+        if (keepMark) {
+            initials.appendCodePoint(point)
+            count++
+        }
+        wordStart = isSearchSeparator(point)
+        lower = Character.isLowerCase(point)
+    }
+    return if (count >= 2) initials.toString().searchKey().joinedSearchKey() else null
 }
 
 /** Sort once per open overview. Each rank then retains alphabetical and profile order. */
@@ -57,6 +88,7 @@ internal class CampfireSearchIndex<T>(items: List<T>, name: (T) -> String) {
         val label = name.searchKey()
         val words = label.split(' ', '-', '_').drop(1)
         val joined = label.joinedSearchKey().takeIf { it != label }
+        val initials = name.initialsKey()
     }
 
     private val entries = items.map { Entry(it, name(it)) }.sortedBy { it.sortKey }
@@ -71,16 +103,17 @@ internal class CampfireSearchIndex<T>(items: List<T>, name: (T) -> String) {
         val contains = ArrayList<T>()
         val joinedStarts = ArrayList<T>()
         val joinedContains = ArrayList<T>()
+        val initials = ArrayList<T>()
         for (entry in entries) {
+            val checkJoined = joined.isNotEmpty() && (queryChanged || entry.joined != null)
+            val label = entry.joined ?: entry.label
             when {
                 entry.label.startsWith(needle) -> starts.add(entry.item)
                 entry.words.any { it.startsWith(needle) } -> words.add(entry.item)
                 needle in entry.label -> contains.add(entry.item)
-                joined.isNotEmpty() && (queryChanged || entry.joined != null) -> {
-                    val label = entry.joined ?: entry.label
-                    if (label.startsWith(joined)) joinedStarts.add(entry.item)
-                    else if (joined in label) joinedContains.add(entry.item)
-                }
+                checkJoined && label.startsWith(joined) -> joinedStarts.add(entry.item)
+                checkJoined && joined in label -> joinedContains.add(entry.item)
+                entry.initials == joined -> initials.add(entry.item)
             }
         }
         starts.addAll(words)
@@ -88,6 +121,7 @@ internal class CampfireSearchIndex<T>(items: List<T>, name: (T) -> String) {
         // Go launches the first result. Preserve every existing match ahead of new ones.
         starts.addAll(joinedStarts)
         starts.addAll(joinedContains)
+        starts.addAll(initials)
         return starts
     }
 }

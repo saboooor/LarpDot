@@ -56,6 +56,28 @@ class CampfireMotionTest {
         assertEquals(listOf("Déjà Vu"), index.matches("dejavu"))
     }
 
+    @Test fun initialsComeAfterExistingMatchesAndPreserveProfileCopies() {
+        val names = listOf("WhatsApp", "WA Maps", "My WA", "Away", "W-A", "WhatsApp", "Weather Alerts")
+        val index = CampfireSearchIndex(names.indices.toList()) { names[it] }
+        assertEquals(listOf(1, 2, 3, 4, 6, 0, 5), index.matches("wa"))
+        assertEquals(listOf(4, 1, 3, 2, 6, 0, 5), index.matches("W-A"))
+    }
+
+    @Test fun initialsRecognizeMixedCaseWordsAndKeepMeaningfulMarks() {
+        val names = listOf("YouTube Music", "Play‑Store", "Google Play Store", "École.Mobile",
+            "ピアノ メモ", "ヒアノ メモ", "𐐀𐐁 𐐂", "Explore", "TV")
+        val index = CampfireSearchIndex(names) { it }
+        assertEquals(listOf("YouTube Music"), index.matches("  YTM "))
+        assertEquals(listOf("Play‑Store"), index.matches("ps"))
+        assertEquals(listOf("Google Play Store"), index.matches("g.p.s."))
+        assertEquals(listOf("YouTube Music", "École.Mobile"), index.matches("em"))
+        assertEquals(listOf("ピアノ メモ"), index.matches("ピメ"))
+        assertEquals(listOf("ピアノ メモ"), index.matches("ヒ\u309aメ"))
+        assertEquals(listOf("𐐀𐐁 𐐂"), index.matches("𐐨𐐪"))
+        assertTrue(index.matches("eo").isEmpty())
+        assertEquals(listOf("TV"), index.matches("tv"))
+    }
+
     @Test fun fastShortSwipeOpensEvenWhenTheTrackerMissesTheRelease() {
         for (density in listOf(1f, 3f)) {
             val flick = SwipeDownFlick()
