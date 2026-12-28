@@ -38,6 +38,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +79,9 @@ import androidx.compose.ui.zIndex
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.cutout.CutoutEdge
 import ca.saboor.larpdot.service.IslandAnnouncementState
+import ca.saboor.larpdot.service.STATUS_ICON_MARGIN_DP
+import ca.saboor.larpdot.service.stableStatusBarRoomPx
+import ca.saboor.larpdot.service.statusBarWingRoom
 import ca.saboor.larpdot.ui.components.AnnouncementMarquee
 import ca.saboor.larpdot.ui.components.LocalAnnouncementMarquee
 import ca.saboor.larpdot.ui.components.LocalIslandTextWidthAnimating
@@ -212,6 +216,18 @@ private fun rememberWingTransfer(
         }
     }
     return (if (crossing) previous else target) to progress.value
+}
+
+@Composable
+private fun rememberStatusBarRoomDp(measuredPx: Float, physicalDp: Float, preferredWidthPx: Float): Float {
+    val density = LocalDensity.current.density
+    if (measuredPx >= physicalDp * density) return physicalDp
+    // Compare in pixels. Converting the preferred-width clamp to dp can round it up
+    // and make a fully used margin look available again.
+    var previousPx by remember(physicalDp, preferredWidthPx, density) { mutableFloatStateOf(measuredPx) }
+    val roomPx = stableStatusBarRoomPx(previousPx, measuredPx, preferredWidthPx, density)
+    if (roomPx != previousPx) SideEffect { previousPx = roomPx }
+    return roomPx / density
 }
 
 private fun Transition<Boolean>.isIdleAndHidden(): Boolean =
@@ -749,15 +765,20 @@ internal fun CompactIslandOverlay(
     ) {
         compactSplitRequest(requestedWings(CompactWingPlacement.SPLIT), splitMinimum, cutoutDiameterDp.value)
     } else null
-    val preferredWidth = splitRequest?.let { maxOf(it.leadingDp, it.trailingDp) } ?: 0f
-    val rawIconRoom = if (iconBounds.isEmpty()) null else ca.saboor.larpdot.service.statusBarWingRoom(
+    val preferredWidthPx = splitRequest?.let { maxOf(it.leadingDp, it.trailingDp) * density.density } ?: 0f
+    val rawIconRoom = if (iconBounds.isEmpty()) null else statusBarWingRoom(
         iconBounds, cutoutInfo.centerX, cutoutInfo.centerY, cutoutSpan.value * density.density,
-        mainThickness.value * density.density, axisLength * density.density, 3f * density.density,
-        preferredWidth * density.density,
+        mainThickness.value * density.density, axisLength * density.density, STATUS_ICON_MARGIN_DP * density.density,
+        preferredWidthPx,
     )
+    // Keep Shizuku's feedback exact. Only the compact layout needs to absorb clock ticks.
     val iconRoom = if (avoidStatusIcons) rawIconRoom else null
-    val leadingRoom = iconRoom?.first?.div(density.density) ?: physicalLeading
-    val trailingRoom = iconRoom?.second?.div(density.density) ?: physicalTrailing
+    val leadingRoom = if (iconRoom == null) physicalLeading else rememberStatusBarRoomDp(
+        iconRoom.first, physicalLeading, preferredWidthPx,
+    )
+    val trailingRoom = if (iconRoom == null) physicalTrailing else rememberStatusBarRoomDp(
+        iconRoom.second, physicalTrailing, preferredWidthPx,
+    )
     fun placementForRoom(left: Float, right: Float): CompactWingPlacement {
         if (splitRequest != null) {
             if (splitMinimum != null) return readableWingPlacement(

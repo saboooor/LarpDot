@@ -139,6 +139,35 @@ class IslandGlanceTest {
         assertEquals(85.5f to 143.5f, room(90f))
     }
 
+    @Test fun clockWidthChangesAccumulateAgainstTheLastLayout() {
+        var room = 40f
+        fun update(measured: Float): Float {
+            room = stableStatusBarRoomPx(room, measured, preferredWidth = 24f, density = 1f)
+            return room
+        }
+        for (width in 39 downTo 38) assertEquals(40f, update(width.toFloat()))
+        assertEquals(37f, update(37f))
+        for (width in 38..45) assertEquals(37f, update(width.toFloat()))
+        assertEquals(46f, update(46f))
+        assertEquals(0f, update(0f))
+        assertEquals(72f, update(72f))
+    }
+
+    @Test fun clockToleranceCannotSpendTheIconGapTwice() {
+        val density = 2.3125f
+        val preferred = 30.6f * density
+        fun room(gap: Int): Float {
+            val measured = statusBarWingRoom(
+                listOf(androidx.compose.ui.unit.IntRect(0, 0, 90 - gap, 20)),
+                100f, 10f, 20f, 18f, 200f, STATUS_ICON_MARGIN_DP * density, preferred,
+            ).first
+            return stableStatusBarRoomPx(75f, measured, preferred, density)
+        }
+        assertEquals(75f, room(79))
+        assertEquals(preferred, room(71))
+        assertEquals(70f, room(70))
+    }
+
     @Test fun providerOrderAppliesToBothTheCurrentAndSecondaryActivity() {
         val item = IslandPriorityItem.Provider("org.test/.Weather")
         assertEquals(item, IslandPriorityItem.fromName(item.name))

@@ -99,6 +99,19 @@ internal object StatusBarIconBounds {
     }
 }
 
+internal const val STATUS_ICON_MARGIN_DP = 3f
+private const val STATUS_ICON_RETURN_THRESHOLD_DP = 8f
+
+/** Compare each edge with the last room used for layout, so gradual changes still add up. */
+internal fun stableStatusBarRoomPx(previous: Float, measured: Float, preferredWidth: Float, density: Float): Float {
+    // Keep 1 dp of clearance. At or below the preferred width statusBarWingRoom
+    // may have already used the entire margin, so tightening must take effect immediately.
+    val spare = if (measured > preferredWidth) (STATUS_ICON_MARGIN_DP - 1f) * density else 0f
+    // Wait for more than a clock digit's worth of space before moving back.
+    val returnThreshold = previous + STATUS_ICON_RETURN_THRESHOLD_DP * density
+    return if (measured in (previous - spare)..returnThreshold) previous else measured
+}
+
 /** Physical space from each edge of the camera to the nearest icon in the same horizontal strip. */
 internal fun statusBarWingRoom(
     icons: List<IntRect>, centerX: Float, centerY: Float, span: Float, height: Float,

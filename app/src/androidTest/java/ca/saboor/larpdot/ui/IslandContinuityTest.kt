@@ -359,6 +359,64 @@ class IslandContinuityTest {
         assertTrue(end.right <= main.right - 5f * d)
     }
 
+    @Test fun clockTicksDoNotMoveTheIslandBackAndForthAcrossTheCamera() {
+        val previous = StatusBarIconBounds.visible.value
+        val icon = compose.onNodeWithContentDescription(first.appName, useUnmergedTree = true)
+        try {
+            visible = listOf(first.copy(kind = NotificationActivityKind.LIVE_UPDATE))
+            setStatusRoom(100, 100)
+            show(preview = false)
+            val normal = main
+            val width = kotlin.math.ceil((camera.centerX - camera.radiusPx - normal.left) / d).toInt()
+            statusRoom(width + 1, 100)
+            val (clock, systemIcons) = StatusBarIconBounds.visible.value
+            // Change only the clock edge, rounding the change once on fractional-density screens.
+            for (extra in listOf(2, 1, 2, 0)) {
+                StatusBarIconBounds.visible.value = listOf(clock.copy(right = clock.right + (extra * d).toInt()), systemIcons)
+                compose.mainClock.advanceTimeBy(1000)
+                compose.waitForIdle()
+                assertEquals("Clock grew by $extra dp", normal, main)
+            }
+            statusRoom(width - 4, 100)
+            assertTrue(icon.fetchSemanticsNode().boundsInRoot.left >= camera.centerX + camera.radiusPx)
+            val moved = main
+            statusRoom(width + 1, 100)
+            assertEquals(moved, main)
+            // A real change on the other side must still take effect on the same tick.
+            statusRoom(width, 3)
+            assertTrue(icon.fetchSemanticsNode().boundsInRoot.right <= camera.centerX - camera.radiusPx)
+            statusRoom(100, 100)
+            assertEquals(normal, main)
+        } finally {
+            StatusBarIconBounds.visible.value = previous
+        }
+    }
+
+    @Test fun clockTicksKeepGroupedBubblesOnTheirSideUntilSpaceOpens() {
+        val previous = StatusBarIconBounds.visible.value
+        val icon = compose.onNodeWithContentDescription(first.appName, useUnmergedTree = true)
+        try {
+            visible = listOf(first.copy(kind = NotificationActivityKind.LIVE_UPDATE), second, recording("Third"))
+            setStatusRoom(12, 54)
+            show(preview = false)
+            val grouped = main
+            val dots = bubbles.toMap()
+            assertEquals(2, dots.size)
+            assertTrue(dots.values.all { it.left >= grouped.right })
+            // The whole stack normally switches sides at half the 28 dp camera diameter.
+            for (left in listOf(15, 13, 17, 14)) {
+                statusRoom(left, 54)
+                assertEquals(grouped, main)
+                assertEquals(dots, bubbles)
+            }
+            statusRoom(30, 54)
+            assertTrue(icon.fetchSemanticsNode().boundsInRoot.right <= camera.centerX - camera.radiusPx)
+            assertEquals(dots.keys, bubbles.keys)
+        } finally {
+            StatusBarIconBounds.visible.value = previous
+        }
+    }
+
     @Test fun statusIconChangesKeepSplitLabelCenteredAndScrolling() {
         val previous = StatusBarIconBounds.visible.value
         val label = "Your stop is approaching in fifteen minutes"
