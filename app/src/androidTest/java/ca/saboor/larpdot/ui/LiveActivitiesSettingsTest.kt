@@ -1,8 +1,12 @@
 package ca.saboor.larpdot.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -27,11 +31,13 @@ import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandVisibility
 import ca.saboor.larpdot.service.CustomUpdateField
 import ca.saboor.larpdot.service.CustomUpdateFilter
+import ca.saboor.larpdot.service.IslandGlances
 import ca.saboor.larpdot.service.IslandProviders
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.ui.components.LiveActivitiesPreview
 import ca.saboor.larpdot.ui.components.LiveActivityPreviewSample
 import ca.saboor.larpdot.ui.screens.AppearanceScreen
+import ca.saboor.larpdot.ui.screens.CalendarSourceSelection
 import ca.saboor.larpdot.ui.screens.IslandsScreen
 import ca.saboor.larpdot.ui.screens.SetupScreen
 import org.junit.Assert.assertEquals
@@ -43,6 +49,33 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LiveActivitiesSettingsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun calendarFilterWaitsForSourcesAndCanRecoverWhenTheyDisappear() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = IslandGlances.calendarIds(context)
+        val sources = mutableStateOf<List<Pair<String, String>>?>(null)
+        try {
+            IslandGlances.selectCalendars(context, null)
+            compose.setContent {
+                MaterialTheme { Column { CalendarSourceSelection(sources.value) } }
+            }
+            val all = compose.onAllNodes(isToggleable())[0]
+            all.assertIsOn().assertIsNotEnabled()
+            compose.runOnIdle { sources.value = listOf("1" to "Home", "2" to "Travel") }
+            all.assertIsEnabled().performClick()
+            compose.runOnIdle { assertEquals(setOf("1", "2"), IslandGlances.calendarIds(context)) }
+            compose.onAllNodes(isToggleable())[1].assertIsOn().performClick()
+            compose.runOnIdle {
+                assertEquals(setOf("2"), IslandGlances.calendarIds(context))
+                sources.value = emptyList()
+            }
+            all.assertIsOff().assertIsEnabled().performClick()
+            compose.runOnIdle { assertEquals(null, IslandGlances.calendarIds(context)) }
+            all.assertIsOn().assertIsNotEnabled()
+        } finally {
+            IslandGlances.selectCalendars(context, original)
+        }
+    }
 
     @Test
     @androidx.test.filters.SdkSuppress(minSdkVersion = 36)

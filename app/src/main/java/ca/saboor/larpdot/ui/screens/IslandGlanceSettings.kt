@@ -10,6 +10,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.IslandGlances
@@ -80,15 +82,41 @@ internal fun UpcomingEventSettings(
         }
         if (granted && settings.calendarWindowMinutes > 0) {
             LarpSwitchRow("Include all-day events", settings.calendarAllDay, { update { copy(calendarAllDay = it) } })
-            val calendars by produceState(emptyList<Pair<String, String>>(), c) {
-                value = withContext(Dispatchers.IO) { IslandGlances.calendars(c) }
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            val calendars by produceState<List<Pair<String, String>>?>(null, c, lifecycle) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    value = null
+                    value = withContext(Dispatchers.IO) { IslandGlances.calendars(c) }
+                }
             }
-            var selected by remember { mutableStateOf(IslandGlances.calendarIds(c)) }
-            fun select(ids: Set<String>?) { selected = ids; IslandGlances.selectCalendars(c, ids) }
-            LarpSwitchRow("All visible calendars", selected == null, { select(if (it) null else calendars.map { cal -> cal.first }.toSet()) })
-            if (selected != null) calendars.forEach { (id, name) ->
-                LarpSwitchRow(name, id in selected.orEmpty(), { select(if (it) selected.orEmpty() + id else selected.orEmpty() - id) })
-            }
+            CalendarSourceSelection(calendars)
         }
+    }
+}
+
+@Composable
+internal fun CalendarSourceSelection(sources: List<Pair<String, String>>?) {
+    val c = LocalContext.current
+    val calendars = sources.orEmpty()
+    var selected by remember(c) { mutableStateOf(IslandGlances.calendarIds(c)) }
+    fun select(ids: Set<String>?) {
+        selected = ids
+        IslandGlances.selectCalendars(c, ids)
+    }
+
+    // An empty selection hides every event. Only take a snapshot when sources
+    // are available, but always allow clearing an existing filter.
+    LarpSwitchRow(
+        "All visible calendars", selected == null,
+        onCheckedChange = { select(if (it) null else calendars.map { cal -> cal.first }.toSet()) },
+        enabled = selected != null || calendars.isNotEmpty(),
+        subtitle = when {
+            sources == null -> "Loading calendars…"
+            calendars.isEmpty() -> "No visible calendars found"
+            else -> null
+        },
+    )
+    if (selected != null) calendars.forEach { (id, name) ->
+        LarpSwitchRow(name, id in selected.orEmpty(), { select(if (it) selected.orEmpty() + id else selected.orEmpty() - id) })
     }
 }
