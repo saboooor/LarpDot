@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -83,6 +84,27 @@ class PresetImportTest {
         add.assertIsEnabled()
     }
 
+    @Test fun largeTextStaysEditableAndClearingItWithdrawsThePreview() {
+        val preset = CustomIslandPreset(name = "Long", island = CustomIsland("one", "Long"))
+        val text = CustomIslandPresetCodec.toShareJson(preset) + " ".repeat(16_384)
+        compose.setContent {
+            MaterialTheme { ImportPresetDialog(onDismiss = {}, onImportAndAddIslands = {}) }
+        }
+        awaitInput()
+        val input = compose.onNode(hasSetTextAction())
+        input.performTextReplacement(text)
+        awaitPreview("Long")
+        input.assertDoesNotExist()
+        compose.onNodeWithText("Edit text").performClick()
+        compose.onNodeWithText(text).assertExists()
+        input.performTextReplacement("")
+        input.performTextReplacement(text)
+        awaitPreview("Long")
+        compose.onNodeWithContentDescription("Clear input").performClick()
+        compose.onNodeWithText("Long").assertDoesNotExist()
+        compose.onNodeWithText("Add Island").assertIsNotEnabled()
+    }
+
     @Test fun oversizedReplacementCannotAddThePreviousLayout() {
         val preset = CustomIslandPreset(name = "First", island = CustomIsland("one", "First"))
         compose.setContent {
@@ -121,7 +143,7 @@ class PresetImportTest {
         }
         try {
             val preset = CustomIslandPreset(name = "First", island = CustomIsland("one", "First"))
-            file.writeText(CustomIslandPresetCodec.toShareJson(preset))
+            file.writeText(CustomIslandPresetCodec.toShareJson(preset) + " ".repeat(16_384))
             compose.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     MaterialTheme { ImportPresetDialog(onDismiss = {}, onImportAndAddIslands = {}) }
@@ -132,6 +154,7 @@ class PresetImportTest {
             val add = compose.onNodeWithText("Add Island")
             open.performClick()
             awaitPreview("First")
+            compose.onNodeWithText("Edit text").assertExists()
             add.assertIsEnabled()
 
             selection = null

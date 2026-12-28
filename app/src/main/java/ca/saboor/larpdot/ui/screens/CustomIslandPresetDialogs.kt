@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -318,6 +319,9 @@ internal suspend fun loadPresetPreview(text: String): PresetPreview = withContex
     PresetPreview(result, availableWidgetPresets(result?.presets.orEmpty()))
 }
 
+// maxLines limits the field's height, but Compose still lays out the entire document.
+private const val INLINE_IMPORT_CHARS = 8 * 1024
+
 @Composable
 internal fun ImportPresetDialog(
     onDismiss: () -> Unit,
@@ -327,12 +331,18 @@ internal fun ImportPresetDialog(
     val context = LocalContext.current
     var rawInput by rememberSaveable { mutableStateOf("") }
     var inputTooLarge by rememberSaveable { mutableStateOf(false) }
+    var compactInput by rememberSaveable { mutableStateOf(false) }
     var inputRevision by remember { mutableIntStateOf(0) }
-    fun replaceInput(value: String) {
+    fun replaceInput(value: String, fromField: Boolean = false) {
         inputRevision++
         // Keep the editable draft on overflow, but never offer to add the old preview.
         inputTooLarge = value.length > CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS
-        if (!inputTooLarge) rawInput = value
+        if (!inputTooLarge) {
+            // Collapse a large paste or file, never interrupt ordinary typing.
+            val inserted = if (fromField) value.length - rawInput.length else value.length
+            compactInput = inserted > INLINE_IMPORT_CHARS
+            rawInput = value
+        }
     }
     val draft = rawInput
     // A replacement needs a fresh, disabled preview while the new input decodes.
@@ -352,16 +362,15 @@ internal fun ImportPresetDialog(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val revision = ++inputRevision
             // A new selection invalidates the previous preview even if the read fails.
-            inputTooLarge = false
-            rawInput = ""
+            replaceInput("")
+            val revision = inputRevision
             scope.launch {
                 val result = readImportDocument(context, uri, CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS) { it }
                 if (inputRevision != revision) return@launch
                 val loaded = result.getOrNull()
                 if (loaded != null) {
-                    rawInput = loaded
+                    replaceInput(loaded)
                 } else {
                     val reason = if (result.exceptionOrNull() is ImportTooLarge) "Preset or bundle is too large"
                     else "Could not read file"
@@ -379,20 +388,33 @@ internal fun ImportPresetDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = rawInput,
-                    // A rejected edit can echo the previous value back from the IME.
-                    onValueChange = { if (it != rawInput) replaceInput(it) },
-                    label = { Text("Paste share code or JSON") },
-                    isError = error != null,
-                    supportingText = if (error != null) { { Text(error) } } else null,
-                    minLines = 3,
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (compactInput) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("%,d characters".format(rawInput.length), modifier = Modifier.weight(1f))
+                        TextButton(shapes = ButtonDefaults.shapes(), onClick = { compactInput = false }) {
+                            Text("Edit text")
+                        }
+                        IconButton(onClick = { replaceInput("") }) {
+                            Icon(LarpIcons.Clear, contentDescription = "Clear input")
+                        }
+                    }
+                    if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+                } else {
+                    OutlinedTextField(
+                        value = rawInput,
+                        // A rejected edit can echo the previous value back from the IME.
+                        onValueChange = { if (it != rawInput) replaceInput(it, fromField = true) },
+                        label = { Text("Paste share code or JSON") },
+                        isError = error != null,
+                        supportingText = if (error != null) { { Text(error) } } else null,
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = {
-                        pasteTextOrNotify(context)?.let(::replaceInput)
+                        pasteTextOrNotify(context)?.let { replaceInput(it) }
                     }) {
                         Icon(LarpIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
