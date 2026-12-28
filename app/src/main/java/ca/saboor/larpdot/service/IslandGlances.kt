@@ -56,11 +56,12 @@ internal object IslandGlances {
     const val CALENDAR = "glance:calendar"
     const val SIGNAL = "glance:signal"
     const val SPEED = "glance:speed"
+    const val STORAGE = "glance:storage"
     const val PINNED = "glance:pinned"
     const val WORLD_CLOCK = "glance:world_clock"
     const val LOCK = "glance:lock"
 
-    fun isPinned(key: String?): Boolean = key == PINNED || key == SPEED || key == WORLD_CLOCK
+    fun isPinned(key: String?): Boolean = key == PINNED || key == SPEED || key == WORLD_CLOCK || key == STORAGE
 
     internal val agenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
     internal val hiddenAgenda = MutableStateFlow<List<NotificationActivityInfo>>(emptyList())
@@ -126,6 +127,11 @@ internal object IslandGlances {
         }
         scope.launch { settings.map { it?.wifiAnnouncements == true }.distinctUntilChanged().collectLatest { if (it) watchWifiChanges(c) } }
         scope.launch { settings.map { it?.weakSignal == true }.distinctUntilChanged().collectLatest { if (it) watchWeakSignal(c) } }
+        scope.launch {
+            settings.map { it?.storageThresholdPercent ?: 0 }.distinctUntilChanged().collectLatest { threshold ->
+                if (threshold > 0 && threshold in storageThresholds) watchStorage(c, threshold)
+            }
+        }
         scope.launch {
             settings.map { it?.takeIf { prefs -> prefs.networkSpeed }?.speedTransfersOnly }
                 .distinctUntilChanged().collectLatest { transfersOnly ->

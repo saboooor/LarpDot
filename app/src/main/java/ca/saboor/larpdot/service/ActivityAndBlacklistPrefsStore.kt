@@ -172,6 +172,8 @@ internal object ActivityAndBlacklistPrefsStore {
                 calendarAllDay = prefs.getBoolean("glance_calendarAllDay", false),
                 alarmRemaining = prefs.getBoolean("glance_alarmRemaining", false),
                 weakSignal = prefs.getBoolean("glance_weakSignal", false),
+                storageThresholdPercent = prefs.getInt("glance_storageThresholdPercent", 0)
+                    .takeIf { it in storageThresholds } ?: 0,
                 networkSpeed = prefs.getBoolean("glance_networkSpeed", false),
                 speedTransfersOnly = prefs.getBoolean("glance_speedTransfersOnly", true),
                 wifiAnnouncements = prefs.getBoolean("glance_wifiAnnouncements", false),
@@ -277,6 +279,7 @@ internal object ActivityAndBlacklistPrefsStore {
             putBoolean("glance_calendarAllDay", settings.calendarAllDay)
             putBoolean("glance_alarmRemaining", settings.alarmRemaining)
             putBoolean("glance_weakSignal", settings.weakSignal)
+            putInt("glance_storageThresholdPercent", settings.storageThresholdPercent)
             putBoolean("glance_networkSpeed", settings.networkSpeed)
             putBoolean("glance_speedTransfersOnly", settings.speedTransfersOnly)
             putBoolean("glance_wifiAnnouncements", settings.wifiAnnouncements)

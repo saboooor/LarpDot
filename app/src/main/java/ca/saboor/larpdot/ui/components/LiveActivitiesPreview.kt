@@ -43,6 +43,7 @@ import ca.saboor.larpdot.service.WorldClockInfo
 import ca.saboor.larpdot.service.clockZone
 import ca.saboor.larpdot.service.worldClockGlance
 import ca.saboor.larpdot.service.networkSpeedGlance
+import ca.saboor.larpdot.service.storageGlance
 import ca.saboor.larpdot.service.weakSignalGlance
 import ca.saboor.larpdot.notification.EarbudBatteryLevels
 import ca.saboor.larpdot.notification.NotificationActivityAction
@@ -86,6 +87,7 @@ internal enum class LiveActivityPreviewSample(val label: String) {
     SIGNAL("Signal"),
     SPEED("Speed"),
     WORLD_CLOCK("World clock"),
+    STORAGE("Storage"),
 }
 
 @Composable
@@ -105,6 +107,9 @@ internal fun rememberActivityPreviewSample(
     val nowElapsed = remember(selectedSample) { SystemClock.elapsedRealtime() }
     return remember(selectedSample, nowElapsed, noopPendingIntent, clockZoneId) {
         when (selectedSample) {
+            LiveActivityPreviewSample.STORAGE -> requireNotNull(storageGlance(
+                available = 6_000_000_000L, total = 128_000_000_000L, threshold = 5, open = noopPendingIntent,
+            ) { android.text.format.Formatter.formatShortFileSize(context, it) })
             LiveActivityPreviewSample.WORLD_CLOCK -> worldClockGlance(WorldClockInfo(
                 java.time.ZonedDateTime.now(), clockZone(clockZoneId) ?: java.time.ZoneId.of("Asia/Tokyo"),
                 android.text.format.DateFormat.is24HourFormat(context),

@@ -53,9 +53,11 @@ import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.notification.AutoAlertMode
 import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.service.storageThresholds
 import ca.saboor.larpdot.service.ShizukuLiveUpdateSuppressor
 import ca.saboor.larpdot.service.SystemEventManager
 import ca.saboor.larpdot.ui.components.LarpCard
+import ca.saboor.larpdot.ui.components.LarpOptionGroupRow
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
 import ca.saboor.larpdot.ui.components.LarpDivider
@@ -422,6 +424,37 @@ fun LiveActivitiesScreen(
                     }
                     activitySection("Sound & interruptions", soundItems)
                     activitySection("Connectivity & hardware", connectivityItems)
+                    item("storage") {
+                        LarpCard {
+                            LarpOptionGroupRow(
+                                title = "Free storage",
+                                subtitle = "Show available space while unlocked, at or below the selected percentage.",
+                                options = storageThresholds,
+                                maxButtonsPerRow = with(LocalConfiguration.current) {
+                                    if (screenWidthDp < 380 || fontScale > 1.1f) 2 else 4
+                                },
+                                selected = settings.storageThresholdPercent,
+                                label = { percent ->
+                                    when (percent) {
+                                        0 -> "Off"
+                                        100 -> "Always"
+                                        else -> "$percent%"
+                                    }
+                                },
+                                icon = { percent ->
+                                    when (percent) {
+                                        0 -> LarpIcons.Block
+                                        100 -> LarpIcons.PushPin
+                                        else -> LarpIcons.DonutLarge
+                                    }
+                                },
+                                onSelected = { threshold ->
+                                    updateSettings { copy(storageThresholdPercent = threshold) }
+                                    if (threshold > 0) previewSample = LiveActivityPreviewSample.STORAGE
+                                },
+                            )
+                        }
+                    }
                     item("weak_signal") {
                         LarpCard {
                             LarpSwitchRow("Wi-Fi connection changes", settings.wifiAnnouncements,

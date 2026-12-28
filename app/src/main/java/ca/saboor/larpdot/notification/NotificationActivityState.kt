@@ -160,6 +160,7 @@ data class NotificationActivitySettings(
     val speedTransfersOnly: Boolean = true,
     val worldClockEnabled: Boolean = false,
     val worldClockZone: String = "",
+    val storageThresholdPercent: Int = 0,
 ) {
     companion object {
         val DEFAULT_ACTIVITY_BUTTON_STYLE = OverlayPreferences.PlaybackControlsStyle(
@@ -380,6 +381,7 @@ data class NotificationActivityInfo(
     val weakSignalInfo: WeakSignalInfo? = null,
     val networkSpeeds: List<NetworkSpeed> = emptyList(),
     val worldClock: WorldClockInfo? = null,
+    val storageUsedFraction: Float? = null,
 ) {
     internal val isSystemActivity: Boolean
         get() = packageName == "android" && key.startsWith("system_")

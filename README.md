@@ -71,6 +71,8 @@ In **Live Activities**, you can pin the clock and battery or enable the lock ind
 
 Turn on **World clock** in Live Activities and search for a city or time zone. While unlocked, the island shows the time there. Expand it to compare both dates and times, step an hour forward or back to plan a call, and tap **Reset** to return to now. The comparison follows daylight saving changes in both places.
 
+Under **Live Activities → Free storage**, choose **5%** or **10%** to see the island when space runs low, or **Always** to keep it visible while unlocked. Expand it to check the used space or open Android's storage settings. LarpDot reads volume totals once a minute without scanning files.
+
 ## Development
 
 Run the debug unit tests for both app flavors and the Starlink provider from the repository root.

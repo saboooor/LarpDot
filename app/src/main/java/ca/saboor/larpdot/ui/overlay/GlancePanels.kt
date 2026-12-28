@@ -119,6 +119,14 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
         } else {
             item { Text(event.title, Modifier.islandSpread().morphingIslandText(event.title), color = Color.White, style = MaterialTheme.typography.titleMedium) }
             event.text?.takeIf(String::isNotBlank)?.let { item { Text(it, Modifier.islandSpread().morphingIslandText(it), color = Color.LightGray) } }
+            if (info.storageUsedFraction != null) item {
+                LinearProgressIndicator(
+                    progress = { info.storageUsedFraction },
+                    modifier = Modifier.fillMaxWidth().islandSpread().padding(vertical = 8.dp).height(8.dp),
+                    color = info.notificationColor?.let { Color(it) } ?: Color.White,
+                    trackColor = Color.White.copy(alpha = .18f),
+                )
+            }
         }
         if (info.key == IslandGlances.CALENDAR) {
             event.calendarName?.let { name -> item {
@@ -143,7 +151,13 @@ internal fun GlancePanel(info: NotificationActivityInfo, inset: Dp, modifier: Mo
                             current?.let { NotificationActivityState.open(c, it) }
                         }
                     },
-                ) { Text(if (signal != null || info.key == IslandGlances.SPEED) "Network settings" else "Open") }
+                ) {
+                    Text(when (info.key) {
+                        IslandGlances.SIGNAL, IslandGlances.SPEED -> "Network settings"
+                        IslandGlances.STORAGE -> "Storage settings"
+                        else -> "Open"
+                    })
+                }
                 if (info.key == IslandGlances.CALENDAR) TextButton(onClick = { IslandGlances.hideEvent(c, event) }) { Text("Hide event") }
                 val controls = LocalIslandControlFeedback.current
                 info.actions.forEach { action -> TextButton(onClick = { controls.performNotificationAction(c, info.key, action) }) { Text(action.title) } }
