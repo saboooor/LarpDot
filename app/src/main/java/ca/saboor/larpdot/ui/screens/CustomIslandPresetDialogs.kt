@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.R
 import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandCatalogClient
+import ca.saboor.larpdot.service.CustomIslandImportResult
 import ca.saboor.larpdot.service.CustomIslandPreset
 import ca.saboor.larpdot.service.CustomIslandPresetBundle
 import ca.saboor.larpdot.service.CustomIslandPresetCodec
@@ -333,10 +334,18 @@ internal fun SharePresetDialog(
     )
 }
 
+internal class PresetPreview(val result: CustomIslandImportResult?, val eligible: List<CustomIslandPreset>)
+
+internal suspend fun loadPresetPreview(text: String): PresetPreview = withContext(Dispatchers.Default) {
+    val result = CustomIslandPresetCodec.fromAnyShareInput(text)
+    PresetPreview(result, availableWidgetPresets(result?.presets.orEmpty()))
+}
+
 @Composable
 internal fun ImportPresetDialog(
     onDismiss: () -> Unit,
     onImportAndAddIslands: (List<CustomIslandPreset>) -> Unit,
+    loadPreview: suspend (String) -> PresetPreview = ::loadPresetPreview,
 ) {
     val context = LocalContext.current
     var rawInput by rememberSaveable { mutableStateOf("") }
@@ -348,11 +357,16 @@ internal fun ImportPresetDialog(
         inputTooLarge = value.length > CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS
         if (!inputTooLarge) rawInput = value
     }
-    val parsed = if (inputTooLarge) null else remember(rawInput) { CustomIslandPresetCodec.fromAnyShareInput(rawInput) }
-    val eligible = remember(parsed) { availableWidgetPresets(parsed?.presets.orEmpty()) }
+    val draft = rawInput
+    // A replacement needs a fresh, disabled preview while the new input decodes.
+    val preview = if (inputTooLarge || draft.isEmpty()) null else key(draft) {
+        produceState<PresetPreview?>(null) { value = loadPreview(draft) }.value
+    }
+    val parsed = preview?.result
+    val eligible = preview?.eligible.orEmpty()
     val error = when {
         inputTooLarge -> "Preset or bundle is too large"
-        rawInput.isNotBlank() && parsed == null -> "Not a valid LarpDot preset or bundle"
+        preview != null && parsed == null && draft.isNotBlank() -> "Not a valid LarpDot preset or bundle"
         else -> null
     }
 

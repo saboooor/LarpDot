@@ -23,21 +23,76 @@ import ca.saboor.larpdot.service.CustomIsland
 import ca.saboor.larpdot.service.CustomIslandPreset
 import ca.saboor.larpdot.service.CustomIslandPresetCodec
 import ca.saboor.larpdot.ui.screens.ImportPresetDialog
+import ca.saboor.larpdot.ui.screens.loadPresetPreview
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.junit.Rule
 import org.junit.Test
 
 class PresetImportTest {
     @get:Rule val compose = createComposeRule()
 
+    private fun awaitInput() {
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+        }
+    }
+
+    private fun awaitPreview(name: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun slowPreviewCannotEnableAnOldLayoutOrOverwriteANewerOne() {
+        val first = CustomIslandPreset(name = "First", island = CustomIsland("one", "First"))
+        val slow = CustomIslandPresetCodec.toShareCode(first.copy(name = "Slow"))
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+        compose.setContent {
+            MaterialTheme {
+                ImportPresetDialog(onDismiss = {}, onImportAndAddIslands = {}, loadPreview = { text ->
+                    if (text != slow) loadPresetPreview(text)
+                    else withContext(NonCancellable) {
+                        started.complete(Unit)
+                        release.await()
+                        loadPresetPreview(text).also { finished.complete(Unit) }
+                    }
+                })
+            }
+        }
+        awaitInput()
+        val input = compose.onNode(hasSetTextAction())
+        val add = compose.onNodeWithText("Add Island")
+        input.performTextReplacement(CustomIslandPresetCodec.toShareCode(first))
+        awaitPreview("First")
+        try {
+            input.performTextReplacement(slow)
+            compose.waitUntil(5_000) { started.isCompleted }
+            add.assertIsNotEnabled()
+            compose.onNodeWithText("First").assertDoesNotExist()
+            input.performTextReplacement(CustomIslandPresetCodec.toShareCode(first.copy(name = "Latest")))
+            awaitPreview("Latest")
+        } finally {
+            release.complete(Unit)
+        }
+        compose.waitUntil(5_000) { finished.isCompleted }
+        compose.onNodeWithText("Slow").assertDoesNotExist()
+        compose.onNodeWithText("Latest").assertExists()
+        add.assertIsEnabled()
+    }
+
     @Test fun oversizedReplacementCannotAddThePreviousLayout() {
         val preset = CustomIslandPreset(name = "First", island = CustomIsland("one", "First"))
         compose.setContent {
             MaterialTheme { ImportPresetDialog(onDismiss = {}, onImportAndAddIslands = {}) }
         }
+        awaitInput()
         val input = compose.onNode(hasSetTextAction())
         val add = compose.onNodeWithText("Add Island")
         input.performTextReplacement(CustomIslandPresetCodec.toShareCode(preset))
+        awaitPreview("First")
         add.assertIsEnabled()
 
         input.performTextReplacement("x".repeat(CustomIslandPresetCodec.MAX_SHARE_INPUT_CHARS + 1))
@@ -46,7 +101,7 @@ class PresetImportTest {
         compose.onNodeWithText("Preset or bundle is too large").assertExists()
 
         input.performTextReplacement(CustomIslandPresetCodec.toShareCode(preset.copy(name = "Next")))
-        compose.onNodeWithText("Next").assertExists()
+        awaitPreview("Next")
         add.assertIsEnabled()
     }
 
@@ -72,10 +127,11 @@ class PresetImportTest {
                     MaterialTheme { ImportPresetDialog(onDismiss = {}, onImportAndAddIslands = {}) }
                 }
             }
+            awaitInput()
             val open = compose.onNodeWithText("Open .json")
             val add = compose.onNodeWithText("Add Island")
             open.performClick()
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("First").fetchSemanticsNodes().isNotEmpty() }
+            awaitPreview("First")
             add.assertIsEnabled()
 
             selection = null
@@ -90,7 +146,7 @@ class PresetImportTest {
             file.writeText(CustomIslandPresetCodec.toShareJson(preset.copy(name = "Second")))
             selection = Uri.fromFile(file)
             open.performClick()
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("Second").fetchSemanticsNodes().isNotEmpty() }
+            awaitPreview("Second")
             add.assertIsEnabled()
         } finally {
             file.delete()

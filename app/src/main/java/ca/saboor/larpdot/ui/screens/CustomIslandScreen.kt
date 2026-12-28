@@ -90,7 +90,9 @@ import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.withFloatingNavigationPadding
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val SORTED_CUSTOM_ISLAND_ICONS = CustomIslandIcon.entries.sortedBy { it.label }
 
@@ -181,7 +183,8 @@ internal fun CustomIslandScreen(
         importing = true
         importScope.launch {
             try {
-                val available = availableWidgetPresets(presets)
+                // Widget availability can change while the preview is open.
+                val available = withContext(Dispatchers.IO) { availableWidgetPresets(presets) }
                 val added = addSharedIslands(available, activity)
                 val missing = presets.size - available.size
                 val incomplete = available.size - added.size

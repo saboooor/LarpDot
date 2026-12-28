@@ -58,9 +58,7 @@ import ca.saboor.larpdot.service.CatalogPresetEntry
 import ca.saboor.larpdot.service.CatalogSortOption
 import ca.saboor.larpdot.service.CustomIslandCatalogClient
 import ca.saboor.larpdot.service.CustomIslandPreset
-import ca.saboor.larpdot.service.CustomIslandPresetCodec
 import ca.saboor.larpdot.service.LARPDOT_CATALOG_BASE_URL
-import ca.saboor.larpdot.service.availableWidgetPresets
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -131,18 +129,16 @@ internal fun CommunityCatalogScreen(
         loading = false
     }
 
-    fun addEntry(entry: CatalogPresetEntry) {
-        if (!active) return
-        val parsed = CustomIslandPresetCodec.fromAnyShareInput(entry.shareCode)
-        if (parsed == null) {
-            Toast.makeText(context, "Could not decode preset", Toast.LENGTH_SHORT).show()
-            return
+    var pending by remember(active) { mutableStateOf<CatalogPresetEntry?>(null) }
+    LaunchedEffect(pending) {
+        val entry = pending ?: return@LaunchedEffect
+        val preview = loadPresetPreview(entry.shareCode)
+        when {
+            preview.result == null -> Toast.makeText(context, "Could not decode preset", Toast.LENGTH_SHORT).show()
+            preview.eligible.isEmpty() -> Toast.makeText(context, "Required widgets aren’t installed.", Toast.LENGTH_LONG).show()
+            else -> onAdd(preview.result.presets, entry.slug)
         }
-        if (availableWidgetPresets(parsed.presets).isEmpty()) {
-            Toast.makeText(context, "Required widgets aren’t installed.", Toast.LENGTH_LONG).show()
-            return
-        }
-        onAdd(parsed.presets, entry.slug)
+        pending = null
     }
 
     LazyColumn(
@@ -192,7 +188,7 @@ internal fun CommunityCatalogScreen(
         }
 
         items(entries, key = { "preset:${it.slug}" }) { entry ->
-            CatalogEntryCard(entry, onAdd = { addEntry(entry) })
+            CatalogEntryCard(entry, onAdd = { if (active && pending == null) pending = entry }, addEnabled = active && pending == null)
         }
 
         val hasMore = currentPage?.hasMore == true
@@ -242,7 +238,7 @@ internal fun CommunityCatalogScreen(
 }
 
 @Composable
-internal fun CatalogEntryCard(entry: CatalogPresetEntry, onAdd: () -> Unit) {
+internal fun CatalogEntryCard(entry: CatalogPresetEntry, onAdd: () -> Unit, addEnabled: Boolean = true) {
     val context = LocalContext.current
     val shareTitle = stringResource(R.string.action_share_link)
     Surface(
@@ -296,7 +292,7 @@ internal fun CatalogEntryCard(entry: CatalogPresetEntry, onAdd: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(shapes = ButtonDefaults.shapes(), onClick = onAdd) {
+                Button(shapes = ButtonDefaults.shapes(), onClick = onAdd, enabled = addEnabled) {
                     Icon(LarpIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (entry.isBundle) "Add Islands" else "Add Island")
