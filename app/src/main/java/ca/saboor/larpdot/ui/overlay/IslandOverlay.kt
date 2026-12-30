@@ -140,6 +140,7 @@ private data class CompactWingLayout(
     val widths: Offset,
     val gap: Dp,
     val outerInset: Dp,
+    val paddedWings: CompactMediaWings?,
 ) {
     // Widths belong to the two pieces of content. Spans describe the shell on
     // either side of the camera, even when both pieces share one side.
@@ -1129,26 +1130,32 @@ internal fun CompactIslandOverlay(
         if (minimum == null || minimum == 0f || request == 0f) return fitted
         return maxOf(fitted, minOf(minimum, physical - reserved))
     }
+    // Use full padded widths here. A bubble can replace empty space, but
+    // shouldn't start a marquee or shrink an icon just to center the group.
+    val hasSideBubbles = !isLandscape && (displayLeftSlots.isNotEmpty() || displayRightSlots.isNotEmpty())
+    val paddedWings = if (hasSideBubbles && hasBothWings && !isPrimaryAnnouncing &&
+        announcingSlot == null && configuredPlacement == CompactWingPlacement.SPLIT
+    ) {
+        val content = measuredSplit ?: requestedWings(CompactWingPlacement.SPLIT)
+        // The icon and its inset round to whole pixels separately during layout.
+        val pixel = 1f / density.density
+        CompactMediaWings(content.leadingDp + pixel, content.trailingDp + pixel)
+    } else null
+    val centeredSplit = !oneSided && fittedWings.leadingDp == fittedWings.trailingDp
     val compactWings = if (oneSided) fittedWings else {
         val left = splitWidth(fittedWings.leadingDp, leadingRoom, physicalLeading, leftReserve, splitMinimum?.leadingDp)
         val right = splitWidth(fittedWings.trailingDp, trailingRoom, physicalTrailing, rightReserve, splitMinimum?.trailingDp)
-        // Icon avoidance can shorten just one half of a centered pill. Trim the
-        // spare space opposite it, keeping the minimum for each icon or label.
-        if (iconRoom != null && splitRequest != null && fittedWings.leadingDp == fittedWings.trailingDp) {
-            val shared = minOf(left, right)
+        if (centeredSplit && iconRoom != null && splitRequest != null) {
             // A narrow logo needn't make the label scroll when its own side is clear.
-            val content = if (wideLogo) measuredSplit else splitRequest
-            CompactMediaWings(
-                minOf(left, maxOf(shared, content.leadingDp)),
-                minOf(right, maxOf(shared, content.trailingDp)),
-            )
+            val content = paddedWings ?: if (wideLogo) measuredSplit else splitRequest
+            fitSplitWings(left, right, content, if (paddedWings == null) 0f else leftReserve - rightReserve)
         } else CompactMediaWings(left, right)
     }
     if (!preview && hideRightStatusBarIcons) {
-        val unshrunkRightSlots = when {
-            configuredPlacement != CompactWingPlacement.SPLIT -> emptyList()
-            stackPlacement == configuredPlacement -> preferredSecondarySplit.right
-            else -> secondarySplitFor(configuredPlacement).right
+        val unshrunkSplit = when {
+            configuredPlacement != CompactWingPlacement.SPLIT -> null
+            stackPlacement == configuredPlacement -> preferredSecondarySplit
+            else -> secondarySplitFor(configuredPlacement)
         }
         fun unshrunkReserve(slots: List<IslandSlot>): Float = slots.sumOf { slot ->
             val requested = if (isSlotMiniPill(slot)) {
@@ -1158,11 +1165,23 @@ internal fun CompactIslandOverlay(
             }
             (requested + gapDp.value).toDouble()
         }.toFloat()
+        val unshrunkRightReserve = unshrunkReserve(unshrunkSplit?.right.orEmpty())
         val unshrunkRightWingDp = when {
-            !hasPrimarySlot || configuredPlacement != CompactWingPlacement.SPLIT -> 0f
-            !effectiveHasRightWingContent && unshrunkRightSlots.isNotEmpty() -> 0f
-            !oneSided -> maxOf(fittedWings.trailingDp, splitRequest?.trailingDp ?: 0f)
-            else -> maxOf(splitRequest?.trailingDp ?: 0f, activeExtraDp.value / 2f)
+            !hasPrimarySlot || unshrunkSplit == null -> 0f
+            !effectiveHasRightWingContent && unshrunkSplit.right.isNotEmpty() -> 0f
+            else -> {
+                val wing = if (oneSided) activeExtraDp.value / 2f else fittedWings.trailingDp
+                val width = maxOf(wing, splitRequest?.trailingDp ?: 0f)
+                // Don't hide system icons to recover padding the bubbles already supply.
+                if (paddedWings == null || unshrunkRightReserve == 0f) width else {
+                    // Large text on the left can exceed the normal width cap.
+                    // Apply the same minimum before balancing, with no status icons.
+                    val before = unshrunkReserve(unshrunkSplit.left)
+                    val left = splitWidth(wing, physicalLeading, physicalLeading, before, splitMinimum?.leadingDp)
+                    val spans = Offset(left, width)
+                    balanceBubbleSpans(spans, paddedWings.sparePadding(spans), before - unshrunkRightReserve).y
+                }
+            }
         }
         val unshrunkOneSidedPrimaryDp = if (hasPrimarySlot && configuredPlacement == CompactWingPlacement.TRAILING) {
             val req = oneSidedRequest?.takeIf { wingPlacement == CompactWingPlacement.TRAILING }
@@ -1175,7 +1194,7 @@ internal fun CompactIslandOverlay(
             hasPrimarySlot = hasPrimarySlot,
             unshrunkRightWingDp = unshrunkRightWingDp,
             unshrunkOneSidedPrimaryDp = unshrunkOneSidedPrimaryDp,
-            rightBubbleReserveDp = unshrunkReserve(unshrunkRightSlots),
+            rightBubbleReserveDp = unshrunkRightReserve,
             allBubbleReserveDp = if (configuredPlacement == CompactWingPlacement.TRAILING) {
                 unshrunkReserve(secondaryTypes)
             } else 0f,
@@ -1308,6 +1327,7 @@ internal fun CompactIslandOverlay(
         primarySlot, wingPlacement, targetWings,
         if (targetWings.x > 0f && targetWings.y > 0f) preferredWingGap else 0.dp,
         outerInset,
+        if (centeredSplit) paddedWings else null,
     )
     fun merging(item: AnimatedSecondarySlotState) =
         !item.isActive && item.slot == primarySlot && item.morph.contentAlpha > 0f
@@ -1330,15 +1350,34 @@ internal fun CompactIslandOverlay(
     val targetSpans = if (merge != null && merge.morph.connection > 0f) targetLayout.spans else layout.spans
     fun growing(item: AnimatedSecondarySlotState) = item.isActive && item.morph.extent < 1f
     val splitting = leftAnimatedSlots.any(::growing) || rightAnimatedSlots.any(::growing)
-    val spans = if (animateSize) animateOffsetAsState(
-        targetValue = targetSpans,
-        animationSpec = if (splitting) {
+    val spanSpring = when {
+        !animateSize -> null
+        splitting -> {
             // The slow spring can cross a half-pixel boundary again long after the split looks settled.
             val quarterPixel = 0.25f / density.density
             LarpMotion.islandSecondaryRevealSpring(true, bubbleSpeedMult, Offset(quarterPixel, quarterPixel))
-        } else LarpMotion.islandResize(bubbleSpeedMult),
-        label = "compact_shell_spans",
-    ).value else targetSpans
+        }
+        else -> LarpMotion.islandResize<Offset>(bubbleSpeedMult)
+    }
+    @Composable
+    fun animateSpans(target: Offset, label: String) = if (spanSpring == null) target else {
+        animateOffsetAsState(target, spanSpring, label = label).value
+    }
+    val animatedSpans = animateSpans(targetSpans, "compact_shell_spans")
+    // Use the same rounded widths as the Row/Column. The wing gives up space
+    // exactly as its neighbor grows, including when a split reverses mid-gesture.
+    fun visibleReservePx(slots: List<AnimatedSecondarySlotState>) = with(density) {
+        slots.sumOf { it.slotExtent.roundToPx() + it.slotGap.roundToPx() }
+    }
+    val beforePillPx = visibleReservePx(leftAnimatedSlots)
+    val spans = if (hasSideBubbles && !displayedOneSided) {
+        // The padding available to a bubble can change with a new icon or
+        // announcement. Move that limit along with the shell to avoid a jump.
+        val padding = layout.paddedWings?.sparePadding(targetSpans) ?: Offset.Zero
+        val spare = animateSpans(padding, "compact_wing_padding")
+        val extraLeft = (beforePillPx - visibleReservePx(rightAnimatedSlots)) / density.density
+        balanceBubbleSpans(animatedSpans, spare, extraLeft)
+    } else animatedSpans
     val contentWidths = if (animateSize && displayedOneSided) key(displayedPlacement) {
         animateOffsetAsState(
             targetValue = layout.widths,
@@ -1365,7 +1404,7 @@ internal fun CompactIslandOverlay(
     val wingGap = layout.gap * wingProgress
     val currentWidth = if (isLandscape) mainThickness else cameraGap + totalSpan.dp
     val contentLayout = if (contentWidths == layout.widths) layout else layout.copy(widths = contentWidths)
-    val resizing = spans != layout.spans || contentWidths != layout.widths || clampedPillProgress != 1f
+    val resizing = animatedSpans != layout.spans || contentWidths != layout.widths || clampedPillProgress != 1f
     val trailingWingFraction = contentLayout.trailingFraction(leadingSpan, trailingSpan, isLandscape)
     val currentHeight = if (isLandscape) cameraGap + totalSpan.dp
         else lerp(cutoutDiameterDp, mainThickness, clampedPillProgress.coerceAtMost(1f))
@@ -2068,11 +2107,6 @@ internal fun CompactIslandOverlay(
         modifier = modifier.fillMaxSize().then(if (campfireProgress == null) Modifier else Modifier.zIndex(1f)),
         contentAlignment = if (isLandscape) Alignment.Center else Alignment.TopCenter,
     ) {
-        // Match the per-child rounding in Row/Column so the camera never moves a pixel.
-        val beforePillPx = with(density) {
-            leftAnimatedSlots.sumOf { it.slotExtent.roundToPx() + it.slotGap.roundToPx() }
-        }
-
         // One animated wing split positions the shell and its content around the camera.
         val cutoutCenterX = with(density) { cutoutInfo.centerX.toDp() }
         val cutoutCenterY = with(density) { cutoutInfo.centerY.toDp() }

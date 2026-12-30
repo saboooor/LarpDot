@@ -79,15 +79,17 @@ class IslandContinuityTest {
     private val released = mutableListOf<IslandSlot>()
     private val bubbles = mutableMapOf<IslandSlot, Rect>()
 
-    private fun show(preview: Boolean = true, cutout: CutoutInfo = camera) {
+    private fun show(preview: Boolean = true, cutout: CutoutInfo = camera, custom: CustomIsland? = null) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            val stack = IslandStack(visible.map {
-                IslandCandidate(it.key, 1, IslandSlot(IslandType.NOTIFICATION_ACTIVITY, it.key))
+            val stack = IslandStack(buildList {
+                if (custom != null) add(IslandCandidate(custom.id, 1, IslandSlot(IslandType.CUSTOM, customIslandId = custom.id)))
+                visible.mapTo(this) { IslandCandidate(it.key, 1, IslandSlot(IslandType.NOTIFICATION_ACTIVITY, it.key)) }
             })
             Box(Modifier.fillMaxWidth().height(60.dp).background(Color.White)) {
                 CompactIslandOverlay(
                     cutoutInfo = cutout, mediaInfo = MediaTrackInfo(), visibleStack = stack,
+                    customIslands = listOfNotNull(custom),
                     eligibleActivities = visible, notificationActivity = visible.firstOrNull(),
                     isExpanded = expanding != null, hiddenSecondarySlot = expanding,
                     onExpand = { _, _, _ -> }, onExitStateChanged = {}, preview = preview,
@@ -454,7 +456,99 @@ class IslandContinuityTest {
         }
     }
 
-    @Test fun statusIconChangesKeepSplitLabelCenteredAndScrolling() {
+    @Test fun bubbleTakesUpSpareSpaceBesideTheIconWithoutShrinkingTheLabel() {
+        val previous = StatusBarIconBounds.visible.value
+        val update = first.copy(kind = NotificationActivityKind.LIVE_UPDATE, shortCriticalText = "27 min")
+        val icon = compose.onNodeWithContentDescription(first.appName, useUnmergedTree = true)
+        try {
+            visible = listOf(update)
+            setStatusRoom(135, 80)
+            show(preview = false)
+            val original = main
+            val mark = icon.fetchSemanticsNode().boundsInRoot
+            compose.runOnIdle { visible = listOf(update, second) }
+            // The growing bubble fills the vacated space. The outer edge
+            // shouldn't pull in before growing or kick out before merging.
+            compose.mainClock.advanceTimeBy(128)
+            assertTrue(edge(left = true) <= original.left / d + 1f)
+            statusRoom(135, 80)
+            val moved = icon.fetchSemanticsNode().boundsInRoot
+            val bounds = "before=$original after=$main bubble=$bubble icon=$moved"
+            assertTrue(bounds, bubble.right < main.left && moved.left > mark.left + d)
+            assertEquals(bounds, mark.width, moved.width, 1f)
+            assertEquals(bounds, mark.left - original.left, moved.left - main.left, 1f)
+            assertTrue(bounds, moved.right <= camera.centerX - camera.radiusPx + 1f)
+            assertEquals(bounds, original.right, main.right, 1f)
+
+            // A full status bar on the other side still leaves room for the icon.
+            statusRoom(80, 30)
+            assertEquals(moved, icon.fetchSemanticsNode().boundsInRoot)
+            assertEquals(original.right, main.right, 1f)
+            statusRoom(135, 80)
+            val outer = edge(left = true)
+            compose.runOnIdle { visible = listOf(update) }
+            compose.mainClock.advanceTimeBy(112)
+            assertTrue(edge(left = true) >= outer - 1f)
+            statusRoom(135, 80)
+            assertEquals(original, main)
+        } finally {
+            StatusBarIconBounds.visible.value = previous
+        }
+    }
+
+    @Test fun rightBubbleBalancesACustomIconEvenWithoutStatusBarBounds() {
+        val custom = CustomIsland(
+            "trip", left = CustomIslandSlot(text = "27 min", width = 90, height = 24),
+            right = CustomIslandSlot(CustomIslandIcon.STAR, width = 24, height = 24),
+        )
+        visible = emptyList()
+        show(custom = custom)
+        val icon = compose.onNodeWithContentDescription(CustomIslandIcon.STAR.label, useUnmergedTree = true)
+        val original = main
+        val mark = icon.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { visible = listOf(second) }
+        compose.mainClock.advanceTimeBy(1600)
+        compose.waitForIdle()
+        val moved = icon.fetchSemanticsNode().boundsInRoot
+        val bounds = "before=$original after=$main bubble=$bubble icon=$moved"
+        assertTrue(bounds, bubble.left > main.right && moved.right < mark.right - d)
+        assertEquals(bounds, mark.width, moved.width, 1f)
+        assertEquals(bounds, original.right - mark.right, main.right - moved.right, 1f)
+        assertTrue(bounds, moved.left >= camera.centerX + camera.radiusPx - 1f)
+        assertEquals(bounds, original.left, main.left, 1f)
+    }
+
+    @Test fun announcingBesideABubbleDoesNotSnapTheIconSideToItsNewWidth() {
+        val previous = StatusBarIconBounds.visible.value
+        val update = first.copy(
+            kind = NotificationActivityKind.LIVE_UPDATE,
+            title = "Your train is approaching the station", shortCriticalText = "27 min",
+        )
+        try {
+            visible = listOf(update, second)
+            setStatusRoom(135, 80)
+            show(preview = false)
+            val original = main
+            compose.runOnIdle { IslandAnnouncementState.announceActivity(update, durationMs = 30_000L) }
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            assertEquals(original.left, main.left, 1f)
+            statusRoom(135, 80)
+            val banner = main
+            assertTrue(banner.left < original.left - 10 * d)
+            compose.runOnIdle { IslandAnnouncementState.dismissLiveUpdate() }
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            assertEquals(banner.left, main.left, 1f)
+            statusRoom(135, 80)
+            assertEquals(original, main)
+        } finally {
+            IslandAnnouncementState.dismissLiveUpdate()
+            StatusBarIconBounds.visible.value = previous
+        }
+    }
+
+    @Test fun statusIconChangesKeepTheGroupCenteredAndTheLabelScrolling() {
         val previous = StatusBarIconBounds.visible.value
         val label = "Your stop is approaching in fifteen minutes"
         val text = compose.onNodeWithText(label, useUnmergedTree = true)
@@ -465,14 +559,14 @@ class IslandContinuityTest {
             show(preview = false)
             statusRoom(145, 68)
             assertTrue("Expected a bubble on the left: $bubble, $main", bubble.right <= main.left)
-            assertEquals("Split island $main", camera.centerX, main.center.x, 1f)
+            assertEquals("Group $bubble $main", camera.centerX, (bubble.left + main.right) / 2f, 1f)
             val initialWidth = main.width
             val initialX = labelX()
             for (room in listOf(65, 68, 65)) {
                 setStatusRoom(145, room)
                 compose.mainClock.advanceTimeBy(800)
                 compose.waitForIdle()
-                assertEquals("Split island $main", camera.centerX, main.center.x, 1f)
+                assertEquals("Group $bubble $main", camera.centerX, (bubble.left + main.right) / 2f, 1f)
             }
             assertTrue("Expected a resize: $main", main.width < initialWidth - d)
             assertTrue("Label restarted at ${labelX()} from $initialX", labelX() < initialX - 45 * d)

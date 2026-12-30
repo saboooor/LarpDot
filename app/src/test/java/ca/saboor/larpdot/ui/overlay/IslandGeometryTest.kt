@@ -778,6 +778,46 @@ class IslandGeometryTest {
         assertEquals(CompactWingPlacement.SPLIT, place(0f, 0f))
     }
 
+    private fun balancedSplitWings(
+        left: Float, right: Float, content: CompactMediaWings, leftReserve: Float, rightReserve: Float,
+    ): CompactMediaWings {
+        val extraLeft = leftReserve - rightReserve
+        val fitted = fitSplitWings(left, right, content, extraLeft)
+        val spans = Offset(fitted.leadingDp, fitted.trailingDp)
+        val result = balanceBubbleSpans(spans, content.sparePadding(spans), extraLeft)
+        return CompactMediaWings(result.x, result.y)
+    }
+
+    @Test fun bubblesReplaceOnlyTheSpareSpaceOnTheirSideOfTheCamera() {
+        val iconFirst = CompactMediaWings(22f, 49f)
+        val iconLast = CompactMediaWings(49f, 22f)
+        // One bubble plus its gap exceeds the padding available beside the icon.
+        assertEquals(iconFirst, balancedSplitWings(49f, 49f, iconFirst, 34f, 0f))
+        assertEquals(iconLast, balancedSplitWings(49f, 49f, iconLast, 0f, 34f))
+        // Equal bubbles cancel out. A revealed bubble contributes only the difference.
+        assertEquals(CompactMediaWings(49f, 49f), balancedSplitWings(49f, 49f, iconFirst, 34f, 34f))
+        assertEquals(CompactMediaWings(35f, 49f), balancedSplitWings(49f, 49f, iconFirst, 48f, 34f))
+        assertEquals(CompactMediaWings(49f, 35f), balancedSplitWings(49f, 49f, iconLast, 34f, 48f))
+    }
+
+    @Test fun groupBalanceAccountsForWidthAlreadyTakenByStatusIcons() {
+        val content = CompactMediaWings(22f, 75f)
+        // The left wing has already lost 27 dp. Only another 7 dp needs to go.
+        assertEquals(CompactMediaWings(41f, 75f), balancedSplitWings(48f, 75f, content, 34f, 0f))
+        assertEquals(CompactMediaWings(18f, 75f), balancedSplitWings(18f, 75f, content, 34f, 0f))
+        // Even a cramped opposite side can't make the icon smaller or stretch the label.
+        assertEquals(CompactMediaWings(22f, 46f), balancedSplitWings(75f, 46f, content, 34f, 0f))
+        assertEquals(CompactMediaWings(46f, 46f), balancedSplitWings(75f, 46f, content, 0f, 0f))
+        assertEquals(CompactMediaWings(75f, 46f), balancedSplitWings(75f, 46f, content, 0f, 34f))
+        // A large label's readable minimum can exceed the regular width cap.
+        assertEquals(CompactMediaWings(82f, 48f), balancedSplitWings(82f, 65f, CompactMediaWings(83f, 22f), 0f, 34f))
+        assertEquals(CompactMediaWings(48f, 82f), balancedSplitWings(65f, 82f, CompactMediaWings(22f, 83f), 34f, 0f))
+        // A just-promoted bubble may leave both items on one side for a frame.
+        val grouped = Offset(66f, 0f)
+        assertEquals(grouped, balanceBubbleSpans(grouped, Offset(24f, 0f), 0f))
+        assertEquals(Offset(63f, 0f), balanceBubbleSpans(grouped, Offset(24f, 0f), 3f))
+    }
+
     @Test fun compactLabelSizeRespectsShellHeightAndKeepsCounterTransitionsStable() {
         val base = TextStyle(fontSize = 14.sp, lineHeight = 16.sp)
         fun size(text: String, height: Int = 28, scale: Float = 1f) =

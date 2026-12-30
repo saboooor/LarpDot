@@ -356,6 +356,31 @@ internal fun compactSplitRequest(
     )
 }
 
+/** Trim padding opposite a status icon, allowing for a bubble beside the shorter wing. */
+internal fun fitSplitWings(
+    left: Float, right: Float, content: CompactMediaWings, extraLeft: Float,
+): CompactMediaWings {
+    return CompactMediaWings(
+        minOf(left, maxOf(content.leadingDp, right + (-extraLeft).coerceAtLeast(0f))),
+        minOf(right, maxOf(content.trailingDp, left + extraLeft.coerceAtLeast(0f))),
+    )
+}
+
+internal fun CompactMediaWings.sparePadding(spans: Offset) = Offset(
+    (spans.x - leadingDp).coerceAtLeast(0f),
+    (spans.y - trailingDp).coerceAtLeast(0f),
+)
+
+/** Give up only as much padding as the visible bubbles can replace. */
+internal fun balanceBubbleSpans(spans: Offset, padding: Offset, extraLeft: Float): Offset {
+    // Status icons may have shortened one side already.
+    val imbalance = spans.x - spans.y + extraLeft
+    return Offset(
+        (spans.x - minOf(padding.x, extraLeft, imbalance).coerceAtLeast(0f)).coerceAtLeast(0f),
+        (spans.y - minOf(padding.y, -extraLeft, -imbalance).coerceAtLeast(0f)).coerceAtLeast(0f),
+    )
+}
+
 /** Only commit the whole stack to one side when the other side is unusable.
  * Otherwise place the bubbles first and fit the primary into the remaining space. */
 internal fun compactStackPlacement(

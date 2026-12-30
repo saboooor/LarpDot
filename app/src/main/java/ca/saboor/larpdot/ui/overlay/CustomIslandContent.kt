@@ -280,12 +280,12 @@ internal fun rememberCustomCornerWings(
     val left = customSlotWingWidth(
         island.left, thickness, leftText, notificationIconWidth = iconWidth,
         padOuter = placement != CompactWingPlacement.TRAILING,
-        padInner = false,
+        padInner = placement == CompactWingPlacement.SPLIT,
     )
     val right = customSlotWingWidth(
         island.right, thickness, rightText, notificationIconWidth = iconWidth,
         padOuter = placement != CompactWingPlacement.LEADING,
-        padInner = false,
+        padInner = placement == CompactWingPlacement.SPLIT,
     )
     val leading = if (!island.left.hasContent && !island.right.hasContent) {
         compactContentSize(thickness) + if (placement != CompactWingPlacement.TRAILING) {
