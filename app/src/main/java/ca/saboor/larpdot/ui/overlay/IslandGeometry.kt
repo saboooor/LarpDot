@@ -371,11 +371,16 @@ internal fun compactStackPlacement(
 internal fun readableWingPlacement(
     left: Float, right: Float, split: CompactMediaWings, halfPixel: Float,
     labelInsets: CompactMediaWings? = null,
+    iconMinimum: Float = Float.POSITIVE_INFINITY,
 ): CompactWingPlacement {
-    // The shell may touch a status icon's slot if the label itself still clears it.
+    // Label padding can touch a status icon. A scalable logo keeps its padding
+    // and fits inside the remaining width. Grouping still costs its full width.
+    fun fits(room: Float, width: Float, labelInset: Float): Boolean =
+        if (labelInset > 0f) room + labelInset + halfPixel >= width
+        else room + halfPixel >= minOf(width, iconMinimum)
     if (labelInsets != null && split.leadingDp > 0f && split.trailingDp > 0f &&
-        left + labelInsets.leadingDp + halfPixel >= split.leadingDp &&
-        right + labelInsets.trailingDp + halfPixel >= split.trailingDp
+        fits(left, split.leadingDp, labelInsets.leadingDp) &&
+        fits(right, split.trailingDp, labelInsets.trailingDp)
     ) return CompactWingPlacement.SPLIT
     val splitCost = (split.leadingDp - left).coerceAtLeast(0f) + (split.trailingDp - right).coerceAtLeast(0f)
     if (splitCost <= halfPixel) return CompactWingPlacement.SPLIT

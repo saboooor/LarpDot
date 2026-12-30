@@ -760,11 +760,12 @@ internal fun CompactIslandOverlay(
     val splitMinimum = textWidths?.minimum(CompactWingPlacement.SPLIT)
     // Only real secondary bubbles require bubble spacing. Reserve the actual
     // readable portion of a label, including its padding beside the camera.
-    val splitRequest = if ((iconBounds.isNotEmpty() || secondaryTypes.isNotEmpty() && splitMinimum != null) &&
+    val measuredSplit = if ((iconBounds.isNotEmpty() || secondaryTypes.isNotEmpty() && splitMinimum != null) &&
         (hasBothWings || splitMinimum != null) && configuredPlacement == CompactWingPlacement.SPLIT
     ) {
-        compactSplitRequest(requestedWings(CompactWingPlacement.SPLIT), splitMinimum, cutoutDiameterDp.value)
+        requestedWings(CompactWingPlacement.SPLIT)
     } else null
+    val splitRequest = measuredSplit?.let { compactSplitRequest(it, splitMinimum, cutoutDiameterDp.value) }
     val preferredWidthPx = splitRequest?.let { maxOf(it.leadingDp, it.trailingDp) * density.density } ?: 0f
     val rawIconRoom = if (iconBounds.isEmpty()) null else statusBarWingRoom(
         iconBounds, cutoutInfo.centerX, cutoutInfo.centerY, cutoutSpan.value * density.density,
@@ -779,6 +780,18 @@ internal fun CompactIslandOverlay(
     val trailingRoom = if (iconRoom == null) physicalTrailing else rememberStatusBarRoomDp(
         iconRoom.second, physicalTrailing, preferredWidthPx,
     )
+    // Notification bitmaps use ContentScale.Fit on either side of the camera.
+    // Let wide marks use the same padded space as a standard compact icon.
+    val iconWing = compactGraphicExtra(cutoutDiameterDp).value / 2f
+    val wideLogo = iconRoom != null && splitMinimum != null && measuredSplit != null && when (activeDisplayType) {
+        IslandType.NOTIFICATION_ACTIVITY ->
+            measuredSplit.leadingDp > iconWing && displayPrimaryActivity?.let(::usesNotificationIconBitmap) == true
+        IslandType.CUSTOM -> displayCustomIsland?.let {
+            (it.left.showsNotificationIcon && measuredSplit.leadingDp > iconWing) ||
+                (it.right.showsNotificationIcon && measuredSplit.trailingDp > iconWing)
+        } == true
+        else -> false
+    }
     fun placementForRoom(left: Float, right: Float): CompactWingPlacement {
         if (splitRequest != null) {
             if (splitMinimum != null) return readableWingPlacement(
@@ -787,6 +800,7 @@ internal fun CompactIslandOverlay(
                     if (splitMinimum.leadingDp > 0f) textWidths.insets.leading.value else 0f,
                     if (splitMinimum.trailingDp > 0f) textWidths.insets.trailing.value else 0f,
                 ),
+                iconMinimum = if (wideLogo) iconWing else Float.POSITIVE_INFINITY,
             )
             return compactPairPlacement(left, right, splitRequest, minWing, 0.5f / density.density)
         }
@@ -1122,9 +1136,11 @@ internal fun CompactIslandOverlay(
         // spare space opposite it, keeping the minimum for each icon or label.
         if (iconRoom != null && splitRequest != null && fittedWings.leadingDp == fittedWings.trailingDp) {
             val shared = minOf(left, right)
+            // A narrow logo needn't make the label scroll when its own side is clear.
+            val content = if (wideLogo) measuredSplit else splitRequest
             CompactMediaWings(
-                minOf(left, maxOf(shared, splitRequest.leadingDp)),
-                minOf(right, maxOf(shared, splitRequest.trailingDp)),
+                minOf(left, maxOf(shared, content.leadingDp)),
+                minOf(right, maxOf(shared, content.trailingDp)),
             )
         } else CompactMediaWings(left, right)
     }

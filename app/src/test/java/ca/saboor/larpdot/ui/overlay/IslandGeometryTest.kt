@@ -859,6 +859,22 @@ class IslandGeometryTest {
         assertEquals(CompactMediaWings(28f, 28f), compactSplitRequest(measured, null, 28f))
     }
 
+    @Test fun wideLogoFitsAStandardIconSlotOnEitherSideOfAReadableLabel() {
+        val icon = compactGraphicExtra(28.dp).value / 2f
+        fun place(left: Float, right: Float) = readableWingPlacement(
+            left, right, CompactMediaWings(34f, 48f), .1f, CompactMediaWings(0f, 6f), iconMinimum = icon,
+        )
+        assertEquals(CompactWingPlacement.SPLIT, place(23f, 88f))
+        assertEquals(CompactWingPlacement.SPLIT, place(22f, 42f))
+        assertEquals(CompactWingPlacement.TRAILING, place(21f, 88f))
+        assertEquals(CompactWingPlacement.LEADING, place(88f, 41f))
+        // When the label itself is crowded, grouping still needs the full logo.
+        assertEquals(CompactWingPlacement.SPLIT, place(69f, 37f))
+        assertEquals(CompactWingPlacement.SPLIT, readableWingPlacement(
+            88f, 23f, CompactMediaWings(48f, 34f), .1f, CompactMediaWings(6f, 0f), iconMinimum = icon,
+        ))
+    }
+
     @Test fun bubbleStackStillRespectsFixedSidesAndUnusableGaps() {
         val left = CompactWingPlacement.LEADING
         val right = CompactWingPlacement.TRAILING

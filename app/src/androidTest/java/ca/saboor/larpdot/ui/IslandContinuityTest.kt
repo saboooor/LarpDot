@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui
 
+import android.graphics.Bitmap
 import android.graphics.Color as Pixel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -311,6 +312,42 @@ class IslandContinuityTest {
             statusRoom(100, 100)
             assertEquals(originalIcon.left, icon.fetchSemanticsNode().boundsInRoot.left, 1f)
             assertEquals(originalStatus.right, status.fetchSemanticsNode().boundsInRoot.right, 1f)
+        } finally {
+            StatusBarIconBounds.visible.value = previous
+        }
+    }
+
+    @Test fun wideNotificationIconShrinksOnItsOwnSideBeforeJoiningTheLabel() {
+        val previous = StatusBarIconBounds.visible.value
+        val logo = Bitmap.createBitmap(90, 54, Bitmap.Config.ARGB_8888).apply { eraseColor(Pixel.WHITE) }
+        val icon = compose.onNodeWithContentDescription(first.appName, useUnmergedTree = true)
+        val status = compose.onNodeWithText("Working", useUnmergedTree = true)
+        try {
+            visible = listOf(first.copy(
+                kind = NotificationActivityKind.LIVE_UPDATE, notificationIcon = logo, shortCriticalText = "Working",
+            ))
+            setStatusRoom(100, 80)
+            show(preview = false)
+            val full = icon.fetchSemanticsNode().boundsInRoot
+            val padding = full.left - main.left
+            val fullLabel = status.fetchSemanticsNode().boundsInRoot
+            // The overflow dot leaves 23 dp, including the logo's outer padding.
+            statusRoom(20, 80)
+            val mark = icon.fetchSemanticsNode().boundsInRoot
+            val label = status.fetchSemanticsNode().boundsInRoot
+            val bounds = "main=$main icon=$mark label=$label"
+            assertTrue(bounds, main.left >= StatusBarIconBounds.visible.value.first().right - 1f)
+            assertEquals(bounds, padding, mark.left - main.left, 1f)
+            assertTrue(bounds, mark.right <= camera.centerX - camera.radiusPx + 1f)
+            assertTrue(bounds, mark.width in 16f * d - 1f..full.width - 1f)
+            assertTrue(bounds, label.left >= camera.centerX + camera.radiusPx - 1f)
+            assertEquals(bounds, fullLabel.width, label.width, 1f)
+            statusRoom(4, 80)
+            val moved = icon.fetchSemanticsNode().boundsInRoot
+            assertTrue(moved.left >= camera.centerX + camera.radiusPx - 1f)
+            assertEquals(full.width, moved.width, 1f)
+            statusRoom(100, 80)
+            assertEquals(full, icon.fetchSemanticsNode().boundsInRoot)
         } finally {
             StatusBarIconBounds.visible.value = previous
         }

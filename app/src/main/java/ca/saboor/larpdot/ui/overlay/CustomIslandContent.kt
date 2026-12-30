@@ -175,7 +175,7 @@ private fun rememberCustomTextWidth(resolved: String, style: TextStyle, autoCoun
 private val CustomIslandSlot.showsCompactGraphic: Boolean
     get() = widgetId == null && text.isNullOrBlank() && (image != null || icon != null)
 
-private val CustomIslandSlot.showsNotificationIcon: Boolean
+internal val CustomIslandSlot.showsNotificationIcon: Boolean
     get() = showsCompactGraphic && image == CustomIslandImage.NOTIFICATION_ICON
 
 internal fun CustomIslandSlot.compactIconSize(thickness: Dp): Dp =
