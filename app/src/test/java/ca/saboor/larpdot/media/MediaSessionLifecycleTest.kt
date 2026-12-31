@@ -284,4 +284,42 @@ class MediaSessionLifecycleTest {
         MediaPlaybackState.updateFromControllers(listOf(first))
         assertNull(current.contentIntent)
     }
+
+    private fun chapter(id: String) = MediaMetadata.Builder()
+        .putString(MediaMetadata.METADATA_KEY_TITLE, "Chapter")
+        .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, id)
+        .putLong(MediaMetadata.METADATA_KEY_DURATION, 120_000L)
+        .build()
+
+    @Test fun aDelayedSeekCannotMoveAnotherSessionWithIdenticalMetadata() {
+        val first = player("First", PlaybackState.STATE_PAUSED)
+        val second = player("Second", PlaybackState.STATE_PAUSED)
+        shadowOf(first).setMetadata(chapter("same"))
+        shadowOf(second).setMetadata(chapter("same"))
+        MediaPlaybackState.updateFromControllers(listOf(first, second))
+        val old = requireNotNull(current.seekTarget)
+        MediaPlaybackState.switchToSession(1)
+        MediaPlaybackState.seekTo(old, 60_000L)
+        MediaPlaybackState.seekBy(old, 10_000L)
+        assertEquals(0L, MediaPlaybackState.positionMs.value)
+        val selected = requireNotNull(current.seekTarget)
+        MediaPlaybackState.seekTo(selected, 60_000L)
+        assertEquals(60_000L, MediaPlaybackState.positionMs.value)
+        MediaPlaybackState.seekBy(selected, 10_000L)
+        assertEquals(70_000L, MediaPlaybackState.positionMs.value)
+    }
+
+    @Test fun aMediaIdChangeInvalidatesTheSeekEvenWithTheSameTitleAndLength() {
+        val player = player("Book", PlaybackState.STATE_PAUSED)
+        shadowOf(player).setMetadata(chapter("1"))
+        MediaPlaybackState.updateFromControllers(listOf(player))
+        val first = requireNotNull(current.seekTarget)
+        shadowOf(player).executeOnMetadataChanged(chapter("2"))
+        main.idle()
+        assertEquals("2", current.mediaId)
+        MediaPlaybackState.seekTo(first, 45_000L)
+        assertEquals(0L, MediaPlaybackState.positionMs.value)
+        MediaPlaybackState.seekTo(requireNotNull(current.seekTarget), 180_000L)
+        assertEquals(120_000L, MediaPlaybackState.positionMs.value)
+    }
 }

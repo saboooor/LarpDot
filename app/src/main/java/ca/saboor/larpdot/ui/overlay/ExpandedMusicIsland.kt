@@ -224,8 +224,9 @@ internal fun ExpandedIslandContent(
     )
 
     // Interactive scrub state
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
+    val seekTarget = mediaInfo.seekTarget.takeIf { isExpanded && showControls && !ambient && progressProvider == null }
+    var isDragging by remember(seekTarget) { mutableStateOf(false) }
+    var dragFraction by remember(seekTarget) { mutableFloatStateOf(0f) }
 
     val activeFractionProvider: () -> Float = {
         if (isDragging) {
@@ -255,20 +256,18 @@ internal fun ExpandedIslandContent(
         if (direction < 0) MediaPlaybackState.skipNext() else MediaPlaybackState.skipPrevious()
     }
 
-    val scrubCallbacks = remember(mediaInfo.durationMs) {
-        ScrubCallbacks(
-            onDragStart = { fraction ->
+    val scrubCallbacks = remember(seekTarget) {
+        if (seekTarget == null) return@remember null
+        MusicScrubCallbacks(
+            onDrag = { fraction ->
                 isDragging = true
                 dragFraction = fraction
             },
-            onDragChange = { fraction -> dragFraction = fraction },
-            onDragEnd = { fraction ->
-                if (mediaInfo.durationMs > 0) {
-                    MediaPlaybackState.seekTo((fraction * mediaInfo.durationMs).toLong())
-                }
+            onSeek = { fraction ->
+                MediaPlaybackState.seekTo(seekTarget, (fraction * seekTarget.durationMs).toLong())
                 isDragging = false
             },
-            onDragCancel = { isDragging = false },
+            onCancel = { isDragging = false },
         )
     }
 
@@ -435,7 +434,7 @@ private class ExpandedLayoutParams(
     val timestampPlacement: OverlayPreferences.ProgressTimestampPlacement,
     val showProgressSquiggles: Boolean,
     val activeFractionProvider: () -> Float,
-    val scrubCallbacks: ScrubCallbacks,
+    val scrubCallbacks: MusicScrubCallbacks?,
     val bpmPulseScale: () -> Float,
     val onCollapse: () -> Unit,
     val onAlbumArtClick: (() -> Unit)?,
@@ -500,13 +499,6 @@ private class ExpandedLayoutParams(
     val sessionActions get() = if (elementVisibility.appActions || showHiddenElements) realSessionActions else emptyList()
     val showsPlaceholderAppActions get() = showHiddenElements && realSessionActions.isEmpty()
 }
-
-private class ScrubCallbacks(
-    val onDragStart: (Float) -> Unit,
-    val onDragChange: (Float) -> Unit,
-    val onDragEnd: (Float) -> Unit,
-    val onDragCancel: () -> Unit,
-)
 
 private val ExpandedHighlightShape8 = RoundedCornerShape(8.dp)
 private val ExpandedHighlightShape10 = RoundedCornerShape(10.dp)
@@ -985,16 +977,12 @@ private fun ExpandedTrackProgress(
 ) {
     MusicProgressRow(p.timestampPlacement, padded, persistentChips, previous, following, wavy = p.showProgressSquiggles, bar = {
         ExpandedMusicProgressBar(
-            durationMs = p.mediaInfo.durationMs,
             isPlaying = p.mediaInfo.isPlaying,
             activeFractionProvider = p.activeFractionProvider,
             colors = p.musicColors,
             colorMode = p.progressBarColorMode,
             showSquiggles = p.showProgressSquiggles,
-            onDragStart = p.scrubCallbacks.onDragStart,
-            onDragChange = p.scrubCallbacks.onDragChange,
-            onDragEnd = p.scrubCallbacks.onDragEnd,
-            onDragCancel = p.scrubCallbacks.onDragCancel,
+            scrub = p.scrubCallbacks,
             onProgressBarClick = p.onProgressBarClick,
             highlight = p.highlightProgressBar,
             hidden = p.isProgressHidden,
@@ -1028,13 +1016,14 @@ private fun ExpandedTrackProgress(
     })
 }
 
-private fun quickSeekHandler(p: ExpandedLayoutParams, deltaMs: Long): (() -> Unit)? =
-    if (p.onPlaybackControlsClick == null && p.mediaInfo.durationMs > 0L) {
-        {
-            p.hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
-            MediaPlaybackState.seekBy(deltaMs)
-        }
-    } else null
+private fun quickSeekHandler(p: ExpandedLayoutParams, deltaMs: Long): (() -> Unit)? {
+    if (p.onPlaybackControlsClick != null || p.scrubCallbacks == null) return null
+    val target = p.mediaInfo.seekTarget ?: return null
+    return {
+        p.hapticFeedback.performIslandHaptic(HapticFeedbackType.LongPress)
+        MediaPlaybackState.seekBy(target, deltaMs)
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 internal data class ExpandedTopChipSlots(

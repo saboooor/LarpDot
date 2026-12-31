@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import ca.saboor.larpdot.notification.sendForActivity
 import ca.saboor.larpdot.ui.theme.LocalIslandReducedMotion
 import ca.saboor.larpdot.ui.components.RollingCounterText
@@ -84,7 +85,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.media.ArtworkColors
-import ca.saboor.larpdot.media.MediaPlaybackState
 import ca.saboor.larpdot.media.MediaTrackInfo
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.MusicColorMode
@@ -356,19 +356,27 @@ internal fun Modifier.hiddenPreview(hidden: Boolean): Modifier =
 
 internal val expandedMusicProgressHeight = 28.dp
 
+// Remember one set per track. A change of owner cancels any in-flight gesture.
+internal class MusicScrubCallbacks(
+    val onDrag: (Float) -> Unit,
+    val onSeek: (Float) -> Unit,
+    val onCancel: () -> Unit,
+)
+
+private fun scrubFraction(x: Float, width: Int, rtl: Boolean): Float {
+    val fraction = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+    return if (rtl) 1f - fraction else fraction
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpandedMusicProgressBar(
-    durationMs: Long,
     isPlaying: Boolean,
     activeFractionProvider: () -> Float,
     colors: ArtworkColors,
     colorMode: MusicColorMode,
     showSquiggles: Boolean,
-    onDragStart: (Float) -> Unit,
-    onDragChange: (Float) -> Unit,
-    onDragEnd: (Float) -> Unit,
-    onDragCancel: () -> Unit,
+    scrub: MusicScrubCallbacks?,
     modifier: Modifier = Modifier,
     onProgressBarClick: (() -> Unit)? = null,
     highlight: Boolean = false,
@@ -378,7 +386,8 @@ internal fun ExpandedMusicProgressBar(
     val activeColor by animateIslandColor(rawActiveColor, label = "progress_active_color")
     val trackColor = activeColor.copy(alpha = if (colorMode == MusicColorMode.WHITE) 0.22f else 0.28f)
     val gradient = colors.takeIf { colorMode == MusicColorMode.GRADIENT }
-    var isScrubbing by remember { mutableStateOf(false) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var isScrubbing by remember(scrub, rtl) { mutableStateOf(false) }
     val reducedMotion = LocalIslandReducedMotion.current
     val list = LocalListMotion.current
     val scrubBloom by animateFloatAsState(
@@ -394,40 +403,42 @@ internal fun ExpandedMusicProgressBar(
                 else Modifier
             )
             .then(
-                if (onProgressBarClick != null) {
-                    Modifier.clickable(onClick = onProgressBarClick)
-                } else {
-                    Modifier
-                        .pointerInput(durationMs) {
-                            detectTapGestures { offset ->
-                                if (durationMs > 0) {
-                                    val fraction = (offset.x / size.width).coerceIn(0f, 1f)
-                                    MediaPlaybackState.seekTo((fraction * durationMs).toLong())
-                                }
-                            }
+                when {
+                    onProgressBarClick != null -> Modifier.clickable(onClick = onProgressBarClick)
+                    scrub == null -> Modifier
+                    else -> Modifier
+                        .pointerInput(scrub, rtl) {
+                            detectTapGestures { offset -> scrub.onSeek(scrubFraction(offset.x, size.width, rtl)) }
                         }
-                        .pointerInput(durationMs) {
+                        .pointerInput(scrub, rtl) {
                             var latestFraction = 0f
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    isScrubbing = true
-                                    latestFraction = (offset.x / size.width).coerceIn(0f, 1f)
-                                    onDragStart(latestFraction)
-                                },
-                                onDragEnd = {
-                                    isScrubbing = false
-                                    onDragEnd(latestFraction)
-                                },
-                                onDragCancel = {
-                                    isScrubbing = false
-                                    onDragCancel()
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    latestFraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                                    onDragChange(latestFraction)
-                                },
-                            )
+                            fun drag(x: Float) {
+                                latestFraction = scrubFraction(x, size.width, rtl)
+                                isScrubbing = true
+                                scrub.onDrag(latestFraction)
+                            }
+                            fun cancelScrub() {
+                                if (!isScrubbing) return
+                                isScrubbing = false
+                                scrub.onCancel()
+                            }
+                            try {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { drag(it.x) },
+                                    onDragEnd = {
+                                        isScrubbing = false
+                                        scrub.onSeek(latestFraction)
+                                    },
+                                    onDragCancel = ::cancelScrub,
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        drag(change.position.x)
+                                    },
+                                )
+                            } finally {
+                                // Replacing the pointer input or removing the bar cancels its coroutine.
+                                cancelScrub()
+                            }
                         }
                 }
             )
@@ -458,7 +469,8 @@ internal fun ExpandedMusicProgressBar(
         if (!reducedMotion && scrubBloom > 0.01f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val frac = activeFractionProvider().coerceIn(0f, 1f)
-                val cx = (size.width * frac).coerceIn(6.dp.toPx(), (size.width - 6.dp.toPx()).coerceAtLeast(6.dp.toPx()))
+                val x = size.width * if (rtl) 1f - frac else frac
+                val cx = x.coerceIn(6.dp.toPx(), (size.width - 6.dp.toPx()).coerceAtLeast(6.dp.toPx()))
                 val cy = size.height / 2f
                 drawCircle(
                     color = activeColor.copy(alpha = 0.28f * scrubBloom),

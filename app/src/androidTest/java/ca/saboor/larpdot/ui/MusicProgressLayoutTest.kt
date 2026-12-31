@@ -188,15 +188,15 @@ class MusicProgressLayoutTest {
 
     @Test fun shortTrackStillScrubsAcrossTheEntireSong() {
         var lastFraction = -1f
+        val scrub = MusicScrubCallbacks(onDrag = {}, onSeek = { lastFraction = it }, onCancel = {})
         compose.setContent {
             CompositionLocalProvider(LocalFingerprintSensor provides sensor) {
                 Box(Modifier.width(324.dp).testTag("player")) {
                     MusicProgressRow(ProgressTimestampPlacement.HIDDEN, false, false, {}, {}, bar = {
                         ExpandedMusicProgressBar(
-                            durationMs = 192_000, isPlaying = false, activeFractionProvider = { .42f },
+                            isPlaying = false, activeFractionProvider = { .42f },
                             colors = ArtworkColors(Color.White, Color.White), colorMode = OverlayPreferences.MusicColorMode.WHITE,
-                            showSquiggles = false, onDragStart = {}, onDragChange = {}, onDragCancel = {},
-                            onDragEnd = { lastFraction = it },
+                            showSquiggles = false, scrub = scrub,
                         )
                     }, times = {})
                 }

@@ -70,6 +70,14 @@ data class AdjacentMediaSession(
     val appName: String? = null,
 )
 
+internal data class MusicSeekTarget(
+    val token: MediaSession.Token,
+    val mediaId: String?,
+    val title: String,
+    val artist: String,
+    val durationMs: Long,
+)
+
 data class MediaTrackInfo(
     val title: String = "",
     val artist: String = "",
@@ -95,9 +103,14 @@ data class MediaTrackInfo(
     val sessionActions: List<MediaSessionAction> = emptyList(),
     val isRemotePlayback: Boolean = false,
     val remoteOutputName: String? = null,
+    val mediaId: String? = null,
 ) {
     val dominantColor: Color get() = artworkColors.primary
     val hasMedia: Boolean get() = title.isNotBlank() || isPlaying || isBuffering
+    internal val seekTarget: MusicSeekTarget?
+        get() = if (controller != null && durationMs > 0L) {
+            MusicSeekTarget(controller.sessionToken, mediaId, title, artist, durationMs)
+        } else null
 }
 
 object MediaPlaybackState {
@@ -1242,6 +1255,7 @@ object MediaPlaybackState {
         val contentIntent = controls?.contentIntent
 
         val isIdenticalTrack = title == current.title &&
+            fields.mediaId == current.mediaId &&
             artist == current.artist &&
             album == current.album &&
             isPlaying == current.isPlaying &&
@@ -1277,6 +1291,7 @@ object MediaPlaybackState {
         _positionMs.value = calculatedPosition
         _currentTrack.value = MediaTrackInfo(
             title = title,
+            mediaId = fields.mediaId,
             artist = artist,
             album = album,
             albumArt = nextArtwork,
@@ -1548,15 +1563,18 @@ object MediaPlaybackState {
         return if (durationMs > 0L) rawTarget.coerceIn(0L, durationMs) else rawTarget.coerceAtLeast(0L)
     }
 
-    fun seekBy(deltaMs: Long) {
-        val track = _currentTrack.value
-        seekTo(computeSeekTarget(_positionMs.value, deltaMs, track.durationMs))
+    internal fun seekBy(target: MusicSeekTarget, deltaMs: Long) {
+        seekTo(target, computeSeekTarget(_positionMs.value, deltaMs, target.durationMs))
     }
 
-    fun seekTo(positionMs: Long) {
-        val clamped = computeSeekTarget(positionMs, 0L, _currentTrack.value.durationMs)
-        _positionMs.value = clamped
-        runCatching { activeController?.transportControls?.seekTo(clamped) }
+    internal fun seekTo(target: MusicSeekTarget, positionMs: Long) {
+        // The player can change after touch-down, even before Compose sees the new track.
+        val controller = activeController ?: return
+        if (target != _currentTrack.value.seekTarget || target.token != controller.sessionToken) return
+        val clamped = computeSeekTarget(positionMs, 0L, target.durationMs)
+        if (runCatching { controller.transportControls.seekTo(clamped) }.isSuccess) {
+            _positionMs.value = clamped
+        }
     }
 
     fun cyclePlaybackSpeed() {
