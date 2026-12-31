@@ -1,7 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
 import android.graphics.Bitmap
-import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
@@ -22,10 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,8 +68,6 @@ import ca.saboor.larpdot.ui.components.isRollingCounterCandidate
 import ca.saboor.larpdot.ui.components.RollingAnnotatedMarqueeText
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import ca.saboor.larpdot.ui.theme.LarpMotion
-import kotlinx.coroutines.delay
-import kotlin.math.absoluteValue
 
 private val DOWNLOAD_KEYWORDS_REGEX = Regex(
     """\b(downloads?|downloading|downloaded)\b""",
@@ -948,24 +943,6 @@ internal fun activityIconTint(kind: NotificationActivityKind, fallback: Color): 
     -> fallback
 }
 
-@Composable
-private fun rememberChronometerText(activity: NotificationActivityInfo): String {
-    var now by remember(activity.key) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    val still = LocalIslandStill.current
-    LaunchedEffect(activity.key, activity.chronometerBaseElapsedRealtime, still) {
-        while (true) {
-            now = SystemClock.elapsedRealtime()
-            val delta = (now - (activity.chronometerBaseElapsedRealtime ?: now)).absoluteValue
-            delay(if (!still) 1000L else if (activity.chronometerCountsDown) delta % 60_000L + 1 else 60_000L - delta % 60_000L)
-        }
-    }
-    val base = activity.chronometerBaseElapsedRealtime ?: now
-    val millis = if (activity.chronometerCountsDown) base - now else now - base
-    val seconds = millis.absoluteValue / 1_000L
-    if (still) return if (seconds < 60) "<1m" else "${(seconds + if (activity.chronometerCountsDown) 59 else 0) / 60}m"
-    return formatChronometerDuration(millis.absoluteValue)
-}
-
 internal fun Modifier.verticalActivityLabel(): Modifier = this
     .graphicsLayer { rotationZ = 90f }
     .layout { measurable, constraints ->
@@ -991,7 +968,9 @@ internal fun rememberCompactActivityStatus(activity: NotificationActivityInfo): 
     }
     if (activity.concurrentStatuses.isNotEmpty()) return activity.concurrentStatuses.joinToString(" • ")
     val chronometer = activity.chronometerBaseElapsedRealtime?.let {
-        LocalIslandChronometer.current ?: rememberChronometerText(activity)
+        LocalIslandChronometer.current ?: rememberLiveChronometerText(
+            it, activity.chronometerCountsDown, still = LocalIslandStill.current,
+        )
     }
     return remember(activity, chronometer) {
         val raw = chronometer ?: compactStatusFallback(activity)

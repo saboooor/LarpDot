@@ -828,33 +828,51 @@ internal fun CallAvatarPulseRing(
     }
 }
 
+/** Subtract only in the direction this notification runs. An expired countdown must stay at
+ * zero even if the clock app keeps its notification around. */
+private fun chronometerDuration(base: Long, now: Long, countsDown: Boolean): Long =
+    if (countsDown) (base - now).coerceAtLeast(0L) else (now - base).coerceAtLeast(0L)
+
+/** Wake on the next displayed boundary, even when a panel opens partway through a second.
+ * An expired countdown has no more ticks until the notification supplies a new base. */
+internal fun nextChronometerTickMs(
+    base: Long,
+    now: Long,
+    countsDown: Boolean,
+    still: Boolean,
+): Long? {
+    val unit = if (still) 60_000L else 1_000L
+    val duration = chronometerDuration(base, now, countsDown)
+    if (!countsDown) return if (base > now) base - now else unit - duration % unit
+    if (duration == 0L) return null
+    if (still && duration == unit) return 1L // 1m becomes <1m just below one minute.
+    return (duration - 1L) % unit + 1L
+}
+
 @Composable
-private fun rememberChronometerNow(baseElapsedRealtime: Long): Long {
+private fun rememberChronometerNow(base: Long, countsDown: Boolean, still: Boolean = false): Long {
+    // The ambient list owns its update cadence. Never start a per-card ticker there.
     LocalAmbientTime.current?.let { return it }
-    var now by remember(baseElapsedRealtime) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(baseElapsedRealtime) {
+    var now by remember(base, countsDown, still) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(base, countsDown, still) {
         while (true) {
             now = SystemClock.elapsedRealtime()
-            delay(500L)
+            delay(nextChronometerTickMs(base, now, countsDown, still) ?: break)
         }
     }
     return now
 }
 
-/** Live ticking tabular-numeral readout for calls & active clock timer notifications. */
+/** One readout for compact, expanded and transitioning clock notifications, calls and recordings. */
 @Composable
 internal fun rememberLiveChronometerText(
     baseElapsedRealtime: Long?,
     countsDown: Boolean,
+    still: Boolean = false,
 ): String? {
     if (baseElapsedRealtime == null) return null
-    val now = rememberChronometerNow(baseElapsedRealtime)
-    val deltaMs = if (countsDown) {
-        (baseElapsedRealtime - now).coerceAtLeast(0L)
-    } else {
-        (now - baseElapsedRealtime).coerceAtLeast(0L)
-    }
-    return formatChronometerDuration(deltaMs)
+    val now = rememberChronometerNow(baseElapsedRealtime, countsDown, still)
+    return formatChronometerDuration(chronometerDuration(baseElapsedRealtime, now, countsDown), countsDown, still)
 }
 
 @Composable
@@ -863,12 +881,20 @@ internal fun rememberIsTimerUrgent(
     countsDown: Boolean,
 ): Boolean {
     if (!countsDown || baseElapsedRealtime == null) return false
-    val now = rememberChronometerNow(baseElapsedRealtime)
+    val now = rememberChronometerNow(baseElapsedRealtime, countsDown = true)
     return isTimerUrgent(baseElapsedRealtime, countsDown = true, nowElapsedRealtime = now)
 }
 
-internal fun formatChronometerDuration(durationMs: Long): String {
-    val totalSeconds = (durationMs.coerceAtLeast(0L) / 1000L).toInt()
+internal fun formatChronometerDuration(durationMs: Long, countsDown: Boolean = false, still: Boolean = false): String {
+    val duration = durationMs.coerceAtLeast(0L)
+    // A partial second is time remaining, but is not yet a full second elapsed.
+    fun units(size: Long) = duration / size + if (countsDown && duration % size != 0L) 1L else 0L
+    if (still) return when {
+        countsDown && duration == 0L -> "0m"
+        duration < 60_000L -> "<1m"
+        else -> "${units(60_000L)}m"
+    }
+    val totalSeconds = units(1_000L)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
