@@ -107,6 +107,7 @@ dependencies {
         }
     }
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation(kotlin("test"))
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

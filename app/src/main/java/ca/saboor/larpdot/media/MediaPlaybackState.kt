@@ -201,6 +201,7 @@ object MediaPlaybackState {
     private var controllerCallback: MediaController.Callback? = null
     private var sessionMetadata: MediaMetadata? = null
     private var sessionPlaybackState: PlaybackState? = null
+    private var hadActivePlayback = false
     private var sessionPlaybackInfo: MediaController.PlaybackInfo? = null
     private var sessionArtwork: Bitmap? = null
 
@@ -721,6 +722,17 @@ object MediaPlaybackState {
     private class PreviewCallback(val controller: MediaController) : MediaController.Callback() {
         private val token = controller.sessionToken
         var hasTrack = false
+        var playingOrBuffering = false
+
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            if (previewCallbacks[token] !== this) return
+            val active = state.isActivelyPlayingOrBuffering()
+            if (active == playingOrBuffering) return
+            playingOrBuffering = active
+            if (!sessionPlaybackState.isActivelyPlayingOrBuffering()) {
+                handlePlaybackChange(sessionPlaybackState)
+            }
+        }
 
         override fun onMetadataChanged(metadata: MediaMetadata?) {
             if (previewCallbacks[token] !== this) return
@@ -763,6 +775,7 @@ object MediaPlaybackState {
             previewCallbacks[token] = callback
             controller.registerCallback(callback)
             callback.hasTrack = controller.hasTrackForSwitching()
+            callback.playingOrBuffering = controller.playbackState.isActivelyPlayingOrBuffering()
         }
     }
 
@@ -859,6 +872,22 @@ object MediaPlaybackState {
             code == PlaybackState.STATE_CONNECTING
     }
 
+    private fun recentlySelected(token: MediaSession.Token): Boolean =
+        preferredSessionToken == token && SystemClock.uptimeMillis() - lastManualSessionSwitchMs < 15_000L
+
+    // A player can start or stop without a notification or a change to Android's session list.
+    private fun handlePlaybackChange(state: PlaybackState?) {
+        val selected = activeController ?: return
+        if (!state.isActivelyPlayingOrBuffering() && !recentlySelected(selected.sessionToken)) {
+            val playing = availableControllers.firstOrNull { previewCallbacks[it.sessionToken]?.playingOrBuffering == true }
+            if (playing != null) {
+                attachController(playing)
+                return
+            }
+        }
+        refreshFromController(state)
+    }
+
     fun updateFromControllers(controllers: List<MediaController>?) {
         val filtered = controllers
             ?.filter { !isPackageBlacklisted(it.packageName) }
@@ -881,9 +910,9 @@ object MediaPlaybackState {
             preferredSessionToken = null
         }
         val anyPlaying = filtered.firstOrNull { it.playbackState.isActivelyPlayingOrBuffering() }
-        val recentlySwitched = SystemClock.uptimeMillis() - lastManualSessionSwitchMs < 15_000L
         val chosenController = when {
-            preferred != null && (recentlySwitched || preferred.playbackState.isActivelyPlayingOrBuffering() || anyPlaying == null) -> preferred
+            preferred != null && (recentlySelected(preferred.sessionToken) ||
+                preferred.playbackState.isActivelyPlayingOrBuffering() || anyPlaying == null) -> preferred
             anyPlaying != null -> anyPlaying
             preferred != null -> preferred
             else -> filtered.firstOrNull()
@@ -935,7 +964,7 @@ object MediaPlaybackState {
         }
         val active = activeController
         if (active != null && active.sessionToken != controller.sessionToken &&
-            (sessionPlaybackState.isActivelyPlayingOrBuffering() ||
+            (recentlySelected(active.sessionToken) || sessionPlaybackState.isActivelyPlayingOrBuffering() ||
                 !controller.playbackState.isActivelyPlayingOrBuffering())
         ) {
             if (added) syncPreviewCallbacks()
@@ -973,7 +1002,7 @@ object MediaPlaybackState {
 
                 override fun onPlaybackStateChanged(state: PlaybackState?) {
                     if (controllerCallback !== this) return
-                    refreshFromController(state)
+                    handlePlaybackChange(state)
                 }
 
                 override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) {
@@ -1147,15 +1176,16 @@ object MediaPlaybackState {
         val wasMusicActive = _isMusicActive.value
         val isNewTrack = trackKey != lastAnnouncedTrackKey || !wasMusicActive || !canReuseMetadata
 
-        val wasPlaying = canReuseMetadata && current.isPlaying
+        // The selected card may already be paused while a neighbor keeps the island active.
+        // Start its timeout exactly once, when playback across all sessions stops.
+        val wasPlaying = canReuseMetadata && hadActivePlayback
         if (!canReuseMetadata) {
             musicGraceJob?.cancel()
             musicGraceJob = null
             lastPauseTime = 0L
         }
-        val anyOtherSessionPlaying = !isPlaying && !isBuffering && availableControllers.any {
-            it.sessionToken != controller.sessionToken && it.playbackState.isActivelyPlayingOrBuffering()
-        }
+        val anyOtherSessionPlaying = !isPlaying && !isBuffering && previewCallbacks.values.any { it.playingOrBuffering }
+        hadActivePlayback = isPlaying || isBuffering || anyOtherSessionPlaying
         val graceDelayMs = resolvePauseGraceDelayMs(OverlayPreferences.musicPauseTimeoutSecondsFlow.value)
         val now = SystemClock.elapsedRealtime()
         when (
@@ -1708,6 +1738,7 @@ object MediaPlaybackState {
         }
         sessionMetadata = null
         sessionPlaybackState = null
+        hadActivePlayback = false
         sessionPlaybackInfo = null
         sessionQueue = null
         sessionArtwork = null
