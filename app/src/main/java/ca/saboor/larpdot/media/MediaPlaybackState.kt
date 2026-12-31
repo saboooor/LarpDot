@@ -1068,8 +1068,8 @@ object MediaPlaybackState {
 
     private fun extractMetadataFields(metadata: MediaMetadata?): MetadataFields = MetadataFields(
         title = metadata.trackTitle(),
-        artist = (metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))?.takeIf { it.isNotBlank() },
+        artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.takeIf { it.isNotBlank() },
         album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() },
         mediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.takeIf { it.isNotBlank() },
     )
@@ -1135,25 +1135,20 @@ object MediaPlaybackState {
         val samePlayer = controller.packageName == current.playerPackageName
         val canReuseMetadata = samePlayer && (current.controller == null || current.controller === controller)
 
-        val title = when {
-            fields.title != null -> fields.title
-            canReuseMetadata && current.title.isNotBlank() -> current.title
-            else -> "Playing Track"
-        }
-        val artist = when {
-            fields.artist != null -> fields.artist
-            canReuseMetadata && current.artist.isNotBlank() -> current.artist
-            else -> "Media Player"
-        }
-        val album = when {
-            fields.album != null -> fields.album
-            canReuseMetadata && title == current.title -> current.album
-            else -> ""
-        }
-        val sameTrack = canReuseMetadata && title == current.title && artist == current.artist
+        // Players may publish partial metadata. A new ID or title ends the previous
+        // item's fallbacks, even when the same controller stays attached.
+        val sameId = fields.mediaId != null && fields.mediaId == current.mediaId
+        val sameItem = canReuseMetadata && (fields.mediaId == null || current.mediaId == null || sameId)
+        val title = fields.title ?: current.title.takeIf { sameItem && it.isNotBlank() } ?: "Playing Track"
+        val sameTitle = sameItem && title == current.title
+        val artist = fields.artist ?: current.artist.takeIf { sameTitle && it.isNotBlank() } ?: "Media Player"
+        val sameTrack = sameTitle && (sameId || artist == current.artist)
+        val album = fields.album ?: current.album.takeIf { sameTrack }.orEmpty()
+        val mediaId = fields.mediaId ?: current.mediaId.takeIf { sameTrack }
         if (!sameTrack) resetArtworkUpdate()
         if (rawArtwork != null || !sameTrack) sessionArtwork = rawArtwork
-        val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L)
+        val duration = metadata?.takeIf { it.containsKey(MediaMetadata.METADATA_KEY_DURATION) }
+            ?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L)
             ?: current.durationMs.takeIf { sameTrack } ?: 0L
         val playbackStateCode = state?.state ?: PlaybackState.STATE_NONE
         val isPlaying = playbackStateCode == PlaybackState.STATE_PLAYING
@@ -1166,10 +1161,10 @@ object MediaPlaybackState {
         val upNext = extractUpNext(
             controller = controller,
             activeQueueItemId = state?.activeQueueItemId ?: MediaSession.QueueItem.UNKNOWN_ID.toLong(),
-            previous = current.upNext,
+            previous = current.upNext.takeIf { canReuseMetadata },
             currentTitle = title,
             currentArtist = artist,
-            currentMediaId = fields.mediaId,
+            currentMediaId = mediaId,
             currentAlbum = album,
             queueOverride = queueOverride,
             refreshQueue = !sameTrack,
@@ -1255,7 +1250,7 @@ object MediaPlaybackState {
         val contentIntent = controls?.contentIntent
 
         val isIdenticalTrack = title == current.title &&
-            fields.mediaId == current.mediaId &&
+            mediaId == current.mediaId &&
             artist == current.artist &&
             album == current.album &&
             isPlaying == current.isPlaying &&
@@ -1285,13 +1280,13 @@ object MediaPlaybackState {
             previous = current,
             candidate = sessionArtwork,
             sameTrack = sameTrack,
-            samePlayer = samePlayer,
+            samePlayer = canReuseMetadata,
         )
 
         _positionMs.value = calculatedPosition
         _currentTrack.value = MediaTrackInfo(
             title = title,
-            mediaId = fields.mediaId,
+            mediaId = mediaId,
             artist = artist,
             album = album,
             albumArt = nextArtwork,
@@ -1362,7 +1357,8 @@ object MediaPlaybackState {
         val samePlayer = newPackage == current.playerPackageName
         val previous = current.takeIf { samePlayer } ?: MediaTrackInfo()
         val newTitle = fields.title ?: title?.takeIf { it.isNotBlank() } ?: previous.title
-        val newArtist = fields.artist ?: artist?.takeIf { it.isNotBlank() } ?: previous.artist
+        val newArtist = fields.artist ?: artist?.takeIf { it.isNotBlank() }
+            ?: previous.artist.takeIf { newTitle == previous.title }.orEmpty()
         val resolvedAppName = appName ?: previous.appName
         val sameTrack = samePlayer && newTitle == current.title && newArtist == current.artist
         val newAlbum = fields.album ?: previous.album.takeIf { sameTrack }.orEmpty()

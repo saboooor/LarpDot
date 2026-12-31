@@ -3,6 +3,7 @@ package ca.saboor.larpdot.media
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -321,5 +322,95 @@ class MediaSessionLifecycleTest {
         assertEquals(0L, MediaPlaybackState.positionMs.value)
         MediaPlaybackState.seekTo(requireNotNull(current.seekTarget), 180_000L)
         assertEquals(120_000L, MediaPlaybackState.positionMs.value)
+    }
+
+    private fun MediaController.report(metadata: MediaMetadata) {
+        shadowOf(this).executeOnMetadataChanged(metadata)
+        main.idle()
+    }
+
+    @Test fun aNewItemCannotInheritAnOldArtistOrAlbumEvenWithTheSameTitle() {
+        val player = player("Book", PlaybackState.STATE_PAUSED)
+        shadowOf(player).setMetadata(MediaMetadata.Builder(chapter("1"))
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "First narrator")
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, "First volume")
+            .build())
+        MediaPlaybackState.updateFromControllers(listOf(player))
+        player.report(chapter("2"))
+        assertEquals("Media Player", current.artist)
+        assertEquals("", current.album)
+        player.report(MediaMetadata.Builder(chapter("2"))
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "Second narrator")
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, "Second volume")
+            .build())
+        player.report(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "Trailer").build())
+        assertEquals("Media Player", current.artist)
+        assertEquals("", current.album)
+        assertEquals(0L, current.durationMs)
+    }
+
+    @Test fun aPartialRefreshKeepsTheSameTrackSeekableUntilDurationIsExplicitlyCleared() {
+        val player = player("Book", PlaybackState.STATE_PAUSED)
+        shadowOf(player).setMetadata(MediaMetadata.Builder(chapter("1"))
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "Narrator").build())
+        MediaPlaybackState.updateFromControllers(listOf(player))
+        val seek = requireNotNull(current.seekTarget)
+        val partial = MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "Chapter")
+        player.report(partial.build())
+        assertEquals("Narrator", current.artist)
+        assertEquals(seek, current.seekTarget)
+        player.report(partial.putLong(MediaMetadata.METADATA_KEY_DURATION, 0L).build())
+        assertEquals(0L, current.durationMs)
+        assertNull(current.seekTarget)
+    }
+
+    @Test fun artistDetailsArrivingLateKeepTheCurrentChapterLengthAndAlbum() {
+        val player = player("Book", PlaybackState.STATE_PAUSED)
+        shadowOf(player).setMetadata(MediaMetadata.Builder(chapter("1"))
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, "Volume")
+            .build())
+        MediaPlaybackState.updateFromControllers(listOf(player))
+        player.report(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, "1")
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "Narrator")
+            .build())
+        assertEquals("Narrator", current.artist)
+        assertEquals("Volume", current.album)
+        assertEquals(120_000L, current.durationMs)
+    }
+
+    @Test fun blankArtistFieldsAllowTheAlbumArtistInBothThePreviewAndSelectedCard() {
+        val first = player("First", PlaybackState.STATE_PLAYING)
+        val second = player("Second", PlaybackState.STATE_PAUSED)
+        shadowOf(second).setMetadata(MediaMetadata.Builder(chapter("1"))
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "  ")
+            .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, "Ensemble")
+            .build())
+        MediaPlaybackState.updateFromControllers(listOf(first, second))
+        assertEquals("Ensemble", current.nextSession?.artist)
+        MediaPlaybackState.switchToSession(1)
+        assertEquals("Ensemble", current.artist)
+    }
+
+    @Test fun changingPlayersInOneAppDoesNotBorrowThePreviousSessionsCover() {
+        val first = player("First", PlaybackState.STATE_PLAYING)
+        val second = player("Second", PlaybackState.STATE_PAUSED)
+        val cover = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        shadowOf(first).setMetadata(MediaMetadata.Builder(chapter("1"))
+            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover).build())
+        MediaPlaybackState.updateFromControllers(listOf(first, second))
+        assertEquals(cover, current.albumArt)
+        MediaPlaybackState.switchToSession(1)
+        assertEquals("Second", current.title)
+        assertNull(current.albumArt)
+        assertEquals(cover, current.previousSession?.albumArt)
+    }
+
+    @Test fun notificationMetadataCannotCarryAnArtistBetweenDifferentTitles() {
+        MediaPlaybackState.updateNotificationMetadata("First", "Artist", null, context.packageName)
+        assertEquals("Artist", current.artist)
+        MediaPlaybackState.updateNotificationMetadata("Second", null, null, context.packageName)
+        assertEquals("Second", current.title)
+        assertTrue(current.artist.isBlank())
     }
 }
