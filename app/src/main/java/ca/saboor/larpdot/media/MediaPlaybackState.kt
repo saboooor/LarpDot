@@ -49,6 +49,7 @@ data class MediaSessionAction(
     val iconResourceId: Int = 0,
     val iconPackageName: String? = null,
     val pendingIntent: PendingIntent? = null,
+    val sessionToken: MediaSession.Token? = null,
 )
 
 data class UpNextTrackInfo(
@@ -128,9 +129,7 @@ object MediaPlaybackState {
                     if (enabled) blacklisted else emptySet()
                 }.collectLatest { blocked ->
                     if (blocked.isEmpty()) return@collectLatest
-                    synchronized(sessionPreviewCache) {
-                        packageContentIntents.keys.removeAll(blocked)
-                    }
+                    notificationControls.values.removeAll { it.packageName in blocked }
                     if (_currentTrack.value.playerPackageName in blocked ||
                         availableControllers.any { it.packageName in blocked }
                     ) {
@@ -195,8 +194,16 @@ object MediaPlaybackState {
     private var lastManualSessionSwitchMs: Long = 0L
     private var lastSessionSwitchDirection: Int = 0
     private val sessionPreviewCache = HashMap<MediaSession.Token, Pair<Bitmap?, Color>>()
-    private val sessionContentIntents = HashMap<MediaSession.Token, PendingIntent>()
-    private val packageContentIntents = HashMap<String, PendingIntent>()
+    private data class NotificationControls(
+        val packageName: String,
+        val sessionToken: MediaSession.Token?,
+        val contentIntent: PendingIntent?,
+        val actions: List<MediaSessionAction>,
+    )
+
+    // Android identifies replacements and removals by notification key, even when
+    // a replacement changes its session or no longer contains media controls.
+    private val notificationControls = linkedMapOf<String, NotificationControls>()
     private var activeController: MediaController? = null
     private var controllerCallback: MediaController.Callback? = null
     private var sessionMetadata: MediaMetadata? = null
@@ -819,16 +826,10 @@ object MediaPlaybackState {
     private fun buildSessionActions(
         controller: MediaController,
         state: PlaybackState?,
-        current: MediaTrackInfo,
-        canReuseMetadata: Boolean,
+        notificationActions: List<MediaSessionAction>,
     ): List<MediaSessionAction> {
         val customActions = state?.customActions.orEmpty()
         val playerResources = if (customActions.isNotEmpty()) getPlayerResources(controller.packageName) else null
-        val notificationActions = if (canReuseMetadata) {
-            current.sessionActions.filter { it.pendingIntent != null }
-        } else {
-            emptyList()
-        }
         return buildList {
             customActions.forEach { action ->
                 val label = action.name?.toString()?.takeIf { it.isNotBlank() } ?: action.action
@@ -837,11 +838,15 @@ object MediaPlaybackState {
                         playerResources?.getResourceEntryName(icon)
                     }
                 }.getOrNull()
-                val notificationMatch = notificationActions.firstOrNull {
-                    it.label.equals(label, ignoreCase = true) ||
-                        action.action.contains(it.label, ignoreCase = true) ||
-                        it.id.contains(label, ignoreCase = true)
-                }
+                // Prefer the displayed label. Only use whole command names as a
+                // fallback for opaque Media3 IDs, so "like" never matches "dislike".
+                val notificationMatch = notificationActions.firstOrNull { it.label.equals(label, ignoreCase = true) }
+                    ?: notificationActions.singleOrNull {
+                        val id = action.action
+                        val index = id.indexOf(it.label, ignoreCase = true)
+                        index >= 0 && id.getOrNull(index - 1)?.isLetterOrDigit() != true &&
+                            id.getOrNull(index + it.label.length)?.isLetterOrDigit() != true
+                    }
                 val displayLabel = notificationMatch?.label ?: label
                 add(
                     MediaSessionAction(
@@ -854,6 +859,7 @@ object MediaPlaybackState {
                         iconResourceId = action.icon,
                         iconPackageName = controller.packageName,
                         pendingIntent = notificationMatch?.pendingIntent,
+                        sessionToken = controller.sessionToken,
                     )
                 )
             }
@@ -900,7 +906,6 @@ object MediaPlaybackState {
         val validTokens = filtered.mapTo(HashSet()) { it.sessionToken }
         synchronized(sessionPreviewCache) {
             sessionPreviewCache.keys.retainAll(validTokens)
-            sessionContentIntents.keys.retainAll(validTokens)
         }
 
         val preferred = preferredSessionToken?.let { token ->
@@ -921,7 +926,8 @@ object MediaPlaybackState {
         if (chosenController != null) {
             attachController(chosenController)
         } else {
-            clear()
+            // A notification can remain posted while its player temporarily leaves the list.
+            clearPlayers()
         }
     }
 
@@ -1157,12 +1163,8 @@ object MediaPlaybackState {
         )
         val (activeSessionIndex, previousSession, nextSession) = resolveAdjacentSessions(controller, current)
         val sessionCount = switchableControllers.size
-        val sessionActions = buildSessionActions(
-            controller = controller,
-            state = state,
-            current = current,
-            canReuseMetadata = canReuseMetadata,
-        )
+        val controls = controlsFor(controller)
+        val sessionActions = buildSessionActions(controller, state, controls?.actions.orEmpty())
 
         val calculatedPosition = state?.positionAt(SystemClock.elapsedRealtime(), duration) ?: 0L
 
@@ -1237,9 +1239,7 @@ object MediaPlaybackState {
         }
         val isRemotePlayback = sessionPlaybackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
         val remoteOutputName = if (isRemotePlayback) resolveRemoteOutputName(applicationContext) else null
-        val contentIntent = synchronized(sessionPreviewCache) {
-            sessionContentIntents[controller.sessionToken] ?: packageContentIntents[controller.packageName]
-        }
+        val contentIntent = controls?.contentIntent
 
         val isIdenticalTrack = title == current.title &&
             artist == current.artist &&
@@ -1332,12 +1332,15 @@ object MediaPlaybackState {
         artwork: Bitmap?,
         packageName: String? = null,
         appName: String? = null,
+        sessionToken: MediaSession.Token? = null,
     ) {
         val current = _currentTrack.value
         val controllerPackage = activeController?.packageName
         if (controllerPackage != null && packageName != null && packageName != controllerPackage) return
         val newPackage = packageName ?: current.playerPackageName
         if (isPackageBlacklisted(newPackage)) return
+        if (sessionToken != null && sessionToken != activeController?.sessionToken) return
+        if (sessionToken == null && availableControllers.count { it.packageName == newPackage } > 1) return
 
         val fields = extractMetadataFields(sessionMetadata)
         // Prefer controller metadata, then the latest notification for this player.
@@ -1574,17 +1577,20 @@ object MediaPlaybackState {
         val current = _currentTrack.value
         val action = current.sessionActions.firstOrNull { it.copy(active = requestedAction.active) == requestedAction }
             ?: return
-        // Give immediate visual feedback. The next notification/session update replaces this
-        // optimistic value with the player's authoritative state.
-        _currentTrack.value = current.copy(
-            sessionActions = current.sessionActions.map {
-                if (it.id == action.id) it.copy(active = !it.active) else it
-            },
-        )
+        // Only show feedback for a delivered command. A newer player update wins.
+        fun showFeedback() {
+            if (_currentTrack.value !== current) return
+            _currentTrack.value = current.copy(
+                sessionActions = current.sessionActions.map {
+                    if (it == action) it.copy(active = !it.active) else it
+                },
+            )
+        }
 
         action.pendingIntent?.let { intent ->
             try {
                 intent.send()
+                showFeedback()
                 return
             } catch (_: PendingIntent.CanceledException) {
                 // The notification may have just been replaced; try the live session below.
@@ -1602,6 +1608,7 @@ object MediaPlaybackState {
             controller.transportControls.sendCustomAction(publishedAction, publishedAction.extras)
         }
         if (sent.isFailure) return
+        showFeedback()
 
         // Most sessions emit a playback-state callback after handling the command. Refresh as a
         // fallback as well so toggled labels/icons (Favorite -> Remove favorite, etc.) update.
@@ -1611,59 +1618,52 @@ object MediaPlaybackState {
         }
     }
 
-    fun updateNotificationContentIntent(
+    private fun controlsFor(controller: MediaController): NotificationControls? {
+        val pkg = controller.packageName
+        val posted = notificationControls.values
+        posted.lastOrNull { it.packageName == pkg && it.sessionToken == controller.sessionToken }?.let { return it }
+        val fallback = posted.lastOrNull { it.packageName == pkg && it.sessionToken == null } ?: return null
+        return fallback.takeIf { availableControllers.count { it.packageName == pkg } == 1 }
+    }
+
+    internal fun updateNotificationControls(
+        key: String,
         packageName: String,
         sessionToken: MediaSession.Token?,
         contentIntent: PendingIntent?,
-    ) {
-        if (contentIntent == null || isPackageBlacklisted(packageName)) return
-        synchronized(sessionPreviewCache) {
-            if (sessionToken != null) {
-                sessionContentIntents[sessionToken] = contentIntent
-            }
-            packageContentIntents[packageName] = contentIntent
-        }
-        val current = _currentTrack.value
-        val matchesActive = (sessionToken != null && activeController?.sessionToken == sessionToken) ||
-            (sessionToken == null && current.playerPackageName == packageName) ||
-            (current.playerPackageName == packageName && current.contentIntent == null)
-        if (matchesActive && current.contentIntent != contentIntent) {
-            _currentTrack.value = current.copy(contentIntent = contentIntent)
-        }
-    }
-
-    fun updateNotificationActions(
-        packageName: String,
         actions: List<Pair<String, PendingIntent>>,
     ) {
-        val current = _currentTrack.value
-        if (current.playerPackageName != packageName) return
-
+        if (isPackageBlacklisted(packageName)) return removeNotificationControls(key)
         val notificationActions = actions.mapIndexed { index, (label, intent) ->
             MediaSessionAction(
                 id = "notification:$packageName:$index:$label",
                 label = label,
                 active = inferActionActive(label),
                 pendingIntent = intent,
+                sessionToken = sessionToken,
             )
         }
-        // Keep media-session entries even when a previous notification refresh already attached
-        // a PendingIntent. They carry the authoritative app icon resource and on/off state.
-        val sessionActions = current.sessionActions.filter {
-            it.iconResourceId != 0 || !it.id.startsWith("notification:")
+        changeNotificationControls {
+            notificationControls.remove(key)
+            notificationControls[key] = NotificationControls(packageName, sessionToken, contentIntent, notificationActions)
         }
-        val merged = sessionActions.map { sessionAction ->
-            val match = notificationActions.firstOrNull {
-                it.label.equals(sessionAction.label, ignoreCase = true) ||
-                    sessionAction.id.contains(it.label, ignoreCase = true)
-            }
-            sessionAction.copy(pendingIntent = match?.pendingIntent)
-        }.toMutableList()
-        notificationActions.forEach { action ->
-            if (merged.none { it.label.equals(action.label, ignoreCase = true) }) merged += action
-        }
+    }
+
+    internal fun removeNotificationControls(key: String) {
+        if (key in notificationControls) changeNotificationControls { notificationControls.remove(key) }
+    }
+
+    private inline fun changeNotificationControls(change: () -> Unit) {
+        val controller = activeController
+        val previous = controller?.let(::controlsFor)
+        change()
+        if (controller == null) return
+        val controls = controlsFor(controller)
+        if (previous == controls) return
+        val current = _currentTrack.value
         _currentTrack.value = current.copy(
-            sessionActions = merged.sortedByDescending { it.pendingIntent != null },
+            contentIntent = controls?.contentIntent,
+            sessionActions = buildSessionActions(controller, sessionPlaybackState, controls?.actions.orEmpty()),
         )
     }
 
@@ -1712,6 +1712,11 @@ object MediaPlaybackState {
     }
 
     fun clear() {
+        notificationControls.clear()
+        clearPlayers()
+    }
+
+    private fun clearPlayers() {
         resetArtworkUpdate()
         dismissSongAnnouncement()
         lastAnnouncedTrackKey = ""
@@ -1731,11 +1736,7 @@ object MediaPlaybackState {
         preferredSessionToken = null
         lastManualSessionSwitchMs = 0L
         lastSessionSwitchDirection = 0
-        synchronized(sessionPreviewCache) {
-            sessionPreviewCache.clear()
-            sessionContentIntents.clear()
-            packageContentIntents.clear()
-        }
+        synchronized(sessionPreviewCache) { sessionPreviewCache.clear() }
         sessionMetadata = null
         sessionPlaybackState = null
         hadActivePlayback = false

@@ -1,6 +1,8 @@
 package ca.saboor.larpdot.media
 
 import android.app.Application
+import android.app.PendingIntent
+import android.content.Intent
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -11,6 +13,7 @@ import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -125,5 +128,160 @@ class MediaSessionLifecycleTest {
         assertEquals("Second", current.title)
         main.idleFor(Duration.ofMillis(1100))
         assertFalse(MediaPlaybackState.isMusicActive.value)
+    }
+
+    private fun intent(action: String) =
+        PendingIntent.getActivity(context, 0, Intent(action).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun post(
+        owner: MediaController?,
+        launch: PendingIntent? = null,
+        actions: List<Pair<String, PendingIntent>> = emptyList(),
+        key: String = owner?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "app",
+    ) {
+        MediaPlaybackState.updateNotificationControls(key, context.packageName, owner?.sessionToken, launch, actions)
+    }
+
+    private fun MediaController.withActions(vararg labels: String) = apply {
+        val state = PlaybackState.Builder(playbackState)
+        labels.forEach { state.addCustomAction(it.lowercase(), it, android.R.drawable.btn_star) }
+        shadowOf(this).setPlaybackState(state.build())
+    }
+
+    @Test fun samePackageDifferentSessionNeverReceivesAnotherPlayersLaunchTarget() {
+        val first = player("First", PlaybackState.STATE_PLAYING)
+        val second = player("Second", PlaybackState.STATE_PAUSED)
+        MediaPlaybackState.updateFromControllers(listOf(first, second))
+        val launch = intent("second")
+        post(second, launch)
+        assertNull(current.contentIntent)
+        MediaPlaybackState.switchToSession(1)
+        assertEquals(launch, current.contentIntent)
+        MediaPlaybackState.switchToSession(0)
+        assertNull(current.contentIntent)
+    }
+
+    @Test fun tokenlessNotificationsAreUsefulOnlyForAnUnambiguousPlayer() {
+        val first = player("First", PlaybackState.STATE_PLAYING)
+        val second = player("Second", PlaybackState.STATE_PAUSED)
+        val launch = intent("app")
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        post(null, launch)
+        assertEquals(launch, current.contentIntent)
+        MediaPlaybackState.updateFromControllers(listOf(first, second))
+        assertNull(current.contentIntent)
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        assertEquals(launch, current.contentIntent)
+    }
+
+    @Test fun replacingAnActiveNotificationCanClearItsLaunchTarget() {
+        val first = player("First", PlaybackState.STATE_PLAYING)
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        post(first, intent("launch"))
+        post(first, null)
+        assertNull(current.contentIntent)
+        first.report(PlaybackState.STATE_PAUSED)
+        assertNull(current.contentIntent)
+    }
+
+    @Test fun switchingPlayersRestoresEachPlayersOwnControlsWithoutWaitingForARepost() {
+        val first = player("First", PlaybackState.STATE_PLAYING).withActions("Like")
+        val second = player("Second", PlaybackState.STATE_PAUSED).withActions("Like")
+        MediaPlaybackState.updateFromControllers(listOf(first, second))
+        val firstLike = intent("like1")
+        val secondLike = intent("like2")
+        post(first, actions = listOf("Like" to firstLike))
+        post(second, actions = listOf("Like" to secondLike))
+        assertEquals(firstLike, current.sessionActions.single().pendingIntent)
+        MediaPlaybackState.switchToSession(1)
+        assertEquals(secondLike, current.sessionActions.single().pendingIntent)
+        MediaPlaybackState.switchToSession(0)
+        assertEquals(firstLike, current.sessionActions.single().pendingIntent)
+    }
+
+    @Test fun oppositeActionsCannotMatchBySubstring() {
+        val first = player("First", PlaybackState.STATE_PLAYING).withActions("Like", "Dislike")
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        val like = intent("like")
+        val dislike = intent("dislike")
+        post(first, actions = listOf("Like" to like, "Dislike" to dislike))
+        assertEquals(like, current.sessionActions.single { it.id == "like" }.pendingIntent)
+        assertEquals(dislike, current.sessionActions.single { it.id == "dislike" }.pendingIntent)
+        post(first, actions = listOf("Like" to like))
+        assertNull(current.sessionActions.single { it.id == "dislike" }.pendingIntent)
+    }
+
+    @Test fun aReusedNotificationKeyMovesBothTheLaunchTargetAndActions() {
+        val first = player("First", PlaybackState.STATE_PLAYING).withActions("Like")
+        val second = player("Second", PlaybackState.STATE_PAUSED).withActions("Like")
+        MediaPlaybackState.updateFromControllers(listOf(first, second))
+        val launch = intent("launch")
+        val like = intent("like")
+        post(first, launch, listOf("Like" to like), key = "reused")
+        assertEquals(launch, current.contentIntent)
+        assertEquals(like, current.sessionActions.single().pendingIntent)
+        post(second, launch, listOf("Like" to like), key = "reused")
+        assertNull(current.contentIntent)
+        assertNull(current.sessionActions.single().pendingIntent)
+        MediaPlaybackState.switchToSession(1)
+        assertEquals(launch, current.contentIntent)
+        assertEquals(like, current.sessionActions.single().pendingIntent)
+        MediaPlaybackState.removeNotificationControls("reused")
+        assertNull(current.contentIntent)
+        assertNull(current.sessionActions.single().pendingIntent)
+        assertEquals(android.R.drawable.btn_star, current.sessionActions.single().iconResourceId)
+    }
+
+    @Test fun aSessionNotificationWinsOverPackageFallbackInEitherOrder() {
+        val first = player("First", PlaybackState.STATE_PLAYING)
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        val exact = intent("player")
+        val generic = intent("generic")
+        post(first, exact, key = "player")
+        post(null, generic, key = "app")
+        assertEquals(exact, current.contentIntent)
+        MediaPlaybackState.removeNotificationControls("player")
+        assertEquals(generic, current.contentIntent)
+        post(first, exact, key = "player")
+        assertEquals(exact, current.contentIntent)
+        MediaPlaybackState.removeNotificationControls("app")
+        assertEquals(exact, current.contentIntent)
+    }
+
+    @Test fun aDelayedClickCannotToggleAnIdenticalActionInAnotherSession() {
+        val first = player("First", PlaybackState.STATE_PLAYING).withActions("Like")
+        val second = player("Second", PlaybackState.STATE_PAUSED).withActions("Like")
+        MediaPlaybackState.updateFromControllers(listOf(first, second))
+        val delayed = current.sessionActions.single()
+        MediaPlaybackState.switchToSession(1)
+        assertFalse(current.sessionActions.single().active)
+        MediaPlaybackState.performSessionAction(delayed)
+        assertFalse(current.sessionActions.single().active)
+    }
+
+    @Test fun aCancelledActionWithoutALiveFallbackDoesNotStaySelected() {
+        val first = player("First", PlaybackState.STATE_PLAYING).withActions("Like")
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        val like = intent("like")
+        post(first, actions = listOf("Like" to like))
+        val action = current.sessionActions.single()
+        like.cancel()
+        shadowOf(first).setPlaybackState(playback(PlaybackState.STATE_PLAYING))
+        MediaPlaybackState.performSessionAction(action)
+        assertFalse(current.sessionActions.single().active)
+    }
+
+    @Test fun aSessionGapDoesNotDropControlsThatAreStillPosted() {
+        val first = player("First", PlaybackState.STATE_PLAYING)
+        val player = intent("player")
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        post(first, player)
+        MediaPlaybackState.updateFromControllers(emptyList())
+        assertNull(current.contentIntent)
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        assertEquals(player, current.contentIntent)
+        MediaPlaybackState.clear()
+        MediaPlaybackState.updateFromControllers(listOf(first))
+        assertNull(current.contentIntent)
     }
 }

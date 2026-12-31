@@ -119,11 +119,7 @@ class NotificationAccessService : NotificationListenerService() {
                 runCatching {
                     val notif = sbn.notification ?: return@forEach
                     if (!isMediaNotification(notif)) return@forEach
-                    MediaPlaybackState.updateNotificationContentIntent(
-                        packageName = sbn.packageName,
-                        sessionToken = extractMediaSessionToken(notif.extras),
-                        contentIntent = notif.contentIntent,
-                    )
+                    updateMediaControls(sbn, notif, extractMediaSessionToken(notif.extras))
                 }.onFailure { Log.w(TAG, "Could not restore media notification", it) }
             }
             ShizukuLiveUpdateSuppressor.reconcileActiveNotifications(this, notifications)
@@ -164,35 +160,24 @@ class NotificationAccessService : NotificationListenerService() {
         updateNotificationActivities(sbn)
 
         try {
-            val notif = sbn.notification ?: return
-            val extras = notif.extras ?: return
-            if (isMediaNotification(notif) && !MediaPlaybackState.isPackageBlacklisted(sbn.packageName)) {
-                handleMediaNotification(sbn, notif, extras)
+            val notif = sbn.notification
+            val extras = notif?.extras
+            if (extras == null || !isMediaNotification(notif) || MediaPlaybackState.isPackageBlacklisted(sbn.packageName)) {
+                MediaPlaybackState.removeNotificationControls(sbn.key)
+                return
             }
+            handleMediaNotification(sbn, notif, extras)
         } catch (_: Exception) {}
     }
 
     private fun extractMediaSessionToken(extras: android.os.Bundle?): MediaSession.Token? =
         extras?.let { BundleCompat.getParcelable(it, Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java) }
 
-    private fun handleMediaNotification(
+    private fun updateMediaControls(
         sbn: StatusBarNotification,
         notif: Notification,
-        extras: android.os.Bundle,
+        sessionToken: MediaSession.Token?,
     ) {
-        val sessionToken = extractMediaSessionToken(extras)
-        MediaPlaybackState.updateNotificationContentIntent(
-            packageName = sbn.packageName,
-            sessionToken = sessionToken,
-            contentIntent = notif.contentIntent,
-        )
-        val controller = sessionToken?.let { runCatching { MediaController(this, it) }.getOrNull() }
-        if (controller == null) {
-            refreshMediaSessions()
-        } else if (!MediaPlaybackState.attachDirectController(controller)) {
-            return
-        }
-
         val extraMediaActions = notif.actions.orEmpty().mapNotNull { action ->
             val label = action.title?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val isExtraControl = EXTRA_MEDIA_ACTION_KEYWORDS.any { label.contains(it, ignoreCase = true) }
@@ -200,6 +185,29 @@ class NotificationAccessService : NotificationListenerService() {
                 label to action.actionIntent
             } else null
         }
+        MediaPlaybackState.updateNotificationControls(
+            key = sbn.key,
+            packageName = sbn.packageName,
+            sessionToken = sessionToken,
+            contentIntent = notif.contentIntent,
+            actions = extraMediaActions,
+        )
+    }
+
+    private fun handleMediaNotification(
+        sbn: StatusBarNotification,
+        notif: Notification,
+        extras: android.os.Bundle,
+    ) {
+        val sessionToken = extractMediaSessionToken(extras)
+        updateMediaControls(sbn, notif, sessionToken)
+        val controller = sessionToken?.let { runCatching { MediaController(this, it) }.getOrNull() }
+        if (controller == null) {
+            refreshMediaSessions()
+        } else if (!MediaPlaybackState.attachDirectController(controller)) {
+            return
+        }
+
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val artist = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val artwork = extractMediaArtwork(notif, extras)
@@ -214,9 +222,9 @@ class NotificationAccessService : NotificationListenerService() {
                 artwork = boundedArtwork,
                 packageName = sbn.packageName,
                 appName = resolvedAppName,
+                sessionToken = sessionToken,
             )
         }
-        MediaPlaybackState.updateNotificationActions(sbn.packageName, extraMediaActions)
     }
 
     private fun extractMediaArtwork(notif: Notification, extras: android.os.Bundle): Bitmap? {
@@ -254,6 +262,7 @@ class NotificationAccessService : NotificationListenerService() {
     private fun handleNotificationRemoved(sbn: StatusBarNotification?) {
         if (activeService !== this) return
         sbn?.key?.let {
+            MediaPlaybackState.removeNotificationControls(it)
             NotificationActivityState.remove(it)
             CustomIslandNotifications.remove(it)
             ShizukuLiveUpdateSuppressor.onNotificationRemoved(this, it)
@@ -286,7 +295,7 @@ class NotificationAccessService : NotificationListenerService() {
         CustomIslandNotifications.clear()
         NotificationActivityState.clearNotificationActivities()
         ShizukuLiveUpdateSuppressor.restoreAll(this)
-        MediaPlaybackState.updateFromControllers(emptyList())
+        MediaPlaybackState.clear()
     }
 
     companion object {
