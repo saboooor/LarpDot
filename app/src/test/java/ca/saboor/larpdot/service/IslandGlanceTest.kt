@@ -39,11 +39,73 @@ class IslandGlanceTest {
         assertNull(NavigationApproach.parse(route("Turn right in ${"9".repeat(320)} km")))
     }
 
+    @Test fun distancesBelowOneUseADecimalCommaEvenWithThreeDigits() {
+        fun meters(distance: String) = NavigationApproach.parse(route("Turn left", chip = distance))!!.second
+        assertEquals(1.0, meters("0,001 km"), 0.001)
+        assertEquals(150.0, meters("０,１５０ km"), 0.001)
+        assertEquals(201.168, meters("०,१२५ mi"), 0.001)
+        assertEquals(1_000.0, meters("1,000 m"), 0.001)
+        assertEquals(12_345.0, meters("١٢٬٣٤٥ m"), 0.001)
+    }
+
     @Test fun changingDigitStyleDoesNotRepeatTheTurnAlert() {
         val tracker = NavigationApproach.Tracker()
         val turn = route("In ١٥٠ m, turn right")
         assertEquals(listOf(turn), tracker.update(listOf(turn), 200))
         assertTrue(tracker.update(listOf(route("In 150 m, turn right")), 200).isEmpty())
+    }
+
+    @Test fun aRepeatedDistanceCanMoveBetweenTheTitleTextAndChipWithoutAnotherAlert() {
+        val tracker = NavigationApproach.Tracker()
+        fun alerts(title: String, text: String = "", chip: String? = null) =
+            tracker.update(listOf(route(title, text, chip)), 200).size
+        assertEquals(1, alerts("180 m", "In 180 m, turn left onto King Street"))
+        assertEquals(0, alerts("120 m", "In 120 m, turn left onto King Street"))
+        assertEquals(0, alerts("70 m", "Turn left onto King Street in 70 m"))
+        assertEquals(0, alerts("Turn left onto King Street", "2 km remaining", "50 m"))
+        assertEquals(1, alerts("40 m", "Turn left onto Queen Street in 40 m"))
+        assertEquals(0, alerts("Turn left", "Turn left onto Queen Street in 30 m", "25 m"))
+    }
+
+    @Test fun chipOrTrailingDistanceCannotTurnATripSummaryIntoAManeuver() {
+        assertNull(NavigationApproach.parse(route("200 m remaining to destination", chip = "200 m")))
+        assertNull(NavigationApproach.parse(route("1 min to destination in 100 m")))
+        assertNull(NavigationApproach.parse(route("Destination · ETA 10:20", "80 m")))
+        assertNull(NavigationApproach.parse(route("Destination • ETA 10:20", "80 m")))
+        assertNull(NavigationApproach.parse(route("120 m • 2 min", "Turn right")))
+        assertNull(NavigationApproach.parse(route("80 m", "Driving • ETA 10:20")))
+        assertEquals("take exit 4" to 90.0, NavigationApproach.parse(
+            route("90 m", "Take exit 4 in 90 m • ETA 10:20")))
+        assertEquals("turn right", NavigationApproach.parse(
+            route("200 m remaining to destination", "Turn right in 100 m", "100 m"))?.first)
+    }
+
+    @Test fun nonbreakingSpacesWorkWithinGroupedNumbersAndAroundDirections() {
+        assertEquals(150.0, NavigationApproach.parse(route("In\u00a0150\u202fm, turn right"))!!.second, 0.001)
+        assertEquals(9000.0, NavigationApproach.parse(route("Take exit 3 in 9\u202f000 m"))!!.second, 0.001)
+        assertEquals(12000.0, NavigationApproach.parse(route("١٢\u00a0٠٠٠\u00a0m", "Rue du Port"))!!.second, 0.001)
+        assertNull(NavigationApproach.parse(route("2\u202f50 m", "Take exit 2")))
+    }
+
+    @Test fun aNonNavigationUpdateEndsTheOldApproachWithThatKey() {
+        val tracker = NavigationApproach.Tracker()
+        val turn = route("Turn right in 100 m")
+        assertEquals(listOf(turn), tracker.update(listOf(turn), 200))
+        assertTrue(tracker.update(listOf(turn.copy(kind = NotificationActivityKind.LIVE_UPDATE)), 200).isEmpty())
+        assertEquals(listOf(turn), tracker.update(listOf(turn), 200))
+    }
+
+    @Test fun aDistanceOnTheManeuverWinsOverALooseNumberAndTheNextInstruction() {
+        assertEquals("turn left" to 800.0, NavigationApproach.parse(
+            route("50 m", "Turn left in 800 m, then keep right in 40 m")))
+        assertEquals("turn left" to 200.0, NavigationApproach.parse(
+            route("In 200 m, Turn left then take exit 3 in 40 m")))
+        assertEquals("turn left" to 80.0, NavigationApproach.parse(
+            route("80 m · Turn left in 80 m")))
+        assertEquals("take exit 12" to 60.0, NavigationApproach.parse(
+            route("Take exit 12 in 100 m", chip = "60 m")))
+        assertEquals("take exit 13" to 70.0, NavigationApproach.parse(
+            route("Take exit 13 in 70 m")))
     }
 
     @Test fun triggersOnceUntilAnotherManeuverOrANewApproach() {

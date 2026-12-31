@@ -300,6 +300,12 @@ class CampfireInteractionTest {
         }
         val clear = scene("")
         assertTrue("Missing flame for an empty query ($clear)", clear.peak > 100)
+        // A space replaces the placeholder with a clear button. Compare the
+        // same field contents across motion modes for pixel-exact assertions.
+        val blank = scene(" ")
+        assertEquals(clear.height, blank.height)
+        assertTrue("Missing flame for a blank query ($blank)", blank.peak > 100)
+        assertEquals(clear, scene(""))
         val mid = scene("M", 96)
         assertTrue("Expected a gradual transition from $clear to $mid", mid.peak in 1 until clear.peak)
         if (Build.VERSION.SDK_INT >= 31) {
@@ -318,7 +324,8 @@ class CampfireInteractionTest {
         assertEquals(clear, scene(""))
         compose.runOnUiThread { reduced.value = true }
         assertEquals(hidden, scene("Maps", 48))
-        assertEquals(clear, scene(" ", 48))
+        assertEquals(blank, scene(" ", 48))
+        assertEquals(clear, scene("", 48))
     }
 
     @Test fun campfireUsesTheAvailableWidthAndRespectsManualSizes() {

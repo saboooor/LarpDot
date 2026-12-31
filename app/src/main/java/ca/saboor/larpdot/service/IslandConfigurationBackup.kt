@@ -7,6 +7,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import com.google.gson.Strictness
 import com.google.gson.internal.Streams
 import com.google.gson.stream.JsonReader
@@ -359,7 +360,7 @@ object IslandConfigurationBackup {
     private val KNOWN_BACKUP_KEYS: Set<String> by lazy {
         // Presets, bundles and other documents also carry a version. Only an
         // actual setting identifies a backup, including older partial exports.
-        parseBackupFields(toJson(IslandBackupConfig()))?.keys.orEmpty() - "version" + setOf(
+        JsonParser.parseString(toJson(IslandBackupConfig())).asJsonObject.keySet() - "version" + setOf(
             "visualizerMode", // Older backups selected one source. Use the automatic defaults.
             "expandedPlayerLayout",
             "expandedPlayerWidth",
@@ -656,7 +657,7 @@ object IslandConfigurationBackup {
 
     fun fromJson(raw: String): IslandBackupConfig? {
         val fields = parseBackupFields(raw) ?: return null
-        if (fields.keys.none { it in KNOWN_BACKUP_KEYS }) return null
+        if (fields.isEmpty()) return null
         val packages = fields["blacklistedPackages"]?.let { parseStringArrayField(it) ?: return null }
         if (packages?.any { !validPackageName(it) } == true) return null
         val channels = fields["mutedNotificationChannels"]?.let { rawChannels ->
@@ -1049,8 +1050,7 @@ object IslandConfigurationBackup {
         return entries.mapTo(linkedSetOf()) { it.trim().ifEmpty { return null } }
     }
 
-    private fun quote(value: String): String =
-        "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+    private fun quote(value: String): String = JsonPrimitive(value).toString()
 
     // A restore replaces every display profile. Detect duplicates before Gson
     // collapses them and avoid the local loader's fallback for invalid fields.
@@ -1107,25 +1107,30 @@ object IslandConfigurationBackup {
             reader.strictness = Strictness.STRICT
             reader.beginObject()
             val fields = buildMap {
-                val seenCollections = mutableSetOf<String>()
+                val seen = mutableSetOf<String>()
                 while (reader.hasNext()) {
                     val key = reader.nextName()
-                    // Null is omitted from the map but still counts as a declaration.
+                    if (key !in KNOWN_BACKUP_KEYS) {
+                        // Newer backups can carry additional structured settings.
+                        reader.skipValue()
+                        continue
+                    }
+                    // Null is omitted but still counts as a declaration. Never let a
+                    // duplicate silently override the setting shown during review.
+                    check(seen.add(key))
+                    val token = reader.peek()
+                    if (token == JsonToken.NULL) {
+                        reader.nextNull()
+                        continue
+                    }
                     when (key) {
-                        "blacklistedPackages", "mutedNotificationChannels" -> {
-                            check(seenCollections.add(key))
-                            val token = reader.peek()
-                            check(token == JsonToken.BEGIN_ARRAY || token == JsonToken.STRING || token == JsonToken.NULL)
-                        }
-                        "customIslands", "cutoutProfiles" -> check(seenCollections.add(key))
+                        "blacklistedPackages", "mutedNotificationChannels" ->
+                            check(token == JsonToken.BEGIN_ARRAY || token == JsonToken.STRING)
+                        "customIslands", "cutoutProfiles" ->
+                            check(token == JsonToken.BEGIN_OBJECT || token == JsonToken.STRING)
+                        else -> check(token != JsonToken.BEGIN_OBJECT && token != JsonToken.BEGIN_ARRAY)
                     }
-                    when (reader.peek()) {
-                        JsonToken.NULL -> {
-                            reader.skipValue()
-                            remove(key)
-                        }
-                        else -> put(key, readBackupValue(reader, key))
-                    }
+                    put(key, readBackupValue(reader, key))
                 }
             }
             reader.endObject()

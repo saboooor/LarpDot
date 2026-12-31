@@ -16,8 +16,6 @@ import ca.saboor.larpdot.notification.NotificationActivitySettings
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.IslandGlances
 import ca.saboor.larpdot.ui.components.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun NavigationDistanceSetting(
@@ -86,7 +84,7 @@ internal fun UpcomingEventSettings(
             val calendars by produceState<List<Pair<String, String>>?>(null, c, lifecycle) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     value = null
-                    value = withContext(Dispatchers.IO) { IslandGlances.calendars(c) }
+                    value = IslandGlances.calendars(c)
                 }
             }
             CalendarSourceSelection(calendars)

@@ -44,6 +44,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -128,6 +129,29 @@ class BackupRestoreReviewTest {
         restoration.emulateSavedInstanceStateRestore()
 
         repeat(3) { switches[it].assertIsOff() }
+    }
+
+    @Test fun exportReplacesALongerFileAndRespectsExcludedSections() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File.createTempFile("replace", ".json", context.cacheDir)
+        try {
+            file.writeText("stale".repeat(50_000))
+            showBackupCard { requestCode ->
+                dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+            }
+            val switches = compose.onAllNodes(isToggleable())
+            repeat(3) { switches[it].assertIsOn().performScrollTo().performClick() }
+            compose.onNodeWithText("Export").performScrollTo().performClick()
+            compose.waitUntil(5000) { file.readText().endsWith("\n}") }
+            val saved = checkNotNull(IslandConfigurationBackup.fromJson(file.readText()))
+            assertNull(saved.customIslandsJson)
+            assertNull(saved.blacklistedPackages)
+            assertNull(saved.mutedNotificationChannels)
+            assertNull(saved.cutoutProfiles)
+            assertNull(saved.cutoutManualEnabled)
+        } finally {
+            file.delete()
+        }
     }
 
     @Test fun fileImportWaitsForConfirmationAndAppliesOnlyTheReviewedDocument() {

@@ -83,6 +83,7 @@ internal fun BackupSettingsCard() {
     val exportBackupLauncher = rememberJsonExportLauncher(
         successMessage = "Backup exported",
         failureMessage = "Failed to export backup",
+        maxChars = MAX_BACKUP_FILE_CHARS,
         buildJson = buildBackup,
     )
 

@@ -1,5 +1,6 @@
 package ca.saboor.larpdot.ui.overlay
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -8,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -18,7 +20,6 @@ import ca.saboor.larpdot.service.WorldClockInfo
 import ca.saboor.larpdot.service.clockCity
 import ca.saboor.larpdot.ui.theme.LarpIcons
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun WorldClockPanel(clock: WorldClockInfo, inset: Dp, modifier: Modifier) {
@@ -62,6 +63,9 @@ internal fun WorldClockPanel(clock: WorldClockInfo, inset: Dp, modifier: Modifie
 @Composable
 private fun ClockColumn(label: String, time: ZonedDateTime, clock: WorldClockInfo, modifier: Modifier) {
     val daytime = time.hour in 6..17
+    val locale = LocalConfiguration.current.locales[0]
+    val timePattern = remember(locale, clock.use24Hour) { clock.timePattern(locale) }
+    val datePattern = remember(locale) { DateFormat.getBestDateTimePattern(locale, "MMMEd") }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(if (daytime) LarpIcons.WbSunny else LarpIcons.Bedtime, contentDescription = null,
@@ -69,8 +73,8 @@ private fun ClockColumn(label: String, time: ZonedDateTime, clock: WorldClockInf
             Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(clock.time(time), color = Color.White, style = MaterialTheme.typography.titleLarge)
-        Text(time.format(DateTimeFormatter.ofPattern("EEE, MMM d")), color = Color.LightGray,
+        Text(clock.time(time, locale, timePattern), color = Color.White, style = MaterialTheme.typography.titleLarge)
+        Text(clock.date(time, locale, datePattern), color = Color.LightGray,
             style = MaterialTheme.typography.bodySmall)
     }
 }

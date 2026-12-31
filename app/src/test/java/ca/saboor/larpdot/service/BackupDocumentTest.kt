@@ -7,6 +7,37 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BackupDocumentTest {
+    @Test fun duplicateSettingsNeverSilentlyChooseAValue() {
+        for (fields in listOf(
+            """"tintIslandOutline":true,"tintIslandOutline":false""",
+            """"cutoutOffsetX":0,"cutoutOffsetX":null""",
+            """"appBlacklistEnabled":null,"appBlacklistEnabled":true""",
+            """"islandOutlineMode":"OFF","islandOutlineMode":"ALWAYS"""",
+        )) {
+            val document = """{"waveformBarSpacing":3,$fields}"""
+            assertNull(document, IslandConfigurationBackup.fromJson(document))
+        }
+    }
+
+    @Test fun aContainerCannotMasqueradeAsAScalarSetting() {
+        for (key in listOf("tintIslandOutline", "musicPauseTimeoutSeconds", "hapticMode")) {
+            for (value in listOf("{}", "[false]")) {
+                val document = """{"$key":$value}"""
+                assertNull(document, IslandConfigurationBackup.fromJson(document))
+                val partial = """{"waveformBarSpacing":3,"$key":$value}"""
+                assertNull(partial, IslandConfigurationBackup.fromJson(partial))
+            }
+        }
+        val extended = """{"tintIslandOutline":"false","future":{"tintIslandOutline":true,"values":[3]}}"""
+        assertEquals(false, IslandConfigurationBackup.fromJson(extended)?.tintIslandOutline)
+    }
+
+    @Test fun escapedControlCharactersStayValidJsonAcrossExports() {
+        val ids = setOf("line\nbreak", "left\tright", "slash\\and\"quote", "a\u0001b")
+        val json = IslandConfigurationBackup.toJson(IslandBackupConfig(activityCollapseRightWingIds = ids))
+        assertEquals(ids, IslandConfigurationBackup.fromJson(json)?.activityCollapseRightWingIds)
+    }
+
     @Test fun duplicateIslandFieldsCannotReplaceSavedLayoutsWithAnEmptyList() {
         for (section in listOf(
             """{"islands":[{"id":"one"}],"islands":[]}""",

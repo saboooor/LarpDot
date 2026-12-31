@@ -3,6 +3,8 @@ package ca.saboor.larpdot.ui.screens
 import android.content.Context
 import android.net.Uri
 import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.Reader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,6 +14,11 @@ import kotlinx.coroutines.withContext
 internal const val MAX_BACKUP_FILE_CHARS = 8 * 1024 * 1024
 
 internal class ImportTooLarge : IOException()
+
+// The default bufferedReader replaces malformed bytes, which could silently
+// change a label or identifier in an otherwise valid document.
+internal fun InputStream.readImportText(maxChars: Int): String =
+    InputStreamReader(this, Charsets.UTF_8.newDecoder()).buffered().readImportText(maxChars)
 
 internal fun Reader.readImportText(maxChars: Int): String {
     val chunk = CharArray(DEFAULT_BUFFER_SIZE)
@@ -33,8 +40,7 @@ internal suspend fun <T> readImportDocument(
     decode: (String) -> T,
 ): Result<T?> = withContext(Dispatchers.IO) {
     runCatching {
-        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()
-            ?.use { it.readImportText(maxChars) }
+        val text = context.contentResolver.openInputStream(uri)?.use { it.readImportText(maxChars) }
         text?.let(decode)
     }
 }

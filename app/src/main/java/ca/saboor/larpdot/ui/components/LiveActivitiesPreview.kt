@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.notification.NetworkSpeed
 import ca.saboor.larpdot.notification.WeakSignalInfo
-import ca.saboor.larpdot.service.WorldClockInfo
 import ca.saboor.larpdot.service.clockZone
 import ca.saboor.larpdot.service.worldClockGlance
 import ca.saboor.larpdot.service.networkSpeedGlance
@@ -110,10 +109,9 @@ internal fun rememberActivityPreviewSample(
             LiveActivityPreviewSample.STORAGE -> requireNotNull(storageGlance(
                 available = 6_000_000_000L, total = 128_000_000_000L, threshold = 5, open = noopPendingIntent,
             ) { android.text.format.Formatter.formatShortFileSize(context, it) })
-            LiveActivityPreviewSample.WORLD_CLOCK -> worldClockGlance(WorldClockInfo(
-                java.time.ZonedDateTime.now(), clockZone(clockZoneId) ?: java.time.ZoneId.of("Asia/Tokyo"),
-                android.text.format.DateFormat.is24HourFormat(context),
-            ))
+            LiveActivityPreviewSample.WORLD_CLOCK -> worldClockGlance(
+                context, java.time.ZonedDateTime.now(), clockZone(clockZoneId) ?: java.time.ZoneId.of("Asia/Tokyo"),
+            )
             LiveActivityPreviewSample.SPEED -> requireNotNull(networkSpeedGlance(
                 listOf(1, 3, 2, 6, 5, 8, 4, 3, 1, 4, 3, 7, 6, 8, 5).mapIndexed { index, down ->
                     NetworkSpeed(down * 1_000_000L, (1 + (index * 5) % 8) * 400_000L)

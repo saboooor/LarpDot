@@ -10,7 +10,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import ca.saboor.larpdot.R
+import java.io.IOException
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,25 +30,44 @@ internal fun <I> ManagedActivityResultLauncher<I, Uri?>.launchDocumentPicker(con
     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
 
+internal class ExportTooLarge : IOException()
+
+internal fun writeJsonDocument(json: String, maxChars: Int, open: (mode: String) -> OutputStream?) {
+    // Finish validation before opening a destination that may already contain a backup.
+    if (json.length > maxChars) throw ExportTooLarge()
+    val bytes = json.encodeToByteArray(throwOnInvalidSequence = true)
+    // Some providers keep the tail of the previous file when opened with just "w".
+    val stream = open("wt") ?: throw IOException("Document provider unavailable")
+    stream.use { it.write(bytes) }
+}
+
 @Composable
 internal fun rememberJsonExportLauncher(
     successMessage: String,
     failureMessage: String,
     enabled: Boolean = true,
+    maxChars: Int = Int.MAX_VALUE,
     buildJson: () -> String,
 ): ManagedActivityResultLauncher<String, Uri?> {
     val context = LocalContext.current
+    val tooLargeMessage = stringResource(R.string.error_export_too_large)
     val scope = rememberCoroutineScope()
     return rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null || !enabled) return@rememberLauncherForActivityResult
         scope.launch {
-            val written = withContext(Dispatchers.IO) {
+            val error = withContext(Dispatchers.IO) {
                 runCatching {
-                    val json = buildJson()
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                }.getOrNull() != null
+                    writeJsonDocument(buildJson(), maxChars) { mode ->
+                        context.contentResolver.openOutputStream(uri, mode)
+                    }
+                }.exceptionOrNull()
             }
-            Toast.makeText(context, if (written) successMessage else failureMessage, Toast.LENGTH_SHORT).show()
+            val message = when (error) {
+                null -> successMessage
+                is ExportTooLarge -> tooLargeMessage
+                else -> failureMessage
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
 }
