@@ -1604,6 +1604,7 @@ internal fun CompactIslandOverlay(
         RegisterIslandAccessibility(
             owner = PrimaryIslandAccessibilityOwner,
             description = name,
+            activity = displayPrimaryActivity,
             actions = listOf(
                 CustomAccessibilityAction("Expand $name") { requestExpand(activeDisplayType); true },
                 CustomAccessibilityAction("Activate $name") { primaryModel.onActivate(); true },
@@ -1945,6 +1946,7 @@ internal fun CompactIslandOverlay(
             RegisterIslandAccessibility(
                 owner = type,
                 description = name,
+                activity = slotActivity,
                 actions = buildList {
                     add(CustomAccessibilityAction("Expand $name") { requestExpand(type.type, type); true })
                     add(CustomAccessibilityAction("Activate $name") { bubbleModel.onActivate(); true })

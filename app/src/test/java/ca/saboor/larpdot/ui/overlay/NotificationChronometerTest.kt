@@ -2,14 +2,10 @@ package ca.saboor.larpdot.ui.overlay
 
 import android.app.Application
 import android.os.SystemClock
-import androidx.compose.runtime.AbstractApplier
-import androidx.compose.runtime.Composition
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Recomposer
 import ca.saboor.larpdot.notification.NotificationActivityInfo
 import ca.saboor.larpdot.notification.NotificationActivityKind
 import ca.saboor.larpdot.ui.theme.LocalIslandStill
-import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -23,15 +19,6 @@ class NotificationChronometerTest {
     // Read the actual compact and expanded composables at the same synthetic elapsed time.
     // No notification listener, window or live clock app is involved.
     private fun readouts(offsetMs: Long, countsDown: Boolean = true, still: Boolean = false): Pair<String, String?> {
-        val recomposer = Recomposer(Dispatchers.Main)
-        val applier = object : AbstractApplier<Unit>(Unit) {
-            override fun insertBottomUp(index: Int, instance: Unit) = Unit
-            override fun insertTopDown(index: Int, instance: Unit) = Unit
-            override fun move(from: Int, to: Int, count: Int) = Unit
-            override fun remove(index: Int, count: Int) = Unit
-            override fun onClear() = Unit
-        }
-        val composition = Composition(applier, recomposer)
         val activity = NotificationActivityInfo(
             key = "clock:1", packageName = "local.clock", appName = "Clock",
             title = "Tea", text = null, kind = NotificationActivityKind.TIMER,
@@ -42,7 +29,7 @@ class NotificationChronometerTest {
         )
         var compact = ""
         var expanded: String? = null
-        try {
+        OverlayTestComposition().use { composition ->
             composition.setContent {
                 CompositionLocalProvider(LocalIslandStill provides still) {
                     compact = rememberCompactActivityStatus(activity)
@@ -50,9 +37,6 @@ class NotificationChronometerTest {
                 }
             }
             return compact to expanded
-        } finally {
-            composition.dispose()
-            recomposer.cancel()
         }
     }
 

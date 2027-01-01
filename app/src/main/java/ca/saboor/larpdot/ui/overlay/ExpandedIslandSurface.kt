@@ -1614,7 +1614,7 @@ internal fun IslandSurfaceOverlay(
 
 // Keep action registration independent of the frame-by-frame shell geometry.
 @Composable
-private fun ExpandedIslandActions(
+internal fun ExpandedIslandActions(
     expandedType: IslandType,
     customName: String?,
     isPlaying: Boolean,
@@ -1630,7 +1630,7 @@ private fun ExpandedIslandActions(
     val controlActions = LocalIslandControlFeedback.current
     val flashlightControlsAvailable = controlActions != null && expandedType == IslandType.FLASHLIGHT
     val maxStrength = if (flashlightControlsAvailable) FlashlightController.maxStrength.collectAsState().value else 1
-    val accessibilityActions = buildList {
+    val accessibilityActions = buildList<CustomAccessibilityAction> {
         add(CustomAccessibilityAction("Collapse island") { onCollapse(); true })
         sideActions.mapTo(this) { it.accessibilityAction() }
         if (revealActivityActions != null) {
@@ -1643,8 +1643,12 @@ private fun ExpandedIslandActions(
             })
         }
         if ((actionsInHeader || activityActionsOpen) && notificationActivity != null) {
-            notificationActivity.actions.distinctBy { it.title }.take(4).forEach { action ->
-                add(CustomAccessibilityAction(action.title) {
+            // Keep separate actions when two buttons share a title. The island's own Dismiss
+            // control must also remain distinct from a clock app's Dismiss command.
+            val islandLabels = map { it.label }.toSet()
+            notificationActivity.actions.distinct().take(4).forEach { action ->
+                val label = if (action.title in islandLabels) "${action.title} (notification)" else action.title
+                add(CustomAccessibilityAction(label) {
                     controlActions.performNotificationAction(context, notificationActivity.key, action)
                     true
                 })
@@ -1679,5 +1683,6 @@ private fun ExpandedIslandActions(
         owner = ExpandedIslandAccessibilityOwner,
         description = "Expanded ${islandAccessibilityName(expandedType, customName)}",
         actions = accessibilityActions,
+        activity = notificationActivity.takeIf { expandedType == IslandType.NOTIFICATION_ACTIVITY },
     )
 }
