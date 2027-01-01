@@ -102,7 +102,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     constraints {
-        debugImplementation("androidx.concurrent:concurrent-futures:1.2.0") {
+        debugImplementation("androidx.concurrent:concurrent-futures:1.3.0") {
             because("AndroidX Test requires this version in the tested APK")
         }
     }
