@@ -52,12 +52,14 @@ import ca.saboor.larpdot.ui.overlay.IslandSlot
 import ca.saboor.larpdot.ui.overlay.IslandStack
 import ca.saboor.larpdot.ui.overlay.IslandType
 import ca.saboor.larpdot.ui.overlay.compactActivityLeadingWidth
+import ca.saboor.larpdot.ui.overlay.compactContentGap
 import ca.saboor.larpdot.ui.overlay.rememberIslandPanelReveal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.ceil
 
 class IslandContinuityTest {
     @get:Rule val compose = createComposeRule()
@@ -138,6 +140,10 @@ class IslandContinuityTest {
         compose.mainClock.advanceTimeBy(1600)
         compose.waitForIdle()
     }
+
+    // Include the label's outer inset when making room for both items at large font scales.
+    private fun roomForPair(icon: Rect, label: Rect) =
+        ceil((icon.width + main.right - label.left) / d + compactContentGap.value).toInt()
 
     @Test fun sideChangesPassThroughTheCameraInBothDirectionsAndCanReverse() {
         val previous = StatusBarIconBounds.visible.value
@@ -294,9 +300,10 @@ class IslandContinuityTest {
             show(preview = false)
             val originalIcon = icon.fetchSemanticsNode().boundsInRoot
             val originalStatus = status.fetchSemanticsNode().boundsInRoot
+            val free = maxOf(82, roomForPair(originalIcon, originalStatus))
             assertTrue(originalIcon.right <= center - half && originalStatus.left >= center + half)
             for (onRight in listOf(true, false)) {
-                if (onRight) statusRoom(4, 82) else statusRoom(82, 4)
+                if (onRight) statusRoom(4, free) else statusRoom(free, 4)
                 val mark = icon.fetchSemanticsNode().boundsInRoot
                 val label = status.fetchSemanticsNode().boundsInRoot
                 val bounds = "main=$main icon=$mark status=$label"
@@ -305,10 +312,10 @@ class IslandContinuityTest {
                 assertTrue(bounds, label.width >= originalStatus.width - 1f)
                 if (onRight) {
                     assertEquals(bounds, (center - half).toFloat(), main.left, 1f)
-                    assertTrue(bounds, mark.left >= center + half && main.right <= center + half + 82 * d + 1)
+                    assertTrue(bounds, mark.left >= center + half && main.right <= center + half + free * d + 1)
                 } else {
                     assertEquals(bounds, (center + half).toFloat(), main.right, 1f)
-                    assertTrue(bounds, label.right <= center - half && main.left >= center - half - 82 * d - 1)
+                    assertTrue(bounds, label.right <= center - half && main.left >= center - half - free * d - 1)
                 }
             }
             statusRoom(100, 100)
@@ -333,6 +340,7 @@ class IslandContinuityTest {
             val full = icon.fetchSemanticsNode().boundsInRoot
             val padding = full.left - main.left
             val fullLabel = status.fetchSemanticsNode().boundsInRoot
+            val free = maxOf(80, roomForPair(full, fullLabel))
             // With clock seconds, the overflow slot can leave only 15 dp including padding.
             for (room in listOf(20, 17, 12)) {
                 statusRoom(room, 80)
@@ -350,7 +358,13 @@ class IslandContinuityTest {
                 statusRoom(room + 3, 80)
                 assertEquals(bounds, mark, icon.fetchSemanticsNode().boundsInRoot)
             }
-            statusRoom(4, 80)
+            // When neither side can hold the pair, the label must not squeeze the logo away.
+            statusRoom(0, 0)
+            val crowded = icon.fetchSemanticsNode().boundsInRoot
+            assertEquals(camera.radiusPx - padding, crowded.width, 2f)
+            assertTrue(crowded.right <= camera.centerX - camera.radiusPx + 1f)
+            assertTrue(status.fetchSemanticsNode().boundsInRoot.left >= camera.centerX + camera.radiusPx - 1f)
+            statusRoom(4, free)
             val moved = icon.fetchSemanticsNode().boundsInRoot
             assertTrue(moved.left >= camera.centerX + camera.radiusPx - 1f)
             assertEquals(full.width, moved.width, 1f)
@@ -487,7 +501,8 @@ class IslandContinuityTest {
             assertEquals(bounds, original.right, main.right, 1f)
 
             // A full status bar on the other side still leaves room for the icon.
-            statusRoom(80, 30)
+            val occupied = ceil((camera.centerX - camera.radiusPx - bubble.left) / d).toInt()
+            statusRoom(maxOf(80, occupied), 30)
             assertEquals(moved, icon.fetchSemanticsNode().boundsInRoot)
             assertEquals(original.right, main.right, 1f)
             statusRoom(135, 80)
@@ -693,6 +708,10 @@ class IslandContinuityTest {
             val left = title.fetchSemanticsNode().boundsInRoot
             assertTrue("Left=$left, right=$right, main=$main, camera=$camera", left.right <= camera.centerX - camera.radiusPx + 1f)
             assertEquals(right.width, left.width, 2f)
+            statusRoom(0, 0)
+            val crowdedArt = cover.fetchSemanticsNode().boundsInRoot
+            assertTrue(crowdedArt.left >= camera.centerX + camera.radiusPx - 1f && crowdedArt.width > 0f)
+            assertEquals(left.width, title.fetchSemanticsNode().boundsInRoot.width, 2f)
         } finally {
             prefs.setMinimizedMusicLeftSide(context, oldLeft)
             prefs.setMinimizedMusicRightSide(context, oldRight)

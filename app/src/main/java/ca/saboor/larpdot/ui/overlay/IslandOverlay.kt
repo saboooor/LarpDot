@@ -1127,8 +1127,11 @@ internal fun CompactIslandOverlay(
     // marquee. Respect the physical edge and any intentionally collapsed side.
     fun splitWidth(request: Float, room: Float, physical: Float, reserved: Float, minimum: Float?): Float {
         val fitted = if (iconRoom == null) request else minOf(request, roomForPrimary(room, reserved))
-        if (minimum == null || minimum == 0f || request == 0f) return fitted
-        return maxOf(fitted, minOf(minimum, physical - reserved))
+        if (minimum == null || request == 0f) return fitted
+        // If neither side can fit the pair, the label keeps the island visible.
+        // Reserve half the camera diameter for the graphic and its outer inset.
+        val floor = if (minimum == 0f && hasBothWings) minOf(request, minWing) else minimum
+        return maxOf(fitted, minOf(floor, physical - reserved))
     }
     // Use full padded widths here. A bubble can replace empty space, but
     // shouldn't start a marquee or shrink an icon just to center the group.
