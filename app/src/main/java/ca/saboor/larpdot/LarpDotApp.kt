@@ -92,6 +92,7 @@ import ca.saboor.larpdot.ui.components.FloatingNavigationTab
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.LocalPageActive
 import ca.saboor.larpdot.ui.components.PredictiveContent
+import ca.saboor.larpdot.ui.components.tabTransition
 import ca.saboor.larpdot.ui.components.LocalFloatingNavigationPadding
 import ca.saboor.larpdot.ui.components.LocalSubPageTopBarOwner
 import ca.saboor.larpdot.ui.components.SubPageTopBarOwner
@@ -120,7 +121,6 @@ fun LarpDotApp() {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
-    val tabTravel = with(density) { 14.dp.roundToPx() }
     val topBarTravel = with(density) { 12.dp.roundToPx() }
 
     var selectedDestinationName by rememberSaveable { mutableStateOf(Destination.Islands.name) }
@@ -436,10 +436,7 @@ fun LarpDotApp() {
                     onBack = { selectedDestinationName = Destination.Islands.name },
                     enabled = tour.step == null,
                     modifier = Modifier.padding(contentInsets).consumeWindowInsets(contentInsets).fillMaxSize(),
-                    transitionSpec = {
-                        val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                        LarpMotion.horizontalSlideTransition(direction, tabTravel, enterDelayMillis = 30)
-                    },
+                    transitionSpec = { tabTransition(direction) },
                 ) { destination ->
                     val topBarOwner = remember(destination) {
                         SubPageTopBarOwner { token, state ->
