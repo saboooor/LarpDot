@@ -3,7 +3,6 @@
 package ca.saboor.larpdot.ui.screens
 
 import android.os.Build
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -44,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import ca.saboor.larpdot.flashlight.FlashlightController
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.PredictiveContent
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -104,10 +103,11 @@ fun HomeScreen(
         FlashlightController.init(context)
     }
 
-    AnimatedContent(
-        targetState = activeSubPage,
-        modifier = modifier.fillMaxSize().clipToBounds(),
-        label = "home_subpage",
+    PredictiveContent(
+        page = activeSubPage,
+        backPage = HomeSubPage.NONE,
+        onBack = { activeSubPage = HomeSubPage.NONE },
+        modifier = modifier.fillMaxSize(),
         transitionSpec = {
             val direction = if (targetState != HomeSubPage.NONE) 1 else -1
             LarpMotion.horizontalSlideTransition(direction, slideTravel)

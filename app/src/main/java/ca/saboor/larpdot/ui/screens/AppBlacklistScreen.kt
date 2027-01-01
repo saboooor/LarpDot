@@ -2,7 +2,6 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,7 +74,6 @@ fun AppBlacklistScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    BackHandler(onBack = onBack)
 
     val blacklistedPackages by OverlayPreferences.blacklistedPackagesFlow.collectAsState()
     val appBlacklistEnabled by OverlayPreferences.appBlacklistEnabledFlow.collectAsState()

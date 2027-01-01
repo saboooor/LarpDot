@@ -2,7 +2,6 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,11 +37,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.LARPDOT_CATALOG_BASE_URL
+import ca.saboor.larpdot.ui.components.PredictiveContent
 import ca.saboor.larpdot.ui.components.SetupPermissions
+import ca.saboor.larpdot.ui.components.rememberBackProgress
 import ca.saboor.larpdot.ui.overlay.drawCameraCutoutOutline
 import ca.saboor.larpdot.ui.overlay.islandCutoutMode
 import ca.saboor.larpdot.ui.theme.LarpIcons
@@ -66,9 +68,15 @@ internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit, onStartTou
     val onBack: () -> Unit = {
         if (permissionsStep) onClose() else step = SetupStep.PERMISSIONS
     }
-    BackHandler(onBack = onBack)
+    val dismiss = rememberBackProgress(step, enabled = permissionsStep, onBack = onClose)
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        val fraction = dismiss.value
+        translationY = size.height * .1f * fraction
+        scaleX = 1f - .08f * fraction
+        scaleY = scaleX
+        alpha = 1f - .4f * fraction
+    }) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
@@ -121,24 +129,31 @@ internal fun SetupScreen(cutoutInfo: CutoutInfo, onClose: () -> Unit, onStartTou
                 }
             },
         ) { innerPadding ->
-            Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.TopCenter) {
-                pages.SaveableStateProvider(step.name) {
-                    IslandPreviewSettingsList(
-                        modifier = Modifier.widthIn(max = 640.dp),
-                        preview = if (step == SetupStep.CONFIGURATION) ({ LarpConfigurationSettingsPreview() }) else null,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                    ) {
-                        item {
-                            Text(
-                                text = step.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        when (step) {
-                            SetupStep.PERMISSIONS -> item { SetupPermissions { step = SetupStep.SHIZUKU } }
-                            SetupStep.SHIZUKU -> item { ShizukuSettings() }
-                            SetupStep.CONFIGURATION -> item { LarpConfigurationCard() }
+            PredictiveContent(
+                page = step,
+                backPage = SetupStep.PERMISSIONS,
+                onBack = onBack,
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+            ) { page ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    pages.SaveableStateProvider(page.name) {
+                        IslandPreviewSettingsList(
+                            modifier = Modifier.widthIn(max = 640.dp),
+                            preview = if (page == SetupStep.CONFIGURATION) ({ LarpConfigurationSettingsPreview() }) else null,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                        ) {
+                            item {
+                                Text(
+                                    text = page.description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            when (page) {
+                                SetupStep.PERMISSIONS -> item { SetupPermissions { step = SetupStep.SHIZUKU } }
+                                SetupStep.SHIZUKU -> item { ShizukuSettings() }
+                                SetupStep.CONFIGURATION -> item { LarpConfigurationCard() }
+                            }
                         }
                     }
                 }

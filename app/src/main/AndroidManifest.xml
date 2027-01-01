@@ -65,6 +65,8 @@
     </queries>
 
     <application
+        android:enableOnBackInvokedCallback="true"
+        tools:targetApi="33"
         android:name=".LarpDotApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

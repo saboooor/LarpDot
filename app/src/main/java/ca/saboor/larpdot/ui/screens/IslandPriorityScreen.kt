@@ -2,7 +2,6 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -115,7 +114,6 @@ internal fun IslandPriorityScreen(active: Boolean, onBack: () -> Unit, expandedL
         islandPriorityOrderWithCustom(emptyList(), islands) + providers.keys
     }
     if (active) {
-        BackHandler(onBack = onBack)
         BindSubPageTopBar(
             key = if (expandedList) "expanded_list_priority" else "island_priority",
             title = if (expandedList) "List priority" else "Island Priority",

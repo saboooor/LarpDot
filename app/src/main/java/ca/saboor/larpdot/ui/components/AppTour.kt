@@ -2,7 +2,6 @@
 
 package ca.saboor.larpdot.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +42,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -152,7 +152,7 @@ internal fun Modifier.appTourTarget(target: AppTourStep): Modifier {
 @Composable
 internal fun AppTourOverlay(tour: AppTourState, onOpenTab: (Destination) -> Unit) {
     val step = tour.step ?: return
-    BackHandler(onBack = tour::finish)
+    val dismiss = rememberBackProgress(step, enabled = true, onBack = tour::finish)
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val safeInsets = WindowInsets.safeDrawing
@@ -160,7 +160,7 @@ internal fun AppTourOverlay(tour: AppTourState, onOpenTab: (Destination) -> Unit
     val target = tour.bounds?.inflate(haloPadding)
     val borderColor = MaterialTheme.colorScheme.inversePrimary
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - dismiss.value }) {
         Spacer(
             Modifier
                 .fillMaxSize()

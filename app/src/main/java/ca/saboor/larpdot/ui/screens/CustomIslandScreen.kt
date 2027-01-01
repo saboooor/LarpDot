@@ -3,9 +3,7 @@
 package ca.saboor.larpdot.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,7 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -75,6 +73,8 @@ import ca.saboor.larpdot.service.CustomIslandStore
 import ca.saboor.larpdot.service.CustomIslandWidgets
 import ca.saboor.larpdot.service.customIslandDisplayInfo
 import ca.saboor.larpdot.service.groupByApp
+import ca.saboor.larpdot.ui.components.PredictiveContent
+import ca.saboor.larpdot.ui.components.rememberBackProgress
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.appTourTarget
@@ -210,10 +210,18 @@ internal fun CustomIslandScreen(
         editingIsland != null -> IslandsPage.Editor(editingIsland.id)
         else -> IslandsPage.List
     }
-    AnimatedContent(
-        targetState = page,
-        modifier = Modifier.fillMaxSize().clipToBounds(),
-        label = "custom_island_page",
+    PredictiveContent(
+        page = page,
+        backPage = IslandsPage.List,
+        onBack = {
+            when (page) {
+                IslandsPage.Catalog -> catalogOpen = false
+                IslandsPage.Priority -> priorityOpen = false
+                is IslandsPage.Editor -> editingId = null
+                IslandsPage.List -> Unit
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
         transitionSpec = {
             val direction = if (targetState == IslandsPage.List) -1 else 1
             LarpMotion.horizontalSlideTransition(direction, slideTravel)
@@ -221,7 +229,7 @@ internal fun CustomIslandScreen(
     ) { visiblePage ->
         if (visiblePage == IslandsPage.Priority) {
             IslandPriorityScreen(active = priorityOpen, onBack = { priorityOpen = false })
-            return@AnimatedContent
+            return@PredictiveContent
         }
         if (visiblePage == IslandsPage.Catalog) {
             CommunityCatalogScreen(
@@ -232,7 +240,7 @@ internal fun CustomIslandScreen(
                     importIslands(presets, slug)
                 },
             )
-            return@AnimatedContent
+            return@PredictiveContent
         }
         val pageIsland = (visiblePage as? IslandsPage.Editor)?.let { editor ->
             settings.islands.firstOrNull { it.id == editor.islandId }
@@ -472,11 +480,15 @@ internal fun CustomIslandScreen(
                 tour?.activate(AppTourStep.ADD_COMPONENT)
             }
 
+            val inspectorBack = rememberBackProgress(
+                key = inspectorItemKey,
+                enabled = editingId == pageIsland.id && inspectorItemKey != null,
+                onBack = ::showElementGrid,
+            )
             if (editingId == pageIsland.id) {
                 val navigateBack: () -> Unit = {
                     if (inspectorItemKey != null) showElementGrid() else editingId = null
                 }
-                BackHandler(onBack = navigateBack)
                 BindSubPageTopBar(
                     key = "custom_island:${pageIsland.id}",
                     title = if (pageIsland.isSwipeDownOnly) "Campfire" else info.title,
@@ -510,6 +522,12 @@ internal fun CustomIslandScreen(
             }
 
             IslandPreviewSettingsList(
+                modifier = Modifier.graphicsLayer {
+                    val fraction = inspectorBack.value
+                    alpha = 1f - .45f * fraction
+                    scaleX = 1f - .06f * fraction
+                    scaleY = scaleX
+                },
                 state = editorScroll,
                 allowHiddenElements = true,
                 expandPreviewForTour = tour?.step == AppTourStep.ADD_COMPONENT,

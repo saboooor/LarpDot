@@ -2,7 +2,6 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,6 +61,7 @@ import ca.saboor.larpdot.service.IslandBackdropLuminanceTracker
 import ca.saboor.larpdot.service.OverlayPreferences
 import ca.saboor.larpdot.service.OverlayPreferences.BackdropBlurMode
 import ca.saboor.larpdot.service.SystemEventManager
+import ca.saboor.larpdot.ui.components.PredictiveContent
 import ca.saboor.larpdot.ui.components.ExpandedIslandPreviewSurface
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
@@ -109,11 +109,12 @@ fun AppearanceScreen(
     val tabState = rememberSaveableStateHolder()
     val slideTravel = with(LocalDensity.current) { 20.dp.roundToPx() }
 
-    AnimatedContent(
-        targetState = iconPriorityOpen,
-        modifier = modifier.fillMaxSize().clipToBounds(),
+    PredictiveContent(
+        page = iconPriorityOpen,
+        backPage = false,
+        onBack = { iconPriorityOpen = false },
+        modifier = modifier.fillMaxSize(),
         transitionSpec = { LarpMotion.horizontalSlideTransition(if (targetState) 1 else -1, slideTravel) },
-        label = "appearance_page",
     ) { showIconPriority ->
         if (showIconPriority) {
             StatusBarIconPriorityScreen(

@@ -4,8 +4,6 @@ package ca.saboor.larpdot.ui.screens
 
 import android.content.Context
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -37,7 +35,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -47,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import ca.saboor.larpdot.cutout.CutoutInfo
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.PredictiveContent
 import ca.saboor.larpdot.ui.components.AppTourStep
 import ca.saboor.larpdot.ui.components.BindSubPageTopBar
 import ca.saboor.larpdot.ui.components.LarpListItem
@@ -109,10 +107,11 @@ internal fun IslandsScreen(
         }
     }
 
-    AnimatedContent(
-        targetState = activeBuiltIn,
-        modifier = Modifier.fillMaxSize().clipToBounds(),
-        label = "islands_hub_page",
+    PredictiveContent(
+        page = activeBuiltIn,
+        backPage = null,
+        onBack = { activeBuiltIn = null },
+        modifier = Modifier.fillMaxSize(),
         transitionSpec = {
             val direction = if (targetState != null) 1 else -1
             LarpMotion.horizontalSlideTransition(direction, slideTravel)
@@ -138,7 +137,6 @@ internal fun IslandsScreen(
             val enabled = island.enabled()
             var showBehaviour by rememberSaveable(island) { mutableStateOf(false) }
             if (island == activeBuiltIn) {
-                BackHandler { activeBuiltIn = null }
                 BindSubPageTopBar(
                     key = "builtin_${island.name}",
                     title = island.title,

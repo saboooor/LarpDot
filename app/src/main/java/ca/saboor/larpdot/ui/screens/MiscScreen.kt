@@ -2,7 +2,6 @@
 
 package ca.saboor.larpdot.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,7 +34,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -48,6 +46,7 @@ import ca.saboor.larpdot.service.DotAccessibilityService
 import ca.saboor.larpdot.service.ExpandedIslandListMode
 import ca.saboor.larpdot.service.ForegroundAppTracker
 import ca.saboor.larpdot.service.OverlayPreferences
+import ca.saboor.larpdot.ui.components.PredictiveContent
 import ca.saboor.larpdot.ui.components.LarpButtonOption
 import ca.saboor.larpdot.ui.components.LarpCard
 import ca.saboor.larpdot.ui.components.LarpConnectedButtons
@@ -70,11 +69,12 @@ internal fun MiscScreen(modifier: Modifier = Modifier) {
     var priorityOpen by rememberSaveable { mutableStateOf(false) }
     val state = rememberSaveableStateHolder()
     val travel = with(LocalDensity.current) { 20.dp.roundToPx() }
-    AnimatedContent(
-        targetState = priorityOpen,
-        modifier = modifier.fillMaxSize().clipToBounds(),
+    PredictiveContent(
+        page = priorityOpen,
+        backPage = false,
+        onBack = { priorityOpen = false },
+        modifier = modifier.fillMaxSize(),
         transitionSpec = { LarpMotion.horizontalSlideTransition(if (targetState) 1 else -1, travel) },
-        label = "misc_page",
     ) { showPriority ->
         if (showPriority) {
             IslandPriorityScreen(active = priorityOpen, expandedList = true, onBack = { priorityOpen = false })

@@ -3,7 +3,6 @@
 package ca.saboor.larpdot.ui.screens
 
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -146,7 +145,6 @@ internal fun StatusBarIconPriorityScreen(
     val isDefault = order == DEFAULT_STATUS_BAR_ICON_ORDER && enabledIds == DEFAULT_STATUS_BAR_ICON_ENABLED_IDS
 
     if (active) {
-        BackHandler(onBack = onBack)
         BindSubPageTopBar(
             key = "status_bar_icon_priority",
             title = "Icon hide priority",
