@@ -78,16 +78,20 @@ internal object StatusBarIconBounds {
         fun walk(node: AccessibilityNodeInfo, insideIcons: Boolean, insideStart: Boolean) {
             if (++visited > 256) return
             val id = node.viewIdResourceName?.substringAfterLast('/')
-            val children = node.childCount
             // Pixel SystemUI wraps the visible status bar in an invisible
             // AndroidViewHolder. Visibility applies to the icon, not its ancestors.
             val clock = insideStart && id == null && node.className == "android.widget.TextView"
-            if (node.isVisibleToUser && (id in icons || (children == 0 && (insideIcons || clock)))) {
+            val iconGroup = insideIcons || id in groups
+            val namedIcon = id in icons
+            // A fresh window root can still return cached children. Refresh both
+            // group membership and icon bounds before using them on this tick.
+            if ((iconGroup || namedIcon || clock) && !node.refresh()) return
+            val children = node.childCount
+            if (node.isVisibleToUser && (namedIcon || (children == 0 && (insideIcons || clock)))) {
                 node.getBoundsInScreen(rect)
                 if (!rect.isEmpty) result += IntRect(rect.left, rect.top, rect.right, rect.bottom)
                 return
             }
-            val iconGroup = insideIcons || id in groups
             val startSide = insideStart || id == "status_bar_start_side_content"
             for (index in 0 until children) {
                 if (visited >= 256) break

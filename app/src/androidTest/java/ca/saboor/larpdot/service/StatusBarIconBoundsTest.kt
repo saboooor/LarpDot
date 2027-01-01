@@ -19,23 +19,29 @@ class StatusBarIconBoundsTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val automation = instrumentation.uiAutomation
         val expected = mutableSetOf<IntRect>()
+        var cleared = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                fun View.node(id: String? = null, visible: Boolean = true) {
+                fun View.node(id: String? = null, visible: Boolean = true, update: (AccessibilityNodeInfo) -> Unit = {}) {
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
                     accessibilityDelegate = object : View.AccessibilityDelegate() {
                         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                             super.onInitializeAccessibilityNodeInfo(host, info)
                             info.isVisibleToUser = visible
                             info.viewIdResourceName = id?.let { "com.android.systemui:id/$it" }
+                            update(info)
                         }
                     }
                 }
                 val holder = FrameLayout(activity).apply { node(visible = false) }
                 val start = FrameLayout(activity).apply { node("status_bar_start_side_content") }
-                val end = FrameLayout(activity).apply { node("system_icons") }
-                val clock = TextView(activity).apply { node() }
                 val key = View(activity).apply { node() }
+                val end = FrameLayout(activity).apply {
+                    node("system_icons") { if (cleared) it.removeChild(key) }
+                }
+                val clock = TextView(activity).apply {
+                    node { if (cleared) it.setBoundsInScreen(android.graphics.Rect(10, 15, 76, 45)) }
+                }
                 start.addView(clock, 90, 50)
                 end.addView(key, FrameLayout.LayoutParams(40, 40).apply { leftMargin = 300 })
                 end.addView(View(activity).apply { node(visible = false) }, 120, 60)
@@ -64,6 +70,11 @@ class StatusBarIconBoundsTest {
             } while (android.os.SystemClock.uptimeMillis() < deadline)
             assertEquals(2, expected.size)
             assertEquals(expected, actual)
+            // SystemUI can change its icon list and clock without a window event.
+            scenario.onActivity { cleared = true }
+            actual.clear()
+            StatusBarIconBounds.collectIcons(requireNotNull(automation.rootInActiveWindow), actual)
+            assertEquals(setOf(IntRect(10, 15, 76, 45)), actual)
         }
     }
 
