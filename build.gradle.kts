@@ -5,7 +5,6 @@ plugins {
 
 tasks.register("testDebugUnitTest") {
     group = "verification"
-    description = "Runs debug unit tests for both app flavors and the Starlink provider."
+    description = "Runs debug unit tests for both app flavors."
     dependsOn(":app:testPlayDebugUnitTest", ":app:testGithubDebugUnitTest")
-    dependsOn(gradle.includedBuild("starlink-provider").task(":testDebugUnitTest"))
 }

@@ -77,13 +77,15 @@ Under **Live Activities → Free storage**, choose **5%** or **10%** to see the 
 
 ## Development
 
-Run the debug unit tests for both app flavors and the Starlink provider from the repository root.
+Run the debug unit tests for both app flavors from the repository root.
 
 ```bash
 ./gradlew testDebugUnitTest
 ```
 
-For a single suite, use `./gradlew :app:testPlayDebugUnitTest`, `./gradlew :app:testGithubDebugUnitTest`, or `./gradlew :starlink-provider:testDebugUnitTest`.
+For a single suite, use `./gradlew :app:testPlayDebugUnitTest` or `./gradlew :app:testGithubDebugUnitTest`.
+
+To run `EmulatorConnectivityTest`, pass `-e emulatorConnectivity true` to `adb shell am instrument` on a disposable emulator with Wi-Fi connected. The tests toggle Wi-Fi and exercise Android’s network callback limit. The work-profile search test also needs LarpDot installed in both the personal and work profiles.
 
 The main code is in `app/src/main/java/ca/saboor/larpdot/`: `ui/screens/` contains the settings screens, `ui/overlay/` renders the island, and `service/` handles overlay, notification, accessibility, and audio capture services. Build configuration is in `app/build.gradle.kts`.
 

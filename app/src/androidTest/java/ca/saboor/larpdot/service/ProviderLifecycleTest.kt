@@ -4,12 +4,14 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.filters.SdkSuppress
+import ca.saboor.larpdot.ui.overlay.Campfire
 import ca.saboor.larpdot.ui.overlay.ProviderExpandedCard
 import org.junit.Rule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -103,6 +105,29 @@ class ProviderLifecycleTest {
         } finally { IslandProviders.approve(c, provider, initial) }
     }
 
+    @Test fun campfireOnlyCardShowsDetailsAndDisappearsWhenRevoked() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val c = instrumentation.targetContext
+        val provider = IslandProviders.discover(c).single { it.component.packageName == instrumentation.context.packageName }
+        val key = "glance:provider:${provider.component.flattenToString()}#tracking"
+        val initial = IslandProviders.approved(c, provider)
+        try {
+            IslandProviders.approve(c, provider, true)
+            compose.setContent { MaterialTheme { Campfire(interactive = true) } }
+            compose.waitUntil(10_000) { key in IslandProviders.campfireCards.value }
+            assertFalse(NotificationActivityState.eligibleActivities.value.any { it.key == key })
+            compose.onNodeWithText("On the way").assertIsDisplayed()
+            compose.onNodeWithText("Expected by 6 PM").assertDoesNotExist()
+            compose.onNodeWithText("Delivery tracking").performClick()
+            compose.onNodeWithText("Expected by 6 PM").assertIsDisplayed()
+            compose.onNodeWithText("Back").performClick()
+            compose.onNodeWithText("Expected by 6 PM").assertDoesNotExist()
+            IslandProviders.approve(c, provider, false)
+            compose.waitUntil(5_000) { key !in IslandProviders.campfireCards.value }
+            compose.onNodeWithText("Delivery tracking").assertDoesNotExist()
+        } finally { IslandProviders.approve(c, provider, initial) }
+    }
+
     @Test fun providerPublishesAfterApprovalAndWithdrawsWhenRevoked() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val c = instrumentation.targetContext
@@ -119,7 +144,7 @@ class ProviderLifecycleTest {
                 val snapshot = NotificationActivityState.eligibleActivities.first { cards -> cards.any { it.key == key } }
                 assertEquals("1/4", snapshot.single { it.key == key }.shortCriticalText)
                 assertEquals("Current lyric", IslandProviders.attachments.first { key in it }[key]?.text)
-                assertEquals("Dish details", IslandProviders.campfireCards.first { key in it }[key]?.detail)
+                assertEquals("Order details", IslandProviders.campfireCards.first { key in it }[key]?.detail)
                 IslandProviders.approve(c, provider, false)
                 NotificationActivityState.eligibleActivities.first { cards -> cards.none { it.key == key } }
                 IslandProviders.attachments.first { key !in it }

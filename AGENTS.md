@@ -165,5 +165,8 @@ Do **NOT** implement, re-introduce, or propose any of the features listed below 
 55. **Separate Shizuku switch for duplicate Live Updates**
     - With Shizuku access, automatically hide duplicate status bar Live Updates for eligible islands. Keep silencing notification channels and waking the screen during proximity blackouts optional.
 
+56. **Satellite internet companion**
+    - Do not restore the companion app that polls a satellite terminal for connection statistics or its dedicated Campfire card.
+
 ### Maintaining this list
 When the user rejects or asks to remove a feature so future AI sessions do not rebuild it, add it to the **Do Not Implement** list above with a concise description of what is disallowed.

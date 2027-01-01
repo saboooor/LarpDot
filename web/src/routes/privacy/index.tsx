@@ -10,7 +10,7 @@ export default component$(() => {
           LarpDot Privacy Policy
         </h1>
         <p class="text-lum-text-secondary mt-3 text-sm">
-          Last updated <time dateTime="2026-12-17">December 17, 2026</time>
+          Last updated <time dateTime="2026-12-31">December 31, 2026</time>
         </p>
         <p class="text-lum-text-secondary mt-5 text-lg leading-relaxed">
           This policy covers the LarpDot Android app, website, and community
@@ -55,9 +55,7 @@ export default component$(() => {
             the provider receives its display dimensions and taps inside that
             card. Campfire searches launchable apps in the personal and work
             profiles Android makes available. Optional Wi-Fi announcements show
-            the connection name when Android supplies it. The optional Starlink
-            companion reads status from your dish on the local network and
-            shares it with LarpDot when you enable it.
+            the connection name when Android supplies it.
           </p>
           <p>
             <strong>Other optional features.</strong> The device-audio

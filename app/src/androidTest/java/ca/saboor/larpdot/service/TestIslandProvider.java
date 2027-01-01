@@ -20,8 +20,8 @@ public final class TestIslandProvider extends Service {
     private void publish(String title) throws RemoteException {
         Bundle content = new Bundle();
         content.putString("title", title);
-        content.putString("campfireTitle", "Dish");
-        content.putString("campfireDetail", "Dish details");
+        content.putString("campfireTitle", "Order");
+        content.putString("campfireDetail", "Order details");
         content.putString("compact", "1/4");
         content.putString("track", "Instrumented song");
         content.putString("attachment", "Current lyric");
@@ -35,6 +35,12 @@ public final class TestIslandProvider extends Service {
         java.util.ArrayList<Bundle> cards = new java.util.ArrayList<>();
         cards.add(first);
         if (!delivered) cards.add(second);
+        Bundle tracking = new Bundle();
+        tracking.putString("id", "tracking");
+        tracking.putString("campfireTitle", "Delivery tracking");
+        tracking.putString("campfireSummary", "On the way");
+        tracking.putString("campfireDetail", "Expected by 6 PM");
+        cards.add(tracking);
         content.putParcelableArrayList("cards", cards);
         Bundle option = new Bundle();
         option.putString("id", "delivered");
