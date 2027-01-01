@@ -781,8 +781,8 @@ internal fun CompactIslandOverlay(
     val trailingRoom = if (iconRoom == null) physicalTrailing else rememberStatusBarRoomDp(
         iconRoom.second, physicalTrailing, preferredWidthPx,
     )
-    // Notification bitmaps use ContentScale.Fit on either side of the camera.
-    // Let wide marks use the same padded space as a standard compact icon.
+    // Only wide notification bitmaps can scale below a standard padded icon
+    // here. ContentScale.Fit preserves their aspect ratio inside the inset.
     val iconWing = compactGraphicExtra(cutoutDiameterDp).value / 2f
     val wideLogo = iconRoom != null && splitMinimum != null && measuredSplit != null && when (activeDisplayType) {
         IslandType.NOTIFICATION_ACTIVITY ->
@@ -801,7 +801,7 @@ internal fun CompactIslandOverlay(
                     if (splitMinimum.leadingDp > 0f) textWidths.insets.leading.value else 0f,
                     if (splitMinimum.trailingDp > 0f) textWidths.insets.trailing.value else 0f,
                 ),
-                iconMinimum = if (wideLogo) iconWing else Float.POSITIVE_INFINITY,
+                iconMinimum = if (wideLogo) minWing else Float.POSITIVE_INFINITY,
             )
             return compactPairPlacement(left, right, splitRequest, minWing, 0.5f / density.density)
         }

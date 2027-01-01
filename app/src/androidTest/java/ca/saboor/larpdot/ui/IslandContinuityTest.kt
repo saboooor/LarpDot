@@ -333,17 +333,23 @@ class IslandContinuityTest {
             val full = icon.fetchSemanticsNode().boundsInRoot
             val padding = full.left - main.left
             val fullLabel = status.fetchSemanticsNode().boundsInRoot
-            // The overflow dot leaves 23 dp, including the logo's outer padding.
-            statusRoom(20, 80)
-            val mark = icon.fetchSemanticsNode().boundsInRoot
-            val label = status.fetchSemanticsNode().boundsInRoot
-            val bounds = "main=$main icon=$mark label=$label"
-            assertTrue(bounds, main.left >= StatusBarIconBounds.visible.value.first().right - 1f)
-            assertEquals(bounds, padding, mark.left - main.left, 1f)
-            assertTrue(bounds, mark.right <= camera.centerX - camera.radiusPx + 1f)
-            assertTrue(bounds, mark.width in 16f * d - 1f..full.width - 1f)
-            assertTrue(bounds, label.left >= camera.centerX + camera.radiusPx - 1f)
-            assertEquals(bounds, fullLabel.width, label.width, 1f)
+            // With clock seconds, the overflow slot can leave only 15 dp including padding.
+            for (room in listOf(20, 17, 12)) {
+                statusRoom(room, 80)
+                val mark = icon.fetchSemanticsNode().boundsInRoot
+                val label = status.fetchSemanticsNode().boundsInRoot
+                val bounds = "main=$main icon=$mark label=$label"
+                val edge = StatusBarIconBounds.visible.value.first().right
+                assertTrue(bounds, main.left >= edge - 1f)
+                assertEquals(bounds, padding, mark.left - main.left, 1f)
+                assertTrue(bounds, mark.right <= camera.centerX - camera.radiusPx + 1f)
+                assertEquals(bounds, camera.centerX - camera.radiusPx - edge - padding, mark.width, 2f)
+                assertTrue(bounds, label.left >= camera.centerX + camera.radiusPx - 1f)
+                assertEquals(bounds, fullLabel.width, label.width, 1f)
+                // A narrower clock digit should leave the fitted logo in place.
+                statusRoom(room + 3, 80)
+                assertEquals(bounds, mark, icon.fetchSemanticsNode().boundsInRoot)
+            }
             statusRoom(4, 80)
             val moved = icon.fetchSemanticsNode().boundsInRoot
             assertTrue(moved.left >= camera.centerX + camera.radiusPx - 1f)
