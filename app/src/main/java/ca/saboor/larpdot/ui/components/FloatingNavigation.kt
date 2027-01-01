@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,24 +45,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ca.saboor.larpdot.navigation.Destination
 import ca.saboor.larpdot.ui.theme.LarpMotion
 
 private val tabPress = LarpMotion.press
 private val tabRelease = LarpMotion.release
 
-// Give Appearance more room on narrow phones. The sliding indicator follows the same weights.
-internal val Destination.tabWeight: Float
-    get() = when (this) {
-        Destination.Islands -> .95f
-        Destination.Appearance -> 1.55f
-        Destination.Misc -> .8f
-        Destination.Settings -> 1.05f
-    }
-private val totalWeight = Destination.entries.sumOf { it.tabWeight.toDouble() }.toFloat()
-
 @Composable
-internal fun FloatingNavigationTab(
+internal fun RowScope.FloatingNavigationTab(
     selected: Boolean,
     label: String,
     icon: ImageVector,
@@ -84,7 +76,7 @@ internal fun FloatingNavigationTab(
         selected = selected,
         onClick = onClick,
         interactionSource = press,
-        modifier = modifier.graphicsLayer {
+        modifier = modifier.weight(1f).graphicsLayer {
             scaleX = scale
             scaleY = scale
         }.semantics { role = Role.Tab },
@@ -106,6 +98,11 @@ internal fun FloatingNavigationTab(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 8.sp,
+                    maxFontSize = MaterialTheme.typography.labelSmall.fontSize,
+                    stepSize = .5.sp,
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -116,11 +113,6 @@ internal fun FloatingNavigationTab(
 @Composable
 internal fun FloatingBottomNavigation(selected: Destination, content: @Composable RowScope.() -> Unit) {
     val position by animateFloatAsState(selected.ordinal.toFloat(), tabRelease, label = "Selected tab")
-    val start by animateFloatAsState(
-        Destination.entries.take(selected.ordinal).sumOf { it.tabWeight.toDouble() }.toFloat(),
-        tabRelease, label = "Indicator start",
-    )
-    val weight by animateFloatAsState(selected.tabWeight, tabRelease, label = "Indicator width")
     val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
     val spacing = 6.dp
     Box(
@@ -138,11 +130,10 @@ internal fun FloatingBottomNavigation(selected: Destination, content: @Composabl
                 modifier = Modifier.width(IntrinsicSize.Max).selectableGroup().padding(6.dp).drawBehind {
                     // A single indicator stays under the moving selection, even on rapid reversals.
                     val last = Destination.entries.lastIndex
-                    val gap = spacing.toPx()
-                    val unit = ((size.width - last * gap) / totalWeight).coerceAtLeast(0f)
-                    val width = unit * weight
-                    val offset = (unit * start + gap * position).coerceIn(0f, (size.width - width).coerceAtLeast(0f))
-                    val left = if (layoutDirection == LayoutDirection.Ltr) offset else size.width - width - offset
+                    val gap = spacing.roundToPx().toFloat()
+                    val width = ((size.width - last * gap) / Destination.entries.size).coerceAtLeast(0f)
+                    val index = if (layoutDirection == LayoutDirection.Ltr) position else last - position
+                    val left = index.coerceIn(0f, last.toFloat()) * (width + gap)
                     drawRoundRect(
                         color = indicatorColor,
                         topLeft = Offset(left, 0f),

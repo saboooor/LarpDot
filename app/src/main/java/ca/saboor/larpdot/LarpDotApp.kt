@@ -92,7 +92,6 @@ import ca.saboor.larpdot.ui.components.FloatingNavigationTab
 import ca.saboor.larpdot.ui.components.LocalAppTour
 import ca.saboor.larpdot.ui.components.LocalPageActive
 import ca.saboor.larpdot.ui.components.PredictiveContent
-import ca.saboor.larpdot.ui.components.tabWeight
 import ca.saboor.larpdot.ui.components.LocalFloatingNavigationPadding
 import ca.saboor.larpdot.ui.components.LocalSubPageTopBarOwner
 import ca.saboor.larpdot.ui.components.SubPageTopBarOwner
@@ -417,8 +416,7 @@ fun LarpDotApp() {
                                     selectedDestinationName = item.name
                                     tourStep?.let(tour::activate)
                                 },
-                                modifier = Modifier.weight(item.tabWeight)
-                                    .then(tourStep?.let { Modifier.appTourTarget(it) } ?: Modifier),
+                                modifier = tourStep?.let { Modifier.appTourTarget(it) } ?: Modifier,
                             )
                         }
                     }
